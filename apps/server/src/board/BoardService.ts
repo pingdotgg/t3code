@@ -15,22 +15,26 @@ import {
   BoardId,
   BoardMoveId,
   ModelSelection,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type ProjectId,
+  ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BoardMoveEffects from "./boardMoveEffects.ts";
+
 export const BOARD_UNDO_WINDOW = Duration.seconds(5);
+
+// A pending move resumed after restart and a retry have no caller left; both only come from the UI.
+const UI_ACTOR: BoardMoveEffects.BoardMoveActor = { createdBy: "user", creationSource: "web" };
 
 const DEFAULT_COLUMNS = [
   { name: "Backlog", instruction: null },
@@ -148,10 +152,7 @@ export class BoardService extends Context.Service<
     readonly removeCard: (input: BoardCardRemoveInput) => Effect.Effect<Board, BoardError>;
     readonly moveCard: (
       input: BoardCardMoveInput,
-      actor: {
-        readonly createdBy: OrchestrationV2Actor;
-        readonly creationSource: OrchestrationV2CreationSource;
-      },
+      actor: BoardMoveEffects.BoardMoveActor,
     ) => Effect.Effect<BoardCardMoveResult, BoardError>;
     readonly undoMove: (input: BoardCardUndoInput) => Effect.Effect<void, BoardError>;
     readonly retryCard: (input: BoardCardRetryInput) => Effect.Effect<void, BoardError>;
@@ -164,6 +165,9 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const random = yield* SecureRandom.SecureRandom;
     const changes = yield* PubSub.sliding<void>(1);
+    const runMoveEffects = yield* BoardMoveEffects.make;
+    const scheduledMoves = yield* FiberMap.make<string>();
+    const publish = PubSub.publish(changes, undefined);
 
     const newId = () => random.uuidV4();
     const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -235,7 +239,7 @@ export const layer = Layer.effect(
       body: (boardId: BoardId) => Effect.Effect<A, E, never>,
     ) =>
       sql.withTransaction(ensureBoardId(projectId).pipe(Effect.flatMap(body))).pipe(
-        Effect.tap(() => PubSub.publish(changes, undefined)),
+        Effect.tap(() => publish),
         Effect.mapError(toBoardError),
       );
 
@@ -405,7 +409,64 @@ export const layer = Layer.effect(
         }),
       );
 
-    const moveCard: BoardService["Service"]["moveCard"] = (input) =>
+    const runEffectsNow = Effect.fn("BoardService.runEffectsNow")(
+      function* (cardId: string, moveId: BoardMoveId, actor: BoardMoveEffects.BoardMoveActor) {
+        const cards = yield* sql<CardRow & { readonly project_id: string }>`
+          SELECT c.*, b.project_id FROM board_cards c
+          JOIN board_boards b ON b.board_id = c.board_id
+          WHERE c.card_id = ${cardId}
+        `;
+        const card = cards[0];
+        if (card === undefined) return;
+        const columns = yield* sql<ColumnRow>`
+          SELECT * FROM board_columns WHERE column_id = ${card.column_id}
+        `;
+        if (columns[0] === undefined) return;
+        const sessions = yield* sql<SessionRow>`
+          SELECT * FROM board_card_sessions WHERE card_id = ${cardId} ORDER BY launched_at
+        `;
+        yield* runMoveEffects({
+          projectId: ProjectId.make(card.project_id),
+          card: toCard(card, sessions),
+          column: toColumn(columns[0]),
+          moveId,
+          actor,
+        });
+        yield* publish;
+      },
+      Effect.catch((cause) => Effect.logWarning("Could not run a board move's effects", { cause })),
+    );
+
+    // The update is the at-most-once guard: an undo or a later move has already cleared the id.
+    const claimAndRun = Effect.fn("BoardService.claimAndRun")(
+      function* (cardId: string, moveId: BoardMoveId, actor: BoardMoveEffects.BoardMoveActor) {
+        const claimed = yield* sql`
+          UPDATE board_cards SET pending_move_id = NULL, pending_from_column_id = NULL,
+            pending_from_position = NULL, pending_effects_at = NULL
+          WHERE card_id = ${cardId} AND pending_move_id = ${moveId}
+          RETURNING card_id
+        `;
+        if (claimed.length === 0) return;
+        yield* publish;
+        yield* runEffectsNow(cardId, moveId, actor);
+      },
+      Effect.catch((cause) => Effect.logWarning("Could not claim a board move", { cause })),
+      Effect.uninterruptible,
+    );
+
+    const scheduleEffects = (
+      cardId: string,
+      moveId: BoardMoveId,
+      delay: Duration.Duration,
+      actor: BoardMoveEffects.BoardMoveActor,
+    ) =>
+      FiberMap.run(
+        scheduledMoves,
+        cardId,
+        Effect.sleep(delay).pipe(Effect.andThen(claimAndRun(cardId, moveId, actor))),
+      );
+
+    const moveCard: BoardService["Service"]["moveCard"] = (input, actor) =>
       write(input.projectId, (boardId) =>
         Effect.gen(function* () {
           const card = yield* requireCard(boardId, input.id);
@@ -415,16 +476,16 @@ export const layer = Layer.effect(
           target.splice(Math.min(input.position, target.length), 0, input.id);
           if (!sameColumn) yield* closeGap(card.column_id, input.id);
           yield* placeCards(input.columnId, target);
-          if (sameColumn) return { moveId: null } satisfies BoardCardMoveResult;
+          if (sameColumn) return null;
+          const moveId = BoardMoveId.make(`move:${yield* newId()}`);
           if (!input.undoable) {
             yield* sql`
               UPDATE board_cards SET pending_move_id = NULL, pending_from_column_id = NULL,
                 pending_from_position = NULL, pending_effects_at = NULL
               WHERE card_id = ${input.id}
             `;
-            return { moveId: null } satisfies BoardCardMoveResult;
+            return moveId;
           }
-          const moveId = BoardMoveId.make(`move:${yield* newId()}`);
           const effectsAt = DateTime.formatIso(
             DateTime.addDuration(yield* DateTime.now, BOARD_UNDO_WINDOW),
           );
@@ -434,7 +495,20 @@ export const layer = Layer.effect(
               pending_from_position = ${card.position}, pending_effects_at = ${effectsAt}
             WHERE card_id = ${input.id}
           `;
-          return { moveId } satisfies BoardCardMoveResult;
+          return moveId;
+        }),
+      ).pipe(
+        Effect.flatMap((moveId): Effect.Effect<BoardCardMoveResult> => {
+          if (moveId === null) return Effect.succeed({ moveId: null });
+          if (input.undoable) {
+            return scheduleEffects(input.id, moveId, BOARD_UNDO_WINDOW, actor).pipe(
+              Effect.as({ moveId }),
+            );
+          }
+          return FiberMap.remove(scheduledMoves, input.id).pipe(
+            Effect.andThen(runEffectsNow(input.id, moveId, actor)),
+            Effect.as({ moveId: null }),
+          );
         }),
       );
 
@@ -461,14 +535,37 @@ export const layer = Layer.effect(
           restored.splice(Math.min(card.pending_from_position, restored.length), 0, input.id);
           yield* placeCards(card.pending_from_column_id, restored);
         }),
-      ).pipe(Effect.asVoid);
+      ).pipe(Effect.andThen(FiberMap.remove(scheduledMoves, input.id)));
 
     const retryCard: BoardService["Service"]["retryCard"] = (input) =>
       write(input.projectId, (boardId) =>
         requireCard(boardId, input.id).pipe(
           Effect.andThen(sql`UPDATE board_cards SET last_error = NULL WHERE card_id = ${input.id}`),
         ),
-      ).pipe(Effect.asVoid);
+      ).pipe(
+        Effect.andThen(newId()),
+        Effect.flatMap((id) => runEffectsNow(input.id, BoardMoveId.make(`move:${id}`), UI_ACTOR)),
+      );
+
+    const pendingMoves = yield* sql<{
+      readonly card_id: string;
+      readonly pending_move_id: string;
+      readonly pending_effects_at: string;
+    }>`
+      SELECT card_id, pending_move_id, pending_effects_at FROM board_cards
+      WHERE pending_move_id IS NOT NULL AND pending_effects_at IS NOT NULL
+    `.pipe(Effect.orDie);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const pending of pendingMoves) {
+      const remaining =
+        DateTime.toEpochMillis(DateTime.makeUnsafe(pending.pending_effects_at)) - now;
+      yield* scheduleEffects(
+        pending.card_id,
+        BoardMoveId.make(pending.pending_move_id),
+        Duration.millis(Math.max(0, remaining)),
+        UI_ACTOR,
+      );
+    }
 
     return BoardService.of({
       get,

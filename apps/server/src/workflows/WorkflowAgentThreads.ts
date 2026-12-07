@@ -50,7 +50,7 @@ const ISSUE_LINK_TIMEOUT = Duration.seconds(30);
 // A message refused before it was stored says why (such as its length), so the script can fix it.
 const isRejected = Schema.is(OrchestratorCommandRejectedError);
 const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
-const refusalOf = (cause: unknown): string | undefined =>
+export const refusalOf = (cause: unknown): string | undefined =>
   isRejected(cause)
     ? typeof cause.cause === "string"
       ? cause.cause

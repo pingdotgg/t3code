@@ -1,0 +1,252 @@
+import {
+  type BoardCard,
+  type BoardColumn,
+  BoardError,
+  type BoardMoveId,
+  CommandId,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as IssueService from "../issue/IssueService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { refusalOf } from "../workflows/WorkflowAgentThreads.ts";
+
+export interface BoardMoveActor {
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+}
+
+interface BoardMoveEffectsInput {
+  readonly projectId: ProjectId;
+  readonly card: BoardCard;
+  readonly column: BoardColumn;
+  readonly moveId: BoardMoveId;
+  readonly actor: BoardMoveActor;
+}
+
+const failed = (reason: string) => (cause: unknown) =>
+  new BoardError({
+    message: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
+    cause,
+  });
+
+const errorMessageOf = <R>(effect: Effect.Effect<void, BoardError, R>) =>
+  effect.pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }));
+
+export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const digest = yield* Digest.Digest;
+  const issues = yield* IssueService.IssueService;
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const projects = yield* ProjectService.ProjectService;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+
+  // Derived from the card and move, so a launch or send asked for twice is accepted once.
+  const idOf = (card: BoardCard, moveId: BoardMoveId, step: "launch" | "send") =>
+    digest
+      .digestHex(Digest.sha256, new TextEncoder().encode(`${card.id}:${moveId}:${step}`))
+      .pipe(Effect.map((hash) => `board:${hash}`));
+
+  const refOf = (projectId: ProjectId, card: BoardCard) => ({
+    projectId,
+    tracker: card.tracker,
+    host: card.host,
+    scope: card.scope,
+    key: card.key,
+  });
+
+  const setTrackerState = Effect.fn("boardMoveEffects.setTrackerState")(function* (
+    input: BoardMoveEffectsInput,
+    state: string,
+  ) {
+    yield* issues
+      .setState({ ...refOf(input.projectId, input.card), state })
+      .pipe(Effect.mapError(failed(`Could not set "${state}" in the tracker`)));
+  });
+
+  const launchStage = Effect.fn("boardMoveEffects.launchStage")(function* (
+    input: BoardMoveEffectsInput,
+    instruction: string,
+    shells: ReadonlyArray<OrchestrationV2ThreadShell | null>,
+  ) {
+    const { projectId, card, column } = input;
+    if ((shells.at(-1)?.activeRunId ?? null) !== null) {
+      return yield* new BoardError({ message: "Previous stage still running." });
+    }
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(Effect.mapError(failed("Could not read the project")));
+    if (Option.isNone(project)) {
+      return yield* new BoardError({ message: "This board's project no longer exists." });
+    }
+    const defaults = resolveProjectSettings(
+      yield* settings.getSettings.pipe(Effect.mapError(failed("Could not read settings"))),
+      projectId,
+      project.value,
+    ).settings;
+    const modelSelection =
+      column.modelSelection ??
+      resolveNewThreadModelSelection({
+        defaultSelection: defaults.defaultModelSelection,
+        fallbackSelection: defaults.fallbackModelSelection,
+        providers: yield* providers.getProviders,
+        settings: defaults,
+        projectId,
+        now: DateTime.toEpochMillis(yield* DateTime.now),
+      }).selection;
+    if (modelSelection === null) {
+      return yield* new BoardError({
+        message: "No default model for this project. Set a model on the column.",
+      });
+    }
+    const worktree = shells[0];
+    const workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy =
+      worktree?.worktreePath != null
+        ? {
+            type: "existing_worktree",
+            worktreePath: worktree.worktreePath,
+            ...(worktree.branch === null ? {} : { branch: worktree.branch }),
+          }
+        : yield* launches.resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef:
+                (yield* git
+                  .readCurrentBranch(project.value.workspaceRoot)
+                  .pipe(Effect.orElseSucceed(() => null))) ?? "HEAD",
+              startFromOrigin: defaults.newWorktreesStartFromOrigin,
+            },
+          });
+    const body = yield* issues.detail(refOf(projectId, card)).pipe(
+      Effect.map((detail) => detail.body.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+    const id = yield* idOf(card, input.moveId, "launch");
+    const launched = yield* launches
+      .launch({
+        commandId: CommandId.make(id),
+        threadId: ThreadId.make(id),
+        projectId,
+        title: `${card.displayKey} ${column.name}: ${card.title}`,
+        titleRenamed: true,
+        modelSelection,
+        runtimeMode: column.runtimeMode ?? defaults.defaultRuntimeMode,
+        interactionMode: column.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+        workspaceStrategy,
+        initialMessage: {
+          messageId: MessageId.make(id),
+          text: [
+            instruction,
+            "",
+            `Issue ${card.displayKey}: ${card.title}`,
+            card.url,
+            ...(body === "" ? [] : ["", body]),
+          ].join("\n"),
+          attachments: [],
+        },
+        ...input.actor,
+      })
+      .pipe(Effect.mapError(failed("Could not start the session")));
+    // Recorded before linking: the running-stage and worktree checks read it on the next move.
+    yield* sql`
+      INSERT INTO board_card_sessions (card_id, thread_id, column_id, launched_at)
+      VALUES (${card.id}, ${launched.threadId}, ${column.id}, ${DateTime.formatIso(yield* DateTime.now)})
+      ON CONFLICT DO NOTHING
+    `.pipe(Effect.mapError(failed("Could not record the session")));
+    yield* threadIssues
+      .link({
+        threadId: launched.threadId,
+        ref: refOf(projectId, card),
+        url: card.url,
+        displayKey: card.displayKey,
+        title: card.title,
+        source: "manual",
+      })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not link a board session to its issue", {
+            threadId: launched.threadId,
+            cause,
+          }),
+        ),
+      );
+  });
+
+  const runStage = Effect.fn("boardMoveEffects.runStage")(function* (
+    input: BoardMoveEffectsInput,
+    instruction: string,
+  ) {
+    const shells = yield* Effect.forEach(input.card.sessions, (session) =>
+      threads.getThreadShell(session.threadId),
+    ).pipe(Effect.mapError(failed("Could not read the card's sessions")));
+    const live = shells.filter(
+      (shell) => shell !== null && shell.archivedAt === null && shell.deletedAt === null,
+    );
+    const latest = live.at(-1);
+    if (input.column.sessionMode === "continue" && latest != null) {
+      const id = yield* idOf(input.card, input.moveId, "send");
+      yield* threads
+        .sendToThread({
+          projectId: input.projectId,
+          commandId: CommandId.make(id),
+          threadId: latest.id,
+          messageId: MessageId.make(id),
+          text: instruction,
+          attachments: [],
+          mode: "queue",
+          ...input.actor,
+        })
+        .pipe(Effect.mapError(failed("Could not send to the session")));
+      return;
+    }
+    yield* launchStage(input, instruction, shells);
+  });
+
+  const runMoveEffects = Effect.fn("boardMoveEffects.run")(function* (
+    input: BoardMoveEffectsInput,
+  ) {
+    const trackerState = input.column.trackerState;
+    const instruction = input.column.instruction?.trim() ?? "";
+    const errors = [
+      trackerState === null ? null : yield* errorMessageOf(setTrackerState(input, trackerState)),
+      instruction === "" ? null : yield* errorMessageOf(runStage(input, instruction)),
+    ].filter((message) => message !== null);
+    yield* sql`
+      UPDATE board_cards SET last_error = ${errors.length === 0 ? null : errors.join("\n")}
+      WHERE card_id = ${input.card.id}
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not record a board card's move result", {
+          cardId: input.card.id,
+          cause,
+        }),
+      ),
+    );
+  });
+
+  return runMoveEffects;
+});

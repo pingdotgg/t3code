@@ -6,7 +6,15 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as IssueService from "../issue/IssueService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as BoardService from "./BoardService.ts";
 
 const projectId = ProjectId.make("project:board");
@@ -26,6 +34,18 @@ const provideBoard = Effect.provide(
   BoardService.layer.pipe(
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(IssueService.IssueService)({}),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        Layer.mock(ThreadManagement.ThreadManagementService)({}),
+        Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(ServerSettings.ServerSettingsService)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      ),
+    ),
   ),
 );
 
