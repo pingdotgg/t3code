@@ -161,6 +161,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const insets = useSafeAreaInsets();
   const barInset = useBarInset();
+  const nativeTopInset = Platform.OS === "ios" ? barInset : 0;
   const { fabSize } = useAndroidControlSizing();
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
@@ -184,12 +185,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   useEffect(
     () =>
       onScrollToTopRequest?.("threads", () => {
-        void listRef.current?.scrollToOffset({
-          offset: Platform.OS === "ios" ? -barInset : 0,
-          animated: true,
-        });
+        void listRef.current?.scrollToOffset({ offset: -nativeTopInset, animated: true });
       }),
-    [onScrollToTopRequest, barInset],
+    [onScrollToTopRequest, nativeTopInset],
   );
   const {
     archiveThread,
@@ -417,7 +415,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     listRef,
     listMounted: Platform.OS === "ios" || listItems.length > 0,
     estimatedItemSize: 64,
-    nativeTopInset: Platform.OS === "ios" ? barInset : 0,
+    nativeTopInset,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
     hasShelves: listItems !== baseListItems,
   });
