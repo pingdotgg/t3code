@@ -185,14 +185,23 @@ function UsageScreen(props: {
   // The period last shown stays mounted under the shown one, so switching back to it only
   // swaps which is visible instead of rebuilding every section.
   const shownPeriod: UsagePeriodSelection = { days: windowDays, window, metric };
-  const [retained, setRetained] = useState(() => ({
-    periods: [shownPeriod],
-    shownKey: usagePeriodKey(shownPeriod),
-    selectedEnvironmentIds,
-    width,
-  }));
+  const periodsRendered = !headerOnly && !showingLimits && accessPrompts.length === 0;
+  const [retained, setRetained] = useState<{
+    readonly periods: readonly UsagePeriodSelection[];
+    readonly shownKey: string | null;
+    readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+    readonly width: number;
+  }>(() => ({ periods: [], shownKey: null, selectedEnvironmentIds, width }));
   const shownKey = usagePeriodKey(shownPeriod);
-  if (retained.selectedEnvironmentIds !== selectedEnvironmentIds || retained.width !== width) {
+  if (!periodsRendered) {
+    // The periods unmount here, so coming back builds only the shown one.
+    if (retained.periods.length > 0) {
+      setRetained({ periods: [], shownKey: null, selectedEnvironmentIds, width });
+    }
+  } else if (
+    retained.selectedEnvironmentIds !== selectedEnvironmentIds ||
+    retained.width !== width
+  ) {
     // A hidden period would re-render for these too; drop it rather than pay twice.
     setRetained({ periods: [shownPeriod], shownKey, selectedEnvironmentIds, width });
   } else if (
