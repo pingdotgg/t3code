@@ -42,8 +42,8 @@ export function SettingsFollowUpRouteScreen() {
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : null;
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
-    ? preferencesResult.value.streamingHapticsEnabled !== false
-    : true;
+    ? preferencesResult.value.streamingHapticsEnabled === true
+    : false;
 
   const content = (
     <ScrollView

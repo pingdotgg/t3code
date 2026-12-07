@@ -33,13 +33,13 @@ function latestStreamingAssistantMessage(
  * throttle window, so a fast stream reads as texture rather than a buzz.
  */
 export function shouldTickStreamHaptic(input: {
-  readonly enabled?: boolean;
+  readonly enabled: boolean;
   readonly previous: StreamingMessageMark | null;
   readonly latest: StreamingMessageMark | null;
   readonly lastTickAt: number;
   readonly now: number;
 }): boolean {
-  if (input.enabled === false) return false;
+  if (!input.enabled) return false;
   const { previous, latest } = input;
   if (latest === null) return false;
   if (previous?.id !== latest.id) return true;
@@ -54,13 +54,13 @@ const streamHapticsFamily = Atom.family((key: string) => {
     let seeded = false;
     let previous: StreamingMessageMark | null = null;
     let lastTickAt = 0;
-    // Stay silent until saved preferences load, so an opt-out never buzzes on launch.
+    // Opt-in: stay silent until saved preferences load and streaming haptics are enabled.
     let enabled = false;
     get.subscribe(
       mobilePreferencesAtom,
       (preferences) => {
         enabled =
-          AsyncResult.isSuccess(preferences) && preferences.value.streamingHapticsEnabled !== false;
+          AsyncResult.isSuccess(preferences) && preferences.value.streamingHapticsEnabled === true;
       },
       { immediate: true },
     );

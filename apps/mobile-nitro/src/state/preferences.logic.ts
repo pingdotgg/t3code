@@ -334,7 +334,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectDevicesSeenThrough: {},
   microphones: [],
   liveActivitiesEnabled: true,
-  streamingHapticsEnabled: true,
+  streamingHapticsEnabled: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));

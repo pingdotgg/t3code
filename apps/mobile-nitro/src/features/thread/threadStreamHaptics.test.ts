@@ -6,6 +6,7 @@ describe("shouldTickStreamHaptic", () => {
   it("ticks immediately when a new assistant message starts streaming", () => {
     expect(
       shouldTickStreamHaptic({
+        enabled: true,
         previous: null,
         latest: { id: "msg-1", textLength: 4 },
         lastTickAt: 0,
@@ -17,6 +18,7 @@ describe("shouldTickStreamHaptic", () => {
   it("throttles repeated ticks for the same streaming message", () => {
     expect(
       shouldTickStreamHaptic({
+        enabled: true,
         previous: { id: "msg-1", textLength: 4 },
         latest: { id: "msg-1", textLength: 10 },
         lastTickAt: 100,
@@ -25,6 +27,7 @@ describe("shouldTickStreamHaptic", () => {
     ).toBe(false);
     expect(
       shouldTickStreamHaptic({
+        enabled: true,
         previous: { id: "msg-1", textLength: 4 },
         latest: { id: "msg-1", textLength: 10 },
         lastTickAt: 100,
@@ -36,6 +39,7 @@ describe("shouldTickStreamHaptic", () => {
   it("stays silent when text did not grow or stream ended", () => {
     expect(
       shouldTickStreamHaptic({
+        enabled: true,
         previous: { id: "msg-1", textLength: 10 },
         latest: { id: "msg-1", textLength: 10 },
         lastTickAt: 100,
@@ -44,6 +48,7 @@ describe("shouldTickStreamHaptic", () => {
     ).toBe(false);
     expect(
       shouldTickStreamHaptic({
+        enabled: true,
         previous: { id: "msg-1", textLength: 10 },
         latest: null,
         lastTickAt: 100,
