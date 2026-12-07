@@ -2041,6 +2041,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     const claude = ProviderDriverKind.make("claudeAgent");
     const codex = ProviderDriverKind.make("codex");
     const cursor = ProviderDriverKind.make("cursor");
+    const antigravity = ProviderDriverKind.make("antigravity");
     const bedrock = { name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: false };
     const policy: ManagedPolicyDocument = {
       schemaVersion: 1,
@@ -2171,6 +2172,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
+    it.effect("pins Antigravity's Vertex project and flags only locked variables", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        const gateway = { name: "OPENAI_BASE_URL", value: "https://gateway.example.com/openai" };
+
+        const effective = yield* service.getSettings;
+        assert.deepEqual(effective.providerInstances[antigravityId]?.config, {
+          authMethod: "agent-platform",
+          gcpProject: "example-vertex",
+          gcpLocation: "europe-west4",
+        });
+        assert.deepEqual(
+          effective.providerInstances[ProviderInstanceId.make("codex")]?.environment,
+          [{ ...gateway, sensitive: false }],
+        );
+        const refused = yield* service
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId: antigravityId,
+            instance: { driver: antigravity, config: { gcpProject: "personal-project" } },
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused.managedSetting, "providerInstances.antigravity.config.gcpProject");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              providers: {
+                instances: {
+                  [antigravity]: {
+                    locked: true,
+                    authMethod: "agent-platform",
+                    gcpProject: "example-vertex",
+                    gcpLocation: "europe-west4",
+                  },
+                  [codex]: {
+                    locked: false,
+                    environment: [
+                      { name: "OPENAI_BASE_URL", value: "https://gateway.example.com/openai" },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+
     it.effect("pins instance fields at read time and refuses edits to locked ones", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -2194,7 +2247,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         const effective = yield* service.getSettings;
         const claudeInstance = effective.providerInstances[claudeId];
-        assert.deepEqual(claudeInstance?.environment, [bedrock, userVariable]);
+        assert.deepEqual(claudeInstance?.environment, [{ ...bedrock, locked: true }, userVariable]);
         assert.deepEqual(claudeInstance?.config, { binaryPath: "/opt/claude/bin/claude" });
         // The implicit default Codex instance gets the unlocked default too.
         assert.deepEqual(effective.providerInstances[codexId]?.config, {

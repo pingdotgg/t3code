@@ -7,6 +7,7 @@ import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 import {
+  AntigravityAuthMethod,
   AntigravitySettings,
   ClaudeSettings,
   ClientSettingsSchema,
@@ -37,8 +38,9 @@ export type ManagedPolicySetting = typeof ManagedPolicySetting.Type;
 
 /**
  * Fields an administrator pins on every instance of one driver, merged over the user's instance
- * when settings are read. `binaryPath` and `launchArgs` land in the driver's `config`, so a driver
- * without that config field rejects the policy. `locked: false` fills only what the user left empty.
+ * when settings are read. The fields besides `environment` land in the driver's `config`, so a
+ * driver without that config field rejects the policy. `locked: false` fills only what the user
+ * left empty.
  */
 export const ManagedProviderInstance = Schema.Struct({
   locked: Schema.Boolean,
@@ -54,6 +56,9 @@ export const ManagedProviderInstance = Schema.Struct({
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
   launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
+  authMethod: Schema.optionalKey(AntigravityAuthMethod),
+  gcpProject: Schema.optionalKey(TrimmedNonEmptyString),
+  gcpLocation: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 

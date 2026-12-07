@@ -1607,6 +1607,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
 ) {
   const executablePaths: Array<string | undefined> = [];
   const taskToolEnvironment: Array<string | undefined> = [];
+  const flagSettingsEnvironment: Array<Record<string, string> | undefined> = [];
   const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
     {
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -1628,6 +1629,10 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
         Effect.sync(() => {
           executablePaths.push(input.options.pathToClaudeCodeExecutable);
           taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
+          const flagSettings = input.options.settings;
+          flagSettingsEnvironment.push(
+            typeof flagSettings === "object" ? flagSettings.env : undefined,
+          );
           return {
             messages: Stream.never,
             offer: () => Effect.void,
@@ -1676,7 +1681,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
       attachments: [],
     }),
   );
-  return { executablePaths, taskToolEnvironment };
+  return { executablePaths, taskToolEnvironment, flagSettingsEnvironment };
 });
 
 describe("ClaudeAdapterV2 executable path", () => {
@@ -1692,6 +1697,41 @@ describe("ClaudeAdapterV2 executable path", () => {
         );
 
         assert.deepEqual(executablePaths, [packageExe]);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ProviderInstallationGate.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
+
+describe("ClaudeAdapterV2 policy-locked environment", () => {
+  it.effect("puts only locked variables in flag settings, above settings.json env", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { flagSettingsEnvironment } = yield* captureSdkExecutablePaths(process.execPath, [
+          {
+            name: "ANTHROPIC_BASE_URL",
+            value: "https://gateway.example.com/anthropic",
+            sensitive: false,
+            locked: true,
+          },
+          { name: "ANTHROPIC_CUSTOM_HEADERS", value: "x-team: web", sensitive: false },
+        ]);
+
+        assert.equal(flagSettingsEnvironment.length, 1);
+        assert.equal(
+          flagSettingsEnvironment[0]?.ANTHROPIC_BASE_URL,
+          "https://gateway.example.com/anthropic",
+        );
+        assert.notProperty(flagSettingsEnvironment[0], "ANTHROPIC_CUSTOM_HEADERS");
       }),
     ).pipe(
       Effect.provide(

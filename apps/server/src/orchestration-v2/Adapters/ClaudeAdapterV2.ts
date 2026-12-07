@@ -2698,6 +2698,7 @@ export function makeClaudeQueryOptions(input: {
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly lockedEnvironment?: Readonly<Record<string, string>>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
@@ -2788,7 +2789,8 @@ export function makeClaudeQueryOptions(input: {
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      input.lockedEnvironment === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
@@ -2803,6 +2805,7 @@ export function makeClaudeQueryOptions(input: {
             ...(input.toolSearchOverride === undefined
               ? {}
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
+            ...input.lockedEnvironment,
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
@@ -6475,6 +6478,7 @@ export interface ClaudeAdapterV2Options {
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
+  readonly lockedEnvironment?: Readonly<Record<string, string>>;
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -14961,6 +14965,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { extraSystemPrompt: turnInput.runtimePolicy.extraSystemPrompt }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(adapterOptions.lockedEnvironment === undefined
+              ? {}
+              : { lockedEnvironment: adapterOptions.lockedEnvironment }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
@@ -16968,6 +16975,13 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    // Claude Code ranks settings.json env above its process env; flag settings rank above both.
+    const lockedEnvironment = Object.fromEntries(
+      environment.flatMap(({ name, locked }) => {
+        const value = claudeEnvironment[name] ?? claudeEnvironment[name.toUpperCase()];
+        return locked === true && value !== undefined ? [[name, value]] : [];
+      }),
+    );
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -16978,6 +16992,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
+      ...(Object.keys(lockedEnvironment).length === 0 ? {} : { lockedEnvironment }),
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

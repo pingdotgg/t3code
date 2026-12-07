@@ -79,7 +79,13 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
 export const knownDriverLabels = () =>
   Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
 
-const PINNED_CONFIG_FIELDS = ["binaryPath", "launchArgs"] as const;
+const PINNED_CONFIG_FIELDS = [
+  "binaryPath",
+  "launchArgs",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+] as const;
 type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 /**
@@ -261,6 +267,7 @@ const overlayInstance = (
     name: variable.name,
     value: variable.value,
     sensitive: false,
+    ...(rule.pin?.locked === true ? { locked: true } : {}),
   }));
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),

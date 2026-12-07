@@ -270,12 +270,11 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
                 ProviderInstanceId.make("codex")
               ]?.environment,
           );
-        assert.deepEqual(yield* environmentOn("win32"), [
-          variable("Https_Proxy", "http://gateway"),
-        ]);
+        const pinned = { ...variable("Https_Proxy", "http://gateway"), locked: true };
+        assert.deepEqual(yield* environmentOn("win32"), [pinned]);
         assert.deepEqual(yield* environmentOn("linux"), [
           variable("HTTPS_PROXY", "http://mine"),
-          variable("Https_Proxy", "http://gateway"),
+          pinned,
         ]);
         // Saving what the client was shown keeps the override it never saw.
         const linux = yield* policyOn("linux");
