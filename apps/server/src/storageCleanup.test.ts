@@ -1116,12 +1116,17 @@ it.live.each([
   ),
 );
 
-const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTeardown = false) =>
+const mergedTaskFolderWithNestedCheckout = (
+  unregisteredGitlinkFiles: boolean,
+  withTeardown?: "gitlink" | "ignored checkout",
+) =>
   runCleanupTest(
     Effect.gen(function* () {
+      const ignoredNestedCheckout = withTeardown === "ignored checkout";
       const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
         yield* cleanupFixture({
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          ...(ignoredNestedCheckout ? { worktreeKeepWhen: "tracked-changes" } : {}),
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: null,
@@ -1136,32 +1141,50 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTear
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
       yield* command(folder, ["config", "user.name", "Cleanup test"]);
       yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      if (ignoredNestedCheckout) yield* fs.writeFileString(`${folder}/.gitignore`, "/task-cache\n");
       yield* command(folder, ["add", "."]);
       yield* command(folder, ["commit", "-m", "initial"]);
-      // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
-      yield* command(repo, ["add", "nested"]);
+      if (ignoredNestedCheckout) {
+        yield* fs.writeFileString(`${repo}/.gitignore`, "/nested/\n");
+        yield* command(repo, ["add", ".gitignore"]);
+      } else {
+        // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
+        yield* command(repo, ["add", "nested"]);
+      }
       if (unregisteredGitlinkFiles) {
         const commit = (yield* command(folder, ["rev-parse", "HEAD"])).stdout.trim();
         yield* command(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},other`]);
       }
       if (withTeardown) {
         yield* fs.writeFileString(
+          `${repo}/layout.cjs`,
+          `const { execFileSync } = require("node:child_process");
+const { statSync, unlinkSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { T3_WORKTREE_PROJECT_PATH: project, T3_WORKTREE_BRANCH: branch } = process.env;
+const nested = join(project, "nested");
+const [operation, requiredFile] = process.argv.slice(2);
+if (operation === "create") {
+  execFileSync("git", ["worktree", "add", "-b", branch, project, "main"]);
+  execFileSync("git", ["-C", "nested", "worktree", "add", "-b", branch, nested, "main"]);
+  writeFileSync("task-cache", "");
+} else {
+  statSync(join(nested, requiredFile));
+  unlinkSync("task-cache");
+}`,
+        );
+        yield* fs.writeFileString(
           `${repo}/t3.json`,
           JSON.stringify({
             worktreeLayout: {
-              create: [
-                'git worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH" main',
-                'git -C nested worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/nested" main',
-                "mkdir -p dist && touch dist/task-cache",
-              ].join(" && "),
-              remove:
-                'if test -f "$T3_WORKTREE_PROJECT_PATH/nested/tracked.txt"; then rm -f dist/task-cache; fi',
+              create: "node layout.cjs create",
+              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
             },
           }),
         );
-        yield* command(repo, ["add", "t3.json"]);
+        yield* command(repo, ["add", "t3.json", "layout.cjs"]);
       }
-      yield* command(repo, ["commit", "-m", "record nested gitlink"]);
+      yield* command(repo, ["commit", "-m", "configure nested checkout"]);
       yield* command(repo, ["push", "origin", "main"]);
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
@@ -1182,7 +1205,9 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTear
       });
       const root = taskFolder.root;
       const projectCheckout = taskFolder.projectPath;
-      if (withTeardown) expect(yield* fs.exists(`${repo}/dist/task-cache`)).toBe(true);
+      if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(true);
+      if (ignoredNestedCheckout)
+        yield* fs.writeFileString(`${projectCheckout}/nested/task-cache`, "");
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
@@ -1218,7 +1243,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTear
 
       const report = yield* service.runNow;
 
-      if (withTeardown) expect(yield* fs.exists(`${repo}/dist/task-cache`)).toBe(false);
+      if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
       if (unregisteredGitlinkFiles) {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "kept",
@@ -1235,16 +1260,17 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTear
 
 it.live(
   "removes a merged task folder whose outer repository records a tracked folder as a gitlink",
-  () => mergedTaskFolderWithGitlink(false),
+  () => mergedTaskFolderWithNestedCheckout(false),
 );
 
 it.live(
   "keeps a merged task folder whose checkout has files inside another repository's gitlink",
-  () => mergedTaskFolderWithGitlink(true),
+  () => mergedTaskFolderWithNestedCheckout(true),
 );
 
-it.live("runs the approved layout teardown before removing a merged nested checkout", () =>
-  mergedTaskFolderWithGitlink(false, true),
+it.live.each(["gitlink", "ignored checkout"] as const)(
+  "runs the approved layout teardown before removing a merged nested checkout (%s)",
+  (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
