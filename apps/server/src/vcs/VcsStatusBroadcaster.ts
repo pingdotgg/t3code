@@ -1483,69 +1483,61 @@ export const make = Effect.gen(function* () {
             : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
 
         const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
-        return Stream.concat(
-          Stream.make(
-            projectStatusEventForSubscriber(
-              {
-                _tag: "snapshot" as const,
-                local: initialLocal,
-                remote: initialRemote,
-              },
-              omitWorkingTreeFiles,
-            ),
+        // A reader that falls behind gets only the latest status instead of every change it
+        // missed; holding them all grows without bound while a connection stalls. The snapshot
+        // goes through the same buffer so draining starts before the reader takes it.
+        return Stream.fromSubscription(subscription).pipe(
+          Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
+          Stream.scan(
+            (): PendingStatusChanges => ({
+              recent: [],
+              droppedRevision: 0,
+              local: initialLocal,
+              remote: initialRemote,
+            }),
+            (pending, change) => {
+              const recent = [...pending.recent, change];
+              const dropped = recent.length > MAX_PENDING_STATUS_CHANGES ? recent.shift() : null;
+              return {
+                recent,
+                droppedRevision: dropped?.revision ?? pending.droppedRevision,
+                local: change.event._tag === "localUpdated" ? change.event.local : pending.local,
+                remote:
+                  change.event._tag === "remoteUpdated" ? change.event.remote : pending.remote,
+              };
+            },
           ),
-          Stream.fromSubscription(subscription).pipe(
-            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
-            // A reader that falls behind gets only the latest status instead of every change it
-            // missed; holding them all grows without bound while a connection stalls.
-            Stream.scan(
-              (): PendingStatusChanges => ({
-                recent: [],
-                droppedRevision: 0,
-                local: initialLocal,
-                remote: initialRemote,
-              }),
-              (pending, change) => {
-                const recent = [...pending.recent, change];
-                const dropped = recent.length > MAX_PENDING_STATUS_CHANGES ? recent.shift() : null;
-                return {
-                  recent,
-                  droppedRevision: dropped?.revision ?? pending.droppedRevision,
-                  local: change.event._tag === "localUpdated" ? change.event.local : pending.local,
-                  remote:
-                    change.event._tag === "remoteUpdated" ? change.event.remote : pending.remote,
-                };
-              },
-            ),
-            Stream.buffer({ capacity: 1, strategy: "sliding" }),
-            Stream.mapAccum(
-              () => snapshotRevision,
-              (sentRevision, pending) => {
-                const latestRevision = pending.recent.at(-1)?.revision ?? sentRevision;
-                const events: ReadonlyArray<VcsStatusStreamEvent> =
-                  pending.droppedRevision > sentRevision
-                    ? // Cleared first, as a checkout publishes, so no state pairs one branch's
-                      // local status with another branch's remote.
-                      [
-                        { _tag: "remoteUpdated", remote: null },
-                        { _tag: "localUpdated", local: pending.local },
-                        ...(pending.remote
-                          ? [{ _tag: "remoteUpdated" as const, remote: pending.remote }]
-                          : []),
-                      ]
-                    : pending.recent
-                        .filter((change) => change.revision > sentRevision)
-                        .map((change) => change.event);
-                return [
-                  Math.max(sentRevision, latestRevision),
-                  events.map((event) =>
-                    projectStatusEventForSubscriber(event, omitWorkingTreeFiles),
-                  ),
-                ] as const;
-              },
-            ),
+          Stream.buffer({ capacity: 1, strategy: "sliding" }),
+          Stream.mapAccum(
+            (): number | null => null,
+            (previousRevision, pending) => {
+              const sentRevision = previousRevision ?? snapshotRevision;
+              const changes: ReadonlyArray<VcsStatusStreamEvent> =
+                pending.droppedRevision > sentRevision
+                  ? // Cleared first, as a checkout publishes, so no state pairs one branch's
+                    // local status with another branch's remote.
+                    [
+                      { _tag: "remoteUpdated", remote: null },
+                      { _tag: "localUpdated", local: pending.local },
+                      ...(pending.remote
+                        ? [{ _tag: "remoteUpdated" as const, remote: pending.remote }]
+                        : []),
+                    ]
+                  : pending.recent
+                      .filter((change) => change.revision > sentRevision)
+                      .map((change) => change.event);
+              const events: ReadonlyArray<VcsStatusStreamEvent> =
+                previousRevision === null
+                  ? [{ _tag: "snapshot", local: initialLocal, remote: initialRemote }, ...changes]
+                  : changes;
+              return [
+                Math.max(sentRevision, pending.recent.at(-1)?.revision ?? sentRevision),
+                events.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)),
+              ] as const;
+            },
           ),
-        ).pipe(Stream.ensuring(release));
+          Stream.ensuring(release),
+        );
       }),
     );
 

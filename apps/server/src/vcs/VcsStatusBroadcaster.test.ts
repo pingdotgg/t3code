@@ -1,3 +1,6 @@
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
+
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -372,6 +375,50 @@ describe("VcsStatusBroadcaster", () => {
       }
       // The reader only needs the newest status; holding every missed change grows without bound.
       assert.isAtMost(delivered, 2);
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
+  it.effect("a subscriber blocked on its snapshot does not keep the changes it missed", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: null,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
+    };
+    NodeV8.setFlagsFromString("--expose-gc");
+    const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+    // WeakRefs created in this job keep their targets alive until it ends.
+    const eventLoopTurn = Effect.promise(
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that ends the job holding the WeakRef targets, not a wait for time
+      () => new Promise<void>((resolve) => setImmediate(resolve)),
+    );
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const snapshotSeen = yield* Deferred.make<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+        Stream.runForEach(() =>
+          Deferred.succeed(snapshotSeen, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(snapshotSeen);
+
+      const published: Array<WeakRef<VcsStatusLocalResult["workingTree"]>> = [];
+      for (let insertions = 1; insertions <= 200; insertions++) {
+        const workingTree = { files: [], insertions, deletions: 0 };
+        published.push(new WeakRef(workingTree));
+        state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true, workingTree };
+        yield* broadcaster.refreshLocalStatus("/repo");
+      }
+      yield* eventLoopTurn;
+      collectGarbage();
+
+      const retained = published.filter((ref) => ref.deref() !== undefined).length;
+      // At most the recent changes kept for a reader that keeps up, plus the cached status.
+      assert.isAtMost(retained, 20);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
