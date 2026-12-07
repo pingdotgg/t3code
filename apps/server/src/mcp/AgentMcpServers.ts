@@ -247,6 +247,13 @@ const configFiles = Effect.gen(function* () {
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
+    // The IDE above and the agy CLI keep separate files.
+    {
+      agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
+      path: path.join(home, ".gemini", "config", "mcp_config.json"),
+      parse: parseMcpServersJson,
+    },
     {
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),
