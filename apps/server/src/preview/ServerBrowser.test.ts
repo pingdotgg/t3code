@@ -4102,7 +4102,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a popup opens in its opener's appearance", () =>
+it.effect("a popup opens in its opener's appearance and names its opener", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const browser = yield* ServerBrowser.ServerBrowser;
@@ -4119,6 +4119,7 @@ it.effect("a popup opens in its opener's appearance", () =>
       let event = yield* PubSub.take(events);
       while (event.type !== "opened") event = yield* PubSub.take(events);
       expect(event.snapshot.colorScheme).toBe("dark");
+      expect(event.snapshot.openerTabId).toBe(opened.tabId);
     }),
   ).pipe(Effect.provide(layer)),
 );
