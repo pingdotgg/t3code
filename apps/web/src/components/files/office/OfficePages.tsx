@@ -99,7 +99,9 @@ export function OfficePages(props: {
   return (
     <div
       ref={scroller}
-      className="relative min-h-0 flex-1 overflow-auto bg-muted/60"
+      tabIndex={-1}
+      aria-keyshortcuts="Space Shift+Space"
+      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none"
       data-office-pages
       onWheel={cancelPendingScroll}
       onPointerDown={cancelPendingScroll}
