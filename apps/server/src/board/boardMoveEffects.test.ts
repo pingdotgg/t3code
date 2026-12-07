@@ -253,6 +253,22 @@ it.effect("second move within the window runs only the last move", () =>
   ),
 );
 
+it.effect("correcting an overshoot inside the window launches the corrected stage once", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      yield* board.addCard(issue);
+      yield* moveTo(board, "Review", true);
+      yield* TestClock.adjust("2 seconds");
+      yield* moveTo(board, "In progress", true);
+      yield* TestClock.adjust("5 seconds");
+      yield* boardWhere((current) => current.cards[0]!.sessions.length === 1);
+      const launches = yield* Ref.get(fakes.launches);
+      assert.equal(launches.length, 1);
+      assert.isTrue(launches[0]!.initialMessage?.text.startsWith("Implement this issue."));
+    }),
+  ),
+);
+
 it.effect("pending move resumes after layer restart", () =>
   Effect.gen(function* () {
     const fakes = yield* makeFakes;

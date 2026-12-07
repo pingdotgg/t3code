@@ -504,24 +504,27 @@ export const layer = Layer.effect(
           yield* placeCards(input.columnId, target);
           if (sameColumn) return null;
           const moveId = BoardMoveId.make(`move:${yield* newId()}`);
+          // A pending move never ran its effects, so its origin stays the card's origin.
+          const fromColumnId = card.pending_from_column_id ?? card.column_id;
+          const fromPosition = card.pending_from_position ?? card.position;
           if (!input.undoable) {
             yield* sql`
               UPDATE board_cards SET pending_move_id = NULL, pending_from_column_id = NULL,
                 pending_from_position = NULL, pending_effects_at = NULL
               WHERE card_id = ${input.id}
             `;
-            return { moveId, fromColumnId: card.column_id };
+            return { moveId, fromColumnId };
           }
           const effectsAt = DateTime.formatIso(
             DateTime.addDuration(yield* DateTime.now, BOARD_UNDO_WINDOW),
           );
           yield* sql`
             UPDATE board_cards SET
-              pending_move_id = ${moveId}, pending_from_column_id = ${card.column_id},
-              pending_from_position = ${card.position}, pending_effects_at = ${effectsAt}
+              pending_move_id = ${moveId}, pending_from_column_id = ${fromColumnId},
+              pending_from_position = ${fromPosition}, pending_effects_at = ${effectsAt}
             WHERE card_id = ${input.id}
           `;
-          return { moveId, fromColumnId: card.column_id };
+          return { moveId, fromColumnId };
         }),
       ).pipe(
         Effect.flatMap((move): Effect.Effect<BoardCardMoveResult> => {

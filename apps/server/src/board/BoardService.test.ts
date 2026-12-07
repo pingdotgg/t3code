@@ -1,6 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type BoardCardAddInput, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import {
+  type BoardCardAddInput,
+  type BoardColumnId,
+  IssueTrackerKind,
+  ProjectId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -174,6 +179,22 @@ it.effect("undoMove restores previous column and position", () =>
     assert.equal(restored.columnId, card.columnId);
     assert.equal(restored.position, card.position);
     assert.isNull(restored.pendingMove);
+  }).pipe(provideBoard),
+);
+
+it.effect("undo after two moves inside the window returns to the original column", () =>
+  Effect.gen(function* () {
+    const board = yield* BoardService.BoardService;
+    const added = yield* board.addCard(issue("1"));
+    const card = added.cards[0]!;
+    const move = (columnId: BoardColumnId) =>
+      board.moveCard({ projectId, id: card.id, columnId, position: 0, undoable: true }, actor);
+    yield* move(added.columns[3]!.id);
+    const { moveId } = yield* move(added.columns[2]!.id);
+    yield* board.undoMove({ projectId, id: card.id, moveId: moveId! });
+    const restored = (yield* board.get(projectId)).cards[0]!;
+    assert.equal(restored.columnId, card.columnId);
+    assert.equal(restored.position, card.position);
   }).pipe(provideBoard),
 );
 
