@@ -153,7 +153,7 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  baselineStyles: Map<string, string>;
+  baselineStyles: Map<string, { value: string; priority: string }>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -1049,7 +1049,8 @@ function startAnnotation(
   const removeSelected = (target: SelectedElement): void => {
     if (target.element instanceof HTMLElement || target.element instanceof SVGElement) {
       for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
+        if (baseline.value)
+          target.element.style.setProperty(property, baseline.value, baseline.priority);
         else target.element.style.removeProperty(property);
       }
     }
@@ -1098,7 +1099,11 @@ function startAnnotation(
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
       if (!target.baselineStyles.has(property)) {
-        target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
+        const { style } = target.element;
+        target.baselineStyles.set(property, {
+          value: style.getPropertyValue(property),
+          priority: style.getPropertyPriority(property),
+        });
       }
       const key = `${target.id}:${property}`;
       const previousValue =
@@ -1770,7 +1775,8 @@ function startAnnotation(
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
       for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
+        if (baseline.value)
+          target.element.style.setProperty(property, baseline.value, baseline.priority);
         else target.element.style.removeProperty(property);
       }
     }
