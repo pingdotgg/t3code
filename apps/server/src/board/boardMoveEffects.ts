@@ -6,6 +6,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
+  type OrchestratorMcpFailure,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2ThreadShell,
@@ -21,6 +22,13 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as IssueService from "../issue/IssueService.ts";
+import {
+  providerOptionDescriptors,
+  refuseAgentModePick,
+  resolveInteractionMode,
+  resolveRuntimeMode,
+} from "../mcp/delegatedTaskModes.ts";
+import { DispatchModeLimit, type DispatchModes } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -33,6 +41,8 @@ import { refusalOf } from "../workflows/WorkflowAgentThreads.ts";
 export interface BoardMoveActor {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+  /** An MCP caller's modes: work it starts may not run broader. */
+  readonly limits?: DispatchModes;
 }
 
 interface BoardMoveEffectsInput {
@@ -49,6 +59,19 @@ const failed = (reason: string) => (cause: unknown) =>
     message: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
     cause,
   });
+
+// As t3_thread_launch: a mode the column sets may not exceed the caller's, a default is lowered to it.
+const callerBound = <Mode>(
+  resolve: (limit: Mode, requested: Mode) => Effect.Effect<Mode, OrchestratorMcpFailure>,
+  limit: Mode | undefined,
+  columnMode: Mode | null,
+  fallback: Mode,
+) =>
+  limit === undefined
+    ? Effect.succeed(columnMode ?? fallback)
+    : columnMode === null
+      ? resolve(limit, fallback).pipe(Effect.orElseSucceed(() => limit))
+      : resolve(limit, columnMode);
 
 const errorMessageOf = <R>(effect: Effect.Effect<void, BoardError, R>) =>
   effect.pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }));
@@ -118,12 +141,13 @@ export const make = Effect.gen(function* () {
       projectId,
       project.value,
     ).settings;
+    const providerList = yield* providers.getProviders;
     const modelSelection =
       column.modelSelection ??
       resolveNewThreadModelSelection({
         defaultSelection: defaults.defaultModelSelection,
         fallbackSelection: defaults.fallbackModelSelection,
-        providers: yield* providers.getProviders,
+        providers: providerList,
         settings: defaults,
         projectId,
         now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -133,6 +157,30 @@ export const make = Effect.gen(function* () {
         message: "No default model for this project. Set a model on the column.",
       });
     }
+    const limits = input.actor.limits;
+    const refused = failed("Could not start the session");
+    if (limits !== undefined && column.modelSelection !== null) {
+      yield* refuseAgentModePick({
+        callerRuntimeMode: limits.runtimeMode,
+        picked: column.modelSelection.options,
+        descriptors: providerOptionDescriptors(
+          providerList.find((provider) => provider.instanceId === modelSelection.instanceId),
+        ),
+        held: undefined,
+      }).pipe(Effect.mapError(refused));
+    }
+    const runtimeMode = yield* callerBound(
+      resolveRuntimeMode,
+      limits?.runtimeMode,
+      column.runtimeMode,
+      defaults.defaultRuntimeMode,
+    ).pipe(Effect.mapError(refused));
+    const interactionMode = yield* callerBound(
+      resolveInteractionMode,
+      limits?.interactionMode,
+      column.interactionMode,
+      DEFAULT_PROVIDER_INTERACTION_MODE,
+    ).pipe(Effect.mapError(refused));
     const worktree = shells[0];
     const workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy =
       worktree?.worktreePath != null
@@ -162,8 +210,8 @@ export const make = Effect.gen(function* () {
         title: `${card.displayKey} ${column.name}: ${card.title}`,
         titleRenamed: true,
         modelSelection,
-        runtimeMode: column.runtimeMode ?? defaults.defaultRuntimeMode,
-        interactionMode: column.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode,
+        interactionMode,
         workspaceStrategy,
         initialMessage: {
           messageId: MessageId.make(id),
@@ -176,9 +224,10 @@ export const make = Effect.gen(function* () {
           ].join("\n"),
           attachments: [],
         },
-        ...input.actor,
+        createdBy: input.actor.createdBy,
+        creationSource: input.actor.creationSource,
       })
-      .pipe(Effect.mapError(failed("Could not start the session")));
+      .pipe(Effect.mapError(refused));
     // Recorded before linking: the running-stage and worktree checks read it on the next move.
     yield* sql`
       INSERT INTO board_card_sessions (card_id, thread_id, column_id, launched_at)
@@ -219,7 +268,8 @@ export const make = Effect.gen(function* () {
           text: instruction,
           attachments: [],
           mode: "queue",
-          ...input.actor,
+          createdBy: input.actor.createdBy,
+          creationSource: input.actor.creationSource,
         })
         .pipe(Effect.mapError(failed("Could not send to the session")));
       return;
@@ -236,7 +286,12 @@ export const make = Effect.gen(function* () {
       trackerState === null ? null : yield* errorMessageOf(setTrackerState(input, trackerState)),
       instruction === "" || !input.startsAgent
         ? null
-        : yield* errorMessageOf(runStage(input, instruction)),
+        : yield* errorMessageOf(
+            runStage(input, instruction).pipe(
+              // The orchestrator refuses a send into a session broader than the caller.
+              Effect.provideService(DispatchModeLimit, input.actor.limits),
+            ),
+          ),
     ].filter((message) => message !== null);
     yield* sql`
       UPDATE board_cards SET last_error = ${errors.length === 0 ? null : errors.join("\n")}

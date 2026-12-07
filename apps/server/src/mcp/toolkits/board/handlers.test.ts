@@ -22,6 +22,7 @@ import type { Tool } from "effect/ai";
 
 import * as BoardService from "../../../board/BoardService.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -91,77 +92,80 @@ const detail = {
   url: "https://ghe.acme.test/acme/app/issues/7",
 } as IssueDetail;
 
-const makeHarness = Effect.gen(function* () {
-  const moves = yield* Ref.make<
-    ReadonlyArray<{ readonly input: BoardCardMoveInput; readonly actor: unknown }>
-  >([]);
-  const adds = yield* Ref.make<ReadonlyArray<BoardCardAddInput>>([]);
-  const layerDependencies = Layer.mergeAll(
-    Layer.mock(BoardService.BoardService)({
-      get: () => Effect.succeed(board),
-      addCard: (input) =>
-        Ref.update(adds, (all) => [...all, input]).pipe(
-          Effect.as({
-            ...board,
-            cards: [
-              ...board.cards,
-              {
-                ...card("card:7", TODO, 1, input.key),
-                host: input.host ?? "missing",
-                displayKey: input.displayKey,
-              },
-            ],
+const makeHarness = (threads = McpToolAccessTestkit.liveThreadsLayer) =>
+  Effect.gen(function* () {
+    const moves = yield* Ref.make<
+      ReadonlyArray<{ readonly input: BoardCardMoveInput; readonly actor: unknown }>
+    >([]);
+    const adds = yield* Ref.make<ReadonlyArray<BoardCardAddInput>>([]);
+    const layerDependencies = Layer.mergeAll(
+      Layer.mock(BoardService.BoardService)({
+        get: () => Effect.succeed(board),
+        addCard: (input) =>
+          Ref.update(adds, (all) => [...all, input]).pipe(
+            Effect.as({
+              ...board,
+              cards: [
+                ...board.cards,
+                {
+                  ...card("card:7", TODO, 1, input.key),
+                  host: input.host ?? "missing",
+                  displayKey: input.displayKey,
+                },
+              ],
+            }),
+          ),
+        moveCard: (input, actor) =>
+          Ref.update(moves, (all) => [...all, { input, actor }]).pipe(Effect.as({ moveId: null })),
+      }),
+      Layer.mock(IssueService.IssueService)({
+        linkMetadata: () => Effect.succeed(detail),
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker: GITHUB,
+            host: "ghe.acme.test",
+            scope: "acme/app",
           }),
-        ),
-      moveCard: (input, actor) =>
-        Ref.update(moves, (all) => [...all, { input, actor }]).pipe(Effect.as({ moveId: null })),
-    }),
-    Layer.mock(IssueService.IssueService)({
-      linkMetadata: () => Effect.succeed(detail),
-      projectScope: (projectId) =>
-        Effect.succeed({
-          projectId,
-          tracker: GITHUB,
-          host: "ghe.acme.test",
-          scope: "acme/app",
-        }),
-      resolveUrl: (url) =>
-        Effect.succeed({
-          projectId: PROJECT_ID,
-          tracker: GITHUB,
-          host: "ghe.acme.test",
-          scope: "acme/app",
-          key: url.split("/").at(-1)!,
-          writable: true,
-        }),
-    }),
-    McpToolAccessTestkit.liveThreadsLayer,
-  );
-  const toolkit = yield* BoardToolkit.pipe(
-    Effect.provide(
-      McpToolAccess.HandlersLayer.layer(BoardHandlers.layer).pipe(Layer.provide(layerDependencies)),
-    ),
-  );
-  const call = <Name extends keyof typeof BoardToolkit.tools>(
-    name: Name,
-    params: Parameters<typeof toolkit.handle<Name>>[1],
-  ) =>
-    toolkit.handle(name, params).pipe(
-      Stream.unwrap,
-      Stream.runCollect,
-      Effect.map(
-        (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof BoardToolkit.tools)[Name]>,
-      ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation()),
-      Effect.provide(layerDependencies),
+        resolveUrl: (url) =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: GITHUB,
+            host: "ghe.acme.test",
+            scope: "acme/app",
+            key: url.split("/").at(-1)!,
+            writable: true,
+          }),
+      }),
+      threads,
     );
-  return { moves, adds, call };
-});
+    const toolkit = yield* BoardToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(BoardHandlers.layer).pipe(
+          Layer.provide(layerDependencies),
+        ),
+      ),
+    );
+    const call = <Name extends keyof typeof BoardToolkit.tools>(
+      name: Name,
+      params: Parameters<typeof toolkit.handle<Name>>[1],
+    ) =>
+      toolkit.handle(name, params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map(
+          (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof BoardToolkit.tools)[Name]>,
+        ),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation()),
+        Effect.provide(layerDependencies),
+      );
+    return { moves, adds, call };
+  });
 
 describe("board toolkit handlers", () => {
   it.effect("board_move_card resolves column by name and moves without undo window", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness;
+      const harness = yield* makeHarness();
       const moved = yield* harness.call("board_move_card", {
         projectId: PROJECT_ID,
         card: "#1",
@@ -177,15 +181,60 @@ describe("board toolkit handlers", () => {
             position: 1,
             undoable: false,
           },
-          actor: { createdBy: "agent", creationSource: "mcp" },
+          actor: {
+            createdBy: "agent",
+            creationSource: "mcp",
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+          },
         },
       ]);
     }),
   );
 
+  it.effect("board_move_card carries a restricted caller's modes to the move", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                runtimeMode: "approval-required",
+                interactionMode: "plan",
+              }),
+            ),
+        }),
+      );
+      yield* harness.call("board_move_card", {
+        projectId: PROJECT_ID,
+        card: "#1",
+        column: "In progress",
+      });
+      expect((yield* Ref.get(harness.moves))[0]?.actor).toMatchObject({
+        limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+      });
+    }),
+  );
+
+  it.effect("board_add_card refuses an issue from another project", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = yield* harness
+        .call("board_add_card", {
+          projectId: ProjectId.make("project-2"),
+          issue: "https://ghe.acme.test/acme/app/issues/7",
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "BoardError",
+        message: expect.stringContaining("another project"),
+      });
+      expect(yield* Ref.get(harness.adds)).toEqual([]);
+    }),
+  );
+
   it.effect("unknown column name fails with the list of column names", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness;
+      const harness = yield* makeHarness();
       const result = yield* harness
         .call("board_move_card", { projectId: PROJECT_ID, card: "#1", column: "Nope" })
         .pipe(Effect.flip);
@@ -198,7 +247,7 @@ describe("board toolkit handlers", () => {
 
   it.effect("board_add_card passes the resolved host so the public host map is not used", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness;
+      const harness = yield* makeHarness();
       const added = yield* harness.call("board_add_card", {
         projectId: PROJECT_ID,
         issue: "https://ghe.acme.test/acme/app/issues/7",

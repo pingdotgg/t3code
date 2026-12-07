@@ -43,6 +43,12 @@ const make = Effect.gen(function* () {
               ...(yield* issues.projectScope(input.projectId, { key: input.issue })),
               key: input.issue,
             };
+        if (resolved.projectId !== input.projectId) {
+          return yield* new BoardError({
+            message:
+              "This issue belongs to another project. Add it to that project's board instead.",
+          });
+        }
         const issue = yield* issues.linkMetadata(resolved);
         const added = yield* boards.addCard({
           projectId: input.projectId,
@@ -67,7 +73,7 @@ const make = Effect.gen(function* () {
     ),
     board_move_card: McpToolAccess.startsThreads(
       () => ({}),
-      (input) =>
+      (input, { runtimeMode, interactionMode }) =>
         Effect.gen(function* () {
           const board = yield* readBoard(input.projectId);
           const column = yield* findColumn(board, input.column);
@@ -88,7 +94,11 @@ const make = Effect.gen(function* () {
               position,
               undoable: false,
             },
-            { createdBy: "agent", creationSource: "mcp" },
+            {
+              createdBy: "agent",
+              creationSource: "mcp",
+              limits: { runtimeMode, interactionMode },
+            },
           );
           const moved = (yield* boards.get(input.projectId)).cards.find(
             (candidate) => candidate.id === card.id,

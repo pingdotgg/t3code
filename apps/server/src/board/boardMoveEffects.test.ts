@@ -519,3 +519,42 @@ it.effect("effects runs of one card never overlap", () =>
     }),
   ),
 );
+
+it.effect("an MCP caller's modes bound the sessions its moves start", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const added = yield* board.addCard(issue);
+      yield* updateColumn(board, columnNamed(added, "Review"), { runtimeMode: "full-access" });
+      const restricted = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+      } as const;
+      const agentMove = (name: string) =>
+        board.get(projectId).pipe(
+          Effect.flatMap((current) =>
+            board.moveCard(
+              {
+                projectId,
+                id: current.cards[0]!.id,
+                columnId: columnNamed(current, name).id,
+                position: 0,
+                undoable: false,
+              },
+              restricted,
+            ),
+          ),
+        );
+      yield* agentMove("In progress");
+      const [launch] = yield* Ref.get(fakes.launches);
+      assert.equal(launch!.runtimeMode, "approval-required");
+      assert.equal(launch!.interactionMode, "plan");
+      yield* agentMove("Review");
+      assert.equal((yield* Ref.get(fakes.launches)).length, 1);
+      assert.match(
+        (yield* board.get(projectId)).cards[0]!.lastError ?? "",
+        /broader than parent mode approval-required/,
+      );
+    }),
+  ),
+);
