@@ -3451,8 +3451,12 @@ function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compactio
       .class("flex min-w-0 items-center gap-1.5")
       .children(
         LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
-        tokens === null ? label : withArrow(h, compactedLabel(m, row.title, tokens)),
-        failed && h.span.class("min-w-0 truncate opacity-80").children(`· ${row.failure}`),
+        tokens !== null
+          ? withArrow(h, compactedLabel(m, row.title, tokens))
+          : failed
+            ? h.span.class("shrink-0 whitespace-nowrap").children(label)
+            : label,
+        failed && h.span.class("min-w-0 opacity-80").children(`· ${row.failure}`),
       );
   return h.div
     .attr("data-timeline-row", "compaction")
