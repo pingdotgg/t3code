@@ -2457,14 +2457,28 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   const activeTunnelCount = exitedTunnelEntries.pipe(Effect.map(countLiveTunnels));
 
+  const retireExitedTunnelEntry = (entry: SshTunnelEntry) =>
+    withTargetLock(
+      entry.key,
+      Effect.gen(function* () {
+        if (tunnels.get(entry.key) !== entry) return;
+        // Drop exited forwards before closeAllTunnels so their finalizers do not stop the remote server.
+        tunnels.delete(entry.key);
+        yield* closeTunnelEntry(entry);
+      }).pipe(Effect.uninterruptible),
+    );
+
   const acquireQuietInstallFence = exitedTunnelEntries.pipe(
-    Effect.map((exited) => {
+    Effect.flatMap((exited) => {
       // Rechecked in one synchronous step, so an entry added during the probe counts as live.
       if (quietInstallFenceHeld || pendingTunnelCreations > 0 || countLiveTunnels(exited) > 0) {
-        return false;
+        return Effect.succeed(false);
       }
       quietInstallFenceHeld = true;
-      return true;
+      return Effect.forEach(exited, retireExitedTunnelEntry, {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(Effect.uninterruptible, Effect.as(true));
     }),
   );
 

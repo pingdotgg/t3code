@@ -1,5 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+  DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+  DESKTOP_QUIET_RELAUNCH_TTL_MS,
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DesktopUpdateStateSchema,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -399,6 +402,48 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "installs a newer release discovered during install refresh even when automatic downloads are enabled",
+    () => {
+      let published = "1.2.4";
+      let installedVersion: string | null | undefined;
+      const harness = makeHarness({
+        checkForUpdates: Effect.sync(() => {
+          harness.emit("update-available", { version: published });
+        }),
+        downloadUpdate: Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              harness.emit("update-downloaded", { version: published });
+            }),
+          ),
+        ),
+        quitAndInstall: Effect.sync(() => {
+          installedVersion = harness.sentStates.at(-1)?.downloadedVersion;
+        }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
+          assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+
+          yield* updates.setAutomationMode("download");
+          published = "1.2.5";
+          const result = yield* updates.install;
+          assert.isTrue(result.accepted);
+          assert.equal(harness.downloadCount(), 2);
+          assert.equal(harness.quitAndInstalls(), 1);
+          assert.equal(installedVersion, "1.2.5");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("defers a quiet install when a window appears during its re-download", () => {
     const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
@@ -967,6 +1012,96 @@ describe("DesktopUpdates under a managed policy", () => {
           assert.equal(parsedHandoff.targetVersion, "1.2.4");
           assert.equal(parsedHandoff.desktopBootstrapSecret, "test-bootstrap-secret");
           assert.equal(parsedHandoff.desktopBootstrapToken, "test-bootstrap-token");
+          assert.equal(
+            parsedHandoff.expiresAt - parsedHandoff.createdAt,
+            DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+          );
+          const parsedQuietMarker = JSON.parse(harness.quietRelaunchMarker() ?? "{}");
+          assert.equal(
+            parsedQuietMarker.expiresAt - parsedQuietMarker.createdAt,
+            DESKTOP_QUIET_RELAUNCH_TTL_MS,
+          );
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "installQuiet in ui-only mode uses the privileged-install TTL for Linux .deb packages",
+    () => {
+      const harness = makeHarness({
+        platform: "linux",
+        packageType: "deb",
+        liveHomeOwner: { pid: process.pid, port: 3773, serverVersion: "1.2.3" },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+            serverVersion: "1.2.3",
+            serverProtocolVersion: 2,
+          });
+          assert.isTrue(result.accepted);
+          assert.isFalse(result.failed);
+
+          const parsedQuietMarker = JSON.parse(harness.quietRelaunchMarker() ?? "{}");
+          assert.equal(
+            parsedQuietMarker.expiresAt - parsedQuietMarker.createdAt,
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+          );
+          const parsedHandoff = JSON.parse(harness.detachedBackendHandoff() ?? "{}");
+          assert.equal(
+            parsedHandoff.expiresAt - parsedHandoff.createdAt,
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+          );
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "installQuiet in ui-only mode defers and re-arms the backend if a window becomes visible during the detach handshake",
+    () => {
+      const harness = makeHarness({
+        liveHomeOwner: { pid: process.pid, port: 3773, serverVersion: "1.2.3" },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+            serverVersion: "1.2.3",
+            serverProtocolVersion: 2,
+            isStillOccluded: Effect.sync(() => harness.detachRequests.length === 0),
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, ["detachBackend", "rearmBackend"]);
+          assert.equal(harness.detachRequests.length, 2);
+          assert.isTrue(harness.detachRequests[0]?.detached);
+          assert.isFalse(harness.detachRequests[1]?.detached);
+          assert.isUndefined(harness.detachedBackendHandoff());
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },

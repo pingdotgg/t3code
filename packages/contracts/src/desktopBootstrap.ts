@@ -51,5 +51,8 @@ export const DESKTOP_QUIET_RELAUNCH_TTL_MS = 60_000;
 export const DESKTOP_DETACHED_BACKEND_HANDOFF_FILE = "desktop-detached-backend.json";
 export const DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS = 120_000;
 
+/** Extended TTL for privileged package installs (e.g. Linux .deb via pkexec/dpkg) that can block for several minutes. */
+export const DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS = 15 * 60_000;
+
 /** Written by a detached local backend once it reaches idle with a pending rollover so the updated UI can roll it over cleanly. */
 export const DESKTOP_BACKEND_IDLE_MARKER_FILE = "desktop-backend-idle.json";

@@ -1,3 +1,4 @@
+import { DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -83,5 +84,60 @@ describe("quietRelaunchMarker", () => {
         }
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "keeps privileged-install relaunch markers and detached handoffs fresh past default TTLs while honoring default and capped expiry",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-quiet-privileged-" });
+          const handoffInput = {
+            pid: 4242,
+            port: 3773,
+            httpBaseUrl: "http://127.0.0.1:3773/",
+            serverVersion: "1.41.0",
+            protocolVersion: 1,
+            targetVersion: "1.42.0",
+            desktopBootstrapSecret: "handoff-secret",
+          };
+
+          // Default detached handoff still expires after 120s.
+          yield* writeDetachedBackendHandoff(baseDir, handoffInput);
+          yield* TestClock.adjust("125 seconds");
+          assert.isTrue(Option.isNone(yield* consumeDetachedBackendHandoff(baseDir)));
+
+          // Extended privileged-install TTL survives past default 60s/120s windows.
+          yield* writeQuietRelaunchMarker(
+            baseDir,
+            "1.42.0",
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+          );
+          yield* writeDetachedBackendHandoff(
+            baseDir,
+            handoffInput,
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+          );
+          yield* TestClock.adjust("5 minutes");
+          assert.isTrue(Option.isSome(yield* consumeQuietRelaunchMarker(baseDir)));
+          assert.isTrue(Option.isSome(yield* consumeDetachedBackendHandoff(baseDir)));
+
+          // Freshness is still capped at DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS.
+          yield* writeQuietRelaunchMarker(
+            baseDir,
+            "1.42.0",
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS * 2,
+          );
+          yield* writeDetachedBackendHandoff(
+            baseDir,
+            handoffInput,
+            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS * 2,
+          );
+          yield* TestClock.adjust(`${DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS + 1_000} millis`);
+          assert.isTrue(Option.isNone(yield* consumeQuietRelaunchMarker(baseDir)));
+          assert.isTrue(Option.isNone(yield* consumeDetachedBackendHandoff(baseDir)));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

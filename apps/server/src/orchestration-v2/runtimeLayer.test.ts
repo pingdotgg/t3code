@@ -365,26 +365,29 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(layerPlatformTest),
-);
+const makeLayerTest = (managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1]) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provide(ServerSettings.layerTest({}, managedPolicy)),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(layerPlatformTest),
+  );
+
+const layerTest = makeLayerTest();
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -13165,5 +13168,49 @@ it.layer(layerQuietRestartReleaseTest)("quiet restart lease release", (it) => {
       assert.equal(released.status, "queued");
       assert.isTrue(released.queueHeld);
     }),
+  );
+});
+
+const layerQuietRestartCeilingTest = makeLayerTest({
+  organization: "Example Corp",
+  lockedSettings: [],
+  limits: { maxRuntimeMode: "auto-accept-edits" },
+}).pipe(Layer.provideMerge(layerQuietRestartAdmissionTest));
+
+it.layer(layerQuietRestartCeilingTest)("quiet restart runtime-mode ceiling", (it) => {
+  it.effect(
+    "commits thread.runtime-mode.set during an active lease without failing on post-commit queue admission",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const admission = yield* QuietRestartAdmission.QuietRestartAdmission;
+        const threadId = ThreadId.make("quiet-restart-runtime-mode-set");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Quiet restart runtime mode",
+          modelSelection,
+          runtimeMode: "auto-accept-edits",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+
+        yield* Ref.set(admission.lease, "update");
+        yield* Effect.gen(function* () {
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`${threadId}:runtime-mode:approval`),
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(projection.thread.runtimeMode, "approval-required");
+        }).pipe(Effect.ensuring(admission.releaseLease("update")));
+      }),
   );
 });

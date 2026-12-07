@@ -2,6 +2,7 @@ import {
   DESKTOP_BACKEND_IDLE_MARKER_FILE,
   DESKTOP_DETACHED_BACKEND_HANDOFF_FILE,
   DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+  DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
   DESKTOP_QUIET_RELAUNCH_MARKER_FILE,
   DESKTOP_QUIET_RELAUNCH_TTL_MS,
 } from "@t3tools/contracts";
@@ -123,12 +124,12 @@ export const removeBackendIdleMarker = Effect.fn("desktop.updates.removeBackendI
 );
 
 export const writeQuietRelaunchMarker = Effect.fn("desktop.updates.writeQuietRelaunchMarker")(
-  function* (baseDir: string, targetVersion: string) {
+  function* (baseDir: string, targetVersion: string, ttlMs = DESKTOP_QUIET_RELAUNCH_TTL_MS) {
     const now = yield* Clock.currentTimeMillis;
     const filePath = yield* quietRelaunchMarkerPath(baseDir);
     const contents = yield* encodeQuietRelaunch({
       createdAt: now,
-      expiresAt: now + DESKTOP_QUIET_RELAUNCH_TTL_MS,
+      expiresAt: now + ttlMs,
       targetVersion,
     });
     yield* writeAtomically(filePath, contents);
@@ -158,7 +159,7 @@ export const consumeQuietRelaunchMarker = Effect.fn("desktop.updates.consumeQuie
       parsed.value.createdAt,
       parsed.value.expiresAt,
       now,
-      DESKTOP_QUIET_RELAUNCH_TTL_MS,
+      DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
     )
       ? parsed
       : Option.none<QuietRelaunchMarker>();
@@ -166,13 +167,17 @@ export const consumeQuietRelaunchMarker = Effect.fn("desktop.updates.consumeQuie
 );
 
 export const writeDetachedBackendHandoff = Effect.fn("desktop.updates.writeDetachedBackendHandoff")(
-  function* (baseDir: string, input: Omit<DetachedBackendHandoff, "createdAt" | "expiresAt">) {
+  function* (
+    baseDir: string,
+    input: Omit<DetachedBackendHandoff, "createdAt" | "expiresAt">,
+    ttlMs = DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+  ) {
     const now = yield* Clock.currentTimeMillis;
     const filePath = yield* detachedBackendHandoffPath(baseDir);
     const contents = yield* encodeDetachedHandoff({
       ...input,
       createdAt: now,
-      expiresAt: now + DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+      expiresAt: now + ttlMs,
     });
     yield* writeAtomically(filePath, contents, { mode: 0o600 });
   },
@@ -202,7 +207,7 @@ export const consumeDetachedBackendHandoff = Effect.fn(
     parsed.value.createdAt,
     parsed.value.expiresAt,
     now,
-    DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
+    DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
   )
     ? parsed
     : Option.none<DetachedBackendHandoff>();

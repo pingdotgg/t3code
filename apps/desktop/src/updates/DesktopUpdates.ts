@@ -1,4 +1,5 @@
 import {
+  DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -444,6 +445,7 @@ export const make = Effect.gen(function* () {
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
+  const installRefreshDepthRef = yield* Ref.make(0);
   const manualQuietRelaunchArmedRef = yield* Ref.make(false);
   const quietRelaunchStatusRef = yield* Ref.make<DesktopQuietRelaunchStatus>({
     automation: environment.defaultDesktopSettings.updateAutomation,
@@ -1147,10 +1149,15 @@ export const make = Effect.gen(function* () {
             }
           }
 
+          const privilegedInstallTtlMs = isDebPackage
+            ? DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS
+            : undefined;
+
           if (quietOptions !== undefined && downloadedVersion !== null) {
             const markerWritten = yield* writeQuietRelaunchMarker(
               environment.baseDir,
               downloadedVersion,
+              privilegedInstallTtlMs,
             ).pipe(
               Effect.provideContext(markerServices),
               Effect.as(true),
@@ -1194,20 +1201,24 @@ export const make = Effect.gen(function* () {
                 yield* resetInstallAction;
                 return { accepted: false, completed: false, failed: false };
               }
-              const handoffWritten = yield* writeDetachedBackendHandoff(environment.baseDir, {
-                pid: liveOwner.value.pid,
-                port: liveOwner.value.port,
-                httpBaseUrl: `http://127.0.0.1:${liveOwner.value.port}`,
-                serverVersion:
-                  quietOptions.serverVersion ??
-                  liveOwner.value.serverVersion ??
-                  environment.appVersion,
-                protocolVersion:
-                  quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
-                targetVersion: downloadedVersion,
-                ...(desktopBootstrapSecret ? { desktopBootstrapSecret } : {}),
-                ...(desktopBootstrapToken ? { desktopBootstrapToken } : {}),
-              }).pipe(
+              const handoffWritten = yield* writeDetachedBackendHandoff(
+                environment.baseDir,
+                {
+                  pid: liveOwner.value.pid,
+                  port: liveOwner.value.port,
+                  httpBaseUrl: `http://127.0.0.1:${liveOwner.value.port}`,
+                  serverVersion:
+                    quietOptions.serverVersion ??
+                    liveOwner.value.serverVersion ??
+                    environment.appVersion,
+                  protocolVersion:
+                    quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+                  targetVersion: downloadedVersion,
+                  ...(desktopBootstrapSecret ? { desktopBootstrapSecret } : {}),
+                  ...(desktopBootstrapToken ? { desktopBootstrapToken } : {}),
+                },
+                privilegedInstallTtlMs,
+              ).pipe(
                 Effect.provideContext(markerServices),
                 Effect.as(true),
                 Effect.catch((error) =>
@@ -1228,6 +1239,17 @@ export const make = Effect.gen(function* () {
               if (!detached) {
                 yield* logUpdaterWarning(
                   "Local backend did not acknowledge detach before UI-only swap; deferring the quiet install.",
+                  { pid: liveOwner.value.pid, requestId: detachRequestId },
+                );
+                yield* resetInstallAction;
+                return { accepted: false, completed: false, failed: false };
+              }
+              if (
+                quietOptions.isStillOccluded !== undefined &&
+                !(yield* quietOptions.isStillOccluded)
+              ) {
+                yield* logUpdaterWarning(
+                  "A window became visible during backend detach; deferring the quiet install.",
                   { pid: liveOwner.value.pid, requestId: detachRequestId },
                 );
                 yield* resetInstallAction;
@@ -1381,34 +1403,53 @@ export const make = Effect.gen(function* () {
       // Quiet relaunch installs the already-verified download directly without re-polling the network.
       quietOptions === undefined &&
       // A download can be hours old: a release published since replaces it before restarting.
-      retainsExpectedDownload &&
-      (yield* checkForUpdates(
-        "install",
-        "acquire",
-        retained.channel !== desktopUpdateChannelOf(environment.appVersion),
-      )) &&
-      (yield* Ref.get(updateStateRef)).status === "available"
+      retainsExpectedDownload
     ) {
-      const refreshed = yield* Ref.get(updateStateRef);
-      // electron-updater compares a stale feed with the running build, not the retained download.
-      if (
-        refreshed.availableVersion === null ||
-        compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
-      ) {
-        yield* setState(retained, { downloadedProtocolVersion: retainedProtocolVersion });
-      } else {
-        const download = yield* downloadAvailableUpdate(false);
-        if (!download.completed) {
-          return {
-            accepted: download.accepted,
-            completed: false,
-            failed: download.accepted,
-            state: yield* Ref.get(updateStateRef),
-          };
-        }
-        if (expectedVersion !== undefined) {
-          installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
-        }
+      const earlyReturn = yield* Effect.acquireUseRelease(
+        Ref.update(installRefreshDepthRef, (count) => count + 1),
+        () =>
+          Effect.gen(function* () {
+            const checked = yield* checkForUpdates(
+              "install",
+              "acquire",
+              retained.channel !== desktopUpdateChannelOf(environment.appVersion),
+            );
+            if (!checked || (yield* Ref.get(updateStateRef)).status !== "available") {
+              return Option.none<{
+                readonly accepted: boolean;
+                readonly completed: boolean;
+                readonly failed: boolean;
+                readonly state: DesktopUpdateState;
+              }>();
+            }
+            const refreshed = yield* Ref.get(updateStateRef);
+            // electron-updater compares a stale feed with the running build, not the retained download.
+            if (
+              refreshed.availableVersion === null ||
+              compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
+            ) {
+              yield* setState(retained, { downloadedProtocolVersion: retainedProtocolVersion });
+              return Option.none();
+            }
+            const download = yield* downloadAvailableUpdate(false);
+            if (!download.completed) {
+              return Option.some({
+                accepted: download.accepted,
+                completed: false,
+                failed: download.accepted,
+                state: yield* Ref.get(updateStateRef),
+              });
+            }
+            if (expectedVersion !== undefined) {
+              installVersion =
+                (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
+            }
+            return Option.none();
+          }),
+        () => Ref.update(installRefreshDepthRef, (count) => Math.max(0, count - 1)),
+      );
+      if (Option.isSome(earlyReturn)) {
+        return earlyReturn.value;
       }
     }
     // A re-download can take long enough for a window to be restored. The quiet install must stop
@@ -1484,6 +1525,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
   const startAutomaticDownload = Effect.gen(function* () {
+    if ((yield* Ref.get(installRefreshDepthRef)) > 0) return;
     const settings = yield* desktopSettings.get;
     if (
       settings.updateAutomation === "download" ||

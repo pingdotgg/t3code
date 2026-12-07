@@ -1,13 +1,16 @@
 import {
   CommandId,
+  QuietRestartDrainingError,
   type MessageId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -50,6 +53,19 @@ function currentDelegatedCompletionDelivery(
   return delivery;
 }
 
+const isQuietRestartDraining = Schema.is(QuietRestartDrainingError);
+
+function hasQuietRestartDrainingCause(cause: Cause.Cause<unknown>): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = Cause.squash(cause);
+  while (current !== null && current !== undefined && !seen.has(current)) {
+    if (isQuietRestartDraining(current)) return true;
+    seen.add(current);
+    current = typeof current === "object" && "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}
+
 function delegatedCompletionRetryKey(
   request: ProviderContinuationRequests.ProviderContinuationRequest,
   completion: NonNullable<
@@ -57,6 +73,14 @@ function delegatedCompletionRetryKey(
   >,
 ): string {
   return `${request.threadId}:${completion.parentRunId}:${completion.generation}:${completion.messageId}`;
+}
+
+function continuationRetryKey(
+  request: ProviderContinuationRequests.ProviderContinuationRequest,
+): string {
+  return request.delegatedCompletion !== undefined
+    ? delegatedCompletionRetryKey(request, request.delegatedCompletion)
+    : `${request.threadId}:${request.providerThreadId}:${request.driver}:${request.messageId ?? ""}`;
 }
 
 export const layer = Layer.effectDiscard(
@@ -148,11 +172,7 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
           });
-          if (request.delegatedCompletion !== undefined) {
-            yield* clearRetryAttempt(
-              delegatedCompletionRetryKey(request, request.delegatedCompletion),
-            );
-          }
+          yield* clearRetryAttempt(continuationRetryKey(request));
           if (request.clearIfCurrent !== undefined) {
             yield* request.clearIfCurrent();
           } else if (request.dispatchIfCurrent !== undefined) {
@@ -283,6 +303,7 @@ export const layer = Layer.effectDiscard(
               ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
             }),
           );
+          yield* clearRetryAttempt(continuationRetryKey(request));
           return;
         }
         yield* request.dispatchIfCurrent(dispatch).pipe(
@@ -290,6 +311,7 @@ export const layer = Layer.effectDiscard(
             ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
           }),
         );
+        yield* clearRetryAttempt(continuationRetryKey(request));
       },
     );
 
@@ -334,8 +356,18 @@ export const layer = Layer.effectDiscard(
                   ),
                   Effect.forkScoped,
                 );
-              } else if (request.clearIfCurrent !== undefined) {
-                yield* request.clearIfCurrent();
+              } else if (hasQuietRestartDrainingCause(cause)) {
+                const retryKey = continuationRetryKey(request);
+                const retryDelay = yield* nextRetryDelay(retryKey);
+                yield* Effect.sleep(`${retryDelay} millis`).pipe(
+                  Effect.andThen(requests.offer(request)),
+                  Effect.forkScoped,
+                );
+              } else {
+                yield* clearRetryAttempt(continuationRetryKey(request));
+                if (request.clearIfCurrent !== undefined) {
+                  yield* request.clearIfCurrent();
+                }
               }
             }),
           ),

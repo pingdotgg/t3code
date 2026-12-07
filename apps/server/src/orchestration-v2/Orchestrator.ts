@@ -3638,6 +3638,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return restartAdmission?.admit("active_run", start) ?? start;
   };
 
+  // Post-commit queue starts must not fail an already-committed command while draining;
+  // onLeaseReleased restarts any queued run once the quiet-restart lease clears.
+  const startNextQueuedRunAfterCommit = (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) =>
+    startNextQueuedRun(...args).pipe(
+      Effect.catchTags({
+        QuietRestartDrainingError: () =>
+          Effect.logDebug(
+            "Deferred post-commit queued run start while quiet restart lease is active",
+            {
+              commandId: command.commandId,
+              commandType: command.type,
+              threadId: args[0],
+            },
+          ),
+      }),
+      mapDispatchError(command),
+    );
+
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -17837,12 +17858,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: true,
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, {
+        userStarted: true,
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     return {
       sequence: receipt.resultSequence,
@@ -18102,12 +18121,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queued-run.start" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, {
+        userStarted: command.type !== "thread.runtime-mode.set",
+        ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+      });
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -18136,9 +18153,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, { latestRunEnded: true }),
-      );
+      yield* startNextQueuedRunAfterCommit(command, command.threadId, { latestRunEnded: true });
     }
 
     return {
