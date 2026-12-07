@@ -1,7 +1,7 @@
 import { type ProviderInstanceId, type ServerProvider, type UsageLimitSourceSnapshots } from "@t3tools/contracts";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { resolveThreadDetailsLimits } from "./ThreadDetailsUsage";
+import { resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 
 /** Remaining limit windows for the selected provider, pinned above the composer. */
 export function PinnedUsageCard({
