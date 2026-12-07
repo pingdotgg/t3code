@@ -17,8 +17,11 @@ import {
   ScheduledTaskId,
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItemStatus,
+  type ToolActivityIcon,
+  type ToolActivityNativeAppReference,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
+import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
   resolveSubagentMetadata,
   subagentCardDetail,
@@ -182,6 +185,7 @@ import { AgentElapsed } from "./AgentElapsed.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
+import { GetNativeAppIconUrl } from "../../queries/GetNativeAppIconUrl.ts";
 import { LiveThreadTitle } from "../../queries/LiveThreadTitle.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import {
@@ -299,6 +303,8 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   ClosedChipPopover: {},
   ChangedAppFullscreen: { fullscreen: Schema.Boolean },
   PressedViewedImage: LightboxGallery.fields,
+  LoadedToolIcon: { src: Schema.String },
+  FailedToolIcon: { src: Schema.String },
 });
 type TimelineRowMessage = typeof TimelineRowMessage.Type;
 
@@ -433,10 +439,14 @@ type Model = typeof TimelineRowModel.Type & {
   readonly subagentBrands: Readonly<Record<string, SubagentBrand>>;
   /** The environment's MCP server icons by lowercased name, for tools whose provider sent none. */
   readonly mcpIcons: Readonly<Record<string, string>>;
+  /** Minted URLs of the app icons the row's tools drove, by `nativeAppKey`; null when unavailable. */
+  readonly nativeAppIconUrls: Readonly<Record<string, string | null>>;
 };
 
 const TimelineRowModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** Tool icons whose image loaded or failed, by src: a loading one shows its glyph. */
+  toolIconLoads: Schema.Record(Schema.String, Schema.Literals(["loaded", "failed"])),
   copiedId: Schema.NullOr(Schema.String),
   confirmingRewind: Schema.Boolean,
   planMenuOpen: Schema.Boolean,
@@ -1463,27 +1473,130 @@ function renderAssistantMessage(
     );
 }
 
-/** apps/web ToolActivityImageIcon, muted, for a tool's MCP server icon: a data URL. */
-const mcpServerIcon = (h: H, src: string) =>
-  h.span
-    .class("inline-block size-4 shrink-0 overflow-hidden rounded-xs bg-background dark:opacity-70")
+// apps/web loadedToolActivityIconSrcs: icons this page has loaded, so a row the timeline mounts
+// again shows its icon at once rather than its glyph until the image loads.
+const loadedToolIconSrcs = new Set<string>();
+
+export const RememberToolIcon = Command.make(
+  "t3/thread/RememberToolIcon",
+  { args: { src: Schema.String, loaded: Schema.Boolean } },
+  ({ src, loaded }) =>
+    Effect.sync(() => {
+      if (loaded) loadedToolIconSrcs.add(src);
+      else loadedToolIconSrcs.delete(src);
+      return Component.noop;
+    }),
+);
+
+type IconModel = Pick<Model, "mcpIcons" | "nativeAppIconUrls" | "toolIconLoads">;
+
+const nativeAppKey = (app: ToolActivityNativeAppReference) => JSON.stringify(app);
+
+/** A row's tool icon: the one its provider sent, else T3's for its MCP server (apps/web's chain). */
+interface RowToolIcon {
+  readonly icon: ToolActivityIcon | undefined;
+  readonly mcpServer: string | undefined;
+}
+
+/** apps/web toolIconAcceptsTint's inverse: the row draws an icon, not a tinted glyph. */
+const hasToolIcon = (icon: RowToolIcon, model: IconModel) =>
+  icon.icon !== undefined ||
+  (icon.mcpServer !== undefined && model.mcpIcons[icon.mcpServer] !== undefined);
+
+/** apps/web ToolActivityIconView: the image an icon shows in `theme`, or null for the glyph. */
+function toolIconSrc(icon: RowToolIcon, theme: "dark" | "light", model: IconModel) {
+  const value = icon.icon;
+  if (value === undefined) {
+    return icon.mcpServer === undefined ? null : (model.mcpIcons[icon.mcpServer] ?? null);
+  }
+  switch (value._tag) {
+    case "website":
+      return toolActivityFaviconUrl(value, theme, 32);
+    case "themed-logo":
+      return theme === "dark" ? (value.logoUrlDark ?? value.logoUrl) : value.logoUrl;
+    case "native-app":
+      return model.nativeAppIconUrls[nativeAppKey(value.app)] ?? null;
+  }
+}
+
+/**
+ * apps/web ToolActivityImageIcon: the glyph until the image loads, which a hidden copy watches
+ * for, then the image; the glyph again if it fails. `muted` dims it as apps/web's does.
+ */
+function toolIconView(
+  h: H,
+  icon: RowToolIcon,
+  props: Pick<TimelineRowProps, "theme">,
+  model: IconModel,
+  glyph: () => ReturnType<typeof glyphIcon>,
+  muted: boolean,
+) {
+  const src = toolIconSrc(icon, props.theme, model);
+  if (src === null) return glyph();
+  const state = model.toolIconLoads[src] ?? (loadedToolIconSrcs.has(src) ? "loaded" : "loading");
+  if (state === "failed") return glyph();
+  const size = icon.icon?._tag === "native-app" ? "size-5" : "size-4";
+  if (state === "loaded") {
+    return h.span
+      .key(`tool-icon:${src}`)
+      .class(
+        "inline-block shrink-0 overflow-hidden rounded-xs bg-background",
+        size,
+        muted ? "dark:opacity-70" : "",
+      )
+      .children(
+        h.img
+          .attr("src", src)
+          .attr("alt", "")
+          .attr("aria-hidden", "true")
+          .attr("decoding", "async")
+          .attr("referrerpolicy", "no-referrer")
+          .class("block size-full object-contain", muted ? "light:brightness-70" : "")
+          .on("error", TimelineRowMessage.FailedToolIcon({ src })),
+      );
+  }
+  return h.span
+    .class("contents")
     .children(
+      glyph(),
       h.img
+        .key(`tool-icon-probe:${src}`)
         .attr("src", src)
         .attr("alt", "")
         .attr("aria-hidden", "true")
         .attr("decoding", "async")
         .attr("referrerpolicy", "no-referrer")
-        .class("block size-full object-contain light:brightness-70"),
+        .class("hidden")
+        .on("load", TimelineRowMessage.LoadedToolIcon({ src }))
+        .on("error", TimelineRowMessage.FailedToolIcon({ src })),
     );
+}
 
-/** The icon T3 holds for the MCP server `server` names, when it serves one. */
-const mcpIconOf = (model: Pick<Model, "mcpIcons">, server: string | undefined) =>
-  server === undefined ? undefined : model.mcpIcons[server];
+const entryToolIcon = (entry: WorkEntry): RowToolIcon => ({
+  icon: entry.toolIcon,
+  mcpServer: entry.mcpServer,
+});
 
-function entryIcon(h: H, entry: WorkEntry, model: Pick<Model, "mcpIcons">) {
-  const serverIcon = mcpIconOf(model, entry.mcpServer);
-  if (serverIcon !== undefined) return mcpServerIcon(h, serverIcon);
+/** apps/web WorkEntryLogRow's icon: a destructive row keeps its glyph. */
+function entryIcon(
+  h: H,
+  entry: WorkEntry,
+  props: Pick<TimelineRowProps, "theme">,
+  model: IconModel,
+  options: { readonly muted: boolean; readonly own: boolean } = { muted: true, own: true },
+) {
+  if (options.own && entry.destructive === true) return glyphIcon(h, entry);
+  return toolIconView(
+    h,
+    entryToolIcon(entry),
+    props,
+    model,
+    () => glyphIcon(h, entry),
+    options.muted,
+  );
+}
+
+function glyphIcon(h: H, entry: WorkEntry) {
   if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
   if (entry.itemType === "user_input_request" || entry.itemType === "approval_request") {
     return LucideIcon(h, MessageCircle, { size: 16 });
@@ -1800,10 +1913,10 @@ function renderEntry(
     h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
   const content = [
     entry.failed
-      ? workIcon(h, entryIcon(h, entry, model), true)
+      ? workIcon(h, entryIcon(h, entry, props, model), true)
           .attr("role", "img")
           .attr("aria-label", m(msg("Tool call failed")))
-      : workIcon(h, entryIcon(h, entry, model)),
+      : workIcon(h, entryIcon(h, entry, props, model)),
     answer ? label.class("flex-none max-w-[60%]") : label,
     answer,
     additions,
@@ -1827,8 +1940,10 @@ function renderEntry(
           "shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )
         .children(m(msg("Open chat"))),
-    // apps/web: a failed tool call ends in a faint X.
+    // apps/web: a failed tool call whose icon can't take the failure's tint ends in a faint X.
     entry.failed &&
+      entry.destructive !== true &&
+      hasToolIcon(entryToolIcon(entry), model) &&
       h.span
         .attr("aria-hidden", "true")
         .class("flex shrink-0 text-tool-error-icon/40")
@@ -2020,7 +2135,7 @@ function renderWorkGroupBody(
   }
   const state = toggle(model, "group", false);
   const open = state.open;
-  const headerIcon = mcpIconOf(model, row.mcpServer);
+  const headerIcon = { icon: row.toolIcon, mcpServer: row.mcpServer };
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")
@@ -2037,18 +2152,16 @@ function renderWorkGroupBody(
         )
         .class(WORK_ROW, "cursor-pointer")
         .children(
-          h.span
-            .class(WORK_LINE)
-            .children(
-              workIcon(
-                h,
-                headerIcon === undefined ? groupIcon(h, row.kind) : mcpServerIcon(h, headerIcon),
-              ),
-              h.span
-                .class("min-w-0 flex-1 truncate text-secondary-label")
-                .children(workGroupSummary(row, m)),
-              first !== undefined && rowTimestamp(h, m, first.createdAt, props, locale),
+          h.span.class(WORK_LINE).children(
+            workIcon(
+              h,
+              toolIconView(h, headerIcon, props, model, () => groupIcon(h, row.kind), true),
             ),
+            h.span
+              .class("min-w-0 flex-1 truncate text-secondary-label")
+              .children(workGroupSummary(row, m)),
+            first !== undefined && rowTimestamp(h, m, first.createdAt, props, locale),
+          ),
         ),
       open &&
         h.div
@@ -2069,31 +2182,40 @@ function liveActivityRow(
     readonly label: string;
     readonly active: boolean;
     readonly shimmer: boolean;
+    /** apps/web LiveActivityContent's `failed`: the icon takes the failure's tint. */
+    readonly failed?: boolean;
+    /** A failed step whose icon can't take the tint ends in a faint X instead. */
+    readonly failureMark?: boolean;
   },
 ) {
   // apps/web LiveActivityContent draws a WorkLogRow, padded as a row on its own.
   const line = (highlighted: boolean) =>
-    h.span
-      .class("block", WORK_ROW)
-      .children(
+    h.span.class("block", WORK_ROW).children(
+      h.span.class(WORK_LINE).children(
         h.span
-          .class(WORK_LINE)
-          .children(
-            h.span
-              .class(
-                "flex size-6 shrink-0 items-center justify-center",
-                highlighted ? "text-foreground" : "text-icon-muted",
-              )
-              .children(options.icon()),
-            h.span
-              .class(
-                "block min-w-0 truncate",
-                highlighted ? "text-foreground" : "text-secondary-label",
-                options.active && !options.shimmer ? "live-tool-shine" : "",
-              )
-              .children(options.label),
-          ),
-      );
+          .class(
+            "flex size-6 shrink-0 items-center justify-center",
+            options.failed === true
+              ? "text-tool-error-icon/40"
+              : highlighted
+                ? "text-foreground"
+                : "text-icon-muted",
+          )
+          .children(options.icon()),
+        h.span
+          .class(
+            "block min-w-0 truncate",
+            highlighted ? "text-foreground" : "text-secondary-label",
+            options.active && !options.shimmer ? "live-tool-shine" : "",
+          )
+          .children(options.label),
+        options.failureMark === true &&
+          h.span
+            .attr("aria-hidden", "true")
+            .class("flex shrink-0 text-tool-error-icon/40")
+            .children(LucideIcon(h, X, { size: 12 })),
+      ),
+    );
   // Block, as apps/web's div: an inline box ignores overflow, so the moving shimmer band would
   // spill past the lane and scroll the timeline sideways.
   const holder =
@@ -2188,10 +2310,13 @@ function renderLiveWorkGroup(
                 h.span.class("line-clamp-4 min-w-0 text-secondary-label").children(thoughtLine),
               ),
           liveActivityRow(h, {
-            icon: () => entryIcon(h, latest, model),
+            // apps/web LiveWorkEntryTimelineRow: the step's own icon, even a destructive one's.
+            icon: () => entryIcon(h, latest, props, model, { muted: true, own: false }),
             label,
             active,
             shimmer: false,
+            failed: latest.failed,
+            failureMark: latest.failed && hasToolIcon(entryToolIcon(latest), model),
           }),
         ),
       state.open &&
@@ -3936,6 +4061,17 @@ export const TimelineRow = Html.component({
           : undefined,
       restore: false,
     },
+    // apps/web NativeAppToolActivityIcon: an app's icon, minted by the thread's environment.
+    nativeAppIcons: {
+      queryMany: GetNativeAppIconUrl,
+      args: ({ props }) => {
+        const environmentId = props.environmentId;
+        return environmentId === undefined
+          ? []
+          : nativeAppsOf(props.row).map((app) => ({ environmentId, app }));
+      },
+      restore: false,
+    },
     taskTitles: {
       query: LiveScheduledTaskTitles,
       args: ({ props }) =>
@@ -3952,6 +4088,7 @@ export const TimelineRow = Html.component({
   .make({
     init: () => ({
       expanded: {},
+      toolIconLoads: {},
       copiedId: null,
       confirmingRewind: false,
       planMenuOpen: false,
@@ -4062,6 +4199,14 @@ export const TimelineRow = Html.component({
               }),
             ),
       PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
+      LoadedToolIcon: ($, { src }) =>
+        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "loaded" as const }) }).run(
+          RememberToolIcon.make({ src, loaded: true }),
+        ),
+      FailedToolIcon: ($, { src }) =>
+        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "failed" as const }) }).run(
+          RememberToolIcon.make({ src, loaded: false }),
+        ),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
       PressedCopy: ($, { id, text, kind }) => {
@@ -4307,6 +4452,7 @@ export const TimelineRow = Html.component({
           viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
           subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
           mcpIcons: Option.getOrElse(AsyncResult.value(h.queries.mcpIcons), () => NO_MCP_ICONS),
+          nativeAppIconUrls: nativeAppIconUrlsOf(h.queries.nativeAppIcons),
         },
         h.reads.i18n.locale,
       ) ?? h.div,
@@ -4316,6 +4462,7 @@ export const TimelineRow = Html.component({
       GetEntryDetail.layer,
       LiveScheduledTaskTitles.layer,
       LiveMcpServerIcons.layer,
+      GetNativeAppIconUrl.layer,
       GetTaskFolderProjectIsWorktree.layer,
       LiveThreadTitle.layer,
       LiveServerConfig.layer,
@@ -4338,6 +4485,33 @@ function subagentProviderEnvironments(props: TimelineRowProps): ReadonlyArray<En
 }
 
 const NO_MCP_ICONS: Readonly<Record<string, string>> = {};
+
+/** The distinct apps whose icons the row's tools show. */
+function nativeAppsOf(row: ThreadRow): ReadonlyArray<ToolActivityNativeAppReference> {
+  if (row._tag !== "WorkGroup") return [];
+  const apps = new Map<string, ToolActivityNativeAppReference>();
+  for (const icon of [row.toolIcon, ...row.entries.map((entry) => entry.toolIcon)]) {
+    if (icon?._tag === "native-app") apps.set(nativeAppKey(icon.app), icon.app);
+  }
+  return [...apps.values()];
+}
+
+function nativeAppIconUrlsOf(
+  results: ReadonlyArray<{
+    readonly args: { readonly app: ToolActivityNativeAppReference };
+    readonly result: AsyncResult.AsyncResult<string | null, unknown>;
+  }>,
+): Readonly<Record<string, string | null>> {
+  if (results.length === 0) return NO_NATIVE_APP_ICONS;
+  return Object.fromEntries(
+    results.map(({ args, result }) => [
+      nativeAppKey(args.app),
+      Option.getOrNull(AsyncResult.value(result)),
+    ]),
+  );
+}
+
+const NO_NATIVE_APP_ICONS: Readonly<Record<string, string | null>> = {};
 
 const namesMcpServer = (row: ThreadRow) =>
   row._tag === "WorkGroup" &&

@@ -100,6 +100,7 @@ import {
   WorktreeSetupSnapshot,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
+  ToolActivityIcon,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -202,8 +203,12 @@ export const WorkEntry = Schema.Struct({
   createdThread: Schema.optional(
     Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
   ),
+  /** The icon its tool's provider sent, which the row shows in place of its glyph. */
+  toolIcon: Schema.optional(ToolActivityIcon),
   /** The MCP server its tool came from, when the provider sent no icon: T3's icon for it shows. */
   mcpServer: Schema.optional(Schema.String),
+  /** apps/web's showDestructiveRowStyle: its own row shows no tool icon then. */
+  destructive: Schema.optional(Schema.Boolean),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -407,6 +412,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     live: Schema.Boolean,
     /** What the entries have in common, for the header's icon: a `ToolGroupSummaryKind`. */
     kind: Schema.String,
+    /** The icon of the group's main tool source, else of its latest entry that has one. */
+    toolIcon: Schema.optional(ToolActivityIcon),
     /** The MCP server of the group's main tool source, when no entry brought an icon. */
     mcpServer: Schema.optional(Schema.String),
     entries: Schema.Array(WorkEntry),
@@ -1417,16 +1424,27 @@ function questionAnswerHistory(answer: UserInputAttachmentAnswerPayload) {
 }
 
 /**
- * apps/web useMcpServerIcon: a tool from an MCP server T3 knows (source key `mcp:<name>`) shows
- * T3's icon for that server when the provider sent none.
+ * A row's tool icon: the one its provider sent, else, as apps/web useMcpServerIcon, T3's icon
+ * for the MCP server its source key (`mcp:<name>`) names.
  */
-function mcpServerOf(
-  icon: unknown,
+function toolIconFields(
+  icon: ToolActivityIcon | undefined,
   sourceKey: string | undefined,
-): { readonly mcpServer?: string } {
-  return icon === undefined && sourceKey?.startsWith("mcp:") === true
-    ? { mcpServer: sourceKey.slice(4) }
-    : {};
+): { readonly toolIcon?: ToolActivityIcon; readonly mcpServer?: string } {
+  if (icon !== undefined) return { toolIcon: icon };
+  return sourceKey?.startsWith("mcp:") === true ? { mcpServer: sourceKey.slice(4) } : {};
+}
+
+/** apps/web's showDestructiveRowStyle: a severe or non-tool failure. */
+function drawsDestructive(entry: WorkLogPresentationEntry): boolean {
+  if (!workEntryDisplayIndicatesToolFailure(entry)) return false;
+  const toolLike =
+    entry.tone === "tool" ||
+    entry.tone === "thinking" ||
+    entry.tone === "error" ||
+    entry.command !== undefined ||
+    entry.requestKind !== undefined;
+  return entry.itemType === "error" || !toolLike;
 }
 
 function workEntryFor(
@@ -1458,10 +1476,11 @@ function workEntryFor(
     fetch: turnItemNeedsDetailFetch(item)
       ? { ...source, revision: turnItemDetailRevision(item) }
       : null,
-    ...mcpServerOf(
+    ...toolIconFields(
       presentation.toolIcon ?? presentation.toolSource?.icon,
       presentation.toolSource?.key,
     ),
+    ...(drawsDestructive(presentation) ? { destructive: true } : {}),
   };
   switch (item.type) {
     case "reasoning":
@@ -1631,7 +1650,7 @@ function workGroupRow(
     hasFailure,
     live: liveness !== "none",
     kind: toolGroupSummaryKind(presentations),
-    ...mcpServerOf(groupIcon, primarySource?.key),
+    ...toolIconFields(groupIcon, primarySource?.key),
     entries,
     ...(liveness === "idle" ? { idle: true } : {}),
     ...(viewedImages.length > 0 ? { viewedImages } : {}),

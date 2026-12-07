@@ -1,6 +1,7 @@
 import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
@@ -13,6 +14,7 @@ import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import {
   MeasureTallEnoughToFold,
+  RememberToolIcon,
   RevealOnFindMatch,
   TimelineRow,
   TimelineRowEvents,
@@ -574,7 +576,7 @@ describe("TimelineRow", () => {
   it.effect("shows T3's icon for an MCP server's tools whose provider sent none, as apps/web", () =>
     Effect.gen(function* () {
       const icon = "data:image/png;base64,AA==";
-      const call = (id: string): WorkEntry => ({
+      const call = (id: string, fields: Partial<WorkEntry> = {}): WorkEntry => ({
         id,
         createdAt: "",
         itemType: "mcp_tool_call",
@@ -596,7 +598,7 @@ describe("TimelineRow", () => {
         qa: [],
         links: [],
         fetch: null,
-        mcpServer: "axiom",
+        ...fields,
       });
       const s = yield* HtmlScene.make(TimelineRow, {
         ...base,
@@ -604,21 +606,70 @@ describe("TimelineRow", () => {
         row: ThreadRow.WorkGroup({
           id: "group:a",
           foldId: null,
-          summary: "Called 2 tools",
-          hasFailure: false,
+          summary: "Called 3 tools",
+          hasFailure: true,
           live: false,
           kind: "other",
           mcpServer: "axiom",
-          entries: [call("a"), call("b")],
+          entries: [
+            call("a", { mcpServer: "axiom" }),
+            call("b", { mcpServer: "axiom", failed: true, status: "failed" }),
+            call("c", { failed: true, status: "failed" }),
+          ],
         }),
       });
+      const image = Locator.and(Locator.tag("img"), Locator.attr("src", icon));
+      // A failed call whose icon can't take the failure's tint ends in an X; a glyph takes it.
+      const failureMark = Locator.and(
+        Locator.className("text-tool-error-icon/40"),
+        Locator.not(Locator.className("size-6")),
+      );
       s.loaded("mcpIcons", { axiom: icon })
-        .expect(Locator.and(Locator.tag("img"), Locator.attr("src", icon)))
+        // The header's glyph shows while the image loads out of sight.
+        .expect(Locator.and(image, Locator.className("hidden")))
         .toHaveCount(1)
-        .click(HtmlLocator.role("button", { name: "Called 2 tools" }))
+        .fire(Locator.and(image, Locator.className("hidden")), "load", {})
+        .expectExact(RememberToolIcon.make({ src: icon, loaded: true }))
+        .resolve(RememberToolIcon, Component.noop)
+        .expect(Locator.and(image, Locator.className("hidden")))
+        .toHaveCount(0)
+        .expect(image)
+        .toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: "Called 3 tools, tool call failed" }))
         .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(Locator.and(Locator.tag("img"), Locator.attr("src", icon)))
-        .toHaveCount(3);
+        .expect(image)
+        .toHaveCount(3)
+        .expect(failureMark)
+        .toHaveCount(1);
+    }),
+  );
+
+  it.effect("an icon the provider sent comes before T3's, in the theme's variant", () =>
+    Effect.gen(function* () {
+      const row = workRow({
+        id: "tool-1",
+        type: "dynamic_tool",
+        toolName: "query",
+        input: {},
+        output: "ok",
+        toolSource: { key: "mcp:axiom", name: "axiom", kind: "integration" },
+        toolIcon: {
+          _tag: "themed-logo",
+          logoUrl: "https://axiom.example/light.png",
+          logoUrlDark: "https://axiom.example/dark.png",
+        },
+      });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row,
+      });
+      s.expect(
+        Locator.and(Locator.tag("img"), Locator.attr("src", "https://axiom.example/dark.png")),
+      )
+        .toHaveCount(1)
+        .expect(Locator.attr("src", "https://axiom.example/light.png"))
+        .toHaveCount(0);
     }),
   );
 });

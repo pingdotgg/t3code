@@ -431,34 +431,51 @@ export const McpSignIn = Html.component({
         signedInHere || (gateway?.enabled === true && listed?.signIn === "signed-in");
 
       if (signedIn || !allowed) {
+        // apps/web WorkLogRow: a row on its own, its icon in the row's 24px lane.
         return h.div
           .attr("data-v2-item-type", "system_notice")
-          .class("group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left")
+          .class(
+            "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left transition-colors",
+          )
           .children(
             h.div
               .class(
-                "flex min-h-6 min-w-0 items-center gap-1.5 text-sm leading-relaxed select-none",
+                "flex min-h-6 min-w-0 items-center gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
               )
               .children(
-                h.span
-                  .class("flex size-6 shrink-0 items-center justify-center")
-                  .children(serverIcon(h, listed?.icon, "size-4")),
-                h.span
-                  .class("flex min-w-0 flex-1 items-center gap-1.5 text-sm text-muted-foreground")
-                  .children(
-                    h.span
-                      .class("truncate")
-                      .children(
-                        signedIn
-                          ? m(msg`Signed in to ${{ server }}`)
-                          : m(msg`${{ server }} needs a sign-in in T3 Code`),
-                      ),
-                    signedIn &&
+                h.div.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+                  h.span
+                    .class("relative w-6 shrink-0 leading-0")
+                    .children(
                       h.span
-                        .attr("aria-hidden", "true")
-                        .class("inline-flex shrink-0 text-success-foreground")
-                        .children(LucideIcon(h, Check, { size: 14 })),
-                  ),
+                        .class("inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]")
+                        .children(
+                          h.span
+                            .class("flex size-full items-center justify-center")
+                            .children(serverIcon(h, listed?.icon, "size-4")),
+                        ),
+                    ),
+                  h.div
+                    .class("min-w-0 flex-1 truncate text-secondary-label [&_*]:whitespace-nowrap")
+                    .children(
+                      h.span
+                        .class("flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground")
+                        .children(
+                          h.span
+                            .class("truncate")
+                            .children(
+                              signedIn
+                                ? m(msg`Signed in to ${{ server }}`)
+                                : m(msg`${{ server }} needs a sign-in in T3 Code`),
+                            ),
+                          signedIn &&
+                            h.span
+                              .attr("aria-hidden", "true")
+                              .class("inline-flex shrink-0 text-success-foreground")
+                              .children(LucideIcon(h, Check, { size: 14 })),
+                        ),
+                    ),
+                ),
               ),
             dialog,
           );
