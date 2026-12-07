@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useRestartProviderBackend } from "../../hooks/useRestartProviderBackend";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -935,6 +936,7 @@ export function ProviderInstanceCard({
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
+  const restartBackend = useRestartProviderBackend(environmentId ?? null);
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
     ? undefined
     : disallowedProviderMessage(
@@ -1362,6 +1364,18 @@ export function ProviderInstanceCard({
           {editorStatusNode}
         </div>
       </ProviderStatusDiagnostic>
+      {enabled && liveProvider?.installed ? (
+        <div>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={readOnly || !restartBackend.allowed}
+            onClick={() => void restartBackend.run(instanceId)}
+          >
+            Restart provider backend
+          </Button>
+        </div>
+      ) : null}
       {restartNotice ? (
         <p aria-live="polite" className="text-xs leading-snug [overflow-wrap:anywhere]">
           {restartNotice}

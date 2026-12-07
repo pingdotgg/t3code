@@ -1669,6 +1669,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:auth-remove-method",
       tag: WS_METHODS.providerAuthRemoveMethod,
     }),
+    restartProvider: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:restart",
+      tag: WS_METHODS.providerRestart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+    }),
     logoutProviderAuth: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:auth-logout",
       tag: WS_METHODS.providerAuthLogout,

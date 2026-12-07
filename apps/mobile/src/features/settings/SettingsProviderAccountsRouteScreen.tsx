@@ -125,7 +125,55 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {providers
+        .filter(
+          (provider) => provider.enabled && provider.installed && !canManageProvider(provider),
+        )
+        .map((provider) => (
+          <RestartProviderRow
+            key={`restart:${provider.instanceId}`}
+            environment={environment}
+            provider={provider}
+          />
+        ))}
     </>
+  );
+}
+
+function RestartProviderRow({
+  environment,
+  provider,
+}: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+}) {
+  const allowed = useAtomValue(
+    serverEnvironment.restartProvider.permissionAtom(environment.environmentId),
+  );
+  const restart = useAtomCommand(serverEnvironment.restartProvider);
+  return (
+    <SettingsActionRow
+      label={`Restart ${provider.displayName ?? provider.driver} backend`}
+      disabled={!allowed}
+      onPress={() =>
+        Dialog.alert(
+          "Restart provider backend?",
+          "Chats using this provider account on this environment will pause and resume automatically. This reloads MCP tools. Thread history is kept.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Restart",
+              onPress: () => {
+                void restart({
+                  environmentId: environment.environmentId,
+                  input: { instanceId: provider.instanceId },
+                });
+              },
+            },
+          ],
+        )
+      }
+    />
   );
 }
 
@@ -165,6 +213,8 @@ function ProviderAccount({
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, options);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
+  const restart = useAtomCommand(serverEnvironment.restartProvider, options);
+  const canRestart = useAtomValue(serverEnvironment.restartProvider.permissionAtom(environmentId));
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const canRemoveMethod = useAtomValue(
@@ -326,6 +376,20 @@ function ProviderAccount({
     );
   }
   function onMenuAction(id: string) {
+    if (id === "restart")
+      Dialog.alert(
+        "Restart provider backend?",
+        "Chats using this provider account on this environment will pause and resume automatically. This reloads MCP tools. Thread history is kept.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Restart",
+            onPress: () => {
+              void run(() => restart(target));
+            },
+          },
+        ],
+      );
     if (id === "signOut") signOut();
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
@@ -338,6 +402,16 @@ function ProviderAccount({
     else if (id === "change") startSignIn();
   }
   const accountActions: MenuAction[] = [
+    ...(provider.enabled && provider.installed
+      ? [
+          {
+            id: "restart",
+            title: "Restart provider backend",
+            image: "arrow.clockwise",
+            attributes: { disabled: disabled || !canRestart },
+          },
+        ]
+      : []),
     ...removeActions,
     ...(canSignIn
       ? [

@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
   ThreadId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -20,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -86,6 +88,13 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     ) => Effect.Effect<ProviderRuntimeReconciliationSummary, ProviderRuntimeRecoveryError>;
     readonly prepareForShutdown: Effect.Effect<void, ProviderRuntimeRecoveryError>;
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
+    readonly restartInstance: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<
+      void,
+      ProviderRuntimeRecoveryError,
+      ProviderSessionManager.ProviderSessionManagerV2
+    >;
   }
 >()("t3/orchestration-v2/ProviderRuntimeRecoveryService") {}
 
@@ -260,6 +269,7 @@ export const make = Effect.gen(function* () {
       trigger: "startup" | "shutdown",
       continueAfterRestart: boolean,
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
+      providerRestart = false,
     ) {
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
@@ -328,7 +338,9 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const detail = providerRestart
+        ? "Cancelled because the provider backend restarted before the provider work completed."
+        : `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -831,7 +843,11 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title: providerRestart
+              ? "Provider backend restarted"
+              : trigger === "startup"
+                ? "Server restarted"
+                : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
@@ -1016,9 +1032,10 @@ export const make = Effect.gen(function* () {
               now,
             )
           : undefined;
-      let processLossCount = 1;
+      let processLossCount = providerRestart ? 0 : 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
+        !providerRestart &&
         continuationRun?.restartContinuationOfRunId !== undefined &&
         continuationRun.status !== "completed" &&
         continuationRun.status !== "waiting"
@@ -1048,6 +1065,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                ...(providerRestart ? { providerRestart: true } : {}),
               },
             },
           ]
@@ -1292,7 +1310,86 @@ export const make = Effect.gen(function* () {
     return (yield* reconcile("startup")) satisfies ProviderRuntimeRecoverySummary;
   });
 
-  return ProviderRuntimeRecoveryService.of({ reconcile, prepareForShutdown, recover });
+  const restartInstance = Effect.fn("ProviderRuntimeRecoveryService.restartInstance")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    yield* manager
+      .withInstanceQuiesced(
+        instanceId,
+        Effect.gen(function* () {
+          const threadIds = yield* projections.getRecoveryThreadIds("runtime");
+          const affected = [];
+          for (const threadId of threadIds) {
+            const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+            const providerSessions = projection.providerSessions.filter(
+              (session) => session.providerInstanceId === instanceId,
+            );
+            if (projection.thread.providerInstanceId !== instanceId) continue;
+            const runs = projection.runs.filter((run) => run.providerInstanceId === instanceId);
+            const runIds = new Set(runs.map((run) => run.id));
+            const providerThreads = projection.providerThreads.filter(
+              (thread) => thread.providerInstanceId === instanceId,
+            );
+            const providerThreadIds = new Set(providerThreads.map((thread) => thread.id));
+            const nodes = projection.nodes.filter(
+              (node) =>
+                (node.runId !== null && runIds.has(node.runId)) ||
+                (node.providerThreadId !== null && providerThreadIds.has(node.providerThreadId)),
+            );
+            const nodeIds = new Set(nodes.map((node) => node.id));
+            affected.push({
+              ...projection,
+              runs,
+              nodes,
+              providerSessions,
+              providerThreads,
+              attempts: projection.attempts.filter((attempt) => runIds.has(attempt.runId)),
+              providerTurns: projection.providerTurns.filter((turn) =>
+                providerThreadIds.has(turn.providerThreadId),
+              ),
+              runtimeRequests: projection.runtimeRequests.filter((request) =>
+                nodeIds.has(request.nodeId),
+              ),
+              subagents: projection.subagents.filter(
+                (task) => task.runId !== null && runIds.has(task.runId),
+              ),
+              messages: projection.messages.filter(
+                (message) => message.runId !== null && runIds.has(message.runId),
+              ),
+              turnItems: projection.turnItems.filter(
+                (item) =>
+                  resolveStaleBackgroundItemProviderInstanceId(item, projection) === instanceId,
+              ),
+            });
+          }
+          const stopped = new Map<string, RecoverySession>();
+          for (const projection of affected) {
+            const result = yield* reconcileProjection(projection, "startup", true, stopped, true);
+            for (const session of projection.providerSessions) stopped.set(session.id, session);
+            if (result.cancelledEffectIds.length > 0)
+              yield* outbox.signalCancellations(result.cancelledEffectIds);
+            if (result.resends.length > 0)
+              yield* eventSink.writeWithEffects({ events: [], effects: result.resends });
+          }
+          // Cancel in-flight starts before closing their process so RPC failures cannot fail the run.
+          yield* manager.closeInstance(instanceId, "server_shutdown");
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause }),
+        ),
+        Effect.uninterruptible,
+      );
+  });
+
+  return ProviderRuntimeRecoveryService.of({
+    reconcile,
+    prepareForShutdown,
+    recover,
+    restartInstance,
+  });
 });
 
 export const layer = Layer.effect(ProviderRuntimeRecoveryService, make);
