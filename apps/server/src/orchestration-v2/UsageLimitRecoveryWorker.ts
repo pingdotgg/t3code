@@ -105,7 +105,7 @@ function shortestWindowFirst(a: ServerProviderUsageWindow, b: ServerProviderUsag
  * Percent left in the shortest window that applies to `model`, or null when the readings
  * show no room or cannot tell: missing, unavailable, without windows, or any window full.
  */
-export function seatRoom(provider: ServerProvider, model: string): number | null {
+function seatRoom(provider: ServerProvider, model: string): number | null {
   const limits = provider.usageLimits;
   if (
     limits === undefined ||
