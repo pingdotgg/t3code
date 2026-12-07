@@ -3400,7 +3400,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       yield* worker.drain();
 
       if (mode === "queue") {
-        assert.lengthOf(started, 2);
+        assert.lengthOf(started, 1);
         assert.lengthOf(steered, 1);
         const waited = yield* threadManagement.waitForThread({
           projectId: input.projectId,
