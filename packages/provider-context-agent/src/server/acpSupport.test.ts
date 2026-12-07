@@ -4,6 +4,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
+  contextAgentApprovalOptions,
   contextAgentForkFromTurn,
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
@@ -163,5 +164,59 @@ describe("context-agent agents reports", () => {
       agents: [],
     });
     assert.isTrue(Option.isNone(decode({ sessionId: "s", agents: [{ id: "a" }] })));
+  });
+});
+
+describe("context-agent approval choices", () => {
+  const request = (
+    options: EffectAcpSchema.RequestPermissionRequest["options"],
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "s",
+    toolCall: { toolCallId: "image:1", title: "OpenAI로 이미지를 만들까요?" },
+    options,
+  });
+
+  it("offers the bridge's choices by the names it gave them", () => {
+    assert.deepEqual(
+      contextAgentApprovalOptions(
+        request([
+          { optionId: "allow", name: "만들기", kind: "allow_once" },
+          { optionId: "reject", name: "취소", kind: "reject_once" },
+        ]),
+      ),
+      [
+        { decision: "accept", label: "만들기" },
+        { decision: "decline", label: "취소" },
+      ],
+    );
+  });
+
+  it("offers always only when the bridge keeps it", () => {
+    assert.deepEqual(
+      contextAgentApprovalOptions(
+        request([
+          { optionId: "allow", name: "이번만 허용", kind: "allow_once" },
+          { optionId: "always", name: "항상 허용", kind: "allow_always" },
+          { optionId: "reject", name: "취소", kind: "reject_once" },
+        ]),
+      ).map(({ decision, label }) => `${decision}:${label}`),
+      ["accept:이번만 허용", "acceptForSession:항상 허용", "decline:취소"],
+    );
+  });
+
+  it("names each choice by the option T3 answers with, and leaves out one it cannot name", () => {
+    assert.deepEqual(
+      contextAgentApprovalOptions(
+        request([
+          { optionId: "allow", name: "  ", kind: "allow_once" },
+          { optionId: "once", name: "이번 한 번 허용", kind: "allow_once" },
+          { optionId: "always", name: "항상 허용", kind: "allow_always" },
+          { optionId: "forever", name: "계속 허용", kind: "allow_always" },
+          { optionId: "", name: "거부", kind: "reject_once" },
+          { optionId: "never", name: "항상 거부", kind: "reject_always" },
+        ]),
+      ),
+      [{ decision: "acceptForSession", label: "항상 허용" }],
+    );
   });
 });
