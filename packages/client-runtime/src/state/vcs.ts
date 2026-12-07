@@ -317,16 +317,16 @@ export function createVcsEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: VcsListRefsInput;
   }) => listRefsFamily(JSON.stringify([target.environmentId, target.input]));
-  // Keyed like the old subscription family, so each input keeps its own label and node.
-  const statusFamily = Atom.family((key: string) => {
-    const [environmentId, input] = JSON.parse(key) as [EnvironmentId, VcsStatusSubscriptionInput];
+  // One shared stream per checkout, so a reader in another mode shows its last status at once.
+  const checkoutStatus = Atom.family((key: string) => {
+    const [environmentId, cwd] = JSON.parse(key) as [EnvironmentId, string];
     return runtime
       .atom(
         Stream.unwrap(
           Effect.map(VcsStatuses.VcsStatuses, (statuses) =>
             statuses
-              .changes({ environmentId, ...input })
-              .pipe(reloadRefsWhenRevisionMoves(environmentId, input.cwd)),
+              .checkout({ environmentId, cwd })
+              .pipe(reloadRefsWhenRevisionMoves(environmentId, cwd)),
           ),
         ),
       )
@@ -335,6 +335,25 @@ export function createVcsEnvironmentAtoms<R, E>(
         Atom.setIdleTTL(VCS_STATUS_IDLE_TTL_MS),
         Atom.withLabel(`environment-data:vcs:status:${key}`),
       );
+  });
+  // No idle TTL: a reader's mode leaves the subscription as soon as it unmounts.
+  const statusPresence = Atom.family((presenceKey: string) => {
+    const [target] = JSON.parse(presenceKey) as [VcsStatuses.VcsStatusTarget];
+    return runtime
+      .atom(Effect.flatMap(VcsStatuses.VcsStatuses, (statuses) => statuses.retain(target)))
+      .pipe(Atom.withLabel(`environment-data:vcs:status-presence:${presenceKey}`));
+  });
+  const statusReader = Atom.family((presenceKey: string) => {
+    const [{ environmentId, cwd }] = JSON.parse(presenceKey) as [VcsStatuses.VcsStatusTarget];
+    const stream = checkoutStatus(JSON.stringify([environmentId, cwd]));
+    return Atom.transform(
+      stream,
+      (get) => {
+        get(statusPresence(presenceKey));
+        return get(stream);
+      },
+      { initialValueTarget: stream },
+    ).pipe(Atom.withLabel(`environment-data:vcs:status-reader:${presenceKey}`));
   });
   const invalidateRefs = (target: VcsRefsTarget, registry: AtomRegistry.AtomRegistry) =>
     invalidateCachedVcsRefs(registry, {
@@ -392,7 +411,17 @@ export function createVcsEnvironmentAtoms<R, E>(
     status: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: VcsStatusSubscriptionInput;
-    }) => statusFamily(JSON.stringify([target.environmentId, target.input])),
+    }) => {
+      const includeRemote = target.input.includeRemote !== false;
+      const includeFiles = target.input.omitWorkingTreeFiles === false;
+      const reader: VcsStatuses.VcsStatusTarget = {
+        environmentId: target.environmentId,
+        cwd: target.input.cwd,
+        ...(includeRemote ? {} : { includeRemote: false }),
+        ...(includeFiles ? { omitWorkingTreeFiles: false } : {}),
+      };
+      return statusReader(JSON.stringify([reader]));
+    },
     pull: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:pull",
       tag: WS_METHODS.vcsPull,

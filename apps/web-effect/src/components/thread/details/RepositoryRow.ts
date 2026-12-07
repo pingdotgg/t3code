@@ -20,7 +20,7 @@ import { ChevronDown, ChevronRight, PinOff } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
-import { LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
+import { commitFilesStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
 import { PlainButton, Toast } from "../../../ui/index.ts";
 import { icon, LABEL, ROW, TONE_MUTED } from "../detailsStyles.ts";
@@ -169,6 +169,15 @@ export const RepositoryRow = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
       restore: false,
     },
+    // As apps/web: only the open commit dialog reads the file list.
+    commitFiles: {
+      queryMany: LiveVcsStatus,
+      args: ({ props, model }) =>
+        model.commitOpen
+          ? [{ environmentId: props.environmentId, cwd: props.cwd, withFiles: true }]
+          : [],
+      restore: false,
+    },
     access: {
       query: GetGitAccess,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -283,6 +292,7 @@ export const RepositoryRow = Html.component({
       const props = h.props;
       const result = h.queries.status;
       const status = valueOf(result);
+      const commitStatus = commitFilesStatus(h.queries.commitFiles);
       const access = accessOf(h.queries.access);
       const summary = repositorySectionSummary(status);
       const bodyId = `thread-repository-${props.sectionKey}`;
@@ -361,19 +371,19 @@ export const RepositoryRow = Html.component({
                 props.removable && removeRow(h, m(msg("Remove from this thread"))),
               ),
           model.commitOpen &&
-            status !== null &&
+            commitStatus !== null &&
             CommitDialog(h, {
               key: "commit",
               props: {
                 folderName: props.name,
-                branch: status.refName,
-                isDefaultBranch: status.isDefaultRef,
-                files: status.workingTree.files,
+                branch: commitStatus.refName,
+                isDefaultBranch: commitStatus.isDefaultRef,
+                files: commitStatus.workingTree.files,
                 initialMessage: model.commitDraft,
                 canCommit: access.sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(access, props.threadId),
                 canOpenFiles:
-                  access.orchestrationOperate && status.workingTree.rootPath !== undefined,
+                  access.orchestrationOperate && commitStatus.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"

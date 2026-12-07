@@ -408,8 +408,10 @@ export class ThreadApi extends Context.Service<
     /** A folder's git status, local first and then with its remote and pull request, live. */
     /** Asks the server to read the folder's git status again; `vcsStatus` streams the result. */
     readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void>;
+    /** `withFiles` asks for the working tree's file list, which statuses leave out otherwise. */
     readonly vcsStatus: (
       cwd: string,
+      options?: { readonly withFiles?: boolean },
     ) => Stream.Stream<VcsStatusResult, Environments.RpcUnavailableError>;
     /** `threadId` null for a new-thread draft's folder, which no thread owns yet. */
     readonly runGitAction: (input: {
@@ -1149,11 +1151,15 @@ const make = Effect.gen(function* () {
     loadEarlier: (threadId, range) => loadHistory(threadId, range),
     loadWork,
     // One subscription per checkout, shared with every other reader, as apps/web reads it.
-    vcsStatus: (cwd) =>
+    vcsStatus: (cwd, options) =>
       Stream.unwrap(
         Effect.map(environmentId, (environment) =>
           statuses
-            .changes({ environmentId: environment, cwd })
+            .changes({
+              environmentId: environment,
+              cwd,
+              ...(options?.withFiles === true ? { omitWorkingTreeFiles: false } : {}),
+            })
             // The service resubscribes on a new session; the last status stays shown meanwhile.
             .pipe(Stream.catchCause(() => Stream.never)),
         ),

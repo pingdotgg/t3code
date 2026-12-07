@@ -61,7 +61,7 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveThreadTaskList } from "../../queries/LiveThreadTaskList.ts";
-import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import { commitFilesStatus, LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
 import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
 import { LiveProjectTracksFolders } from "../../queries/LiveProjectTracksFolders.ts";
@@ -663,6 +663,8 @@ interface Fetched {
   readonly status: VcsStatusResult | null;
   /** The status stream failed; `status` is still what it showed last. */
   readonly statusFailed: boolean;
+  /** The open commit dialog's status, with the working tree's files. */
+  readonly commitStatus: VcsStatusResult | null;
   readonly editors: ReadonlyArray<EditorId>;
   /** apps/web's remote open state: how an editor here reaches the thread's machine. */
   readonly remote: typeof LiveRemoteOpen.success.Type;
@@ -679,6 +681,9 @@ type Shown = Model & Fetched;
 
 interface CardQueries {
   readonly vcs: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  readonly commitFiles: ReadonlyArray<{
+    readonly result: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  }>;
   readonly access: AsyncResult.AsyncResult<GitAccess, unknown>;
   readonly config: AsyncResult.AsyncResult<ServerConfigSchema, never>;
   readonly settings: AsyncResult.AsyncResult<ClientSettings, never>;
@@ -739,6 +744,7 @@ const shownOf = (model: Model, queries: CardQueries): Shown => ({
   ...model,
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
+  commitStatus: commitFilesStatus(queries.commitFiles),
   editors: editorsOf(queries),
   remote: remoteOf(queries),
   keybindings: keybindingsOf(queries.config),
@@ -785,6 +791,15 @@ export const ThreadDetailsCard = Html.component({
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ThreadDetailsCardMessage.ReceivedStatus() : undefined,
+    },
+    // As apps/web: only the open commit dialog reads the file list.
+    commitFiles: {
+      queryMany: LiveVcsStatus,
+      args: ({ props, model }) =>
+        model.commitOpen
+          ? [{ environmentId: props.environmentId, cwd: props.cwd, withFiles: true }]
+          : [],
+      restore: false,
     },
     access: {
       query: GetGitAccess,
@@ -1494,21 +1509,21 @@ export const ThreadDetailsCard = Html.component({
             model.itemsMenu !== null &&
             itemsMenu(h, m, model.itemsMenu, visible, itemsDefault),
           model.commitOpen &&
-            model.status !== null &&
+            model.commitStatus !== null &&
             CommitDialog(h, {
               key: "commit",
               props: {
                 folderName:
                   props.cwd.split(/[\\/]/).findLast((part) => part.length > 0) ?? props.cwd,
-                branch: model.status.refName,
-                isDefaultBranch: model.status.isDefaultRef,
-                files: model.status.workingTree.files,
+                branch: model.commitStatus.refName,
+                isDefaultBranch: model.commitStatus.isDefaultRef,
+                files: model.commitStatus.workingTree.files,
                 initialMessage: model.commitDraft,
                 canCommit: accessOf(h.queries.access).sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(accessOf(h.queries.access), props.threadId),
                 canOpenFiles:
                   accessOf(h.queries.access).orchestrationOperate &&
-                  model.status.workingTree.rootPath !== undefined,
+                  model.commitStatus.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"
