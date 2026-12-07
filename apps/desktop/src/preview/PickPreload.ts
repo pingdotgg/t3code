@@ -148,13 +148,29 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
 
 type AnnotationTool = "select" | "marquee" | "draw" | "erase";
 
+interface InlineDeclaration {
+  value: string;
+  priority: string;
+}
+
+const readInlineDeclarations = (style: CSSStyleDeclaration): Map<string, InlineDeclaration> => {
+  const declarations = new Map<string, InlineDeclaration>();
+  for (const name of Array.from(style)) {
+    declarations.set(name, {
+      value: style.getPropertyValue(name),
+      priority: style.getPropertyPriority(name),
+    });
+  }
+  return declarations;
+};
+
 interface SelectedElement {
   id: string;
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  // The element's style attribute before its first edit; undefined until edited.
-  baselineStyle: string | null | undefined;
+  // Inline declarations (longhands) as they were before annotation edits first touched them.
+  baselineStyles: Map<string, InlineDeclaration>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -1048,9 +1064,11 @@ function startAnnotation(
   };
 
   const restoreBaselineStyle = (target: SelectedElement): void => {
-    if (target.baselineStyle === undefined) return;
-    if (target.baselineStyle === null) target.element.removeAttribute("style");
-    else target.element.setAttribute("style", target.baselineStyle);
+    if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement)) return;
+    for (const [name, baseline] of target.baselineStyles) {
+      if (baseline.value) target.element.style.setProperty(name, baseline.value, baseline.priority);
+      else target.element.style.removeProperty(name);
+    }
   };
 
   const removeSelected = (target: SelectedElement): void => {
@@ -1070,7 +1088,7 @@ function startAnnotation(
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyle: undefined,
+      baselineStyles: new Map(),
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
     selected.set(element, target);
@@ -1099,14 +1117,21 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
-      if (target.baselineStyle === undefined) {
-        target.baselineStyle = target.element.getAttribute("style");
-      }
       const key = `${target.id}:${property}`;
       const previousValue =
         styleChanges.get(key)?.previousValue ??
         getComputedStyle(target.element).getPropertyValue(property).trim();
+      const before = readInlineDeclarations(target.element.style);
       target.element.style.setProperty(property, value, "important");
+      const after = readInlineDeclarations(target.element.style);
+      for (const name of new Set([...before.keys(), ...after.keys()])) {
+        if (target.baselineStyles.has(name)) continue;
+        const previous = before.get(name) ?? { value: "", priority: "" };
+        const next = after.get(name);
+        if (previous.value !== next?.value || previous.priority !== next?.priority) {
+          target.baselineStyles.set(name, previous);
+        }
+      }
       styleChanges.set(key, {
         targetId: target.id,
         selector: null,
