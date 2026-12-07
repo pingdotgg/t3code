@@ -37,7 +37,10 @@
       "id": "snooze-holds",
       "summary": "A snoozed thread stays snoozed when agents, other sessions or alerts message it; only the user's own message or the timer ends it",
       "terms": ["snooze ends agent message", "snoozed thread wakes", "snooze another agent"],
-      "upstream": ["https://github.com/pingdotgg/t3code/pull/48403"]
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/44933",
+        "https://github.com/pingdotgg/t3code/discussions/18017"
+      ]
     }
   ]
 }
