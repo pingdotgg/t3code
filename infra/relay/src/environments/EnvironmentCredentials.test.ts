@@ -3,6 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentCredentials } from "../persistence/schema.ts";
@@ -141,56 +143,41 @@ describe("EnvironmentCredentials", () => {
     },
   );
 
-  it.effect("revokes active credentials for an environment public key", () => {
-    const updateValues: Array<Record<string, unknown>> = [];
-    const whereConditions: Array<unknown> = [];
+  it.effect("caches rejections for minutes and acceptances for 30 seconds", () => {
+    const lookups: Array<string> = [];
+    let valid = true;
     const fakeDb = {
-      update: (table: unknown) => {
-        expect(table).toBe(relayEnvironmentCredentials);
-        return {
-          set: (values: Record<string, unknown>) => {
-            updateValues.push(values);
-            return {
-              where: (condition: unknown) => {
-                whereConditions.push(condition);
-                return {
-                  returning: () => {
-                    return Effect.succeed([{ credentialId: "credential-1" }]);
-                  },
-                };
-              },
-            };
-          },
-        };
-      },
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => {
+              lookups.push(valid ? "valid" : "rejected");
+              return Effect.succeed(
+                valid
+                  ? [{ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key" }]
+                  : [],
+              );
+            },
+          }),
+        }),
+      }),
     } as unknown as RelayDb.RelayDb["Service"];
 
     return Effect.gen(function* () {
+      EnvironmentCredentials.__resetCredentialCachesForTest();
       const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
-      const revoked = yield* credentials.revokeForEnvironmentPublicKey({
-        environmentId: "env_test",
-        environmentPublicKey: "environment-public-key",
-      });
 
-      expect(revoked).toBe(true);
-      expect(updateValues).toHaveLength(1);
-      expect(updateValues[0]?.revokedAt).toEqual(updateValues[0]?.updatedAt);
-      expect(whereConditions).toHaveLength(1);
+      yield* credentials.authenticate("t3env_live");
+      yield* credentials.authenticate("t3env_live");
+      valid = false;
+      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      yield* TestClock.adjust("31 seconds");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      valid = true;
+      yield* TestClock.adjust("5 minutes");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
 
-      const query = new PgDialect().sqlToQuery(whereConditions[0] as never);
-      expect(query.sql).toContain('"relay_environment_credentials"."environment_id" = $1');
-      expect(query.sql).toContain('"relay_environment_credentials"."environment_public_key" = $2');
-      expect(query.sql).toContain('"relay_environment_credentials"."revoked_at" is null');
-      expect(query.sql).toContain("not exists");
-      expect(query.sql).toContain('"relay_environment_links"."environment_id" = $3');
-      expect(query.sql).toContain('"relay_environment_links"."environment_public_key" = $4');
-      expect(query.sql).toContain('"relay_environment_links"."revoked_at" is null');
-      expect(query.params).toEqual([
-        "env_test",
-        "environment-public-key",
-        "env_test",
-        "environment-public-key",
-      ]);
+      expect(lookups).toEqual(["valid", "rejected"]);
     }).pipe(
       Effect.provide(
         EnvironmentCredentials.layer.pipe(
