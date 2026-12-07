@@ -2,7 +2,7 @@
 
 Read this before working in this checkout. It explains what this branch is, how it differs from
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
-the two working branches below. Never include it, `HANDOVER.md`, the pointers to it in `AGENTS.md`
+the working branch below. Never include it, `HANDOVER.md`, the pointers to it in `AGENTS.md`
 and `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-mcp-fixture.mjs`,
 `scripts/fork-copilot-gaps.txt`, `packages/provider-copilot/src/server/forkLive.ts` and their
 entries in `knip.jsonc` in a pull request to another repository.
@@ -12,36 +12,32 @@ Work in flight, if any, is in [HANDOVER.md](HANDOVER.md).
 ## What this is
 
 `Swiftpaws/t3code` is a personal fork of `pingdotgg/t3code`. Its purpose is one thing: run T3 Code
-with a first-class **GitHub Copilot provider**, built as a Windows desktop app, on top of an upstream
-**release** instead of `main`: the latest nightly or the latest stable release, one working branch
-each.
+with a first-class **GitHub Copilot provider**, built as a Windows desktop app, on top of the latest upstream
+**stable release** instead of `main`.
 
 The provider itself was written by `sensslen` (`sensslen/t3code`, branch
 `feat/github-copilot-provider`, based on upstream `main`). It is not in upstream. This fork carries
 it plus our own fixes.
 
-| Repository         | Role                                                | Git remote                 |
-| ------------------ | --------------------------------------------------- | -------------------------- |
-| `pingdotgg/t3code` | Upstream. Source of release tags.                   | none; fetch by URL         |
-| `sensslen/t3code`  | Author of the Copilot provider. We send fixes here. | `sensslen` (add if absent) |
-| `Swiftpaws/t3code` | This fork.                                          | `origin`                   |
+| Repository         | Role                              | Git remote         |
+| ------------------ | --------------------------------- | ------------------ |
+| `pingdotgg/t3code` | Upstream. Source of release tags. | none; fetch by URL |
+| `sensslen/t3code`  | Author of the Copilot provider.   | none; fetch by URL |
+| `Swiftpaws/t3code` | This fork.                        | `origin`           |
 
 ## Branches
 
-| Branch                                 | What it is                                                                                |
-| -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `feat/github-copilot-provider-nightly` | **Working branch** on the latest nightly (`v*-nightly.*` tag).                            |
-| `feat/github-copilot-provider-stable`  | **Working branch** on the latest stable release (`vX.Y.Z` tag). Same commits on top.      |
-| `copilot/cli-compat-update`            | Our commits alone on top of sensslen's branch. Source of the pull request to sensslen.    |
-| `feat/github-copilot-provider`         | Untouched copy of sensslen's branch, for reference. Re-copy it on request; never edit it. |
-| `main`                                 | Copy of upstream `main` from the last sync. Not used for work.                            |
+| Branch                                | What it is                                                                                |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `feat/github-copilot-provider-stable` | **Working branch** on the latest stable release (`vX.Y.Z` tag).                           |
+| `feat/github-copilot-provider`        | Untouched copy of sensslen's branch, for reference. Re-copy it on request; never edit it. |
+| `main`                                | Copy of upstream `main` from the last sync. Not used for work.                            |
 
 ## How the working branch is layered
 
 Bottom to top:
 
-1. An upstream release commit: a `v*-nightly.*` tag for the nightly branch, a `vX.Y.Z` tag for the
-   stable one.
+1. An upstream stable release commit, a `vX.Y.Z` tag.
 2. sensslen's provider, squashed into one commit:
    `feat(provider-copilot): add GitHub Copilot provider on @microsoft/copilot-sdk v2`.
 3. Our commits, everything above that one.
@@ -72,7 +68,6 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
   other platforms have no such package and still start `copilot` from `PATH`. It adds about 90 MB
   to the installer and 125 loose files, for which the Windows payload file limit was raised to 260
   (a v0.1.14 build has 229).
-- The three entries above are on the stable branch only so far.
 - A Windows-only test fix, tests for the above, and `docs/user/providers-copilot.md`.
 
 ## Why the SDK pin matters
@@ -94,12 +89,11 @@ or on Windows clearing Binary path.
    the release is young; keep that line and drop the previous version's.
 3. Compare the old and new SDK typings for changes to what the provider uses, and confirm the
    protocol range.
-4. Commit on both working branches, then cherry-pick onto `copilot/cli-compat-update` if the pull
-   request to sensslen is still open.
+4. Commit on the working branch.
 
 ### Moving to a newer release, or picking up new sensslen commits
 
-Rebuild the working branch: new release tag of its channel, then sensslen's provider squashed on top, then our
+Rebuild the working branch: the new stable release tag, then sensslen's provider squashed on top, then our
 commits cherry-picked in order (including the one that adds this file). Drop any of our commits
 sensslen has merged. Put each commit's own lockfile change in that commit (run
 `pnpm install --lockfile-only` per commit) so every commit installs. This rewrites the branch, so ask
@@ -155,11 +149,11 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
    Providers shows the SDK's `copilotCliVersion` with Binary path empty and the on-demand
    switch, and one Copilot thread streams a reply.
 
-## Pull request to sensslen
+## Our fixes and sensslen
 
-`sensslen/t3code` pull request 2, from `copilot/cli-compat-update`, offers our commits back. Once
-merged, those commits arrive with sensslen's provider and no longer need carrying. Check its state
-before a rebuild or a pin bump.
+Nothing of ours is on offer to sensslen. Pull request 2 offered our commits back; sensslen closed
+it unmerged on 2026-12-07 and merged their own pull request 3, which covers the same ground their
+way. When their branch gains a fix we also carry, drop ours at the next rebuild.
 
 ## This machine (Windows)
 

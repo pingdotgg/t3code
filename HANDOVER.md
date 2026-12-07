@@ -7,18 +7,19 @@ fork-only: never include it in a pull request to another repository.
 
 ## State
 
-| Thing                                  | State                                                                       |
-| -------------------------------------- | --------------------------------------------------------------------------- |
-| `feat/github-copilot-provider-stable`  | `6dd28744c4` on `v0.1.14`, the latest stable. Built and tested on Windows.  |
-| `feat/github-copilot-provider-nightly` | `5b1a02d133` on `v0.1.15-nightly.20261207.5851`. Latest nightly is `.5864`. |
-| sensslen's branch                      | `b5737d1352`. We carry it squashed at `23c2970fbd`, so it is newer.         |
-| `@microsoft/copilot-sdk`               | Pinned 2.0.8 (Copilot 1.0.121). 2.0.9 (Copilot 1.0.122) is out.             |
+| Thing                                 | State                                                                      |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `feat/github-copilot-provider-stable` | `6dd28744c4` on `v0.1.14`, the latest stable. Built and tested on Windows. |
+| sensslen's branch                     | `b5737d1352`. We carry it squashed at `23c2970fbd`, so it is newer.        |
+| `@microsoft/copilot-sdk`              | Pinned 2.0.8 (Copilot 1.0.121). 2.0.9 (Copilot 1.0.122) is out.            |
 
 Refresh these with `node scripts/fork-check.ts status`.
 
-The stable branch has five provider commits the nightly branch lacks, oldest first. It also has
-the commits after `6dd28744c4` that add this file and the `dry` and `live` checks; nightly needs
-those too, because the `FORK.md` it takes from stable tells agents to run them.
+Stable is the only working branch. The owner had the nightly branch (`5b1a02d133`),
+`copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
+2026-12-07; nothing on them was missing from stable.
+
+The newest provider commits on stable, oldest first:
 
 | Commit       | What it does                                                                                    |
 | ------------ | ----------------------------------------------------------------------------------------------- |
@@ -88,6 +89,12 @@ that mode is meant to approve; not investigated, since the owner does not use it
 Not testable there: the Default / Long context choice (`auto` has no long-context tier) and the
 incompatible-CLI error (no incompatible CLI at hand). Both have unit tests only.
 
+### `fork-check.ts` on Windows
+
+`status` and `verify` took the provider commit itself as the release base on Windows, because
+cmd.exe eats the caret in `<commit>^`. They now use `~1`. `verify` has not been rerun on Windows
+since; do that at the next rebuild.
+
 ### `fork-check.ts dry` and `live`
 
 Both are new and have only run on the owner's Windows machine:
@@ -103,7 +110,7 @@ Both are new and have only run on the owner's Windows machine:
 
 ## Open work
 
-Nothing here is started. Items 1 to 3 are best done as one rebuild of each working branch, following
+Nothing here is started. Items 1 to 3 are best done as one rebuild of the working branch, following
 "Moving to a newer release, or picking up new sensslen commits" in `FORK.md`. Rebuilds rewrite the
 branch: ask the owner before force-pushing.
 
@@ -125,16 +132,10 @@ branch: ask the owner before force-pushing.
    - Its typings still have `maxPromptTokens` and no `contextMax`, so `copilotContextTiers`
      (`copilotSdkEvents.ts`) should keep its sizes. Confirm on a sign-in that lists named models.
    - `@microsoft/copilot-sdk-win32-x64@2.0.9` has 122 files; the payload limit is 260.
-3. **Bring the nightly branch level.** Move it to the latest nightly and put the stable-only
-   commits on it. `FORK.md` on stable is the newer text; take it over nightly's and then remove the
-   line "The three entries above are on the stable branch only so far."
-4. **Fix the stable provider commit message.** `34178749a7` still says it sits on nightly
+3. **Fix the stable provider commit message.** `34178749a7` still says it sits on nightly
    `v0.1.15-nightly.20261207.5851`. Reword it during the next rebuild of stable. A force-push only
    to reword it was refused once in a cloud session, so do it as part of a rebuild the owner has
    approved.
-5. **Update "Pull request to sensslen" in `FORK.md`.** It still describes pull request 2 as the way
-   our fixes go back. sensslen merged their own pull request 3 instead (2026-12-07 10:35 UTC) and
-   closed pull request 2 without merging it twelve minutes later. Rewrite the section to say so.
 
 ### Declined or parked
 
@@ -148,7 +149,7 @@ branch: ask the owner before force-pushing.
 
 - Keep our runtime shipping over sensslen's approach for now; merge sensslen's work later.
 - On-demand MCP tool loading stays on by default.
-- No pull request to any repository unless asked. Work lands by pushing to the working branches.
+- No pull request to any repository unless asked. Work lands by pushing to the working branch.
 - Explanations brief and to the point.
 
 ## Working in a cloud session
@@ -157,8 +158,7 @@ branch: ask the owner before force-pushing.
   `scripts/fork-check.ts verify` and the desktop build tests also need.
 - The container has Node 22 and no Playwright Chromium 1248, so
   `Orchestrator.control-reads.test.ts` and the browser tests fail there on a bare release tag too.
-- The GitHub API for `sensslen/t3code` is blocked, so `fork-check.ts status` prints "state
-  unavailable" for the pull request. Anonymous git works: `git ls-remote` and
+- The GitHub API for `sensslen/t3code` is blocked. Anonymous git works: `git ls-remote` and
   `git fetch https://github.com/sensslen/t3code refs/pull/<n>/head`.
 - There is no Windows machine and no Copilot sign-in, so `fork-check.ts live` cannot run there.
   `fork-check.ts dry` can: it starts the SDK's Linux runtime and expects the pinned Copilot

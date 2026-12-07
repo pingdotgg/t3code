@@ -36,6 +36,7 @@ function tail(text: string, lines = 40) {
   return text.trimEnd().split("\n").slice(-lines).join("\n");
 }
 
+// `~1` and not `^`: cmd.exe, which runs these commands on Windows, eats a caret.
 function providerCommit(ref = "HEAD") {
   const sha = run(
     `git log -1 --format=%H --fixed-strings --grep="${PROVIDER_SUBJECT}" ${ref}`,
@@ -72,7 +73,7 @@ function sdkPin() {
 
 function status() {
   const provider = providerCommit();
-  const base = run(`git rev-parse ${provider}^`).out.trim();
+  const base = run(`git rev-parse ${provider}~1`).out.trim();
   const tags = upstreamTags();
   const baseTag = [...tags].find(([, sha]) => sha === base)?.[0] ?? `unknown tag (${base})`;
   const channel = CHANNELS.stable.test(baseTag) ? "stable" : "nightly";
@@ -95,11 +96,6 @@ function status() {
   const stable = run(`npm view ${SDK} version`).out.trim();
   console.log(
     `sdk       pinned ${pinned}, latest stable ${stable}${stable === pinned ? "" : "  <- newer"}`,
-  );
-
-  const pr = run("gh api repos/sensslen/t3code/pulls/2 --jq .state,.merged");
-  console.log(
-    `pr        sensslen#2 ${pr.ok ? pr.out.trim().replace("\n", " merged=") : "state unavailable"}`,
   );
 }
 
@@ -177,7 +173,7 @@ function runtimeChecks(mode: "dry" | "live", flags: ReadonlyArray<string>) {
 type Step = { name: string; check: () => { ok: boolean; detail?: string } };
 
 function verify(old: string | undefined) {
-  const base = run(`git rev-parse ${providerCommit()}^`).out.trim();
+  const base = run(`git rev-parse ${providerCommit()}~1`).out.trim();
   const steps: Step[] = [
     {
       name: "conflict markers",
@@ -278,7 +274,7 @@ function verify(old: string | undefined) {
   }
 
   if (old !== undefined) {
-    const oldBase = run(`git rev-parse ${providerCommit(old)}^`).out.trim();
+    const oldBase = run(`git rev-parse ${providerCommit(old)}~1`).out.trim();
     const pairs = run(`git range-diff --no-color ${oldBase}..${old} ${base}..HEAD`).out.split("\n");
     const changed: string[] = [];
     for (const [index, line] of pairs.entries()) {
