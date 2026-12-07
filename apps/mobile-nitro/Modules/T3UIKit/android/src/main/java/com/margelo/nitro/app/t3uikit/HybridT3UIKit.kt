@@ -33,6 +33,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -92,6 +93,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     mainHandler.post {
       styleTabBar(activity)
       AndroidHitchMonitor.attach(activity)
+      // A recreated Activity holds the camera's result under the same key until it is re-registered.
+      pendingCapture?.let { registerCapture(activity, it) }
     }
   }
 
@@ -880,6 +883,47 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  override fun takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.async {
+      if (!requestCameraPermission().await()) throw Error("Camera access was denied.")
+      val dir = File(AndroidHost.context.cacheDir, "t3code/camera").apply { mkdirs() }
+      val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+      try {
+        val taken = suspendCancellableCoroutine<Boolean> { cont ->
+          mainHandler.post {
+            val activity = runCatching { AndroidHost.activity }.getOrNull()
+            if (activity == null) {
+              if (cont.isActive) cont.resume(false)
+              return@post
+            }
+            // Both captures share one result key, so an older one can never be delivered; settle it.
+            pendingCapture?.let { finishCapture(it, Result.success(false)) }
+            val capture = PendingCapture { result -> if (cont.isActive) cont.resumeWith(result) }
+            cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
+            try {
+              val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+              pendingCapture = capture
+              registerCapture(activity, capture)
+              capture.launcher?.launch(uri)
+            } catch (error: Exception) {
+              finishCapture(capture, Result.failure(error))
+            }
+          }
+        }
+        if (!taken || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = true,
+          )
+        }
+      } finally {
+        file.delete()
+      }
+    }
+
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
@@ -928,6 +972,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  // Android opens images in the ImagePreview screen instead; JS never calls these there.
+  override fun presentImageViewer(
+    items: Array<ImageViewerItem>,
+    selectedIndex: Double,
+    labels: ImageViewerLabels,
+    onDismiss: Callback<() -> Unit>,
+  ) {
+    onDismiss.callAndForget()
+  }
+
+  override fun updateImageViewer(index: Double, url: String) {}
+
   override fun impactHaptic() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
@@ -948,12 +1004,57 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     AndroidHitchMonitor.clear()
   }
 
+  override fun preloadSymbols(symbols: Array<SymbolPreload>) {}
+
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.async {
       val png = withContext(Dispatchers.Default) {
         SvgRasterizer.rasterizeToPng(svg, pixelSize.toInt())
       }
       ArrayBuffer.copy(ByteBuffer.wrap(png))
+    }
+
+  override fun videoPoster(url: String, maxEdge: Double): Promise<ArrayBuffer> =
+    Promise.async {
+      val jpeg = withContext(Dispatchers.IO) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+          if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
+          else retriever.setDataSource(url, HashMap())
+          val edge = maxEdge.toInt()
+          // A scaled decode keeps a 4K frame from costing tens of MB per poster.
+          val frame =
+            (if (android.os.Build.VERSION.SDK_INT >= 27) {
+              retriever.getScaledFrameAtTime(
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+            } else {
+              retriever.getFrameAtTime(0)
+            }) ?: error("The video has no frame to show.")
+          val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
+          val poster =
+            if (scale < 1.0) {
+              android.graphics.Bitmap.createScaledBitmap(
+                frame,
+                maxOf(1, (frame.width * scale).toInt()),
+                maxOf(1, (frame.height * scale).toInt()),
+                true,
+              )
+            } else {
+              frame
+            }
+          try {
+            java.io.ByteArrayOutputStream().also {
+              poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
+            }.toByteArray()
+          } finally {
+            if (poster !== frame) poster.recycle()
+            frame.recycle()
+          }
+        } finally {
+          retriever.release()
+        }
+      }
+      ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
     }
 
   override fun setFocusedTextSelection(start: Double, end: Double) {
@@ -1112,7 +1213,27 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
+  private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
+    var launcher: ActivityResultLauncher<Uri>? = null
+  }
+
+  private fun registerCapture(activity: FragmentActivity, capture: PendingCapture) {
+    capture.launcher = activity.activityResultRegistry.register(
+      CAPTURE_KEY,
+      ActivityResultContracts.TakePicture(),
+    ) { saved -> finishCapture(capture, Result.success(saved)) }
+  }
+
+  private fun finishCapture(capture: PendingCapture, result: Result<Boolean>) {
+    if (pendingCapture === capture) pendingCapture = null
+    capture.launcher?.unregister()
+    capture.launcher = null
+    capture.onDone(result)
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
+    private const val CAPTURE_KEY = "t3_uikit_camera_photo"
+    @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)

@@ -65,7 +65,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
-import { Icon } from "../../ui/Icon.tsx";
+import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -444,6 +444,37 @@ const DONE_STATUS: StatusEntry = {
   color: (theme) => theme.done,
 };
 
+const preloadedTones = new WeakSet<ThreadRowTone>();
+
+/** Draws every symbol a row can show in `tone` once, before a row needs one inside its bind. */
+function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
+  if (preloadedTones.has(tone)) return;
+  preloadedTones.add(tone);
+  const attention = tone.status ?? theme.warningForeground;
+  preloadIcons([
+    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
+      name: entry.icon,
+      size: 13,
+      color: tone.status ?? entry.color(theme),
+    })),
+    { name: "alarm", size: 13, color: attention },
+    { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
+    { name: "exclamationmark.triangle", size: 11, color: attention },
+    { name: "tray.and.arrow.up", size: 12, color: tone.muted },
+    { name: "pin", size: 11, color: tone.muted },
+    ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
+      name: "square.3.layers.3d",
+      size: 12,
+      color,
+    })),
+    ...Object.values(ENVIRONMENT_MACHINE_SYMBOLS).map((name) => ({
+      name,
+      size: 13,
+      color: tone.tertiary,
+    })),
+  ]);
+}
+
 type StatusThread = Parameters<typeof resolveThreadListV2RowStatus>[0] &
   Pick<EnvironmentThreadShell, "goal" | "runtime">;
 
@@ -523,6 +554,8 @@ function SearchMatchExcerpt(props: {
         fontWeight="medium"
         color={isUser ? tone.secondary : (tone.status ?? theme.online)}
         numberOfLines={1}
+        // The segments of a snippet meet at spaces, and core-text gives a trailing space no width.
+        iosRenderer="label"
         layout={{ flexShrink: 0 }}
         style={props.style}
       >
@@ -537,6 +570,7 @@ function SearchMatchExcerpt(props: {
           fontWeight={part.highlighted ? "bold" : "regular"}
           color={part.highlighted ? tone.foreground : (tone.status ?? tone.muted)}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flexShrink: part.highlighted ? 0 : 1 }}
           style={props.style}
         >
@@ -959,6 +993,7 @@ function defaultThreadCard(
             fontSize={13}
             color={error.color}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_ONE_LAYOUT}
             style={fadeStyle}
           >
@@ -978,6 +1013,7 @@ function defaultThreadCard(
               fontSize={13}
               color={tone.tertiary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
               style={fadeStyle}
             >
@@ -1034,6 +1070,7 @@ function defaultThreadCard(
                 fontSize={12}
                 color={tone.tertiary}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 ellipsizeMode="tail"
                 layout={PROVIDER_NAME_LAYOUT}
                 style={fadeStyle}
@@ -1267,6 +1304,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const canSwipe =
     canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
+    if (!canSwipe) return [];
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
     const primary = PRIMARY_SWIPE[swipeActions.primary];
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
@@ -1371,6 +1409,7 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
+  preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context.selected) : null;
   const usesCustomLayout =
@@ -1432,6 +1471,7 @@ function ThreadListRowView(props: ThreadRowData) {
             fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
             color={tone.status ?? (inFolder ? tone.foreground : tone.muted)}
             numberOfLines={1}
+            iosRenderer="core-text"
             style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {thread.title}
@@ -1545,29 +1585,23 @@ function ThreadListRowView(props: ThreadRowData) {
     </Pressable>
   );
 
-  const withMenu = (
-    <ContextMenu
-      items={menuItems}
-      onSelect={(id) => void handleAction(id)}
-      {...(sidebarPane && !canSwipe ? { layout: SIDEBAR_ROW_LAYOUT } : {})}
-    >
-      {row}
-    </ContextMenu>
-  );
-  if (!canSwipe) return withMenu;
+  // The swipe view stays mounted while the row cannot swipe: swiping becomes available once the
+  // host answers, and a row whose root changed then would be built a second time.
   return (
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
       {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
       onAction={handleAction}
     >
-      {withMenu}
+      <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
+        {row}
+      </ContextMenu>
     </SwipeActions>
   );
 }
