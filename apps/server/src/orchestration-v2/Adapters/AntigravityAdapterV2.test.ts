@@ -4537,7 +4537,7 @@ describe("AntigravityAdapterV2 empty model catalog recovery", () => {
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
             Effect.map((runtime) =>
-              generation !== 2
+              generation !== 2 && generation !== 3
                 ? runtime
                 : {
                     ...runtime,
@@ -4609,7 +4609,30 @@ describe("AntigravityAdapterV2 empty model catalog recovery", () => {
       assert.equal((startError.cause as { _tag?: string })._tag, "AcpRequestError");
       assert.equal((startError.cause as { code?: number }).code, -32603);
 
-      // Turn 2 retries after connectivity returns: must spawn generation 3 and succeed.
+      // A second offline retry goes through resumeThread and must keep the native session intact.
+      const offlineResumeError = yield* session
+        .resumeThread({
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+        })
+        .pipe(Effect.flip);
+      assert.equal(spawns, 3);
+      assert.instanceOf(offlineResumeError, ProviderAdapter.ProviderAdapterResumeThreadError);
+      const resumeError = offlineResumeError as ProviderAdapter.ProviderAdapterResumeThreadError;
+      assert.isTrue(resumeError.nativeSessionIntact);
+      assert.equal((resumeError.cause as { _tag?: string })._tag, "AcpRequestError");
+      assert.equal((resumeError.cause as { code?: number }).code, -32603);
+
+      // Retrying after connectivity returns spawns generation 4, resumes the same session, and succeeds.
+      const resumed = yield* session.resumeThread({
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal(spawns, 4);
+      assert.equal(resumed.status, "idle");
+
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
       yield* session.events.pipe(
         Stream.runForEach((event) => Queue.offer(events, event)),
@@ -4618,7 +4641,7 @@ describe("AntigravityAdapterV2 empty model catalog recovery", () => {
       yield* session.startTurn(
         makeTurnInput({
           threadId,
-          providerThread,
+          providerThread: resumed,
           instanceId,
           modelSelection,
           runtimePolicy,
@@ -4627,7 +4650,7 @@ describe("AntigravityAdapterV2 empty model catalog recovery", () => {
           messageText: "Retry after reconnect",
         }),
       );
-      assert.equal(spawns, 3);
+      assert.equal(spawns, 4);
       let terminal:
         | Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
         | undefined;

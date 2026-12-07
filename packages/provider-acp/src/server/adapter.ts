@@ -12529,6 +12529,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       providerSessionId: input.providerSessionId,
                       providerThreadId: threadInput.providerThread.id,
                       cause,
+                      ...(refusedWithSessionIntact(cause) ||
+                      flavor.restartRuntimeAfterConfigurationError?.(cause) === true
+                        ? { nativeSessionIntact: true }
+                        : {}),
                     }),
                 ),
               ),
