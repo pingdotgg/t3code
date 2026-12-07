@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createChatCanvasStore,
   resolveChatCanvasModel,
+  selectCanvasMeasurements,
   type ChatCanvasMeasurements,
 } from "./canvasStore";
 
@@ -51,5 +52,16 @@ describe("chat canvas model", () => {
     store.getState().setMeasurements({ ...measurements(1400), narrowestWidth: 900 }, false);
     expect(store.getState().measurements.narrowestWidth).toBe(900);
     expect(store.getState()).not.toBe(measured);
+  });
+
+  it("lays out an animated panel toggle at the narrower of the two widths", () => {
+    const store = createChatCanvasStore();
+    store.getState().setMeasurements(measurements(1400), false);
+    store.getState().setMeasurements(measurements(900), true);
+    const open = store.getState().measurements;
+    expect(selectCanvasMeasurements(store.getState(), false, false).width).toBe(1400);
+    expect(selectCanvasMeasurements(store.getState(), false, true)).toBe(open);
+    store.getState().setMeasurements(measurements(1400), false);
+    expect(selectCanvasMeasurements(store.getState(), true, true)).toBe(open);
   });
 });

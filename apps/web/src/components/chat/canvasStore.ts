@@ -106,8 +106,22 @@ export const createChatCanvasStore = () =>
 
 export type ChatCanvasStore = ReturnType<typeof createChatCanvasStore>;
 
-export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanelOpen: boolean) =>
-  state.measurementsByRightPanel[rightPanelOpen ? "open" : "closed"] ?? state.measurements;
+const narrowestWidth = (measurements: ChatCanvasMeasurements) =>
+  measurements.narrowestWidth ?? measurements.width;
+
+export const selectCanvasMeasurements = (
+  state: ChatCanvasStoreState,
+  rightPanelOpen: boolean,
+  panelAnimated: boolean,
+) => {
+  const remembered = state.measurementsByRightPanel[rightPanelOpen ? "open" : "closed"];
+  if (!remembered) return state.measurements;
+  // An animated toggle passes through both widths before the canvas measures the transition;
+  // laying out at the wider one first mounts the details card only to remove it before paint.
+  return panelAnimated && narrowestWidth(state.measurements) < narrowestWidth(remembered)
+    ? state.measurements
+    : remembered;
+};
 
 export function resolveChatCanvasModel({
   measurements,
