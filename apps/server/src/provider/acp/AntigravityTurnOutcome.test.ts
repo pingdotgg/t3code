@@ -2253,6 +2253,282 @@ describe("watchAntigravityPromptOutcome", () => {
         7,
         "over-budget unanchored rows without leading small text fields must remain conservatively unproven",
       );
+
+      // Prefix extraction also bounds total and per-row SQLite BLOB source bytes even when rows
+      // carry a small leading text field followed by a multi-MiB attachment.
+      const singleOverRowBudgetProto = Buffer.concat([
+        encodeProtoLengthDelimited(1, Buffer.from("continue")),
+        encodeProtoLengthDelimited(2, Buffer.alloc(2_500_000, 0xff)),
+      ]);
+      writeResumedEdgeSteps([[USER_INPUT, 3, singleOverRowBudgetProto]]);
+      const singleRowBudgetCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(
+        singleRowBudgetCheck.remainingUnanchoredPriorPromptCount,
+        1,
+        "a single protobuf row above the prefix source-row cap must stay conservatively unproven",
+      );
+
+      const withinSingleRowProto = Buffer.concat([
+        encodeProtoLengthDelimited(1, Buffer.from("continue")),
+        encodeProtoLengthDelimited(2, Buffer.alloc(1_200_000, 0xff)),
+      ]);
+      writeResumedEdgeSteps(
+        Array.from({ length: 3 }, () => [USER_INPUT, 3, withinSingleRowProto] as const),
+      );
+      const withinAggregatePrefixBudgetCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 3,
+          unanchoredPriorPromptTexts: Array.from({ length: 3 }, () => "continue"),
+        },
+      );
+      assert.equal(
+        withinAggregatePrefixBudgetCheck.remainingUnanchoredPriorPromptCount,
+        0,
+        "rows within both per-row and aggregate prefix source budgets still match their leading text field",
+      );
+
+      writeResumedEdgeSteps(
+        Array.from({ length: 4 }, () => [USER_INPUT, 3, withinSingleRowProto] as const),
+      );
+      const overAggregatePrefixBudgetCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 4,
+          unanchoredPriorPromptTexts: Array.from({ length: 4 }, () => "continue"),
+        },
+      );
+      assert.equal(
+        overAggregatePrefixBudgetCheck.remainingUnanchoredPriorPromptCount,
+        4,
+        "rows exceeding the aggregate prefix source-byte budget must stop calling substr and remain unproven",
+      );
+
+      // Compacting a confirmed-absent upper bound alongside its inserted successor D must keep
+      // the wake boundary pinned at D across repeated lookups instead of jumping forward to E.
+      const serviceUnavailableError = Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+      );
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const absentCompactBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const absentCompactChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "compact-b", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "compact-c", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "compact-d", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "compact-e", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const compactBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        absentCompactBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: absentCompactBase,
+          promptSequence: { chain: absentCompactChain, targetIndex: 0 },
+        },
+      );
+      const compactCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        absentCompactBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: absentCompactBase,
+          promptSequence: { chain: absentCompactChain, targetIndex: 1 },
+        },
+      );
+      const compactDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        absentCompactBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: absentCompactBase,
+          promptSequence: { chain: absentCompactChain, targetIndex: 2 },
+        },
+      );
+      const compactECheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        absentCompactBase,
+        {
+          priorPromptCount: 3,
+          promptCountBaseline: absentCompactBase,
+          promptSequence: { chain: absentCompactChain, targetIndex: 3 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("compact-b")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("compact-d")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+        [USER_INPUT, 3, Buffer.from("compact-e")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const absentCompactFallback = () => [compactCCheck, compactDCheck, compactECheck];
+      assert.isUndefined(
+        yield* compactBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: absentCompactFallback,
+            boundErrorToOwnUserInput: true,
+          },
+        ),
+        "first bounded lookup through absent C must stop at D and ignore D's 503",
+      );
+      assert.equal(
+        absentCompactChain.baseIndex,
+        3,
+        "lookup #1 must compact B, absent C, and D so only E remains in chain.entries",
+      );
+      assert.isUndefined(
+        yield* compactBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: absentCompactFallback,
+            boundErrorToOwnUserInput: true,
+          },
+        ),
+        "second bounded lookup after compaction must stay pinned at D and never read D's 503",
+      );
+      assert.isDefined(
+        yield* compactBCheck.ownUserInputIndex!(0, {
+          stopBeforeUserInputAfter: absentCompactFallback,
+          requireUserInputUpperBound: true,
+        }),
+        "strict upper-bound lookup after compaction must still resolve B's own input strictly before D",
+      );
+
+      // A non-strict wake check with an ambiguous duplicate upper bound must clamp at the
+      // earliest candidate row rather than reading unbounded into the active turn's 502.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const ambiguousDupWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const ambiguousDupWakeChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: false, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const ambiguousWakePrevCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        ambiguousDupWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: ambiguousDupWakeBase,
+          promptSequence: { chain: ambiguousDupWakeChain, targetIndex: 0 },
+        },
+      );
+      const ambiguousWakeActiveCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        ambiguousDupWakeBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: ambiguousDupWakeBase,
+          promptSequence: { chain: ambiguousDupWakeChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+      ]);
+      assert.isUndefined(
+        yield* ambiguousWakePrevCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => ambiguousWakeActiveCheck,
+          },
+        ),
+        "non-strict wake check must clamp before an ambiguous duplicate upper bound instead of consuming the active turn's 502",
+      );
+      // A genuine wake error strictly before the ambiguous duplicate row is still caught on a
+      // non-strict check, while a strict check stays conservative and returns undefined.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const preAmbiguousWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const preAmbiguousWakeChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: false, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const preAmbiguousWakePrevCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        preAmbiguousWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: preAmbiguousWakeBase,
+          promptSequence: { chain: preAmbiguousWakeChain, targetIndex: 0 },
+        },
+      );
+      const preAmbiguousWakeActiveCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        preAmbiguousWakeBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: preAmbiguousWakeBase,
+          promptSequence: { chain: preAmbiguousWakeChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      const preAmbiguousWakeOutcome = yield* preAmbiguousWakePrevCheck(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => preAmbiguousWakeActiveCheck,
+        },
+      );
+      assert.isTrue(
+        preAmbiguousWakeOutcome !== undefined &&
+          preAmbiguousWakeOutcome !== "completed" &&
+          preAmbiguousWakeOutcome !== "inconclusive" &&
+          preAmbiguousWakeOutcome.failure.code === "502 Bad Gateway",
+        "non-strict wake check must still catch a wake error strictly before the ambiguous duplicate row while excluding the 503 after it",
+      );
+      assert.isUndefined(
+        yield* preAmbiguousWakePrevCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => preAmbiguousWakeActiveCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict upper-bound check must still treat an ambiguous duplicate upper bound as unresolved",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

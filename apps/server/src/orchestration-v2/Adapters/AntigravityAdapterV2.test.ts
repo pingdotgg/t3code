@@ -1820,6 +1820,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       notification: EffectAcpSchema.SessionNotification,
     ) => Effect.Effect<void>;
     readonly onUserInputProbe?: (found: boolean) => Effect.Effect<void>;
+    readonly onOwnUserInputIndexLookup?: () => Effect.Effect<void>;
     readonly onInitialPrompt?: (input: {
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
       readonly promptOptions: Parameters<
@@ -2039,21 +2040,37 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                     ),
                 }),
             ...(baseFlavor.watchPromptOutcome === undefined ||
-            options?.onUserInputProbe === undefined
+            (options?.onUserInputProbe === undefined &&
+              options?.onOwnUserInputIndexLookup === undefined)
               ? {}
               : {
                   watchPromptOutcome: (sessionId, turnStart, watchOptions) =>
                     baseFlavor.watchPromptOutcome!(sessionId, turnStart, watchOptions).pipe(
                       Effect.map((check) => {
                         const originalHasUserInput = check.hasUserInputSinceBaseline;
-                        return originalHasUserInput === undefined
-                          ? check
-                          : Object.assign(check, {
-                              hasUserInputSinceBaseline: () =>
-                                originalHasUserInput().pipe(
-                                  Effect.tap((found) => options.onUserInputProbe!(found)),
-                                ),
-                            });
+                        const originalOwnUserInputIndex = check.ownUserInputIndex;
+                        return Object.assign(check, {
+                          ...(originalHasUserInput !== undefined &&
+                          options?.onUserInputProbe !== undefined
+                            ? {
+                                hasUserInputSinceBaseline: () =>
+                                  originalHasUserInput().pipe(
+                                    Effect.tap((found) => options.onUserInputProbe!(found)),
+                                  ),
+                              }
+                            : {}),
+                          ...(originalOwnUserInputIndex !== undefined &&
+                          options?.onOwnUserInputIndexLookup !== undefined
+                            ? {
+                                ownUserInputIndex: (
+                                  ...args: Parameters<typeof originalOwnUserInputIndex>
+                                ) =>
+                                  options.onOwnUserInputIndexLookup!().pipe(
+                                    Effect.andThen(() => originalOwnUserInputIndex(...args)),
+                                  ),
+                              }
+                            : {}),
+                        });
                       }),
                     ),
                 }),
@@ -7082,6 +7099,95 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           finishedTerminal?.type === "turn.terminal" && finishedTerminal.status,
           "completed",
           "failure-only steer fallback must shift its USER_INPUT offset so Prompt A's delayed 502 is ignored once Steer B's USER_INPUT commits",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "revalidates immediate post-probe settlement when a duplicate prompt commits its error exclusion boundary",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-immediate-dup-exclusion-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        let turnCStarted = false;
+        let turnCRowsCommitted = false;
+        let ownUserInputLookups = 0;
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            hasPendingReply: () =>
+              Effect.sync(() => {
+                if (turnCStarted && !turnCRowsCommitted) {
+                  // A delayed predecessor 502 lands just before the post-probe SQLite read.
+                  appendStatusSteps([[17, 3, badGateway]]);
+                }
+                return false;
+              }),
+            onOwnUserInputIndexLookup: () =>
+              Effect.sync(() => {
+                if (!turnCStarted || turnCRowsCommitted) return;
+                ownUserInputLookups += 1;
+                turnCRowsCommitted = true;
+                // Turn C's duplicate "continue" + clean reply commit right before ownership
+                // revalidation; ownUserInputIndex() still returns undefined (B & C are both
+                // "continue"), while errorExclusionIndex advances past the stale 502.
+                appendStatusSteps([
+                  [14, 3, Buffer.from("continue")],
+                  [15, 3, Buffer.from("Turn C clean reply.")],
+                ]);
+              }),
+            onSteerPrompt: ({ attempt, send }) => {
+              if (attempt === 1) {
+                return Effect.fail(
+                  EffectAcpErrors.AcpRequestError.internalError("Turn B rejected before insertion"),
+                );
+              }
+              return Effect.gen(function* () {
+                turnCStarted = true;
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Turn C clean reply." },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                return { stopReason: "end_turn" as const };
+              });
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Prompt A reply.")],
+        ]);
+        // Turn B sends "continue" and rejects before insertion.
+        yield* opened.startTurn(2, false, "continue");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "failed");
+        // Turn C retries "continue" and settles immediately with no background work.
+        yield* opened.startTurn(3, false, "continue");
+        const turn3Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn3Terminal = turn3Done.at(-1);
+        assert.isAtLeast(
+          ownUserInputLookups,
+          1,
+          "immediate post-probe settlement must invoke ownership revalidation after seeing the stale 502",
+        );
+        assert.equal(
+          turn3Terminal?.type === "turn.terminal" && turn3Terminal.status,
+          "completed",
+          "immediate post-probe revalidation must recheck when ownUserInputIndex() is undefined so a newly committed duplicate errorExclusionIndex clears the predecessor 502",
         );
       }).pipe(Effect.provide(layerSession)),
   );

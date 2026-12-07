@@ -336,6 +336,8 @@ const normalizeUnanchoredPromptNeedles = (
 };
 
 const MAX_UNANCHORED_PROTO_PREFIX_BYTES = 16 * 1024;
+const MAX_UNANCHORED_PREFIX_SOURCE_ROW_BYTES = 2 * 1024 * 1024;
+const MAX_UNANCHORED_PREFIX_SOURCE_TOTAL_BYTES = 4 * 1024 * 1024;
 
 // Extracts only complete, small protobuf text fields from a bounded leading prefix so
 // multi-MiB attachment rows never need to be loaded or decoded in full.
@@ -425,7 +427,7 @@ const loadPreparedUnanchoredRows = (
     .prepare(
       `SELECT idx,
          typeof(step_payload) AS payloadType,
-         CASE typeof(step_payload) WHEN 'blob' THEN length(step_payload) ELSE length(CAST(step_payload AS BLOB)) END AS size
+         octet_length(step_payload) AS size
        FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT ?`,
     )
     .all(maxInclusiveIndex, USER_INPUT_STEP_TYPE, rowLimit)
@@ -436,6 +438,7 @@ const loadPreparedUnanchoredRows = (
     "SELECT substr(step_payload, 1, ?) AS prefix FROM steps WHERE idx = ?",
   );
   let decodedBytes = 0;
+  let prefixSourceBytes = 0;
   const rows: Array<PreparedUnanchoredRow> = [];
   for (const meta of metaRows) {
     if (typeof meta?.idx !== "number") continue;
@@ -459,8 +462,12 @@ const loadPreparedUnanchoredRows = (
     } else if (
       meta.payloadType === "blob" &&
       size > MAX_ALIGNMENT_SINGLE_ROW_BYTES &&
+      size <= MAX_UNANCHORED_PREFIX_SOURCE_ROW_BYTES &&
+      prefixSourceBytes + size <= MAX_UNANCHORED_PREFIX_SOURCE_TOTAL_BYTES &&
       decodedBytes + MAX_UNANCHORED_PROTO_PREFIX_BYTES <= MAX_ALIGNMENT_DECODED_BYTES_PER_CHECK
     ) {
+      // SQLite materializes the full BLOB before substr(), so charge the source row size too.
+      prefixSourceBytes += size;
       const prefixRow = selectBlobPrefix.get(MAX_UNANCHORED_PROTO_PREFIX_BYTES, meta.idx);
       const prefix = prefixRow?.prefix;
       decodedBytes += MAX_UNANCHORED_PROTO_PREFIX_BYTES;
@@ -563,12 +570,12 @@ const loadAlignmentRows = (
     maxInclusiveIndex === undefined
       ? database
           .prepare(
-            "SELECT idx, CASE typeof(step_payload) WHEN 'blob' THEN length(step_payload) ELSE length(CAST(step_payload AS BLOB)) END AS size FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
+            "SELECT idx, octet_length(step_payload) AS size FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
           )
           .all(anchorStartIndex, USER_INPUT_STEP_TYPE, rowLimit)
       : database
           .prepare(
-            "SELECT idx, CASE typeof(step_payload) WHEN 'blob' THEN length(step_payload) ELSE length(CAST(step_payload AS BLOB)) END AS size FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
+            "SELECT idx, octet_length(step_payload) AS size FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
           )
           .all(anchorStartIndex, maxInclusiveIndex, USER_INPUT_STEP_TYPE, rowLimit);
   if (metaRows.length === 0) return [];
@@ -727,15 +734,40 @@ const compactAlignedSequenceChain = (
     }
   }
   if (compactPrefixLength === 0 || compactAnchorRowIndex === undefined) return;
+  const isSummaryAbsent = (summary: (typeof summaries)[number]): boolean =>
+    summary.confirmedAbsent === true ||
+    (summary.resolvedBounds !== undefined &&
+      summary.resolvedBounds.index === undefined &&
+      summary.resolvedBounds.errorExclusionIndex === undefined);
   for (let i = 0; i < compactPrefixLength; i += 1) {
     const entry = chain.entries[i]!;
     const summary = summaries[i]!;
     if (summary.resolvedRowIndex !== undefined) {
       entry.resolvedRowIndex = summary.resolvedRowIndex;
       entry.maybeRejected = false;
-    } else if (summary.confirmedAbsent === true) {
+    } else if (isSummaryAbsent(summary)) {
       entry.confirmedAbsent = true;
       entry.maybeRejected = false;
+      for (let k = i + 1; k < compactPrefixLength; k += 1) {
+        const nextSummary = summaries[k]!;
+        if (isSummaryAbsent(nextSummary)) continue;
+        if (nextSummary.resolvedRowIndex !== undefined) {
+          entry.resolvedAbsentSuccessor = { _tag: "found", index: nextSummary.resolvedRowIndex };
+        } else if (nextSummary.resolvedBounds !== undefined) {
+          if (nextSummary.resolvedBounds.index !== undefined) {
+            entry.resolvedAbsentSuccessor = {
+              _tag: "found",
+              index: nextSummary.resolvedBounds.index,
+            };
+          } else if (nextSummary.resolvedBounds.errorExclusionIndex !== undefined) {
+            entry.resolvedAbsentSuccessor = {
+              _tag: "ambiguous",
+              earliestCandidateIndex: nextSummary.resolvedBounds.errorExclusionIndex,
+            };
+          }
+        }
+        break;
+      }
     } else if (summary.resolvedBounds !== undefined) {
       entry.resolvedBounds = summary.resolvedBounds;
     }
@@ -781,7 +813,6 @@ const compactCleanSettledPrefix = (
   for (let i = 0; i < prefixLength; i += 1) {
     const entry = chain.entries[i]!;
     if (entry.confirmedAbsent) {
-      if (lastMatchedIdx !== undefined) compactCount = i + 1;
       continue;
     }
     if (matchedRows >= rows.length) break;
@@ -793,6 +824,17 @@ const compactCleanSettledPrefix = (
     compactCount = i + 1;
   }
   if (compactCount === 0 || lastMatchedIdx === undefined) return;
+  let nextResolvedRowIndex: number | undefined = undefined;
+  for (let i = compactCount - 1; i >= 0; i -= 1) {
+    const entry = chain.entries[i]!;
+    if (entry.confirmedAbsent) {
+      if (nextResolvedRowIndex !== undefined) {
+        entry.resolvedAbsentSuccessor = { _tag: "found", index: nextResolvedRowIndex };
+      }
+    } else if (entry.resolvedRowIndex !== undefined) {
+      nextResolvedRowIndex = entry.resolvedRowIndex;
+    }
+  }
   chain.anchorStartIndex = lastMatchedIdx;
   chain.baseIndex += compactCount;
   chain.entries.splice(0, compactCount);
@@ -1215,7 +1257,14 @@ const resolveBaselineUserInputIndex = (
 type UpperBoundResolution =
   | { readonly _tag: "none" }
   | { readonly _tag: "found"; readonly index: number }
+  | { readonly _tag: "ambiguous"; readonly earliestCandidateIndex: number | undefined }
   | { readonly _tag: "allAbsent" }
+  | { readonly _tag: "unresolved" };
+
+type SingleUpperBoundResolution =
+  | { readonly _tag: "found"; readonly index: number }
+  | { readonly _tag: "absent"; readonly nextInsertedIndex: number | undefined }
+  | { readonly _tag: "ambiguous"; readonly earliestCandidateIndex: number | undefined }
   | { readonly _tag: "unresolved" };
 
 const resolveSingleUpperBound = (
@@ -1226,38 +1275,89 @@ const resolveSingleUpperBound = (
     exclusiveUpperIndex?: number,
   ) => number | undefined,
   baseline: PromptBaseline,
-):
-  | { readonly _tag: "found"; readonly index: number }
-  | { readonly _tag: "absent"; readonly nextInsertedIndex: number | undefined }
-  | { readonly _tag: "unresolved" } => {
+): SingleUpperBoundResolution => {
   const sequence = baseline.promptSequence;
   if (sequence !== undefined) {
     const { chain } = sequence;
     const targetEntry = sequence.targetEntry;
     if (targetEntry?.confirmedAbsent === true) {
-      const afterStart = Math.max(0, sequence.targetIndex + 1 - chain.baseIndex);
-      for (let k = afterStart; k < chain.entries.length; k += 1) {
-        const nextEntry = chain.entries[k]!;
-        if (nextEntry.confirmedAbsent) continue;
-        if (nextEntry.resolvedRowIndex !== undefined) {
-          return { _tag: "absent", nextInsertedIndex: nextEntry.resolvedRowIndex };
+      if (targetEntry.resolvedAbsentSuccessor !== undefined) {
+        return targetEntry.resolvedAbsentSuccessor._tag === "found"
+          ? { _tag: "absent", nextInsertedIndex: targetEntry.resolvedAbsentSuccessor.index }
+          : {
+              _tag: "ambiguous",
+              earliestCandidateIndex: targetEntry.resolvedAbsentSuccessor.earliestCandidateIndex,
+            };
+      }
+      if (sequence.targetIndex + 1 >= chain.baseIndex) {
+        const afterStart = sequence.targetIndex + 1 - chain.baseIndex;
+        for (let k = afterStart; k < chain.entries.length; k += 1) {
+          const nextEntry = chain.entries[k]!;
+          if (nextEntry.confirmedAbsent) continue;
+          if (nextEntry.resolvedRowIndex !== undefined) {
+            return { _tag: "absent", nextInsertedIndex: nextEntry.resolvedRowIndex };
+          }
+          if (nextEntry.resolvedBounds !== undefined) {
+            if (nextEntry.resolvedBounds.index !== undefined) {
+              return { _tag: "absent", nextInsertedIndex: nextEntry.resolvedBounds.index };
+            }
+            if (nextEntry.resolvedBounds.errorExclusionIndex !== undefined) {
+              return {
+                _tag: "ambiguous",
+                earliestCandidateIndex: nextEntry.resolvedBounds.errorExclusionIndex,
+              };
+            }
+            break;
+          }
+          const needsAlignment = chainNeedsSequenceAlignment(chain, k);
+          if (
+            needsAlignment &&
+            chain.entries.length + sequence.extraCompletionPromptCount >
+              MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES
+          ) {
+            return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+          }
+          const nextResolved = resolvePromptSequenceUserInputIndex(
+            database,
+            selectAfter,
+            baseline,
+            sequence,
+            0,
+            0,
+            undefined,
+            nextEntry,
+          );
+          if (nextResolved?.index !== undefined) {
+            return { _tag: "absent", nextInsertedIndex: nextResolved.index };
+          }
+          if (nextResolved?.errorExclusionIndex !== undefined) {
+            return {
+              _tag: "ambiguous",
+              earliestCandidateIndex: nextResolved.errorExclusionIndex,
+            };
+          }
+          if (needsAlignment && nextResolved === undefined) {
+            return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+          }
+          break;
         }
-        const nextResolved = resolvePromptSequenceUserInputIndex(
-          database,
-          selectAfter,
-          baseline,
-          sequence,
-          0,
-          0,
-          undefined,
-          nextEntry,
-        );
-        if (nextResolved?.index !== undefined) {
-          return { _tag: "absent", nextInsertedIndex: nextResolved.index };
-        }
-        break;
       }
       return { _tag: "absent", nextInsertedIndex: undefined };
+    }
+    if (targetEntry?.resolvedRowIndex !== undefined) {
+      return { _tag: "found", index: targetEntry.resolvedRowIndex };
+    }
+    if (targetEntry?.resolvedBounds !== undefined) {
+      if (targetEntry.resolvedBounds.index !== undefined) {
+        return { _tag: "found", index: targetEntry.resolvedBounds.index };
+      }
+      if (targetEntry.resolvedBounds.errorExclusionIndex !== undefined) {
+        return {
+          _tag: "ambiguous",
+          earliestCandidateIndex: targetEntry.resolvedBounds.errorExclusionIndex,
+        };
+      }
+      return { _tag: "unresolved" };
     }
     const cLocal =
       targetEntry !== undefined
@@ -1266,10 +1366,14 @@ const resolveSingleUpperBound = (
     if (
       cLocal >= 0 &&
       cLocal < chain.entries.length &&
-      chainNeedsSequenceAlignment(chain, cLocal) &&
-      chain.entries.length + sequence.extraCompletionPromptCount <=
-        MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES
+      chainNeedsSequenceAlignment(chain, cLocal)
     ) {
+      if (
+        chain.entries.length + sequence.extraCompletionPromptCount >
+        MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES
+      ) {
+        return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+      }
       const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
       const { prepared, minByteLength } = prepareSequenceEntries(chain.entries);
       const rowLimit = Math.max(
@@ -1292,7 +1396,53 @@ const resolveSingleUpperBound = (
         baseline.startIndex,
         chain.frozenAtReanchor === true,
       );
-      if (!aligned.matched) return { _tag: "unresolved" };
+      if (!aligned.matched) return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+      let resolution: SingleUpperBoundResolution;
+      if (aligned.minIndex !== undefined) {
+        resolution = { _tag: "found", index: aligned.minIndex };
+      } else if (
+        entry !== undefined &&
+        entry.settled &&
+        canSkipSequenceEntry(entry) &&
+        aligned.errorExclusionIndex === undefined &&
+        aligned.fwd[cLocal]![aligned.effectiveM] === 0
+      ) {
+        resolution = { _tag: "absent", nextInsertedIndex: undefined };
+        for (let k = cLocal + 1; k < aligned.canMatch.length; k += 1) {
+          let minJ = -1;
+          for (let j = 0; j < aligned.effectiveM; j += 1) {
+            if (
+              aligned.fwd[k]![j] === 1 &&
+              aligned.canMatch[k]![j] === 1 &&
+              aligned.bwd[k + 1]![j + 1] === 1
+            ) {
+              minJ = j;
+              break;
+            }
+          }
+          if (minJ === -1) {
+            if (aligned.fwd[k]![aligned.effectiveM] === 0) continue;
+            break;
+          }
+          let kCanBeUnmatched = aligned.fwd[k]![aligned.effectiveM] === 1;
+          if (!kCanBeUnmatched && canSkipSequenceEntry(chain.entries[k]!)) {
+            for (let j = 0; j < aligned.effectiveM; j += 1) {
+              if (aligned.fwd[k]![j] === 1 && aligned.bwd[k + 1]![j] === 1) {
+                kCanBeUnmatched = true;
+                break;
+              }
+            }
+          }
+          resolution = kCanBeUnmatched
+            ? { _tag: "ambiguous", earliestCandidateIndex: rows[minJ]!.idx }
+            : { _tag: "absent", nextInsertedIndex: rows[minJ]!.idx };
+          break;
+        }
+      } else if (aligned.errorExclusionIndex !== undefined) {
+        resolution = { _tag: "ambiguous", earliestCandidateIndex: aligned.errorExclusionIndex };
+      } else {
+        resolution = { _tag: "unresolved" };
+      }
       if (
         sequence.extraCompletionPromptCount === 0 &&
         chain.frozenAtReanchor !== true &&
@@ -1308,42 +1458,17 @@ const resolveSingleUpperBound = (
           aligned.bwd,
         );
       }
-      if (aligned.minIndex !== undefined) {
-        return { _tag: "found", index: aligned.minIndex };
-      }
-      if (
-        entry !== undefined &&
-        entry.settled &&
-        canSkipSequenceEntry(entry) &&
-        aligned.errorExclusionIndex === undefined &&
-        aligned.fwd[cLocal]![aligned.effectiveM] === 0
-      ) {
-        let nextInsertedIndex: number | undefined = undefined;
-        for (let k = cLocal + 1; k < aligned.canMatch.length; k += 1) {
-          for (let j = 0; j < aligned.effectiveM; j += 1) {
-            if (
-              aligned.fwd[k]![j] === 1 &&
-              aligned.canMatch[k]![j] === 1 &&
-              aligned.bwd[k + 1]![j + 1] === 1
-            ) {
-              const rowIdx = rows[j]!.idx;
-              if (nextInsertedIndex === undefined || rowIdx < nextInsertedIndex) {
-                nextInsertedIndex = rowIdx;
-              }
-              break;
-            }
-          }
-          if (nextInsertedIndex !== undefined) break;
-        }
-        return { _tag: "absent", nextInsertedIndex };
-      }
-      return { _tag: "unresolved" };
+      return resolution;
     }
   }
   const resolved = resolveBaselineUserInputIndex(database, selectAfter, baseline);
-  return resolved.index !== undefined
-    ? { _tag: "found", index: resolved.index }
-    : { _tag: "unresolved" };
+  if (resolved.index !== undefined) {
+    return { _tag: "found", index: resolved.index };
+  }
+  if (resolved.errorExclusionIndex !== undefined) {
+    return { _tag: "ambiguous", earliestCandidateIndex: resolved.errorExclusionIndex };
+  }
+  return { _tag: "unresolved" };
 };
 
 const resolveUpperBoundUserInputIndex = (
@@ -1364,6 +1489,9 @@ const resolveUpperBoundUserInputIndex = (
     const status = resolveSingleUpperBound(database, selectAfter, candidate);
     if (status._tag === "found") {
       return { _tag: "found", index: status.index };
+    }
+    if (status._tag === "ambiguous") {
+      return status;
     }
     if (status._tag === "absent") {
       sawAbsent = true;
@@ -1422,11 +1550,24 @@ const inspectStepsAfter =
       selectUserInputAfter,
       upperBoundBaselines ?? [],
     );
-    if (requireUserInputUpperBound === true && upperBoundResolution._tag === "unresolved") {
+    if (
+      requireUserInputUpperBound === true &&
+      (upperBoundResolution._tag === "unresolved" || upperBoundResolution._tag === "ambiguous")
+    ) {
+      return undefined;
+    }
+    if (
+      upperBoundResolution._tag === "ambiguous" &&
+      upperBoundResolution.earliestCandidateIndex === undefined
+    ) {
       return undefined;
     }
     const maxExclusiveIndex =
-      upperBoundResolution._tag === "found" ? upperBoundResolution.index : undefined;
+      upperBoundResolution._tag === "found"
+        ? upperBoundResolution.index
+        : upperBoundResolution._tag === "ambiguous"
+          ? upperBoundResolution.earliestCandidateIndex
+          : undefined;
     const selectStep = (whereClause: string) =>
       database.prepare(
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
@@ -1766,6 +1907,10 @@ interface PromptSequenceEntry {
         readonly completionIndex: number | undefined;
         readonly errorExclusionIndex: number | undefined;
       }
+    | undefined;
+  resolvedAbsentSuccessor?:
+    | { readonly _tag: "found"; readonly index: number }
+    | { readonly _tag: "ambiguous"; readonly earliestCandidateIndex: number | undefined }
     | undefined;
 }
 
@@ -2431,12 +2576,22 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       );
       if (
         options?.requireUserInputUpperBound === true &&
-        upperBoundResolution._tag === "unresolved"
+        (upperBoundResolution._tag === "unresolved" || upperBoundResolution._tag === "ambiguous")
+      ) {
+        return undefined;
+      }
+      if (
+        upperBoundResolution._tag === "ambiguous" &&
+        upperBoundResolution.earliestCandidateIndex === undefined
       ) {
         return undefined;
       }
       const maxExclusiveIndex =
-        upperBoundResolution._tag === "found" ? upperBoundResolution.index : undefined;
+        upperBoundResolution._tag === "found"
+          ? upperBoundResolution.index
+          : upperBoundResolution._tag === "ambiguous"
+            ? upperBoundResolution.earliestCandidateIndex
+            : undefined;
       const resolved = resolveBaselineUserInputIndex(database, selectAfter, selfBaseline, {
         offsetDelta,
         exclusiveUpperIndex: maxExclusiveIndex,

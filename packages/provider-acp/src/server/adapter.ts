@@ -17055,6 +17055,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* ensureOwnUserInputObserved();
                 let liveWasRechecked = yield* recheckIfLiveSuperseded();
                 if (
+                  !liveWasRechecked &&
+                  shouldTrackFinalizeOutcome &&
+                  observedOwnUserInputIndex === undefined &&
+                  observedErrorExclusionIndex === undefined &&
+                  (yield* remainingFinalizeBudget) !== undefined
+                ) {
+                  const prevLiveOutcome = liveOutcome;
+                  yield* recheckLiveOutcome();
+                  liveWasRechecked = true;
+                  if (liveOutcome === "inconclusive") {
+                    liveOutcome = prevLiveOutcome;
+                  } else if (liveObservedExclusionBoundary()) {
+                    yield* recheckIfLiveSuperseded();
+                  }
+                }
+                if (
                   inFlightUsesMainOwnership &&
                   supersededByOwnUserInput(
                     inFlightUsageFailure,
@@ -18521,6 +18537,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ? undefined
                       : yield* remainingSettleBudget;
                   let observedSettleOwnUserInputIndex: number | undefined = undefined;
+                  let observedSettleErrorExclusionIndex: number | undefined = undefined;
                   const settleTracksOwnUserInput = turnTracksOwnUserInput(context);
                   const outcome =
                     initialOutcomeBudget === undefined
@@ -18535,6 +18552,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               ? {
                                   onOwnUserInputIndex: (stepIndex: number) => {
                                     observedSettleOwnUserInputIndex = stepIndex;
+                                  },
+                                  onErrorExclusionIndex: (stepIndex: number) => {
+                                    observedSettleErrorExclusionIndex = stepIndex;
                                   },
                                 }
                               : {}),
@@ -18580,14 +18600,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                       if (context.finalized || superseded()) return { _tag: "aborted" };
                     }
-                    if (
-                      observedSettleOwnUserInputIndex !== undefined &&
-                      currentFailure.evidenceId <= observedSettleOwnUserInputIndex
-                    ) {
+                    const initialExclusionIdx =
+                      observedSettleOwnUserInputIndex ?? observedSettleErrorExclusionIndex;
+                    const provenSuperseded =
+                      initialExclusionIdx !== undefined &&
+                      currentFailure.evidenceId <= initialExclusionIdx;
+                    if (provenSuperseded || observedSettleOwnUserInputIndex === undefined) {
                       const followUpBudget = yield* remainingSettleBudget;
                       if (followUpBudget === undefined) {
-                        observedSettleOwnUserInputIndex = undefined;
-                        return { _tag: "done", failure: currentFailure, inconclusive: true };
+                        if (provenSuperseded) {
+                          observedSettleOwnUserInputIndex = undefined;
+                          observedSettleErrorExclusionIndex = undefined;
+                          return { _tag: "done", failure: currentFailure, inconclusive: true };
+                        }
+                        return { _tag: "done", failure: currentFailure, inconclusive: false };
                       }
                       const followUp = yield* checkTurnOutcomeFiltered(
                         context,
@@ -18598,6 +18624,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           onOwnUserInputIndex: (stepIndex) => {
                             observedSettleOwnUserInputIndex = stepIndex;
                           },
+                          onErrorExclusionIndex: (stepIndex) => {
+                            observedSettleErrorExclusionIndex = stepIndex;
+                          },
                           ...(context.providerRetry?.confirmOnOutcome === true
                             ? { reportProgress: true }
                             : {}),
@@ -18606,14 +18635,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
                       if (context.finalized || superseded()) return { _tag: "aborted" };
                       if (followUp === "inconclusive") {
-                        observedSettleOwnUserInputIndex = undefined;
-                        return { _tag: "done", failure: currentFailure, inconclusive: true };
+                        if (provenSuperseded) {
+                          observedSettleOwnUserInputIndex = undefined;
+                          observedSettleErrorExclusionIndex = undefined;
+                          return { _tag: "done", failure: currentFailure, inconclusive: true };
+                        }
+                        return { _tag: "done", failure: currentFailure, inconclusive: false };
                       }
                       confirmedProgress = confirmedProgress || followUp === "completed";
+                      const settleExclusionIdx =
+                        observedSettleOwnUserInputIndex ?? observedSettleErrorExclusionIndex;
                       currentFailure =
                         followUp === "completed" ||
                         (followUp?.evidenceId !== undefined &&
-                          followUp.evidenceId <= observedSettleOwnUserInputIndex)
+                          settleExclusionIdx !== undefined &&
+                          followUp.evidenceId <= settleExclusionIdx)
                           ? undefined
                           : followUp;
                     }
@@ -18658,6 +18694,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             timeout: recheckBudget,
                             onOwnUserInputIndex: (stepIndex) => {
                               observedSettleOwnUserInputIndex = stepIndex;
+                            },
+                            onErrorExclusionIndex: (stepIndex) => {
+                              observedSettleErrorExclusionIndex = stepIndex;
                             },
                             ...(context.providerRetry?.confirmOnOutcome === true
                               ? { reportProgress: true }
@@ -18836,6 +18875,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 ? {
                                     onOwnUserInputIndex: (stepIndex: number) => {
                                       observedSettleOwnUserInputIndex = stepIndex;
+                                    },
+                                    onErrorExclusionIndex: (stepIndex: number) => {
+                                      observedSettleErrorExclusionIndex = stepIndex;
                                     },
                                   }
                                 : {}),
@@ -22865,10 +22907,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             .pipe(Effect.timeout(postRefreshOwnBudget)),
                         ).pipe(Effect.catchCause(() => Effect.undefined));
                       }
-                      if (supersededPriorFailure(priorHiddenFailure, true)) {
+                      const supersededByOwnInput = supersededPriorFailure(priorHiddenFailure, true);
+                      if (supersededByOwnInput) {
                         priorHiddenFailure = undefined;
                         priorHiddenFailureUnowned = false;
                         priorHiddenFailureOwnershipCheck = undefined;
+                      }
+                      if (supersededByOwnInput || observedPriorOwnUserInputIndex === undefined) {
                         const postRefreshRecheckBudget = yield* remainingSteerBudget;
                         if (postRefreshRecheckBudget !== undefined) {
                           const postRefreshOutcome = yield* checkTurnOutcomeFiltered(
@@ -22891,19 +22936,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             remainingSteerBudget,
                           );
                           if (postRefreshOutcome === "completed") {
+                            priorHiddenFailure = undefined;
+                            priorHiddenFailureUnowned = false;
+                            priorHiddenFailureOwnershipCheck = undefined;
                             tentativeClearedByProgress = true;
+                          } else if (postRefreshOutcome === undefined) {
+                            priorHiddenFailure = undefined;
+                            priorHiddenFailureUnowned = false;
+                            priorHiddenFailureOwnershipCheck = undefined;
                           } else if (postRefreshOutcome === "inconclusive") {
-                            reconciledAfterBaseline = false;
+                            if (supersededByOwnInput) {
+                              reconciledAfterBaseline = false;
+                            }
                           } else if (
-                            postRefreshOutcome !== undefined &&
                             !supersededPriorFailure(
                               postRefreshOutcome,
                               prepSnapshot.priorCheck.errorOwnedAfterOwnUserInput === true,
                             )
                           ) {
                             priorHiddenFailure = postRefreshOutcome;
+                          } else {
+                            priorHiddenFailure = undefined;
+                            priorHiddenFailureUnowned = false;
+                            priorHiddenFailureOwnershipCheck = undefined;
                           }
-                        } else {
+                        } else if (supersededByOwnInput) {
                           reconciledAfterBaseline = false;
                         }
                       }
