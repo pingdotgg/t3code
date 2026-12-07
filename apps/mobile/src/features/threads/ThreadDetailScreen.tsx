@@ -432,6 +432,8 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+// Android's default long-press timeout, when a TextView starts its selection.
+const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -600,6 +602,7 @@ function ThreadDetailBody(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
   useLayoutEffect(() => () => leaveReadingPosition(), []);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
+  const feedLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
@@ -1573,11 +1576,25 @@ function ThreadDetailBody(
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
+  const clearFeedLongPress = () => {
+    if (feedLongPressTimerRef.current !== null) clearTimeout(feedLongPressTimerRef.current);
+    feedLongPressTimerRef.current = null;
+  };
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
     };
+    clearFeedLongPress();
+    if (Platform.OS === "android") {
+      // Android drops a text selection once its row scrolls away and is recycled, so a long press
+      // releases end following as a scroll would; the row then holds still while output arrives.
+      feedLongPressTimerRef.current = setTimeout(() => {
+        feedLongPressTimerRef.current = null;
+        listRef.current?.cancelScroll();
+      }, ANDROID_LONG_PRESS_MS);
+    }
   };
 
   const handleFeedTouchMove = (event: GestureResponderEvent) => {
@@ -1589,10 +1606,12 @@ function ThreadDetailBody(
     const deltaY = event.nativeEvent.pageY - start.pageY;
     if (Math.hypot(deltaX, deltaY) > 8) {
       feedTouchStartRef.current = null;
+      clearFeedLongPress();
     }
   };
 
   const handleFeedTouchEnd = () => {
+    clearFeedLongPress();
     if (feedTouchStartRef.current) {
       collapseComposer();
     }
@@ -1600,6 +1619,7 @@ function ThreadDetailBody(
   };
 
   const handleFeedTouchCancel = () => {
+    clearFeedLongPress();
     feedTouchStartRef.current = null;
   };
 
