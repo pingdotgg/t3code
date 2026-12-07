@@ -233,6 +233,28 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a draft holding plan mode still starts its thread in the default mode, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(NewThreadViewNoDeps, props);
+        s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+          .shared(SidebarClock, AFTER_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .loaded("repositories", NO_REPOSITORIES)
+          .send(NewThreadMessage.SelectedComposerInteractionMode({ interactionMode: "plan" }))
+          .send(submitted)
+          .expectExact(LaunchThreads);
+        assert.deepStrictEqual(
+          launchedInputs(s).map((input) => input.interactionMode),
+          ["default"],
+        );
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+  );
+
   it.effect("a draft whose thread id is taken starts a fresh thread (#49292)", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, props);

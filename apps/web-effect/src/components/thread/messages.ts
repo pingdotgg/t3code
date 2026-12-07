@@ -105,6 +105,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The composer's "Resume thread", or Enter in its empty draft. */
   RequestedResumeComposer: {},
   SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** The thread took the draft's model pick, which the draft then lets go of. */
+  AppliedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** The thread refused the pick; the draft keeps it for the next message to carry. */
+  FailedComposerModel: { message: Schema.NullOr(Schema.String) },
   SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
   SelectedRuntimeMode: { runtimeMode: RuntimeMode },
   PressedApprovalDecision: { requestId: RuntimeRequestId, decision: ProviderApprovalDecision },

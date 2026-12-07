@@ -202,7 +202,9 @@ import {
   isFileAttachment,
   isImageAttachment,
 } from "../domain/thread/timeline.ts";
-import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { ModelChoice, RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
+import { draftPickOf, SaveDraftPick } from "./composer/draftPicks.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -474,6 +476,11 @@ export const ThreadViewModel = Schema.Struct({
   revealedBranchMismatch: Schema.NullOr(Schema.String),
   /** apps/web's branch restore confirmation, asked when the checkout has uncommitted changes. */
   confirmingBranchRestore: ConfirmDialog.State(Schema.String),
+  /**
+   * apps/web's draft model pick: shown and sent in place of the thread's model until the thread
+   * takes it. A pick of another provider instance waits for the next message.
+   */
+  heldModel: Schema.NullOr(ModelChoice),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -579,7 +586,7 @@ export class RenameThread extends Command.Service<RenameThread>()("t3/RenameThre
 
 export class SetThreadModel extends Command.Service<SetThreadModel>()("t3/SetThreadModel", {
   args: { threadId: ThreadId, provider: ProviderInstanceId, model: Schema.String },
-  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  success: ThreadViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -587,34 +594,13 @@ export class SetThreadModel extends Command.Service<SetThreadModel>()("t3/SetThr
       return (args) =>
         server.setModelSelection(args).pipe(
           Effect.match({
-            onSuccess: () => Component.noop,
+            onSuccess: () =>
+              ThreadViewMessage.AppliedComposerModel({
+                provider: args.provider,
+                model: args.model,
+              }),
             onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
-          }),
-        );
-    }),
-  );
-}
-
-export class SetThreadInteractionMode extends Command.Service<SetThreadInteractionMode>()(
-  "t3/SetThreadInteractionMode",
-  {
-    args: {
-      threadId: ThreadId,
-      interactionMode: Schema.Literals(["default", "plan"]),
-    },
-    success: Schema.Union([ThreadViewMessage, Component.Noop]),
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      return (args) =>
-        server.setInteractionMode(args).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+              ThreadViewMessage.FailedComposerModel({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
     }),
@@ -1414,6 +1400,10 @@ const sendTarget = (snapshot: ThreadSnapshot | null) => ({
   model: snapshot?.detail.model ?? "showcase",
 });
 
+/** The draft's key for the thread, as its composer keeps the draft under. */
+const draftKeyOf = (props: Pick<ThreadViewProps, "environmentId" | "threadId">) =>
+  threadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
 const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   rowId: null,
   nonce: nonce + 1,
@@ -1774,6 +1764,7 @@ const ThreadViewBase = Html.component({
         confirmingBranchRestore: null,
         workspaceCheck: null,
         workspaceCheckNonce: 0,
+        heldModel: draftPickOf(draftKeyOf($.props)).model ?? null,
       });
       return step;
     },
@@ -2328,7 +2319,7 @@ const ThreadViewBase = Html.component({
           SendMessage.make({
             threadId: $.props.threadId,
             text,
-            ...sendTarget(snapshotOf($.queries.thread)),
+            ...($.model.heldModel ?? sendTarget(snapshotOf($.queries.thread))),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
@@ -2353,14 +2344,41 @@ const ThreadViewBase = Html.component({
           }),
         );
       },
-      SelectedComposerModel: ($, { provider, model }) =>
-        $.evolve({ actionError: null }).run(
-          SetThreadModel.make({ threadId: $.props.threadId, provider, model }),
-        ),
+      // apps/web's onProviderModelSelect: the pick goes into the draft, and the thread takes it
+      // now only on its own provider instance, since another one replaces the live session.
+      SelectedComposerModel: ($, { provider, model }) => {
+        const step = $.evolve({ actionError: null, heldModel: { provider, model } }).run(
+          SaveDraftPick.make({ key: draftKeyOf($.props), model: { provider, model } }),
+        );
+        const threadProvider =
+          snapshotOf($.queries.thread)?.detail.provider ?? $.props.fallbackThread?.provider;
+        return provider === threadProvider
+          ? step.run(SetThreadModel.make({ threadId: $.props.threadId, provider, model }))
+          : step;
+      },
+      AppliedComposerModel: ($, { provider, model }) =>
+        $.model.heldModel?.provider !== provider || $.model.heldModel.model !== model
+          ? $
+          : $.evolve({ heldModel: null }).run(
+              SaveDraftPick.make({ key: draftKeyOf($.props), model: null }),
+            ),
+      FailedComposerModel: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-model-pick",
+            variant: "error",
+            title: m(msg("Could not apply model selection")),
+            description: m(
+              msg`This model pick was not saved. ${{ detail: message ?? m(msg("Try again.")) }}`,
+            ),
+          }),
+        );
+      },
+      // apps/web keeps the interaction mode in the draft; a send still starts in the default mode.
       SelectedComposerInteractionMode: ($, { interactionMode }) =>
-        $.evolve({ actionError: null }).run(
-          SetThreadInteractionMode.make({ threadId: $.props.threadId, interactionMode }),
-        ),
+        $.run(SaveDraftPick.make({ key: draftKeyOf($.props), interactionMode })),
       SelectedRuntimeMode: ($, { runtimeMode }) =>
         $.evolve({ actionError: null }).run(
           SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }),
@@ -3564,17 +3582,28 @@ const ThreadViewBase = Html.component({
                             isSending: h.isRunning(SendMessage),
                             runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
                             provider:
+                              model.heldModel?.provider ??
                               detail?.provider ??
                               h.props.fallbackThread?.provider ??
                               FALLBACK_PROVIDER,
-                            model: detail?.model ?? h.props.fallbackThread?.model ?? "showcase",
+                            model:
+                              model.heldModel?.model ??
+                              detail?.model ??
+                              h.props.fallbackThread?.model ??
+                              "showcase",
                             interactionMode:
                               detail?.interactionMode ??
                               h.props.fallbackThread?.interactionMode ??
                               "default",
                             modelOptions: h.props.modelOptions,
                             lockedProviderInstance: meta?.lockedProvider ?? null,
-                            modelSelectionOptions: detail?.modelOptions ?? [],
+                            // A held pick of another model starts without the thread's traits.
+                            modelSelectionOptions:
+                              model.heldModel === null ||
+                              (model.heldModel.provider === detail?.provider &&
+                                model.heldModel.model === detail.model)
+                                ? (detail?.modelOptions ?? [])
+                                : [],
                             sendsDirectly: true,
                             // A queued message can still be edited; sending, steering or resuming waits.
                             ...(missingWorkspace !== null && model.editingQueuedRunId === null
@@ -3869,7 +3898,6 @@ const ThreadViewBase = Html.component({
     ]),
     Component.provide(RenameThread.layer),
     Component.provide(SetThreadModel.layer),
-    Component.provide(SetThreadInteractionMode.layer),
     Component.provide(SetThreadRuntimeMode.layer),
     Component.provide(RespondApproval.layer),
     Component.provide(RespondUserInput.layer),

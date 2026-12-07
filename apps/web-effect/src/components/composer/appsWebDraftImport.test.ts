@@ -18,6 +18,7 @@ import { listDraftSessions } from "../sidebar/draftSessions.ts";
 import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { HeldSendFailures } from "./heldSends.ts";
 import { DraftReviewComments } from "./reviewComments.ts";
+import { draftPickOf } from "./draftPicks.ts";
 import { runtimeModePickOf } from "./runtimeModePicks.ts";
 import { StickyModel } from "./stickyModel.ts";
 
@@ -91,6 +92,10 @@ it.effect("a composer opened with only apps/web's drafts in storage shows its un
       model: "gpt-5.5",
     });
     assert.strictEqual(runtimeModePickOf(`${environmentId}\u0000thread-1`), "approval-required");
+    assert.deepStrictEqual(draftPickOf(`${environmentId}\u0000thread-1`), {
+      model: { provider: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      interactionMode: "plan",
+    });
     // apps/web's own copy stays, for going back to apps/web.
     assert.strictEqual(values.get(APPS_WEB_DRAFTS_KEY), raw);
   }),

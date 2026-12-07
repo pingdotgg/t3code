@@ -1928,7 +1928,8 @@ const launchStep = (
   const base = {
     projectId: project.id,
     runtimeMode: runtimeModeOf(model, facts, project),
-    interactionMode: model.interactionMode,
+    // apps/web starts every thread in the default mode; the draft's mode only carries over.
+    interactionMode: "default" as const,
     workspace,
     text,
     attachments,

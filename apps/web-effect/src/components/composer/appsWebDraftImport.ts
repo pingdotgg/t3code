@@ -10,6 +10,7 @@ import { BooleanFlag, storedJson, storedString } from "../../lib/storage.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { DRAFT_SESSION_PREFIX } from "../sidebar/draftSessions.ts";
 import { draftContextStorageKey, writeDraftContext } from "./draftContext.ts";
+import { DraftPicks } from "./draftPicks.ts";
 import { RuntimeModePicks } from "./runtimeModePicks.ts";
 import { StickyModel } from "./stickyModel.ts";
 import { StickyModelOptions } from "./stickyModelOptions.ts";
@@ -39,8 +40,8 @@ const fill = (key: string, write: () => void) => {
 };
 
 /**
- * apps/web's unsent drafts, new-thread draft sessions, review comments, permission picks and
- * sticky model, carried into this app's keys the first time it reads a draft in this browser.
+ * apps/web's unsent drafts, new-thread draft sessions, review comments, permission, model and
+ * interaction-mode picks and sticky model, carried into this app's keys the first time it reads a draft in this browser.
  * apps/web's own key is left as it is, so going back to apps/web finds its drafts.
  */
 export const importAppsWebComposerDrafts = (): void => {
@@ -65,6 +66,9 @@ export const importAppsWebComposerDrafts = (): void => {
   }
   if (Object.keys(imported.runtimeModes).length > 0) {
     RuntimeModePicks.write({ ...imported.runtimeModes, ...RuntimeModePicks.readOr({}) });
+  }
+  if (Object.keys(imported.picks).length > 0) {
+    DraftPicks.write({ ...imported.picks, ...DraftPicks.readOr({}) });
   }
   if (Object.keys(imported.stickyOptions).length > 0) {
     fill(StickyModelOptions.key, () => StickyModelOptions.write(imported.stickyOptions));

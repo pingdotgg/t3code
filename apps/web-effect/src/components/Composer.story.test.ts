@@ -1884,6 +1884,28 @@ describe("Composer standalone command", () => {
     assert.notProperty(sendOf(started({ runtimeMode: "auto" })), "nextTurn");
   });
 
+  it("every send starts the thread back in the default mode, each time it is in plan mode", () => {
+    const s = started({ interactionMode: "plan" });
+    const send = (text: string) => {
+      s.send(ComposerMessage.UpdatedDraft({ value: text }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.send(ComposerMessage.PressedSend({ alternate: false }));
+      const args = s.current.pending
+        .filter((pending) => pending.command.name === "t3/ComposerSendPrompt")
+        .at(-1)?.command.args;
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.emitted(ComposerEvents.SentPrompt());
+      return args !== null && typeof args === "object" && "input" in args ? args.input : undefined;
+    };
+    // apps/web's persistThreadSettingsForNextTurn sends the default mode, then the thread keeps it.
+    assert.deepInclude(send("plan it"), { nextTurn: { interactionMode: "default" } });
+    s.props((current) => ({ ...current, interactionMode: "default" }));
+    assert.notProperty(send("carry on"), "nextTurn");
+    // An agent put the thread back in plan mode: the next send resets it again.
+    s.props((current) => ({ ...current, interactionMode: "plan" }));
+    assert.deepInclude(send("and again"), { nextTurn: { interactionMode: "default" } });
+  });
+
   it("sends nothing while another send is on its way or the provider is gone", () => {
     for (const s of [
       started({ isSending: true }),

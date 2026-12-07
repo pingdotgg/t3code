@@ -19,6 +19,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { DraftPick } from "../../components/composer/draftPicks.ts";
 import { ReviewCommentContext } from "../../components/panel/reviewCommentContext.ts";
 import { previewAnnotationContextRecord } from "../../components/preview/previewAnnotation.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
@@ -149,6 +150,7 @@ const AppsWebDraft = Schema.Struct({
   interactionMode: Schema.optional(Schema.Unknown),
   activeProvider: Schema.optional(Schema.Unknown),
   modelSelectionByProvider: Schema.optional(Schema.Unknown),
+  modelSelectionExplicit: Schema.optional(Schema.Unknown),
 });
 type AppsWebDraft = typeof AppsWebDraft.Type;
 const decodeDraft = Schema.decodeUnknownOption(AppsWebDraft);
@@ -322,6 +324,8 @@ export interface ImportedComposerDrafts {
   readonly reviewComments: ReadonlyArray<readonly [string, ReadonlyArray<ReviewCommentContext>]>;
   /** Thread composers' permission picks, by `threadKey`. */
   readonly runtimeModes: Readonly<Record<string, RuntimeModeValue>>;
+  /** Thread composers' model picks and interaction modes, by `threadKey`. */
+  readonly picks: Readonly<Record<string, DraftPick>>;
   readonly stickyModel: ModelChoice | null;
   /** apps/web's stickyOptionsByModelByProvider, by this app's `modelKey`. */
   readonly stickyOptions: Readonly<Record<string, ReadonlyArray<ModelOptionSelection>>>;
@@ -333,6 +337,7 @@ const EMPTY_IMPORT: ImportedComposerDrafts = {
   sessions: [],
   reviewComments: [],
   runtimeModes: {},
+  picks: {},
   stickyModel: null,
   stickyOptions: {},
 };
@@ -397,6 +402,7 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
   const reviewComments: Array<readonly [string, ReadonlyArray<ReviewCommentContext>]> = [];
   const contexts: Array<readonly [string, DraftContext]> = [];
   const runtimeModes: Record<string, RuntimeModeValue> = {};
+  const picks: Record<string, DraftPick> = {};
   for (const [key, draft] of draftRows) {
     if (isTransientDraftKey(key)) continue;
     const ref = sessionKeys.has(key) ? null : parseScopedThreadKey(key);
@@ -415,6 +421,19 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
     if (ref !== null) {
       const mode = decodeRuntimeMode(draft.runtimeMode);
       if (Option.isSome(mode)) runtimeModes[composerKey] = mode.value;
+      // A started thread shows the draft's model only once the user picked it (apps/web's
+      // draftModelSelectionApplies).
+      const model =
+        draft.modelSelectionExplicit === true
+          ? modelOf(draft.activeProvider, draft.modelSelectionByProvider)
+          : null;
+      const interactionMode = Option.getOrNull(decodeInteractionMode(draft.interactionMode));
+      if (model !== null || interactionMode !== null) {
+        picks[composerKey] = {
+          ...(model === null ? {} : { model }),
+          ...(interactionMode === null ? {} : { interactionMode }),
+        };
+      }
     }
   }
   return {
@@ -423,6 +442,7 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
     sessions,
     reviewComments,
     runtimeModes,
+    picks,
     stickyModel: modelOf(state.stickyActiveProvider, state.stickyModelSelectionByProvider),
     stickyOptions: Object.fromEntries(
       Object.entries(state.stickyOptionsByModelByProvider ?? {}).flatMap(([provider, byModel]) =>

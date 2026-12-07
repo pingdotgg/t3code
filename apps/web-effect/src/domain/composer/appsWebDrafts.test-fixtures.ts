@@ -94,7 +94,9 @@ export const appsWebComposerDrafts = {
         threadContexts: [mentionedThread],
         modelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.4" } },
         activeProvider: "codex",
+        modelSelectionExplicit: true,
         runtimeMode: "approval-required",
+        interactionMode: "plan",
       },
       "draft-1": {
         prompt: "a new thread",

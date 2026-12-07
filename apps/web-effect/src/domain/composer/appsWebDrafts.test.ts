@@ -102,6 +102,13 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
     ],
   ]);
   assert.deepStrictEqual(imported.runtimeModes, { [threadComposerKey]: "approval-required" });
+  // The thread's explicit model pick and interaction mode wait in its draft, as in apps/web.
+  assert.deepStrictEqual(imported.picks, {
+    [threadComposerKey]: {
+      model: { provider: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      interactionMode: "plan",
+    },
+  });
   assert.deepStrictEqual(imported.stickyModel, {
     provider: ProviderInstanceId.make("codex"),
     model: "gpt-5.5",
@@ -140,6 +147,7 @@ it("reads nothing from storage that isn't apps/web's drafts", () => {
       sessions: [],
       reviewComments: [],
       runtimeModes: {},
+      picks: {},
       stickyModel: null,
       stickyOptions: {},
     });
