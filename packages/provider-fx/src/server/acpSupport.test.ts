@@ -300,19 +300,39 @@ describe("fx parked turns", () => {
     assert.isUndefined(failure?.resetAt);
   });
 
-  it("carries the reset fx names for a daily limit", () => {
+  // Every form `recovery.zig` dailyLimitStatus prints; minutes are floored, so 90 s are added.
+  it.each([
+    ["Daily limit reached · resets in 2 h 5 min", "2026-12-07T22:06:30.000Z"],
+    ["Daily limit reached · resets in 30 h", "2026-12-09T02:01:30.000Z"],
+    ["Daily limit reached · resets in 7 min", "2026-12-07T20:08:30.000Z"],
+    ["Daily limit reached · resets in under a minute", "2026-12-07T20:01:30.000Z"],
+  ])("carries the reset fx names in %s", (message, resetAt) => {
     const failure = fxParkedTurnFailure(
       recoveryUpdate({
         state: "need_user",
         attempt: 2,
         cause: "daily_limit",
         need: "daily_limit",
-        message: "Daily limit reached · resets in 2 h 5 min",
+        message,
       }),
       receivedAt,
     );
     assert.strictEqual(failure?.class, "usage_limit");
-    assert.strictEqual(failure?.resetAt, "2026-12-07T22:05:00.000Z");
+    assert.strictEqual(failure?.resetAt, resetAt);
+  });
+
+  it("leaves the reset unknown when fx names none", () => {
+    const failure = fxParkedTurnFailure(
+      recoveryUpdate({
+        state: "need_user",
+        attempt: 2,
+        need: "daily_limit",
+        message: "Daily limit reached",
+      }),
+      receivedAt,
+    );
+    assert.strictEqual(failure?.class, "usage_limit");
+    assert.isUndefined(failure?.resetAt);
   });
 
   // Captured from fx 0.0.18 against an AI Gateway answering 429: fx keeps retrying on its own.

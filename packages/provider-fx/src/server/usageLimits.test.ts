@@ -139,14 +139,9 @@ describe("parseFxUsageOutput", () => {
         budget: { limit: 0, spent: 0, period: "monthly" },
       }),
     });
-    assert.deepEqual(zeroCap.windows, [
-      {
-        id: "gateway_budget",
-        kind: "monthly",
-        label: "AI Gateway · Monthly budget",
-        usedPercent: 100,
-      },
-    ]);
+    // fx itself shows a $0 budget as 0 % with $0 left, so it is a $0 cap, not a full window.
+    assert.deepEqual(zeroCap.windows, []);
+    assert.isTrue(zeroCap.zeroSpendCap);
   });
 
   it("maps Codex primary and secondary limit windows", () => {

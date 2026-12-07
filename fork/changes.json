@@ -76,7 +76,7 @@
     },
     {
       "id": "fx-usage-limits",
-      "summary": "Port of upstream #48314 (fx limits in Usage); drop the port commit at the rebase that brings the upstream merge",
+      "summary": "Port of upstream #48314 (fx limits in Usage) plus one fork change: a $0 gateway budget reports zeroSpendCap with no window, since fx spends Token Pass apart from the member budget. Drop the port commit at the rebase that brings the upstream merge; keep the $0 budget change if upstream still draws it as a full window",
       "terms": ["fx usage limits", "fx usage --json", "fx token pass", "fx credits"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/48314"]
     },

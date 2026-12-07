@@ -390,8 +390,23 @@ const FxRecoveryMeta = Schema.Struct({
 const decodeFxRecoveryMeta = Schema.decodeUnknownOption(FxRecoveryMeta);
 const FX_ACCOUNT_LIMIT_NEEDS = new Set(["quota", "daily_limit"]);
 
-// fx words a daily limit with its reset: "Daily limit reached · resets in 2 h 5 min" (`recovery.zig`).
-const FX_DAILY_RESET = /resets in (?:(\d+) h)?\s*(?:(\d+) min)?/;
+// fx prints a daily limit's reset as "resets in under a minute", "N min", "N h" or "N h N min",
+// flooring to whole minutes and never in days (`recovery.zig` dailyLimitStatus); the margin covers
+// the floored part and lands recovery after the reset, as Pi's does.
+const FX_DAILY_RESET = /resets in (?:(under a minute)|(\d+) h(?: (\d+) min)?|(\d+) min)\b/;
+const FX_DAILY_RESET_MARGIN_MS = 90_000;
+
+function fxDailyResetAt(message: string, receivedAt: DateTime.Utc): string | null {
+  const reset = FX_DAILY_RESET.exec(message);
+  if (reset === null) return null;
+  const printedMinutes =
+    reset[1] !== undefined ? 0 : Number(reset[2] ?? 0) * 60 + Number(reset[3] ?? reset[4] ?? 0);
+  return DateTime.formatIso(
+    DateTime.add(receivedAt, {
+      milliseconds: printedMinutes * 60_000 + FX_DAILY_RESET_MARGIN_MS,
+    }),
+  );
+}
 
 /** The usage limit an fx turn waits on, which only its user can lift. */
 export function fxParkedTurnFailure(
@@ -411,15 +426,10 @@ export function fxParkedTurnFailure(
     return undefined;
   }
   const message = recovery.message?.trim() || "Out of credits";
-  const reset = recovery.need === "daily_limit" ? FX_DAILY_RESET.exec(message) : null;
-  const resetMinutes = reset === null ? 0 : Number(reset[1] ?? 0) * 60 + Number(reset[2] ?? 0);
   return makeProviderFailure({
     class: "usage_limit",
     code: recovery.need,
     message: `fx: ${message}`,
-    resetAt:
-      resetMinutes > 0
-        ? DateTime.formatIso(DateTime.add(receivedAt, { minutes: resetMinutes }))
-        : null,
+    resetAt: recovery.need === "daily_limit" ? fxDailyResetAt(message, receivedAt) : null,
   });
 }

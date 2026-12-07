@@ -124,6 +124,8 @@ export interface FxBackendUsageResult {
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly externalUsage?: { readonly label: string; readonly url: string };
   readonly probeFailed?: boolean;
+  /** The member's AI Gateway budget is $0, which has no percentage. */
+  readonly zeroSpendCap?: boolean;
 }
 
 const formatEpochMs = (ms: number | null | undefined): string | undefined => {
@@ -274,17 +276,20 @@ export function parseFxUsageOutput(input: {
 
   const windows: ServerProviderUsageWindow[] = [];
   let externalUsage: { readonly label: string; readonly url: string } | undefined;
+  // fx shows a $0 budget as 0 % with $0 left (`usage_presentation.zig`), and Token Pass models bill
+  // Token Pass whatever the budget (`token_pass.zig`), so it is no full window.
+  const zeroSpendCap = input.backend === "gateway" && decoded.budget?.limit === 0;
 
-  if (input.backend === "gateway" && decoded.budget) {
+  if (input.backend === "gateway" && decoded.budget && !zeroSpendCap) {
     const { limit, spent, period } = decoded.budget;
-    if (limit >= 0 && spent >= 0) {
+    if (limit > 0 && spent >= 0) {
       const { kind, label, windowDurationMins } = GATEWAY_BUDGET_METADATA[period];
       const resetsAt = budgetResetsAt(period, decoded.fetched_at_ms);
       windows.push({
         id: "gateway_budget",
         kind,
         label,
-        usedPercent: limit === 0 ? 100 : clampPercent((spent / limit) * 100),
+        usedPercent: clampPercent((spent / limit) * 100),
         ...(resetsAt === undefined ? {} : { resetsAt }),
         ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
       });
@@ -360,6 +365,7 @@ export function parseFxUsageOutput(input: {
     backend: input.backend,
     windows,
     ...(externalUsage === undefined ? {} : { externalUsage }),
+    ...(zeroSpendCap ? { zeroSpendCap: true } : {}),
   };
 }
 
@@ -427,6 +433,7 @@ export function combineFxUsageResults(input: {
   const hadProbeFailure =
     input.unknownStatusBackends.length > 0 ||
     input.results.some((result) => result.probeFailed === true);
+  const zeroSpendCap = input.results.some((result) => result.zeroSpendCap === true);
 
   // Only Token Pass is team-wide; AI Gateway budgets are per member, and Codex/Grok are per account.
   // Pool by Vercel team only when Token Pass is the sole reported limit so different members'
@@ -439,12 +446,13 @@ export function combineFxUsageResults(input: {
 
   // Return healthy windows without `unavailable` so `collectLimitAccounts` keeps them visible
   // even if an auxiliary probe (such as `fx credits` or another backend) failed.
-  if (windows.length > 0) {
+  if (windows.length > 0 || zeroSpendCap) {
     return {
       usageLimits: {
         ...makeUsageLimits({ checkedAt: input.checkedAt, windows }),
         ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
         ...(externalUsage === undefined ? {} : { externalUsage }),
+        ...(zeroSpendCap ? { zeroSpendCap: true } : {}),
       },
       hadPartialFailure: hadProbeFailure,
     };
