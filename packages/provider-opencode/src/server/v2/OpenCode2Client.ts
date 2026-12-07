@@ -1,6 +1,6 @@
 import * as Path from "effect/Path";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
-import { OpenCode, type OpenCodeClient } from "@opencode/client/effect";
+import { Event, OpenCode, type OpenCodeClient } from "@opencode/client/effect";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -26,6 +26,7 @@ export interface OpenCode2UnreadableTerminal {
   readonly type: "unreadable.execution.ended";
   readonly executionType: (typeof EXECUTION_ENDS)[number];
   readonly sessionID: string;
+  readonly eventID: Event.ID | undefined;
 }
 
 export interface OpenCode2UnreadableStart {
@@ -137,11 +138,13 @@ const decodeEvent = Schema.decodeUnknownResult(Schema.fromJsonString(OpenCodeEve
 const decodeEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
+      id: Schema.optional(Schema.Unknown),
       type: Schema.String,
       data: Schema.optional(Schema.Struct({ sessionID: Schema.optional(Schema.String) })),
     }),
   ),
 );
+const decodeEventId = Schema.decodeUnknownOption(Event.ID);
 
 // Rejected stream frames can be frequent when the server introduces new event types.
 const undecodable = Effect.fnUntraced(function* (data: string) {
@@ -159,6 +162,10 @@ const undecodable = Effect.fnUntraced(function* (data: string) {
       type: "unreadable.execution.ended",
       executionType: type,
       sessionID,
+      eventID:
+        envelope._tag === "Some"
+          ? Option.getOrUndefined(decodeEventId(envelope.value.id))
+          : undefined,
     });
   }
   if (type === "session.execution.started" && sessionID !== undefined) {

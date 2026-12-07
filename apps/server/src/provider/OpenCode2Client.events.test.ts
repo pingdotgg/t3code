@@ -66,12 +66,13 @@ describe("OpenCode2Client events", () => {
           ),
         );
         const received = yield* (yield* events).pipe(Stream.runCollect);
-        assert.deepStrictEqual(received, [
+        assert.deepStrictEqual<unknown>(received, [
           { type: "unreadable.execution.started", sessionID: "ses_x" },
           {
             type: "unreadable.execution.ended",
             executionType: "session.execution.interrupted",
             sessionID: "ses_x",
+            eventID: "evt_2",
           },
         ]);
       }),

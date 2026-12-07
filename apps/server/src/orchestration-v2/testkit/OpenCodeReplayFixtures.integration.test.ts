@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import type { ProviderReplayEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -28,6 +28,89 @@ function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
 
 describe("OpenCode replay fixtures", () => {
   itRunsReplayFixtures("opencode", runOpenCodeReplayFixture);
+
+  it.effect(
+    "completes a steered OpenCode turn and starts the queued turn after a missed delivery",
+    () => {
+      const fixture = findReplayFixture("opencode2_inbox");
+      const driver = fixture?.providers[0];
+      assert.isDefined(fixture);
+      assert.isDefined(driver);
+      return runOpenCodeReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        transformTranscript: (transcript) => {
+          const sessionID = transcript.metadata?.["nativeSessionId"];
+          assert.isString(sessionID);
+          return {
+            ...transcript,
+            entries: transcript.entries.flatMap((entry): ReadonlyArray<ProviderReplayEntry> => {
+              if (entry.type !== "emit_inbound") return [entry];
+              if (entry.label === "session.prompt.response.2") {
+                return [
+                  {
+                    ...entry,
+                    frame: { type: "sdk.response", operation: "session.prompt", data: "<hang>" },
+                  },
+                ];
+              }
+              if (entry.label === "session.inbox.delivered.2") return [];
+              if (entry.label !== "session.execution.succeeded") return [entry];
+              return [
+                undecodableEvent({
+                  ...entry,
+                  frame: {
+                    type: "sdk.event",
+                    event: {
+                      id: "evt_25019c189001aumMvHcMzm5Y5f",
+                      created: 1796640194953,
+                      type: "session.execution.succeeded",
+                      data: { sessionID },
+                    },
+                  },
+                }),
+                {
+                  type: "expect_outbound",
+                  frame: { type: "session.inbox.list", input: { sessionID } },
+                },
+                {
+                  type: "emit_inbound",
+                  frame: {
+                    type: "sdk.response",
+                    operation: "session.inbox.list",
+                    data: { data: [] },
+                  },
+                },
+                {
+                  type: "expect_outbound",
+                  frame: { type: "message.list", input: { sessionID, order: "desc", limit: "50" } },
+                },
+                {
+                  type: "emit_inbound",
+                  frame: {
+                    type: "sdk.response",
+                    operation: "message.list",
+                    data: {
+                      data: [
+                        {
+                          id: "msg_25019c189001aumMvHcMzm5Y5f",
+                          time: { created: 1796640194953 },
+                          type: "idle",
+                          outcome: "succeeded",
+                        },
+                      ],
+                      cursor: {},
+                    },
+                  },
+                },
+              ];
+            }),
+          };
+        },
+      });
+    },
+  );
 
   it.effect.each(
     (
