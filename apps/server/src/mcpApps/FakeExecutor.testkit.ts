@@ -234,7 +234,15 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
 
 const INBOX_URI = "ui://mcp-apps-inbox/inbox.html";
 
-/** Executor's `mcp-apps-inbox` test app; `mark_read` stands in for an app-only operation. */
+const MESSAGES = [
+  { id: "m1", from: "Ada", subject: "Hello", date: "2026-12-01", snippet: "Hi", unread: true },
+];
+
+/**
+ * Executor's `mcp-apps-inbox` test app, plus what the sidebar convention adds: `read_message`, a
+ * page that needs an argument, `mark_read`, an app-only operation, and `list_items`, which lists
+ * the messages as sidebar rows.
+ */
 export const inbox: FakeExecutorApp = {
   slug: "mcp-apps-inbox",
   tools: [
@@ -242,16 +250,33 @@ export const inbox: FakeExecutorApp = {
       name: "list_inbox",
       readOnly: true,
       uri: INBOX_URI,
+      value: () => ({ messages: MESSAGES }),
+    },
+    {
+      name: "read_message",
+      title: "Message",
+      required: ["id"],
+      readOnly: true,
+      uri: INBOX_URI,
+      value: (args) => ({ messages: MESSAGES.filter((message) => message.id === args.id) }),
+    },
+    {
+      name: "list_items",
+      readOnly: true,
+      visibility: ["app"],
+      uri: INBOX_URI,
       value: () => ({
-        messages: [
-          {
-            id: "m1",
-            from: "Ada",
-            subject: "Hello",
-            date: "2026-12-01",
-            snippet: "Hi",
-            unread: true,
-          },
+        items: [
+          ...MESSAGES.map((message) => ({
+            id: message.id,
+            title: message.subject,
+            subtitle: message.from,
+            tool: "mcp-apps-inbox.read_message",
+            arguments: { id: message.id },
+          })),
+          { id: "elsewhere", title: "Another app's page", tool: "items.show_items", arguments: {} },
+          { id: "operation", title: "Not a page", tool: "mcp-apps-inbox.mark_read", arguments: {} },
+          { id: "", title: "No id", tool: "mcp-apps-inbox.read_message", arguments: {} },
         ],
       }),
     },

@@ -28,8 +28,8 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppPages", () => {
-  it.effect("lists page tools and sidebar pages from every tools/list page", () => {
-    const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 1 });
+  it.effect("lists pages, sidebar pages and list_items rows from every tools/list page", () => {
+    const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 2 });
     const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");
     const itemsUri = pageUri("items", "ui://items/list.html");
     return Effect.gen(function* () {
@@ -48,6 +48,22 @@ describe("McpAppPages", () => {
                 title: "list_inbox",
                 resourceUri: inboxUri,
                 sidebar: true,
+              },
+              {
+                pageTool: "mcp-apps-inbox.read_message",
+                title: "Message",
+                resourceUri: inboxUri,
+                sidebar: false,
+              },
+            ],
+            // Rows naming another app's page, an operation or no id are dropped.
+            rows: [
+              {
+                id: "m1",
+                title: "Hello",
+                subtitle: "Ada",
+                pageTool: "mcp-apps-inbox.read_message",
+                arguments: { id: "m1" },
               },
             ],
           },
@@ -68,12 +84,17 @@ describe("McpAppPages", () => {
                 sidebar: false,
               },
             ],
+            rows: [],
           },
         ],
       });
       assert.deepStrictEqual(
         fake.requests.filter((request) => request.method === "tools/list").map((r) => r.params),
-        [{}, { cursor: "1" }, { cursor: "2" }, { cursor: "3" }],
+        [{}, { cursor: "2" }, { cursor: "4" }],
+      );
+      assert.deepStrictEqual(
+        fake.requests.filter((request) => request.method === "tools/call").map((r) => r.params),
+        [{ name: "mcp-apps-inbox.list_items", arguments: {} }],
       );
       assert.isTrue(fake.requests.every((r) => r.authorization === "Bearer env-token"));
 
@@ -84,6 +105,8 @@ describe("McpAppPages", () => {
         tools.map((tool) => [tool.name, tool._meta]),
         [
           ["mcp-apps-inbox.list_inbox", { ui: { resourceUri: inboxUri } }],
+          ["mcp-apps-inbox.read_message", { ui: { resourceUri: inboxUri } }],
+          ["mcp-apps-inbox.list_items", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
           ["mcp-apps-inbox.mark_read", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
         ],
       );
@@ -199,16 +222,17 @@ describe("McpAppPages", () => {
       );
 
       const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ mcpAppPages: { hidden: ["items"] } });
+      yield* settings.updateSettings({ mcpAppPages: { hidden: ["items", "mcp-apps-inbox"] } });
       assert.strictEqual(yield* reason(open("items.show_items")), "app-hidden");
       assert.strictEqual(yield* reason(pages.source("items.show_items")), "app-hidden");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
       const hidden = yield* pages.list;
+      // Hidden apps stay listed so they can be shown again, without rows.
       assert.deepStrictEqual(
-        hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.hidden]) : [],
+        hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.hidden, app.rows]) : [],
         [
-          ["mcp-apps-inbox", false],
-          ["items", true],
+          ["mcp-apps-inbox", true, []],
+          ["items", true, []],
         ],
       );
 

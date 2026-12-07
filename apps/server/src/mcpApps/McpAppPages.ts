@@ -6,6 +6,7 @@ import {
   mcpServerVariableRecord,
   type McpAppOpenPageInput,
   type McpAppPageOpened,
+  type McpAppPageRow,
   type McpAppPagesApp,
   type McpAppPagesState,
   type McpServerConfig,
@@ -63,7 +64,7 @@ export interface McpAppSource {
 export class McpAppPages extends Context.Service<
   McpAppPages,
   {
-    /** One `tools/list` snapshot. Never fails. */
+    /** One `tools/list` snapshot plus each visible app's `list_items`. Never fails. */
     readonly list: Effect.Effect<McpAppPagesState>;
     /**
      * Calls the page's tool and snapshots its document. A tool result with `isError` is returned,
@@ -86,6 +87,7 @@ const appIdOf = (toolName: string) => {
   const dot = toolName.indexOf(".");
   return dot <= 0 ? toolName : toolName.slice(0, dot);
 };
+const rowsToolOf = (appId: string) => `${appId}.list_items`;
 
 const shortHash = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
@@ -115,8 +117,20 @@ const toolTitle = (tool: McpSchema.Tool) =>
     ? tool.annotations.title
     : tool.name.slice(tool.name.indexOf(".") + 1));
 
+const ListItems = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
+const ListItem = Schema.Struct({
+  id: Schema.Trimmed.check(Schema.isNonEmpty()),
+  title: Schema.String,
+  subtitle: Schema.optionalKey(Schema.String),
+  tool: Schema.String,
+  arguments: Schema.Record(Schema.String, Schema.Unknown),
+});
+const decodeListItems = Schema.decodeUnknownOption(ListItems);
+const decodeListItem = Schema.decodeUnknownOption(ListItem);
+
 function pagesFromTools(input: {
   readonly tools: ReadonlyArray<McpSchema.Tool>;
+  readonly rowsByApp: ReadonlyMap<string, unknown>;
   readonly hidden: ReadonlySet<string>;
 }): ReadonlyArray<McpAppPagesApp> {
   const apps = new Map<string, { pages: Array<McpAppPagesApp["pages"][number]> }>();
@@ -133,7 +147,27 @@ function pagesFromTools(input: {
     });
     apps.set(appId, app);
   }
-  return [...apps].map(([id, { pages }]) => ({ id, hidden: input.hidden.has(id), pages }));
+  return [...apps].map(([id, { pages }]) => {
+    const hidden = input.hidden.has(id);
+    const pageTools = new Set(pages.map((page) => page.pageTool));
+    const listed = Option.getOrUndefined(decodeListItems(input.rowsByApp.get(id)))?.items ?? [];
+    const rows = hidden
+      ? []
+      : listed.flatMap((raw): ReadonlyArray<McpAppPageRow> => {
+          const row = Option.getOrUndefined(decodeListItem(raw));
+          if (row === undefined || !pageTools.has(row.tool)) return [];
+          return [
+            {
+              id: row.id,
+              title: row.title,
+              ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
+              pageTool: row.tool,
+              arguments: row.arguments,
+            },
+          ];
+        });
+    return { id, hidden, pages, rows };
+  });
 }
 
 interface PagesServer {
@@ -362,15 +396,42 @@ const make = Effect.gen(function* () {
   const callTool = (server: PagesServer, tool: McpSchema.Tool, args: Record<string, unknown>) =>
     withConnection(server, (connection) => connection.client.callTool({ tool, arguments: args }));
 
+  /** Each shown app's `list_items` answer; an app whose rows fail just has none. */
+  const rowsOf = (server: PagesServer, tools: ReadonlyArray<McpSchema.Tool>) =>
+    Effect.forEach(
+      [...new Set(tools.map((tool) => appIdOf(tool.name)))].filter(
+        (appId) => !server.hidden.has(appId),
+      ),
+      (appId): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
+        const tool = tools.find((candidate) => candidate.name === rowsToolOf(appId));
+        if (tool === undefined) return Effect.succeed([]);
+        return callTool(server, tool, {}).pipe(
+          Effect.map((result) =>
+            result.isError === true ? [] : [[appId, result.structuredContent] as const],
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("An app's rows could not be listed.", { appId, cause }).pipe(
+              Effect.as([]),
+            ),
+          ),
+        );
+      },
+      { concurrency: 4 },
+    ).pipe(Effect.map((entries) => new Map<string, unknown>(entries.flat())));
+
   const list: McpAppPages["Service"]["list"] = Effect.gen(function* () {
     const server = yield* currentServer;
     if (server === undefined) return { _tag: "off" } as const;
     return yield* withConnection(server, listTools).pipe(
-      Effect.map((tools): McpAppPagesState => ({
-        _tag: "ready",
-        server: server.name,
-        apps: pagesFromTools({ tools, hidden: server.hidden }),
-      })),
+      Effect.flatMap((tools) =>
+        rowsOf(server, tools).pipe(
+          Effect.map((rowsByApp): McpAppPagesState => ({
+            _tag: "ready",
+            server: server.name,
+            apps: pagesFromTools({ tools, rowsByApp, hidden: server.hidden }),
+          })),
+        ),
+      ),
       Effect.catch((error): Effect.Effect<McpAppPagesState> =>
         Effect.succeed({
           _tag: error.reason === "unauthorized" ? "denied" : "unreachable",
