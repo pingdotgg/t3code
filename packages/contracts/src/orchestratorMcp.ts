@@ -10,6 +10,7 @@ import {
   IsoDateTime,
   MessageId,
   NodeId,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -554,6 +555,18 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+export const OpenItemId = TrimmedNonEmptyString.pipe(Schema.brand("OpenItemId"));
+export type OpenItemId = typeof OpenItemId.Type;
+export const OpenItemKind = Schema.Literals(["request", "question"]);
+export type OpenItemKind = typeof OpenItemKind.Type;
+export const OpenItemResolution = Schema.Literals(["done", "dropped", "superseded"]);
+export type OpenItemResolution = typeof OpenItemResolution.Type;
+export const OpenItemState = Schema.Literals(["open", "closed"]);
+export type OpenItemState = typeof OpenItemState.Type;
+// Kept verbatim: the stored text is the user's own words, whitespace included.
+const OpenItemText = NonBlankString.check(Schema.isMaxLength(20_000));
+const OpenItemNote = NonBlankString.check(Schema.isMaxLength(2_000));
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
@@ -572,6 +585,15 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  openItem: Schema.optional(
+    Schema.Struct({
+      text: OpenItemText,
+      kind: Schema.optional(OpenItemKind),
+    }).annotate({
+      description:
+        "Track the user's request this message carries as an open item, blocked on the target thread. `text`: the user's words, verbatim.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
@@ -583,6 +605,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  openItemId: Schema.optional(OpenItemId),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -1085,6 +1108,78 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 
+export const OrchestratorMcpOpenItem = Schema.Struct({
+  itemId: OpenItemId,
+  text: Schema.String,
+  kind: OpenItemKind,
+  askerThreadId: ThreadId,
+  blockedOnThreadId: Schema.NullOr(ThreadId),
+  createdAt: IsoDateTime,
+  lastProgressAt: Schema.NullOr(IsoDateTime),
+  lastNote: Schema.NullOr(Schema.String),
+  state: OpenItemState,
+  resolution: Schema.optional(OpenItemResolution),
+  closedAt: Schema.optional(IsoDateTime),
+});
+export type OrchestratorMcpOpenItem = typeof OrchestratorMcpOpenItem.Type;
+
+export const OrchestratorMcpOpenItemCreateInput = Schema.Struct({
+  text: OpenItemText.annotate({ description: "The user's words, verbatim." }),
+  kind: OpenItemKind,
+  askerThreadId: Schema.optional(
+    ThreadId.annotate({ description: "Thread the user asked in. Default: yours." }),
+  ),
+  blockedOnThreadId: Schema.optional(
+    ThreadId.annotate({ description: "Thread whose answer or work it waits on." }),
+  ),
+  sourceMessageId: Schema.optional(MessageId),
+});
+export type OrchestratorMcpOpenItemCreateInput = typeof OrchestratorMcpOpenItemCreateInput.Type;
+
+export const OrchestratorMcpOpenItemCreateResult = Schema.Struct({
+  itemId: OpenItemId,
+  createdAt: IsoDateTime,
+});
+export type OrchestratorMcpOpenItemCreateResult = typeof OrchestratorMcpOpenItemCreateResult.Type;
+
+export const OrchestratorMcpOpenItemProgressInput = Schema.Struct({
+  itemId: OpenItemId,
+  note: OpenItemNote,
+  byThreadId: Schema.optional(ThreadId.annotate({ description: "Default: yours." })),
+});
+export type OrchestratorMcpOpenItemProgressInput = typeof OrchestratorMcpOpenItemProgressInput.Type;
+
+export const OrchestratorMcpOpenItemProgressResult = Schema.Struct({
+  updatedAt: IsoDateTime,
+});
+export type OrchestratorMcpOpenItemProgressResult =
+  typeof OrchestratorMcpOpenItemProgressResult.Type;
+
+export const OrchestratorMcpOpenItemCloseInput = Schema.Struct({
+  itemId: OpenItemId,
+  resolution: OpenItemResolution,
+  note: Schema.optional(OpenItemNote),
+});
+export type OrchestratorMcpOpenItemCloseInput = typeof OrchestratorMcpOpenItemCloseInput.Type;
+
+export const OrchestratorMcpOpenItemListInput = Schema.Struct({
+  state: Schema.optional(OpenItemState.annotate({ description: "Default: open." })),
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "Only items this thread asked or blocks." }),
+  ),
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(500)).annotate({
+      description: "Closed items only. Default 50.",
+    }),
+  ),
+});
+export type OrchestratorMcpOpenItemListInput = typeof OrchestratorMcpOpenItemListInput.Type;
+
+export const OrchestratorMcpOpenItemListResult = Schema.Struct({
+  items: Schema.Array(OrchestratorMcpOpenItem),
+});
+export type OrchestratorMcpOpenItemListResult = typeof OrchestratorMcpOpenItemListResult.Type;
+
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
   {
@@ -1105,6 +1200,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "orchestration_error",
       "thread_credential_required",
       "target_required",
+      "open_item_not_found",
     ]),
     message: Schema.String,
   },

@@ -21,6 +21,14 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
   OrchestratorMcpListScheduledTasksResult,
+  OrchestratorMcpOpenItem,
+  OrchestratorMcpOpenItemCloseInput,
+  OrchestratorMcpOpenItemCreateInput,
+  OrchestratorMcpOpenItemCreateResult,
+  OrchestratorMcpOpenItemListInput,
+  OrchestratorMcpOpenItemListResult,
+  OrchestratorMcpOpenItemProgressInput,
+  OrchestratorMcpOpenItemProgressResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
   OrchestratorMcpTaskCancelInput,
@@ -44,6 +52,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -67,8 +76,13 @@ const linkingDependencies = [
   PeerLinkRequests.PeerLinkRequests,
   PeerLinks.PeerLinks,
 ];
-/** A send there may record a follow-up to a remote task. */
-const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+/** A send there may record a follow-up to a remote task; a send here may record open items. */
+const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation, OpenItems.OpenItems];
+const openItemDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  OpenItems.OpenItems,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -210,6 +224,57 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 })
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
+
+const OpenItemCreateTool = Tool.make("open_item_create", {
+  description:
+    "Track a user's request or question that is still owed an answer, so no compaction or hand-off loses it. `text`: the user's words, verbatim. `blockedOnThreadId`: the thread it waits on. Keep `itemId`; close it when answered.",
+  parameters: OrchestratorMcpOpenItemCreateInput,
+  success: OrchestratorMcpOpenItemCreateResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: openItemDependencies,
+})
+  .annotate(Tool.Title, "Track an open item")
+  .annotate(Tool.Destructive, false);
+
+const OpenItemProgressTool = Tool.make("open_item_progress", {
+  description:
+    "Record progress on an open item by `itemId`: what was done or is next, in `note`. It replaces the last note.",
+  parameters: OrchestratorMcpOpenItemProgressInput,
+  success: OrchestratorMcpOpenItemProgressResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: openItemDependencies,
+})
+  .annotate(Tool.Title, "Record open item progress")
+  .annotate(Tool.Destructive, false);
+
+const OpenItemCloseTool = Tool.make("open_item_close", {
+  description:
+    "Close an open item by `itemId`: `done` once the user has the answer, `dropped` when the user no longer wants it, `superseded` when another item replaces it. Closing a closed item changes nothing.",
+  parameters: OrchestratorMcpOpenItemCloseInput,
+  success: OrchestratorMcpOpenItem,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: openItemDependencies,
+})
+  .annotate(Tool.Title, "Close an open item")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const OpenItemListTool = Tool.make("open_item_list", {
+  description:
+    "List the user's open requests and questions, oldest first. `threadId`: only items that thread asked or blocks. `state:'closed'` lists closed ones, newest closed first, up to `limit`.",
+  parameters: OrchestratorMcpOpenItemListInput,
+  success: OrchestratorMcpOpenItemListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: openItemDependencies,
+})
+  .annotate(Tool.Title, "List open items")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -391,6 +456,10 @@ export const OrchestratorToolkit = Toolkit.make(
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
+  OpenItemCreateTool,
+  OpenItemProgressTool,
+  OpenItemCloseTool,
+  OpenItemListTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

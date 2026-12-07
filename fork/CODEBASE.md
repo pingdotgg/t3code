@@ -89,7 +89,10 @@ commit and PR text, and review guides.
   MCP tool in `apps/server/src/mcp/toolkits` so agents and scheduled tasks reach it too.
 - **Thread state change:** a command and event in `orchestrationV2.ts`, handled by the
   orchestrator, stored in the thread projection.
-- **New stored data:** a migration with the next free number plus its store.
+- **New stored data:** fork-only tables are created idempotently (`CREATE TABLE IF NOT
+  EXISTS`) when their service's layer is built, never as a numbered migration, because
+  upstream's next migration would take the same number and the rebased server would refuse
+  to start.
 - **Setting:** schema in `settings.ts` in the right tier (client, server, or project
   override via `PROJECT_SCOPED_SERVER_SETTING_KEYS`). Web row in
   `apps/web/src/components/settings/SettingsPanels.tsx` plus `settingsSearch.ts`; mobile
