@@ -605,6 +605,10 @@ describe("findSearchTokenRanges", () => {
       { start: 8, end: 14 },
     ]);
   });
+
+  it("keeps a word's trailing decomposed accent inside its highlight", () => {
+    expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
 });
 
 describe("scoreMessageMatch", () => {

@@ -455,7 +455,10 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
-          <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
+          <ReadOnlySourcePreview
+            name={`review.${comment.fenceLanguage ?? "diff"}`}
+            text={comment.diff}
+          />
         </div>
       ) : null}
     </div>
