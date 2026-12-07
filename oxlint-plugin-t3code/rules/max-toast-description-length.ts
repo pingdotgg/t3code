@@ -11,7 +11,10 @@ const TEXT_WRAPPERS = new Set(["gt", "m", "msg", "resolve"]);
 
 type Node = ESTree.Node | ESTree.JSXElement["children"][number] | null | undefined;
 
-const longer = (left: string, right: string) => (left.length >= right.length ? left : right);
+const normalize = (text: string) => text.replace(/\s+/gu, " ").trim();
+
+const longer = (left: string, right: string) =>
+  normalize(left).length >= normalize(right).length ? left : right;
 
 const staticText = (node: Node): string => {
   if (!node) return "";
@@ -33,6 +36,9 @@ const staticText = (node: Node): string => {
     case "BinaryExpression":
       return node.operator === "+" ? staticText(node.left) + staticText(node.right) : "";
     case "LogicalExpression":
+      if (node.operator === "&&") {
+        return node.left.type === "Literal" && !node.left.value ? "" : staticText(node.right);
+      }
       return longer(staticText(node.left), staticText(node.right));
     case "ConditionalExpression":
       return longer(staticText(node.consequent), staticText(node.alternate));
@@ -93,7 +99,7 @@ export default defineRule({
         if (options?.type !== "ObjectExpression") return;
         for (const property of options.properties) {
           if (property.type !== "Property" || !isDescriptionKey(property)) continue;
-          const length = staticText(property.value).replace(/\s+/gu, " ").trim().length;
+          const length = normalize(staticText(property.value)).length;
           if (length > MAX_LENGTH) context.report({ node: property, message: MESSAGE(length) });
         }
       },

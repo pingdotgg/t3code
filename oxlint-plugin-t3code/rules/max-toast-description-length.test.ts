@@ -68,6 +68,16 @@ describe("t3code/max-toast-description-length", () => {
     `toastManager.add({ title: "Failed", description: failed ? "Try again." : "${long}" });`,
   );
 
+  rule.valid(
+    "ignores long left-hand operand of && when right-hand text is short",
+    `toastManager.add({ title: "Done", description: "${long}" && "Saved." });`,
+  );
+
+  rule.invalid(
+    "compares normalized lengths so indentation does not hide an over-limit branch",
+    `toastManager.add({ title: "Failed", description: failed ? "${" ".repeat(200)}" : "${long}" });`,
+  );
+
   rule.invalid(
     "reports a stacked thread toast inside toastManager.add once",
     `toastManager.add(stackedThreadToast({ type: "error", title: "Failed", description: "${long}" }));`,
