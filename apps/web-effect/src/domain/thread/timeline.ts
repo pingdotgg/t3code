@@ -543,6 +543,10 @@ export const ThreadRow = UiSchema.TaggedEnum({
         server: Schema.String,
         providerThreadId: ProviderThreadId,
         threadId: ThreadId,
+        /** When the environment raised the notice, in epoch milliseconds. */
+        noticeAt: Schema.Number,
+        /** An agent just added the server for the user: the notice draws as a sign-in card. */
+        requested: Schema.Boolean,
       }),
     ),
     /** A failed worktree preparation that can run again. */
@@ -2703,6 +2707,8 @@ export function projectThreadSnapshot(
                     server: item.mcpSignIn.server,
                     providerThreadId: item.providerThreadId,
                     threadId: item.threadId,
+                    noticeAt: DateTime.toEpochMillis(item.updatedAt),
+                    requested: item.mcpSignIn.requested === true,
                   }
                 : null,
           }),

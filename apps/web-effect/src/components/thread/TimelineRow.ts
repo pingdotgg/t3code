@@ -3159,26 +3159,44 @@ function renderNotice(
   row: Extract<ThreadRow, { _tag: "Notice" }>,
   props: TimelineRowProps,
 ) {
+  // apps/web McpSignInCard: the sign-in that finishes a server an agent added for the user.
+  if (row.mcpSignIn?.requested === true) {
+    return h.div.attr("data-timeline-row", "notice").children(
+      McpSignIn(h, {
+        key: `mcp-sign-in:${row.id}`,
+        props: {
+          ...row.mcpSignIn,
+          environmentId: props.environmentId,
+          readOnly: props.readOnly,
+        },
+      }),
+    );
+  }
   // apps/web SimpleWorkEntryRow for a system notice, with McpSignInAction when it asks for one.
   if (row.inline && row.tone !== "info") {
     return h.div
       .attr("data-timeline-row", "notice")
       .class(WORK_ROW)
       .children(
-        h.span
-          .class(WORK_LINE)
-          .children(
-            h.span
-              .class("flex size-6 shrink-0 items-center justify-center text-warning")
-              .children(LucideIcon(h, CircleAlert, { size: 14 })),
-            h.span
-              .class("min-w-0 flex-1 truncate text-warning")
-              .attr("title", m(row.message))
-              .children(m(row.message)),
-            row.mcpSignIn !== null &&
-              !props.readOnly &&
-              McpSignIn(h, { key: `mcp-sign-in:${row.id}`, props: row.mcpSignIn }),
-          ),
+        h.span.class(WORK_LINE).children(
+          h.span
+            .class("flex size-6 shrink-0 items-center justify-center text-warning")
+            .children(LucideIcon(h, CircleAlert, { size: 14 })),
+          h.span
+            .class("min-w-0 flex-1 truncate text-warning")
+            .attr("title", m(row.message))
+            .children(m(row.message)),
+          row.mcpSignIn !== null &&
+            !props.readOnly &&
+            McpSignIn(h, {
+              key: `mcp-sign-in:${row.id}`,
+              props: {
+                ...row.mcpSignIn,
+                environmentId: props.environmentId,
+                readOnly: props.readOnly,
+              },
+            }),
+        ),
       );
   }
   if (row.tone === "info" && row.detail.length === 0) {
