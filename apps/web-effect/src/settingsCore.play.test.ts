@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 
 import { SettingsEvents, SettingsProps, SettingsView } from "./components/SettingsView.ts";
 import { AppNoDeps } from "./components/App.ts";
-import { resolveCoreTheme } from "./domain/settings/CoreThemes.ts";
+import { resolveCoreTheme, themeModes } from "./domain/settings/CoreThemes.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
@@ -290,6 +290,53 @@ it.effect("a new theme's name field suggests Rosewood, as apps/web", () =>
     yield* play
       .expect(HtmlLocator.label("Theme name"))
       .toHaveAttribute("placeholder", "e.g. Rosewood");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a new theme named like an installed one adds its other palette, as apps/web", () =>
+  Effect.gen(function* () {
+    const api = yield* SettingsCoreApi.SettingsCoreApi;
+    const themes = Effect.map(
+      Stream.runHead(api.themeState),
+      (state) => Option.getOrThrow(state).customThemes,
+    );
+    yield* api.updateThemeState({
+      customThemes: [
+        { id: "cafe", label: "Café", appearance: "light", colors: { canvas: "#fafaf7" } },
+      ],
+    });
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    // The same name with its accent written as a separate mark is the same theme.
+    yield* play.type(HtmlLocator.label("Theme name"), "Cafe\u0301");
+    yield* play.expect(HtmlLocator.label("Theme appearance")).toHaveText(/Dark/);
+    yield* play.click(HtmlLocator.role("button", { name: "Add dark palette" }));
+
+    const [cafe, ...others] = yield* themes;
+    assert.deepStrictEqual(others, []);
+    assert.strictEqual(cafe?.label, "Café");
+    assert.deepStrictEqual(themeModes(cafe ?? null), ["light", "dark"]);
+
+    // Editing the pair keeps both palettes, and its name can't take another theme's palette.
+    yield* api.updateThemeState({
+      customThemes: [
+        ...(yield* themes),
+        { id: "dusk", label: "Dusk", appearance: "dark", colors: { canvas: "#101010" } },
+      ],
+    });
+    yield* play.click(HtmlLocator.label("Edit Café"));
+    yield* play.type(HtmlLocator.label("Theme name"), "Café au lait");
+    yield* play.click(HtmlLocator.role("button", { name: "Save changes" }));
+    const [renamed] = yield* themes;
+    assert.strictEqual(renamed?.label, "Café au lait");
+    assert.deepStrictEqual(themeModes(renamed ?? null), ["light", "dark"]);
+
+    yield* play.click(HtmlLocator.label("Edit Café au lait"));
+    yield* play.type(HtmlLocator.label("Theme name"), "Dusk");
+    yield* play.click(HtmlLocator.role("button", { name: "Merge into “Dusk”" }));
+    yield* play
+      .expect(Locator.text("“Dusk” already has a dark palette. Pick another name."))
+      .toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
