@@ -85,8 +85,8 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  if (event.shiftKey) return false;
-  const key = event.key.toUpperCase();
+  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const key = event.shiftKey ? `Shift+${base}` : base;
   return event
     .composedPath()
     .some(

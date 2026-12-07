@@ -175,7 +175,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (links.at(-1) === anchors.length) links.pop();
     return anchor;
   };
-  // Bare anchors closed by a later attributed one: each opening tag stays as text.
+  // Bare anchors never closed, or closed by a later attributed one: each opening tag stays as text.
   const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
   // The attributed anchor opened last, which the next attributed `<a>` closes.
   let link: Element | undefined;
@@ -281,6 +281,9 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
   }
   text(html.length);
+  for (const anchor of anchors) {
+    if (anchor) unclosed.set(anchor.element, anchor);
+  }
   // One pass per outermost placeholder, so a long chain of them moves each child once.
   for (const [element, { tag, parent }] of unclosed) {
     if (parent.type === "element" && unclosed.has(parent)) continue;
@@ -303,16 +306,6 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const at = siblings.indexOf(element);
     // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
     if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
-  }
-  for (const anchor of anchors) {
-    if (!anchor) continue;
-    const siblings = anchor.parent.children as ElementContent[];
-    const at = siblings.indexOf(anchor.element);
-    if (at < 0) continue;
-    const flat: ElementContent[] = [{ type: "text", value: anchor.tag }];
-    anchor.parent.children = siblings
-      .slice(0, at)
-      .concat(flat, anchor.element.children, siblings.slice(at + 1));
   }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.
