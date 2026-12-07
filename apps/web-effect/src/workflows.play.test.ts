@@ -597,6 +597,35 @@ it.effect("a step's time uses the app language's decimal separator", () =>
   }),
 );
 
+it.effect("a step's row sums up a failure or a reply in its first sentence, as apps/web", () =>
+  Effect.gen(function* () {
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const triage = state.details["wf-1"];
+    if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+    const summed = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      details: {
+        ...state.details,
+        "wf-1": {
+          ...triage,
+          steps: triage.steps.map((step) =>
+            step.name === "fetch-prs"
+              ? { ...step, status: "failed", detail: "The token expired. Sign in again." }
+              : { ...step, said: "最初の確認です。次に進みます。" },
+          ),
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
+      const steps = HtmlLocator.role("navigation", { name: "Steps so far" });
+      yield* play.expect(Locator.inside(steps, Locator.text("The token expired."))).toExist();
+      yield* play.expect(Locator.inside(steps, Locator.text("最初の確認です。"))).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, summed)));
+  }),
+);
+
 it.effect("O opens a question's run with focus in it, and closing it goes Back", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

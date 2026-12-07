@@ -13,6 +13,7 @@ import {
   workflowAgentSummary,
   workflowAnswer,
   workflowFlowFocus,
+  workflowOneLine,
   workflowPausedBeat,
   workflowResultLines,
   workflowRunChildren,
@@ -1138,6 +1139,7 @@ export const WorkflowRunFeed = Html.component({
       const beatRow = (beat: WorkflowBeat, sub = false) => {
         const asks = questionOf(beat) !== null;
         const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
+        const said = beat.kind === "agent" ? workflowAgentSummary(beat).said : null;
         return TimelineRow({
           key: `step:${beat.name}`,
           tone: beatTone(beat, asks),
@@ -1145,7 +1147,7 @@ export const WorkflowRunFeed = Html.component({
           aside: asks
             ? m(msg({ context: "a workflow step waits on a person's answer" })`Asks you`)
             : beat.status === "failed"
-              ? (beat.detail ?? m(msg("failed")))
+              ? workflowOneLine(beat.detail ?? m(msg("failed")))
               : answer !== null
                 ? answer.choice
                 : beat.status === "running"
@@ -1156,7 +1158,9 @@ export const WorkflowRunFeed = Html.component({
                       : beat.kind === "queue"
                         ? queuedText(beat.ahead, m)
                         : null
-                  : null,
+                  : said === null
+                    ? null
+                    : workflowOneLine(said),
           duration:
             beat.status === "running" && beat.kind === "ask"
               ? null
