@@ -503,6 +503,8 @@ type AcpPromptOutcomeCheck = ((
   readonly priorPromptOwnershipCheck?: AcpPromptOutcomeCheck;
   readonly boundedBeforeUserInput?: boolean;
   readonly upperBoundCheck?: AcpPromptOutcomeCheck;
+  readonly fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>;
+  readonly boundedInnerCheck?: AcpPromptOutcomeCheck;
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
   readonly ownUserInputIndex?: (
     userInputOffsetDelta?: number,
@@ -690,6 +692,10 @@ const boundOutcomeCheck = (
       : { priorPromptOwnershipCheck: check.priorPromptOwnershipCheck },
     check.boundedBeforeUserInput === true ? { boundedBeforeUserInput: true as const } : {},
     check.upperBoundCheck === undefined ? {} : { upperBoundCheck: check.upperBoundCheck },
+    check.fallbackUpperBoundChecks === undefined
+      ? {}
+      : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
       : { hasUserInputSinceBaseline: check.hasUserInputSinceBaseline },
@@ -730,6 +736,10 @@ const boundOutcomeCheckTurnEvidence = (
       : { priorPromptOwnershipCheck: check.priorPromptOwnershipCheck },
     check.boundedBeforeUserInput === true ? { boundedBeforeUserInput: true as const } : {},
     check.upperBoundCheck === undefined ? {} : { upperBoundCheck: check.upperBoundCheck },
+    check.fallbackUpperBoundChecks === undefined
+      ? {}
+      : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
       : { hasUserInputSinceBaseline: check.hasUserInputSinceBaseline },
@@ -755,6 +765,10 @@ const markFreshPostSettleOutcomeCheck = (check: AcpPromptOutcomeCheck): AcpPromp
       : { priorPromptOwnershipCheck: check.priorPromptOwnershipCheck },
     check.boundedBeforeUserInput === true ? { boundedBeforeUserInput: true as const } : {},
     check.upperBoundCheck === undefined ? {} : { upperBoundCheck: check.upperBoundCheck },
+    check.fallbackUpperBoundChecks === undefined
+      ? {}
+      : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
       : { hasUserInputSinceBaseline: check.hasUserInputSinceBaseline },
@@ -781,6 +795,10 @@ const boundOutcomeCheckToOwnUserInput = (check: AcpPromptOutcomeCheck): AcpPromp
       : { priorPromptOwnershipCheck: check.priorPromptOwnershipCheck },
     check.boundedBeforeUserInput === true ? { boundedBeforeUserInput: true as const } : {},
     check.upperBoundCheck === undefined ? {} : { upperBoundCheck: check.upperBoundCheck },
+    check.fallbackUpperBoundChecks === undefined
+      ? {}
+      : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
       : { hasUserInputSinceBaseline: check.hasUserInputSinceBaseline },
@@ -867,14 +885,54 @@ const boundFreshPostSettleToPriorOwnUserInput = (
 
 // Bounds an ownership watcher strictly before an intervening ordinary turn's USER_INPUT so
 // surviving tentative failures can revalidate without reading the intervening turn's steps.
+// Subsequent ordinary turns append fallback upper bounds used only if earlier ones prove absent.
+const MAX_FALLBACK_UPPER_BOUND_CHECKS = 16;
+
 const boundOutcomeCheckBeforeUserInput = (
   check: AcpPromptOutcomeCheck,
   upperBoundCheck: AcpPromptOutcomeCheck,
+  fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>,
 ): AcpPromptOutcomeCheck => {
-  if (check.boundedBeforeUserInput === true) return check;
-  const baseCheck = check.baseCheck ?? check;
+  const inner = check.boundedInnerCheck ?? check;
+  const primaryUpper =
+    check.boundedBeforeUserInput === true
+      ? (check.upperBoundCheck ?? upperBoundCheck)
+      : upperBoundCheck;
+  const existingFallbacks = check.fallbackUpperBoundChecks ?? [];
+  const combinedFallbacks: Array<AcpPromptOutcomeCheck> = [...existingFallbacks];
+  const appendCandidate = (candidate: AcpPromptOutcomeCheck) => {
+    if (
+      candidate.baselineUnavailable === true ||
+      sameOutcomeCheckIdentity(candidate, primaryUpper) ||
+      combinedFallbacks.some((existing) => sameOutcomeCheckIdentity(existing, candidate))
+    ) {
+      return;
+    }
+    combinedFallbacks.push(candidate);
+    if (combinedFallbacks.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
+      combinedFallbacks.splice(0, combinedFallbacks.length - MAX_FALLBACK_UPPER_BOUND_CHECKS);
+    }
+  };
+  if (check.boundedBeforeUserInput === true) {
+    appendCandidate(upperBoundCheck);
+  }
+  if (fallbackUpperBoundChecks !== undefined) {
+    for (const fallback of fallbackUpperBoundChecks) {
+      appendCandidate(fallback);
+    }
+  }
+  if (
+    check.boundedBeforeUserInput === true &&
+    combinedFallbacks.length === existingFallbacks.length
+  ) {
+    return check;
+  }
+  const baseCheck = inner.baseCheck ?? inner;
+  const upperBoundList: ReadonlyArray<AcpPromptOutcomeCheck> =
+    combinedFallbacks.length === 0 ? [primaryUpper] : [primaryUpper, ...combinedFallbacks];
+  const resolveUpperBounds = () => upperBoundList;
   const wrappedOwnUserInputIndex =
-    check.ownUserInputIndex === undefined
+    inner.ownUserInputIndex === undefined
       ? undefined
       : (
           userInputOffsetDelta?: number,
@@ -883,31 +941,32 @@ const boundOutcomeCheckBeforeUserInput = (
             readonly requireUserInputUpperBound?: boolean;
           },
         ) =>
-          check.ownUserInputIndex!(userInputOffsetDelta, {
-            stopBeforeUserInputAfter:
-              ownOptions?.stopBeforeUserInputAfter ?? (() => upperBoundCheck),
+          inner.ownUserInputIndex!(userInputOffsetDelta, {
+            stopBeforeUserInputAfter: ownOptions?.stopBeforeUserInputAfter ?? resolveUpperBounds,
             requireUserInputUpperBound: true,
           });
   const wrapped: AcpPromptOutcomeCheck = (result, checkOptions) =>
-    check(result, {
+    inner(result, {
       ...checkOptions,
       boundErrorToOwnUserInput: true,
-      stopBeforeUserInputAfter: checkOptions?.stopBeforeUserInputAfter ?? (() => upperBoundCheck),
+      stopBeforeUserInputAfter: checkOptions?.stopBeforeUserInputAfter ?? resolveUpperBounds,
       requireUserInputUpperBound: true,
     });
   return Object.assign(
     wrapped,
     {
       baseCheck,
+      boundedInnerCheck: inner,
       errorOwnedAfterOwnUserInput: true as const,
       boundedBeforeUserInput: true as const,
-      upperBoundCheck,
+      upperBoundCheck: primaryUpper,
+      ...(combinedFallbacks.length === 0 ? {} : { fallbackUpperBoundChecks: combinedFallbacks }),
     },
-    check.baselineUnavailable === true ? { baselineUnavailable: true as const } : {},
-    check.minTurnStartIndex === undefined ? {} : { minTurnStartIndex: check.minTurnStartIndex },
-    check.hasUserInputSinceBaseline === undefined
+    inner.baselineUnavailable === true ? { baselineUnavailable: true as const } : {},
+    inner.minTurnStartIndex === undefined ? {} : { minTurnStartIndex: inner.minTurnStartIndex },
+    inner.hasUserInputSinceBaseline === undefined
       ? {}
-      : { hasUserInputSinceBaseline: check.hasUserInputSinceBaseline },
+      : { hasUserInputSinceBaseline: inner.hasUserInputSinceBaseline },
     wrappedOwnUserInputIndex === undefined ? {} : { ownUserInputIndex: wrappedOwnUserInputIndex },
   );
 };
@@ -916,6 +975,7 @@ const resolveEntryOwnershipCheck = (entry: {
   readonly check: AcpPromptOutcomeCheck;
   readonly preserveForContinuation?: boolean;
   readonly upperBoundCheck?: AcpPromptOutcomeCheck | undefined;
+  readonly fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>;
 }): AcpPromptOutcomeCheck | undefined => {
   const source = wakeOwnershipCheckOf(entry.check);
   if (source === undefined) return undefined;
@@ -926,6 +986,7 @@ const resolveEntryOwnershipCheck = (entry: {
     return boundOutcomeCheckBeforeUserInput(
       boundOutcomeCheckToOwnUserInputIfNeeded(source),
       entry.upperBoundCheck,
+      entry.fallbackUpperBoundChecks,
     );
   }
   return boundOutcomeCheckToOwnUserInputIfNeeded(source);
@@ -2944,6 +3005,7 @@ interface ActiveAcpTurn {
     >;
     preserveForContinuation?: boolean;
     upperBoundCheck?: AcpPromptOutcomeCheck | undefined;
+    fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
     attachedTo?: ActiveAcpTurn["pendingUsageOutcomeChecks"] | null;
     attachedTurn?: ActiveAcpTurn | null;
     attachedPromptSequence?: number | null;
@@ -4963,6 +5025,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           attachedPromptSequence: number | null;
           preserveForContinuation: boolean;
           upperBoundCheck: AcpPromptOutcomeCheck | undefined;
+          fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
           stepBound: number | undefined;
           observedOwnUserInputIndex: number | undefined;
           wakeGeneration: number;
@@ -5192,6 +5255,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const entry of pendingPostSettleOutcomeChecks) {
             if (!entry.retired && entry.sessionId === sessionId) {
               pushCandidate(entry.upperBoundCheck);
+              if (entry.fallbackUpperBoundChecks !== undefined) {
+                for (const fallback of entry.fallbackUpperBoundChecks) {
+                  pushCandidate(fallback);
+                }
+              }
               pushCandidate(entry.check);
             }
           }
@@ -5205,6 +5273,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (bounded.sessionId === sessionId) {
               pushCandidate(bounded.ownUserInputCheck);
               pushCandidate(bounded.ownUserInputCheck.upperBoundCheck);
+              if (bounded.ownUserInputCheck.fallbackUpperBoundChecks !== undefined) {
+                for (const fallback of bounded.ownUserInputCheck.fallbackUpperBoundChecks) {
+                  pushCandidate(fallback);
+                }
+              }
             }
           }
           if (extra !== undefined) {
@@ -10478,6 +10551,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             attachedPromptSequence: number | null;
             preserveForContinuation: boolean;
             upperBoundCheck: AcpPromptOutcomeCheck | undefined;
+            fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
             stepBound: number | undefined;
             observedOwnUserInputIndex: number | undefined;
             wakeGeneration: number;
@@ -10505,7 +10579,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             .wakeOutcomeCheck(
               { stopReason: "end_turn" },
               {
-                stopBeforeUserInputAfter: () => pendingEntry.upperBoundCheck,
+                stopBeforeUserInputAfter: () =>
+                  pendingEntry.upperBoundCheck === undefined
+                    ? undefined
+                    : pendingEntry.fallbackUpperBoundChecks === undefined ||
+                        pendingEntry.fallbackUpperBoundChecks.length === 0
+                      ? pendingEntry.upperBoundCheck
+                      : [pendingEntry.upperBoundCheck, ...pendingEntry.fallbackUpperBoundChecks],
                 onStepBound: (stepIndex) => {
                   pendingEntry.stepBound =
                     pendingEntry.stepBound === undefined
@@ -16374,11 +16454,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               | undefined = currentCapturedOwnershipCheck(),
           ): boolean => {
             if (failure?.evidenceId === undefined) return false;
+            const mainExclusionIdx = mainErrorExclusionIndex();
             if (
               trackOwnUserInput &&
               failureOwnershipCheck?.boundedBeforeUserInput !== true &&
-              observedOwnUserInputIndex !== undefined &&
-              failure.evidenceId <= observedOwnUserInputIndex
+              mainExclusionIdx !== undefined &&
+              failure.evidenceId <= mainExclusionIdx
             ) {
               return true;
             }
@@ -16388,7 +16469,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               failureOwnershipCheck.boundedBeforeUserInput !== true &&
               sameOutcomeCheckIdentity(failureOwnershipCheck, ownershipCheck);
             const capturedIdx = sharesMain
-              ? observedOwnUserInputIndex
+              ? mainExclusionIdx
               : failureOwnershipCheck !== undefined &&
                   observedCapturedOwnUserInputCheck !== undefined &&
                   failureOwnershipCheck.boundedBeforeUserInput ===
@@ -16462,7 +16543,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               capturedAlreadyConclusive ||
               (liveCapturedSupersededByIndex &&
                 (capturedUsesMainOwnership(liveCapturedOwnershipCheck)
-                  ? !recordLiveOwnUserInput || liveObservedOwnUserInput
+                  ? !recordLiveOwnUserInput || liveObservedExclusionBoundary()
                   : capturedRechecked && context.capturedWakeFailure === capturedSupersededTarget));
             const effectiveCapturedWakeFailure = isCapturedSuperseded
               ? capturedAlreadyConclusive
@@ -16534,16 +16615,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               )
                 ? context.tentativeMainOutcomeFailure
                 : undefined;
+            const mainExclusionIdxForTentative = mainErrorExclusionIndex();
             const tentativeMainSupersededByIndex =
               activeTentativeMain !== undefined &&
-              observedOwnUserInputIndex !== undefined &&
+              mainExclusionIdxForTentative !== undefined &&
               activeTentativeMain.failure.evidenceId !== undefined &&
-              activeTentativeMain.failure.evidenceId <= observedOwnUserInputIndex;
+              activeTentativeMain.failure.evidenceId <= mainExclusionIdxForTentative;
             const isTentativeMainSuperseded =
               (tentativeMainSupersededConclusive &&
                 activeTentativeMain?.failure === tentativeMainSupersededTarget) ||
               (tentativeMainSupersededByIndex &&
-                (!recordLiveOwnUserInput || liveObservedOwnUserInput));
+                (!recordLiveOwnUserInput || liveObservedExclusionBoundary()));
             const effectiveTentativeMainFailure =
               activeTentativeMain !== undefined && !isTentativeMainSuperseded && !confirmedProgress
                 ? activeTentativeMain.failure
@@ -16726,7 +16808,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const mainExclusionIdx = mainErrorExclusionIndex();
               if (liveObservedExclusionBoundary()) {
                 unresolvedMainOwnershipFailure = undefined;
-                if (capturedAlreadySupersededOnMain) {
+                if (
+                  capturedOnMain &&
+                  context.capturedWakeFailure?.evidenceId !== undefined &&
+                  (capturedAlreadySupersededOnMain ||
+                    (mainExclusionIdx !== undefined &&
+                      context.capturedWakeFailure.evidenceId <= mainExclusionIdx))
+                ) {
                   capturedSupersededConclusive = true;
                   capturedSupersededTarget = context.capturedWakeFailure;
                   capturedSupersededUnresolved = false;
@@ -17216,12 +17304,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   (!recordLiveOwnUserInput || liveObservedExclusionBoundary())
                 ) {
                   unresolvedMainOwnershipFailure = undefined;
+                  const postProbeMainExclusion = mainErrorExclusionIndex();
                   if (
                     liveObservedExclusionBoundary() &&
                     capturedUsesMainOwnership() &&
                     context.capturedWakeFailure !== undefined &&
                     (capturedSupersededUnresolved ||
-                      context.capturedWakeFailureOwnershipSuperseded === true)
+                      context.capturedWakeFailureOwnershipSuperseded === true ||
+                      (postProbeMainExclusion !== undefined &&
+                        context.capturedWakeFailure.evidenceId !== undefined &&
+                        context.capturedWakeFailure.evidenceId <= postProbeMainExclusion))
                   ) {
                     capturedSupersededConclusive = true;
                     capturedSupersededTarget = context.capturedWakeFailure;
@@ -17554,7 +17646,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               commitCapturedAlreadyConclusive ||
               (commitCapturedSupersededByIndex &&
                 (capturedUsesMainOwnership(commitCapturedCheck)
-                  ? !recordLiveOwnUserInput || liveObservedOwnUserInput
+                  ? !recordLiveOwnUserInput || liveObservedExclusionBoundary()
                   : capturedRechecked && context.capturedWakeFailure === capturedSupersededTarget));
             if (commitCapturedSupersededConclusive) {
               context.capturedWakeFailure = commitCapturedAlreadyConclusive
@@ -20062,6 +20154,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         entry.upperBoundCheck = upperBoundCheck;
                       } else {
                         noteEarlierUpperBound(entry.upperBoundCheck);
+                        if (entry.fallbackUpperBoundChecks !== undefined) {
+                          for (const fallback of entry.fallbackUpperBoundChecks) {
+                            noteEarlierUpperBound(fallback);
+                          }
+                        }
+                        if (
+                          upperBoundCheck !== undefined &&
+                          upperBoundCheck.baselineUnavailable !== true &&
+                          !sameOutcomeCheckIdentity(entry.upperBoundCheck, upperBoundCheck)
+                        ) {
+                          const fallbacks = (entry.fallbackUpperBoundChecks ??= []);
+                          if (
+                            !fallbacks.some((existing) =>
+                              sameOutcomeCheckIdentity(existing, upperBoundCheck),
+                            )
+                          ) {
+                            fallbacks.push(upperBoundCheck);
+                            if (fallbacks.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
+                              fallbacks.splice(
+                                0,
+                                fallbacks.length - MAX_FALLBACK_UPPER_BOUND_CHECKS,
+                              );
+                            }
+                          }
+                        }
                       }
                     }
                     continue;
@@ -20083,10 +20200,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                       noteEarlierUpperBound(entry.ownUserInputCheck);
                       noteEarlierUpperBound(entry.ownUserInputCheck.upperBoundCheck);
+                      if (entry.ownUserInputCheck.fallbackUpperBoundChecks !== undefined) {
+                        for (const fallback of entry.ownUserInputCheck.fallbackUpperBoundChecks) {
+                          noteEarlierUpperBound(fallback);
+                        }
+                      }
                       const stripped = stripOutcomeResumeWith(entry.failure);
-                      if (stripped !== entry.failure) {
+                      const nextOwnUserInputCheck =
+                        upperBoundCheck !== undefined &&
+                        upperBoundCheck.baselineUnavailable !== true
+                          ? boundOutcomeCheckBeforeUserInput(
+                              entry.ownUserInputCheck,
+                              upperBoundCheck,
+                            )
+                          : entry.ownUserInputCheck;
+                      if (
+                        stripped !== entry.failure ||
+                        nextOwnUserInputCheck !== entry.ownUserInputCheck
+                      ) {
                         boundedChanged = true;
-                        updatedBounded.push({ ...entry, failure: stripped });
+                        updatedBounded.push({
+                          ...entry,
+                          failure: stripped,
+                          ownUserInputCheck: nextOwnUserInputCheck,
+                        });
                       } else {
                         updatedBounded.push(entry);
                       }
@@ -22102,6 +22239,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             let priorHiddenFailureUnowned = false;
             let priorHiddenFailureOwnershipCheck: AcpPromptOutcomeCheck | undefined = undefined;
             let observedPriorOwnUserInputIndex: number | undefined = undefined;
+            let observedPriorErrorExclusionIndex: number | undefined = undefined;
             let observedCapturedOwnUserInputIndex: number | undefined = undefined;
             let tentativeClearedByProgress = false;
             const awaitedPendingEntries = new Set<{
@@ -22209,27 +22347,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       prepSnapshot.priorCheck.priorPromptOwnershipCheck,
                       priorOwnershipCheck,
                     )));
+              const priorErrorExclusionIndex = () =>
+                observedPriorOwnUserInputIndex ?? observedPriorErrorExclusionIndex;
               const supersededPriorFailure = (
                 failure: AcpPromptOutcomeFailure | undefined,
                 sourceOwnedAfterUserInput = false,
-              ): boolean =>
-                (prepSnapshot.tracksOwnUserInput || sourceOwnedAfterUserInput) &&
-                observedPriorOwnUserInputIndex !== undefined &&
-                failure?.evidenceId !== undefined &&
-                failure.evidenceId <= observedPriorOwnUserInputIndex;
+              ): boolean => {
+                const priorExclusionIdx = priorErrorExclusionIndex();
+                return (
+                  (prepSnapshot.tracksOwnUserInput || sourceOwnedAfterUserInput) &&
+                  priorExclusionIdx !== undefined &&
+                  failure?.evidenceId !== undefined &&
+                  failure.evidenceId <= priorExclusionIdx
+                );
+              };
               const supersededTentativeWakeFailure = (
                 failure: AcpPromptOutcomeFailure | undefined,
               ): boolean => {
                 if (failure?.evidenceId === undefined) return false;
+                const priorExclusionIdx = priorErrorExclusionIndex();
                 if (
                   prepSnapshot.tracksOwnUserInput &&
-                  observedPriorOwnUserInputIndex !== undefined &&
-                  failure.evidenceId <= observedPriorOwnUserInputIndex
+                  priorExclusionIdx !== undefined &&
+                  failure.evidenceId <= priorExclusionIdx
                 ) {
                   return true;
                 }
                 const capturedIdx = capturedSharesPriorOwnership
-                  ? observedPriorOwnUserInputIndex
+                  ? priorExclusionIdx
                   : observedCapturedOwnUserInputIndex;
                 return (
                   capturedOwnershipCheck !== undefined &&
@@ -22247,6 +22392,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...prepSnapshot.boundedWakeFailures.flatMap((entry) => [
                     entry.ownUserInputCheck,
                     entry.ownUserInputCheck.upperBoundCheck,
+                    ...(entry.ownUserInputCheck.fallbackUpperBoundChecks ?? []),
                   ]),
                 ],
               );
@@ -22270,6 +22416,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 priorHiddenFailureUnowned = false;
                 priorHiddenFailureOwnershipCheck = undefined;
                 observedPriorOwnUserInputIndex = undefined;
+                observedPriorErrorExclusionIndex = undefined;
                 observedCapturedOwnUserInputIndex = undefined;
                 tentativeClearedByProgress = false;
               } else if (
@@ -22281,6 +22428,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 priorHiddenFailureUnowned = false;
                 priorHiddenFailureOwnershipCheck = undefined;
                 observedPriorOwnUserInputIndex = undefined;
+                observedPriorErrorExclusionIndex = undefined;
                 observedCapturedOwnUserInputIndex = undefined;
                 tentativeClearedByProgress = false;
               }
@@ -22508,6 +22656,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             onOwnUserInputIndex: (stepIndex: number) => {
                               observedPriorOwnUserInputIndex = stepIndex;
                             },
+                            onErrorExclusionIndex: (stepIndex: number) => {
+                              observedPriorErrorExclusionIndex = stepIndex;
+                            },
                           }
                         : {}),
                       ...(prepSnapshot.tentativeWakeFailure !== undefined
@@ -22589,6 +22740,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             onOwnUserInputIndex: (stepIndex: number) => {
                               observedPriorOwnUserInputIndex = stepIndex;
                             },
+                            onErrorExclusionIndex: (stepIndex: number) => {
+                              observedPriorErrorExclusionIndex = stepIndex;
+                            },
                           }
                         : {}),
                       ...(prepSnapshot.tentativeWakeFailure !== undefined ||
@@ -22641,6 +22795,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 ? {
                                     onOwnUserInputIndex: (stepIndex: number) => {
                                       observedPriorOwnUserInputIndex = stepIndex;
+                                    },
+                                    onErrorExclusionIndex: (stepIndex: number) => {
+                                      observedPriorErrorExclusionIndex = stepIndex;
                                     },
                                   }
                                 : {}),
@@ -22723,6 +22880,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 ? {
                                     onOwnUserInputIndex: (stepIndex: number) => {
                                       observedPriorOwnUserInputIndex = stepIndex;
+                                    },
+                                    onErrorExclusionIndex: (stepIndex: number) => {
+                                      observedPriorErrorExclusionIndex = stepIndex;
                                     },
                                   }
                                 : {}),
@@ -23121,11 +23281,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (boundedOnSteer.sessionId === context.nativeThreadId) {
                         noteSteerBaseline(boundedOnSteer.ownUserInputCheck);
                         noteSteerBaseline(boundedOnSteer.ownUserInputCheck.upperBoundCheck);
+                        if (
+                          boundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !== undefined
+                        ) {
+                          for (const fallback of boundedOnSteer.ownUserInputCheck
+                            .fallbackUpperBoundChecks) {
+                            noteSteerBaseline(fallback);
+                          }
+                        }
                       }
                     }
                     for (const turnBoundedOnSteer of context.boundedWakeFailures) {
                       noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck);
                       noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck.upperBoundCheck);
+                      if (
+                        turnBoundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !== undefined
+                      ) {
+                        for (const fallback of turnBoundedOnSteer.ownUserInputCheck
+                          .fallbackUpperBoundChecks) {
+                          noteSteerBaseline(fallback);
+                        }
+                      }
                     }
                     // The steer prompt carries the turn on, also past a prompt that already settled.
                     context.turnOutcomeCheck = turnStartOutcomeCheck(

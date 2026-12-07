@@ -2111,6 +2111,148 @@ describe("watchAntigravityPromptOutcome", () => {
         yield* finalLargeSteerCheck.ownUserInputIndex!(),
         "alignment over over-budget protobuf rows must still resolve the final distinct steer row",
       );
+
+      // Ambiguous settled pairs (two identical rejected prompts that collectively inserted one
+      // row) compact through a later uniquely aligned anchor so alignment remains active past
+      // 128 steers while preserving frozen bounds for earlier watchers.
+      const ambiguousGroupBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const dupRejected1 = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const dupRejected2 = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const anchorSteer3 = {
+        needle: "Unique anchor steer 3",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const ambiguousGroupChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [dupRejected1, dupRejected2, anchorSteer3],
+      };
+      const dupWatcher1 = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        ambiguousGroupBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: ambiguousGroupBase,
+          promptSequence: { chain: ambiguousGroupChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("Unique anchor steer 3")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      // Push 130 distinct settled steers past the 128-entry cap, checking along the way so the
+      // ambiguous pair compacts cleanly through the unique anchor.
+      let steer4Check = dupWatcher1;
+      let lastGroupCheck = dupWatcher1;
+      for (let i = 4; i <= 133; i += 1) {
+        const text = `Distinct group steer ${i}`;
+        const entry = {
+          needle: text,
+          settled: true,
+          maybeRejected: false,
+          confirmedAbsent: false,
+        };
+        const targetIndex = ambiguousGroupChain.baseIndex + ambiguousGroupChain.entries.length;
+        ambiguousGroupChain.entries.push(entry);
+        lastGroupCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          resumedEdgeSessionId,
+          ambiguousGroupBase,
+          {
+            priorPromptCount: targetIndex,
+            promptCountBaseline: ambiguousGroupBase,
+            promptSequence: { chain: ambiguousGroupChain, targetIndex },
+          },
+        );
+        if (i === 4) steer4Check = lastGroupCheck;
+        if (i === 133) {
+          writeResumedEdgeSteps([
+            [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+            [USER_INPUT, 3, Buffer.from(text)],
+            [PLANNER_RESPONSE, 3, reply],
+          ]);
+        } else {
+          writeResumedEdgeSteps([
+            [USER_INPUT, 3, Buffer.from(text)],
+            [PLANNER_RESPONSE, 3, reply],
+          ]);
+        }
+      }
+      assert.isBelow(
+        ambiguousGroupChain.entries.length,
+        128,
+        "ambiguous settled prefix must compact through later unique anchors",
+      );
+      assert.isUndefined(
+        yield* dupWatcher1.ownUserInputIndex!(),
+        "compacted ambiguous earlier watcher must preserve unresolved ownership",
+      );
+      let dupWatcher1ExclusionIdx: number | undefined = undefined;
+      assert.isUndefined(
+        yield* dupWatcher1(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            stopBeforeUserInputAfter: () => steer4Check,
+            onErrorExclusionIndex: (stepIndex) => {
+              dupWatcher1ExclusionIdx = stepIndex;
+            },
+          },
+        ),
+        "compacted ambiguous earlier watcher must preserve its error exclusion boundary past the preceding 502",
+      );
+      assert.isDefined(
+        dupWatcher1ExclusionIdx,
+        "compacted ambiguous earlier watcher must still report its frozen errorExclusionIndex",
+      );
+      assert.isDefined(
+        yield* lastGroupCheck.ownUserInputIndex!(),
+        "steer #133 after a compacted ambiguous prefix must still resolve its own USER_INPUT",
+      );
+      assert.isUndefined(
+        yield* lastGroupCheck({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+        "steer #133 must ignore the predecessor 502 instead of falling back to positional offsets",
+      );
+
+      // Unanchored resume matching caps decoded bytes and leaves over-budget rows conservatively
+      // unproven instead of repeatedly decoding multi-MiB rows synchronously.
+      const hugeTextField = Buffer.alloc(8_000_000, 0x42);
+      const hugeUnanchoredProto = encodeProtoLengthDelimited(1, hugeTextField);
+      writeResumedEdgeSteps(
+        Array.from({ length: 7 }, () => [USER_INPUT, 3, hugeUnanchoredProto] as const),
+      );
+      const overBudgetUnanchoredCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 7,
+          unanchoredPriorPromptTexts: Array.from({ length: 7 }, () => "continue"),
+        },
+      );
+      assert.equal(
+        overBudgetUnanchoredCheck.remainingUnanchoredPriorPromptCount,
+        7,
+        "over-budget unanchored rows without leading small text fields must remain conservatively unproven",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

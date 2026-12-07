@@ -6629,6 +6629,241 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "clears a tentative 502 on a deferred duplicate prompt once its error exclusion boundary commits",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-deferred-dup-tentative-502-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) =>
+              attempt === 1
+                ? Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  )
+                : Deferred.succeed(steerCStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerCGate)),
+                  ),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steers B and C both send "continue"; B rejects without inserting.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-defdup-b"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-defdup-c"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        // Predecessor 502 lands before C's USER_INPUT; C settles while the command is still running,
+        // so followPrompt captures the 502 as tentative on the active watcher.
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Now SQLite commits C's "continue" and clean reply, and the background command completes.
+        appendStatusSteps([
+          [14, 3, Buffer.from("continue")],
+          [15, 3, Buffer.from("Steer C finished cleanly.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer C finished cleanly." },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+          "deferred finalization must clear a same-watcher tentative 502 once errorExclusionIndex commits past it",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "advances a bounded wake watcher past a rejected intervening turn to the next inserted turn",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-rejected-intervening-bound-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const turnDReached = yield* Deferred.make<void>();
+        const turnDRelease = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const postSettleUsageChecks = yield* Queue.unbounded<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPostSettleUsageOutcomeCheck: () =>
+              Queue.offer(postSettleUsageChecks, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt, send }) => {
+              if (attempt === 1) {
+                return Effect.succeed({ stopReason: "end_turn" as const });
+              }
+              if (attempt === 2) {
+                return Effect.fail(
+                  EffectAcpErrors.AcpRequestError.internalError("Turn C rejected before insertion"),
+                );
+              }
+              return Effect.gen(function* () {
+                yield* Deferred.succeed(turnDReached, undefined);
+                const result = yield* Deferred.await(turnDRelease);
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Turn D answered." },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 9500, size: 1048576 });
+                return result;
+              });
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-rej-intervening-b"),
+            text: "Steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Detached wake records a tentative failure on B.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command finished.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake reply." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Queue.take(postSettleUsageChecks);
+        assert.lengthOf(opened.offers, 1);
+        // Ordinary Turn C attaches (becoming B's initial upper bound) and rejects without inserting.
+        yield* opened.startTurn(2, false, "Ordinary Turn C rejected");
+        const turnCDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnCTerminal = turnCDone.at(-1);
+        assert.equal(turnCTerminal?.type === "turn.terminal" && turnCTerminal.status, "failed");
+        // Ordinary Turn D attaches (appending D as fallback upper bound) and completes cleanly.
+        yield* opened.startTurn(3, false, "Ordinary Turn D");
+        yield* Deferred.await(turnDReached);
+        yield* Deferred.succeed(turnDRelease, { stopReason: "end_turn" });
+        const turnDDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnDTerminal = turnDDone.at(-1);
+        assert.equal(turnDTerminal?.type === "turn.terminal" && turnDTerminal.status, "completed");
+        // SQLite commits clean B and clean D with no row for rejected C.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B")],
+          [15, 3, Buffer.from("Steer B clean reply.")],
+          [14, 3, Buffer.from("Ordinary Turn D")],
+          [15, 3, Buffer.from("Turn D clean reply.")],
+        ]);
+        yield* opened.startTurn(4, true);
+        yield* TestClock.adjust("3 seconds");
+        const turnEDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnETerminal = turnEDone.at(-1);
+        assert.equal(
+          turnETerminal?.type === "turn.terminal" && turnETerminal.status,
+          "completed",
+          "B's bounded watcher must advance past proven-absent Turn C to Turn D and clear B's stale 502",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "does not prematurely roll back a cancelled prompt whose delayed SQLite writes arrive while the next prompt is unanswered",
     () =>
       Effect.gen(function* () {
