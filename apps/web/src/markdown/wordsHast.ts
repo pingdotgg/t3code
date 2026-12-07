@@ -28,8 +28,8 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a single `~` stays text, and every written list number stays, `1.` `1.`
+   * included, so the bubble shows what the composer showed.
    */
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
