@@ -1,0 +1,44 @@
+/**
+ * What the composer adds to a keybinding `when` context: `composerEmpty`, which a binding that
+ * acts on the thread instead of the draft (Ctrl+Enter's Send now) checks, and
+ * `composerRequiresModifier`. Shared so every client reads the composer the same way.
+ */
+export interface ComposerShortcutState {
+  /** A queued message is being edited in the composer. */
+  readonly editingQueuedMessage: boolean;
+  /** The agent has a question the composer answers. */
+  readonly pendingQuestion: boolean;
+  /** Attachments, context or a reply the draft holds besides its text. */
+  readonly hasNonPromptContent: boolean;
+  /** Images still being prepared for the draft. */
+  readonly preparingImages: boolean;
+  /** Attached context still on its way into the draft (pasted links, previewed files). */
+  readonly pendingDraftWork: boolean;
+  /** Dictation is starting, recording or transcribing into the composer. */
+  readonly dictating: boolean;
+  readonly prompt: string;
+}
+
+/** apps/web's `composerEmpty`: nothing owns the composer and the draft holds nothing. */
+export function composerShortcutEmpty(state: ComposerShortcutState): boolean {
+  return (
+    !state.editingQueuedMessage &&
+    !state.pendingQuestion &&
+    !state.hasNonPromptContent &&
+    !state.preparingImages &&
+    !state.pendingDraftWork &&
+    !state.dictating &&
+    state.prompt.trim().length === 0
+  );
+}
+
+/** apps/web's `composerRequiresModifier`: Enter alone does not send this prompt. */
+export function composerRequiresModifier(
+  sendShortcut: "enter" | "mod-enter" | "mod-enter-multiline" | undefined,
+  prompt: string,
+): boolean {
+  return (
+    sendShortcut === "mod-enter" ||
+    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
+  );
+}

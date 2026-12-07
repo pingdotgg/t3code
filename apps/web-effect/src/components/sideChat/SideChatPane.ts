@@ -58,6 +58,7 @@ import {
 } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { DeliverCitation, previewFilesOf } from "../preview/PreviewComposerInbox.ts";
+import { ComposerShortcuts } from "../composer/composerShortcuts.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
 import {
   closedFind,
@@ -117,6 +118,10 @@ const SideChatPaneModel = Schema.Struct({
   fileDragActive: Schema.Boolean,
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** The thread's composer's part of the shortcut context (apps/web's composerEmpty); null while none is open. */
+  composerShortcuts: Schema.NullOr(
+    Schema.Struct({ composerEmpty: Schema.Boolean, composerRequiresModifier: Schema.Boolean }),
+  ),
   /** As ThreadView's queue: the message loaded into the composer, and whether all are listed. */
   editingQueuedRunId: Schema.NullOr(RunId),
   showAllQueued: Schema.Boolean,
@@ -168,6 +173,11 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SucceededDelete: {},
   FailedDelete: { message: Schema.String },
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  ChangedComposerShortcuts: {
+    flags: Schema.NullOr(
+      Schema.Struct({ composerEmpty: Schema.Boolean, composerRequiresModifier: Schema.Boolean }),
+    ),
+  },
   PressedCancelQueued: { runId: RunId },
   PressedSendQueuedNow: { runId: RunId },
   PressedEditQueued: { runId: RunId, text: Schema.String },
@@ -470,6 +480,7 @@ const SideChatPaneBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     operateGranted: null,
+    composerShortcuts: null,
     editingQueuedRunId: null,
     showAllQueued: false,
     composerRequest: null,
@@ -593,6 +604,7 @@ const SideChatPaneBase = Html.component({
       );
     },
     ReceivedOperateAccess: ($, { granted }) => $.evolve({ operateGranted: granted }),
+    ChangedComposerShortcuts: ($, { flags }) => $.evolve({ composerShortcuts: flags }),
     PressedCancelQueued: ($, { runId }) =>
       $.run(
         UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
@@ -751,6 +763,15 @@ const SideChatPaneBase = Html.component({
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
   subscriptions: ({ props }) => [
+    Subscription.make("composer-shortcuts", props.threadId, (threadId) =>
+      Stream.unwrap(
+        Effect.map(ComposerShortcuts, (shortcuts) =>
+          shortcuts
+            .watch(threadId)
+            .pipe(Stream.map((flags) => SideChatPaneMessage.ChangedComposerShortcuts({ flags }))),
+        ),
+      ),
+    ),
     Subscription.make("operate-access", props.environmentId, (environmentId) =>
       Stream.fromEffect(
         Environments.sessionGrantsScopeOnceConnected(
@@ -860,6 +881,7 @@ const SideChatPaneBase = Html.component({
             if (model.findOpen && press.key === "Escape") return SideChatPaneMessage.ClosedFind();
             return resolveShortcutCommand(press, {
               keybindings: keybindingsOf(h.queries.config),
+              ...(model.composerShortcuts === null ? {} : { context: model.composerShortcuts }),
             }) === "chat.find" && findEnabled(h.queries.config)
               ? SideChatPaneMessage.PressedFindShortcut()
               : undefined;

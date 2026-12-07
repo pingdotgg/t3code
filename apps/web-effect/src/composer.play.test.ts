@@ -28,6 +28,10 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import {
   collectComposerContextReferences,
   formatComposerContextReference,
   threadContextRecord,
@@ -1745,3 +1749,38 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
     ),
   );
 });
+
+// apps/web's `composerEmpty` in the composer's own shortcuts: a rule gated on it runs only while
+// the draft holds nothing.
+it.effect("a composer shortcut gated on composerEmpty skips a draft that holds text", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const picker = HtmlLocator.label("Search models");
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(picker).toExist();
+    yield* play.keydown(picker, "Escape");
+    yield* play.expect(picker).toBeAbsent();
+
+    yield* play.mounted(MountPromptEditor, edited("Keep this"));
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(picker).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        ComposerApiFixtures.makeMemory({
+          catalog: {
+            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+            keybindings: [
+              ...DEFAULT_RESOLVED_KEYBINDINGS,
+              ...compileResolvedKeybindingsConfig([
+                { key: "mod+alt+y", command: "modelPicker.toggle", when: "composerEmpty" },
+              ]),
+            ],
+          },
+        }),
+      ),
+    ),
+  ),
+);

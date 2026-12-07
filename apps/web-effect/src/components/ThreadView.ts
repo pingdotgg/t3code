@@ -128,6 +128,7 @@ import {
   TrackChatCanvas,
 } from "./thread/mounts.ts";
 import { DeliverCitation, previewFilesOf } from "./preview/PreviewComposerInbox.ts";
+import { ComposerShortcuts } from "./composer/composerShortcuts.ts";
 import {
   citationFromHash,
   citationLocations,
@@ -356,6 +357,10 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** The thread's composer's part of the shortcut context (apps/web's composerEmpty); null while none is open. */
+  composerShortcuts: Schema.NullOr(
+    Schema.Struct({ composerEmpty: Schema.Boolean, composerRequiresModifier: Schema.Boolean }),
+  ),
   findOpen: Schema.Boolean,
   /**
    * What the find bar's live region last said: each search's or step's outcome, once. Streaming
@@ -1721,6 +1726,7 @@ const ThreadViewBase = Html.component({
         confirmingDelete: null,
         confirmingArchive: null,
         operateGranted: null,
+        composerShortcuts: null,
         findOpen: false,
         findAnnouncement: "",
         findQuery: "",
@@ -2713,6 +2719,7 @@ const ThreadViewBase = Html.component({
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
       PressedScrollToBottom: ($) =>
         $.evolve({ scrollRequest: scrollToEnd, followRelease: "following", anchor: null }),
+      ChangedComposerShortcuts: ($, { flags }) => $.evolve({ composerShortcuts: flags }),
       ReceivedOperateAccess: ($, { granted }) => {
         const step = $.evolve({ operateGranted: granted });
         // apps/web ChatHeader: losing the scope ends a rename.
@@ -2797,6 +2804,15 @@ const ThreadViewBase = Html.component({
             ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
           ).pipe(Stream.catchCause(() => Stream.empty)),
         ),
+        Subscription.make("composer-shortcuts", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ComposerShortcuts, (shortcuts) =>
+              shortcuts
+                .watch(threadId)
+                .pipe(Stream.map((flags) => ThreadViewMessage.ChangedComposerShortcuts({ flags }))),
+            ),
+          ),
+        ),
         Subscription.make("citation-location", props.threadId, () =>
           citationLocations.pipe(
             Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
@@ -2811,7 +2827,10 @@ const ThreadViewBase = Html.component({
             if (model.findOpen && press.key === "Escape" && openFloatingLayer() === null) {
               return ThreadViewMessage.ToggledFind();
             }
-            const command = resolveShortcutCommand(press, { keybindings });
+            const command = resolveShortcutCommand(press, {
+              keybindings,
+              ...(model.composerShortcuts === null ? {} : { context: model.composerShortcuts }),
+            });
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();

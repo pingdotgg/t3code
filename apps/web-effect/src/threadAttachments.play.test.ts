@@ -9,6 +9,7 @@ import {
   MessageId,
   RunId,
 } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -301,5 +302,40 @@ it.effect("a waiting guest message's image previews and adds to chat, as the tim
     yield* play.expect(addToChat).toExist();
     yield* play.click(addToChat);
     yield* play.expect(HtmlLocator.role("button", { name: "Remove guest.png" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// A user's rule that acts on the thread only while the composer holds nothing, as apps/web's
+// Ctrl+Enter Send now default does with `composerEmpty`.
+const whileComposerEmpty = compileResolvedKeybindingsConfig([
+  { key: "mod+alt+y", command: "threadPanel.toggle", when: "composerEmpty" },
+]);
+
+it.effect("a shortcut gated on composerEmpty runs only while the composer holds nothing", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfigFixtures.makeMemory(
+            ServerConfigFixtures.serverConfig({ keybindings: whileComposerEmpty }),
+          ),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          }),
+        ),
+      ),
+    );
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    const details = HtmlLocator.role("button", { name: "Toggle thread details panel" });
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+
+    yield* play.fire(conversation, "paste", { text: "a draft", files: [] });
+    yield* play.expect(Locator.text("a draft")).toExist();
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    // The draft holds text, so the rule no longer applies.
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
   }).pipe(Effect.provide(testLayer)),
 );

@@ -1,3 +1,8 @@
+import {
+  composerRequiresModifier,
+  composerShortcutEmpty,
+} from "@t3tools/client-runtime/composer-shortcut-context";
+import { type ComposerShortcutFlags, ComposerShortcuts } from "./composer/composerShortcuts.ts";
 import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { mFallback, msg, part, plural } from "gt-i18n";
@@ -2006,7 +2011,7 @@ const questionOptionForKey = (
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
   press: KeyPressLike,
-  model: Pick<ComposerView, "catalog" | "panel">,
+  model: ComposerView,
   props: ComposerProps,
   composerFocus: boolean,
 ) =>
@@ -2018,8 +2023,32 @@ const resolveComposerCommand = (
       draftThreadRoute: props.threadId === undefined,
       modelPickerOpen: model.panel === "model",
       terminalFocus: activeElementMatches("[data-terminal-owner]"),
+      ...composerShortcutFlags(model, props),
     },
   });
+
+/** apps/web's composerEmpty and composerRequiresModifier for this composer's draft. */
+const composerShortcutFlags = (
+  model: ComposerView,
+  props: ComposerProps,
+): ComposerShortcutFlags => ({
+  composerEmpty: composerShortcutEmpty({
+    editingQueuedMessage: model.replacing !== null,
+    pendingQuestion: props.pendingQuestion != null,
+    hasNonPromptContent:
+      model.attachments.length > 0 ||
+      model.pending.length > 0 ||
+      model.reattach.length > 0 ||
+      model.annotations.length > 0 ||
+      model.threadMentions.length > 0 ||
+      model.replyTo !== null,
+    preparingImages: model.uploading > 0,
+    pendingDraftWork: model.previewFilesPending,
+    dictating: dictating(model),
+    prompt: model.draft,
+  }),
+  composerRequiresModifier: composerRequiresModifier(model.settings.sendShortcut, model.draft),
+});
 
 /** Whether the composer acts on `command` now; others keep the browser's default. */
 const handlesDocumentCommand = (
@@ -8462,6 +8491,20 @@ export const ComposerNoDeps = ComposerDef.make({
       ...(props.previewFiles === undefined
         ? []
         : previewFileSubscriptions(props.previewFiles, previewFileTarget(stored, props))),
+      // apps/web reads the composer for every chat shortcut; the thread's own handling reads these.
+      props.threadId !== undefined &&
+        (() => {
+          const threadId = props.threadId;
+          const flags = composerShortcutFlags(model, props);
+          return Subscription.make(
+            "shortcut-flags",
+            `${threadId}:${flags.composerEmpty}:${flags.composerRequiresModifier}`,
+            () =>
+              Stream.unwrap(
+                Effect.map(ComposerShortcuts, (shortcuts) => shortcuts.publish(threadId, flags)),
+              ),
+          );
+        })(),
     ];
   },
   view: (h, stored) => {

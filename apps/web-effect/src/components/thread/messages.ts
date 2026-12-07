@@ -303,6 +303,11 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedRename: { message: Schema.String },
   /** Whether this session may change threads on the thread's environment (the operate scope). */
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  ChangedComposerShortcuts: {
+    flags: Schema.NullOr(
+      Schema.Struct({ composerEmpty: Schema.Boolean, composerRequiresModifier: Schema.Boolean }),
+    ),
+  },
   ConfirmedArchiveThread: {},
   CancelledArchiveThread: {},
   /** The composer's "Restore branch", and the confirmation it asks over uncommitted changes. */

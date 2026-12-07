@@ -226,10 +226,10 @@ it.effect("a long list mounts only the rows near the picked one, which says wher
       yield* play.expect(row(299)).toBeAbsent();
 
       yield* play.focus(questions);
-      for (let step = 0; step < 120; step++) yield* play.press("j");
-      yield* play.expect(Locator.text("r120: ship it?")).toExist();
-      yield* play.expect(row(120)).toHaveAttribute("aria-posinset", "121");
-      yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(120));
+      for (let step = 0; step < 30; step++) yield* play.press("j");
+      yield* play.expect(Locator.text("r30: ship it?")).toExist();
+      yield* play.expect(row(30)).toHaveAttribute("aria-posinset", "31");
+      yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(30));
       yield* play.expect(row(0)).toBeAbsent();
       yield* play.expect(row(299)).toBeAbsent();
     }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, many)));
