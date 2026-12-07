@@ -13531,6 +13531,13 @@
   "9c628cb3fde9da73": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en tu dispositivo o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "c8e72948aaef7156": "Guardado",
   "d7607321ec3bd1a8": "Guardar",
+  "5963543c7c6a2c47": "Respuesta háptica",
+  "b5db608b982cf547": "Háptica al transmitir",
+  "83b0225b2d79b155": "Vibrar mientras llegan las respuestas.",
+  "d10ff70f121a7296": "háptica",
+  "b81bb062c27f461b": "háptica al transmitir",
+  "a1c25237e923958d": "vibración",
+  "0a118e17be80ac33": "vibrar",
   "f86e7e678621647e": "No se pudo añadir el equipo",
   "8b883c038d6b98a6": "No se pudo rechazar el equipo",
   "c8b8bfa02ce2575d": "Equipos que esperan unirse",
@@ -13696,5 +13703,8 @@
     ]
   ],
   "172bd168010e1783": "Ningún modelo de voz coincide.",
-  "15cf1e5f6faf65ee": "Ninguna voz coincide."
+  "15cf1e5f6faf65ee": "Ninguna voz coincide.",
+  "2a2fa55f8a6965af": "Objetivo",
+  "a49ef781dc54ea85": "Copiar objetivo",
+  "8a4854e7c82b6069": "Muestra el objetivo y el uso"
 }

@@ -138,15 +138,13 @@ export function ControlPill(props: {
   );
 
   if (useGlass) {
+    // No overflow-hidden on interactive GlassView: clipsToBounds clips UIKit's interactive glass highlight inside the expanding rim.
     return (
       <ControlPillGlass
         colorScheme={props.colorScheme}
         glassEffectStyle="regular"
         isInteractive
-        className={cn(
-          "h-11 items-center justify-center overflow-hidden rounded-full",
-          isCircle && "w-11",
-        )}
+        className={cn("h-11 items-center justify-center rounded-full", isCircle && "w-11")}
       >
         {pressable}
       </ControlPillGlass>
