@@ -12,7 +12,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
-import { AnchorEndSpace, TrackTimelineNavigation } from "./mounts.ts";
+import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { findInRows } from "./threadFind.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -104,6 +104,8 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   PressedLoadGap: { seamItemId: Schema.String },
   ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
   NavigatedUp: {},
+  /** The reader neared unloaded history: the page above the top when null, else the gap's. */
+  NearedUnloadedHistory: { seamItemId: Schema.NullOr(Schema.String) },
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -644,6 +646,12 @@ export const ThreadTimeline = Html.component({
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
+    NearedUnloadedHistory: ($, { seamItemId }) =>
+      $.emit(
+        seamItemId === null
+          ? ThreadTimelineEvents.RequestedLoadEarlier()
+          : ThreadTimelineEvents.RequestedLoadGap({ seamItemId }),
+      ),
     ScrolledList: ($, { first, atEnd, scrolling }) => {
       const layout = timelineLayout($.props.rows);
       const toRow = scrollTarget($.props, $.model, layout.itemKeyOfRow).key !== undefined;
@@ -696,7 +704,9 @@ export const ThreadTimeline = Html.component({
           label: props.loadingEarlier
             ? m(msg("Loading skipped turns…"))
             : m(msg("Load skipped turns")),
-        }).class("mb-4"),
+        })
+          .attr("data-history-gap", seamItemId)
+          .class("mb-4"),
       );
     const placed = model.placement === "placed";
     const root = h.div
@@ -706,7 +716,36 @@ export const ThreadTimeline = Html.component({
           Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
         ),
       );
+    const firstRow = props.rows[0];
+    const leadingRowId =
+      firstRow === undefined
+        ? null
+        : firstRow._tag === "WorkGroup"
+          ? (firstRow.entries[0]?.id ?? firstRow.id)
+          : firstRow.id;
     return root.children(
+      h.div
+        .key("history-prefetch")
+        .attr("aria-hidden", "true")
+        .onMount(
+          PrefetchEarlierHistory({
+            threadId: props.threadId,
+            scrollContainer,
+            edge: {
+              hasEarlier: props.hasEarlier,
+              loading: props.loadingEarlier,
+              error: props.earlierError,
+              leadingRowId,
+              gaps: (props.historyGaps ?? []).map((gap) => ({
+                seamItemId: gap.seamItemId,
+                atEnd: gap.rowId === null,
+              })),
+              suppressed: !placed || anchorKey !== undefined || props.findQuery.trim() !== "",
+            },
+          }).pipe(
+            Mount.map((seamItemId) => ThreadTimelineMessage.NearedUnloadedHistory({ seamItemId })),
+          ),
+        ),
       // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
       (props.hasEarlier || props.earlierError !== null) &&
         h.div.class("flex flex-col gap-1.5 pb-2").children(

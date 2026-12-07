@@ -14,6 +14,10 @@ import {
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  transitionThreadHistoryAutoLoad,
+} from "@t3tools/client-runtime/state/threads";
 import { Quote } from "lucide";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
@@ -945,6 +949,133 @@ export const TrackTimelineNavigation = Mount.makeStream(
         }),
         (release) => Effect.sync(release),
       ),
+    ),
+);
+
+/** Where the timeline's history ends: what `PrefetchEarlierHistory` loads toward. */
+export const HistoryEdge = Schema.Struct({
+  hasEarlier: Schema.Boolean,
+  loading: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  /** The oldest loaded row, which changes when a page lands above it and not on live appends. */
+  leadingRowId: Schema.NullOr(Schema.String),
+  /** Gaps a jump left, each drawn as an element marked `data-history-gap` with its seam. */
+  gaps: Schema.Array(Schema.Struct({ seamItemId: Schema.String, atEnd: Schema.Boolean })),
+  /** The list is placing itself, holding a turn, or a find or citation is moving it. */
+  suppressed: Schema.Boolean,
+});
+
+/**
+ * apps/web's scroll history prefetch: as the reader nears the top, or a gap a jump left, the
+ * next page loads ahead of them, by the shared rules of `transitionThreadHistoryAutoLoad`.
+ * Reports the page to load: null for the one above the top, else the gap's seam.
+ */
+export const PrefetchEarlierHistory = Mount.makeStream(
+  "PrefetchEarlierHistory",
+  {
+    args: {
+      threadId: ThreadId,
+      scrollContainer: Schema.NullOr(Schema.String),
+      edge: HistoryEdge,
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
+    Stream.callback<string | null>(
+      Effect.fnUntraced(function* (queue) {
+        if (typeof window === "undefined" || !("closest" in node)) return;
+        const scroller = scrollerOf(node, initial.scrollContainer);
+        if (scroller === null) return;
+        let args = initial;
+        let state = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
+        let frame: number | null = null;
+        const gapOffset = (seamItemId: string, atEnd: boolean) => {
+          const gap = [...scroller.querySelectorAll<HTMLElement>("[data-history-gap]")].find(
+            (element) => element.dataset["historyGap"] === seamItemId,
+          );
+          if (gap === undefined) return atEnd ? scroller.scrollHeight : Number.NaN;
+          return (
+            gap.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top +
+            scroller.scrollTop
+          );
+        };
+        const dispatch = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
+          const { edge } = args;
+          const next = transitionThreadHistoryAutoLoad(state, {
+            type,
+            viewport: {
+              scrollOffset: scroller.scrollTop,
+              viewportSize: scroller.clientHeight,
+              contentSize: scroller.scrollHeight,
+              timestampMs: performance.now(),
+              suppressed: edge.suppressed,
+            },
+            boundary: {
+              hasMoreHistory: edge.hasEarlier,
+              loading: edge.loading,
+              error: edge.error,
+              leadingItemId: edge.leadingRowId,
+              gaps: edge.gaps.map(({ seamItemId, atEnd }) => ({
+                seamItemId,
+                offset: gapOffset(seamItemId, atEnd),
+              })),
+            },
+          });
+          state = next.state;
+          if (next.effect?.type === "load") {
+            const target = next.effect.target;
+            Queue.offerUnsafe(queue, target.kind === "top" ? null : target.seamItemId);
+          }
+        };
+        const cancelSettle = () => {
+          if (frame !== null) cancelAnimationFrame(frame);
+          frame = null;
+        };
+        // A landed page settles once the list has laid it out, the frame after.
+        const settleLater = () => {
+          cancelSettle();
+          if (state.phase !== "settling") return;
+          frame = requestAnimationFrame(() => {
+            frame = null;
+            if (state.phase === "settling") dispatch("layout-settled");
+          });
+        };
+        const atTop = () => scroller.scrollTop <= 1;
+        const onScroll = () => dispatch("scroll");
+        const onWheel = (event: WheelEvent) => {
+          if (!event.ctrlKey && event.deltaY < 0 && atTop()) dispatch("intent-up");
+        };
+        const onKey = (event: KeyboardEvent) => {
+          if (UP_KEYS.has(event.key) && !event.defaultPrevented && atTop()) dispatch("intent-up");
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            scroller.addEventListener("scroll", onScroll, { passive: true });
+            scroller.addEventListener("wheel", onWheel, { passive: true });
+            scroller.ownerDocument.addEventListener("keydown", onKey);
+          }),
+          () =>
+            Effect.sync(() => {
+              cancelSettle();
+              scroller.removeEventListener("scroll", onScroll);
+              scroller.removeEventListener("wheel", onWheel);
+              scroller.ownerDocument.removeEventListener("keydown", onKey);
+            }),
+        );
+        dispatch("sync");
+        settleLater();
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            if (next.threadId !== args.threadId) {
+              cancelSettle();
+              state = transitionThreadHistoryAutoLoad(state, { type: "reset" }).state;
+            }
+            args = next;
+            dispatch("sync");
+            settleLater();
+          }),
+        ).pipe(Effect.forkScoped);
+      }),
     ),
 );
 
