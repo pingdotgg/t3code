@@ -6,9 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import {
+  type ComposerPromptHistory,
   type ComposerPromptHistoryMentions,
   type ComposerPromptHistoryPosition,
-  buildComposerPromptHistoryEntries,
   stepComposerPromptHistory,
 } from "./composerPromptHistory";
 import {
@@ -17,14 +17,8 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
-import { type PendingUserInput } from "../../session-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
-import {
-  type EnvironmentContextRecord,
-  type PreviewAnnotationPayload,
-  type ThreadContextRecord,
-} from "@t3tools/contracts";
-import { type ReviewCommentContext } from "../../reviewCommentContext";
+import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
 import {
   type ComposerListEdit,
@@ -36,7 +30,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 
 /**
  * The composer's key handling inside the editor: send shortcuts, the slash/mention menu,
- * prompt history on ArrowUp/ArrowDown, plan-mode toggle, prompt suggestions on Tab, and list continuation.
+ * prompt history on ArrowUp/ArrowDown, plan-mode toggle, accepting prompt suggestions, and list continuation.
  * Returns the editor's key handler; it reads the inputs captured by the render that built it.
  */
 export function composerCommandKeyHandler(input: {
@@ -50,19 +44,15 @@ export function composerCommandKeyHandler(input: {
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
   readonly isLiteralPendingAnswer: boolean;
-  readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
-  readonly promptHistoryEntries: ChatComposerProps["promptHistoryEntries"];
+  readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
+  readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
+  readonly pendingPromptHistoryRef: RefObject<{ targetKey: string } | null>;
   readonly promptHistoryPositionRef: RefObject<{
     targetKey: string;
     position: ComposerPromptHistoryPosition;
   } | null>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
-  readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
-  readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
-  readonly composerTerminalContextsRef: ChatComposerProps["composerTerminalContextsRef"];
-  readonly composerPreviewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly composerReviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly composerMenuItemsRef: RefObject<ComposerCommandItem[]>;
   readonly activeComposerMenuItemRef: RefObject<ComposerCommandItem | null>;
@@ -97,7 +87,7 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
@@ -112,16 +102,12 @@ export function composerCommandKeyHandler(input: {
     followUpBehavior,
     isSoftwareKeyboardOpen,
     isLiteralPendingAnswer,
-    pendingUserInputs,
-    promptHistoryEntries,
+    readPromptHistory,
+    canRecallPromptHistory,
+    pendingPromptHistoryRef,
     promptHistoryPositionRef,
     composerDraftTarget,
     promptRef,
-    composerImagesRef,
-    composerFilesRef,
-    composerTerminalContextsRef,
-    composerPreviewAnnotations,
-    composerReviewComments,
     composerEditorRef,
     composerMenuItemsRef,
     activeComposerMenuItemRef,
@@ -167,39 +153,59 @@ export function composerCommandKeyHandler(input: {
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
       return false;
     }
-    if (pendingUserInputs.length > 0) return false;
-    if (
-      composerImagesRef.current.length > 0 ||
-      composerFilesRef.current.length > 0 ||
-      composerTerminalContextsRef.current.length > 0 ||
-      composerPreviewAnnotations.length > 0 ||
-      composerReviewComments.length > 0
-    ) {
-      return false;
-    }
+    const edge = direction === "backward" ? "start" : "end";
+    if (!canRecallPromptHistory(promptHistoryTargetKey, edge)) return false;
+    const currentPrompt = promptRef.current;
     const recalled = promptHistoryPositionRef.current;
-    const position = recalled?.targetKey === promptHistoryTargetKey ? recalled.position : null;
-    if (position === null && promptRef.current.length > 0) {
-      return false;
+    const position =
+      recalled?.targetKey === promptHistoryTargetKey && recalled.position.recalled === currentPrompt
+        ? recalled.position
+        : null;
+    if (position === null && currentPrompt.length > 0) return false;
+
+    if (direction === "forward") {
+      pendingPromptHistoryRef.current = null;
+    } else if (pendingPromptHistoryRef.current?.targetKey === promptHistoryTargetKey) {
+      return true;
     }
-    const editor = composerEditorRef.current;
-    if (!editor?.isCaretOnVisualEdge(direction === "backward" ? "start" : "end")) {
-      return false;
-    }
-    const step = stepComposerPromptHistory({
-      direction,
-      // Built on the keypress, not per render: the timeline changes on every streamed delta.
-      entries: buildComposerPromptHistoryEntries(
-        promptHistoryEntries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
-      ),
-      position,
-      currentPrompt: promptRef.current,
-    });
-    if (!step) return false;
-    promptHistoryPositionRef.current = step.position
-      ? { targetKey: promptHistoryTargetKey, position: step.position }
-      : null;
-    replacePromptFromHistory(step.prompt, step.mentions);
+
+    const recallStep = (history: ComposerPromptHistory) => {
+      const step = stepComposerPromptHistory({
+        direction,
+        entries: history.entries,
+        position,
+        currentPrompt,
+      });
+      if (!step) return false;
+      promptHistoryPositionRef.current = step.position
+        ? { targetKey: promptHistoryTargetKey, position: step.position }
+        : null;
+      replacePromptFromHistory(step.prompt, step.mentions);
+      return true;
+    };
+    const history = readPromptHistory();
+    if (recallStep(history)) return true;
+    if (direction === "forward" || history.earlier === null) return false;
+
+    const target = event.target;
+    const request = { targetKey: promptHistoryTargetKey };
+    pendingPromptHistoryRef.current = request;
+    const earlier = history.earlier;
+    void (async () => {
+      // One page per press: a page with no typed prompt leaves the next press to load the one before it.
+      await earlier.load();
+      if (
+        pendingPromptHistoryRef.current === request &&
+        promptHistoryPositionRef.current === recalled &&
+        promptRef.current === currentPrompt &&
+        target instanceof HTMLElement &&
+        target.ownerDocument.activeElement === target &&
+        canRecallPromptHistory(promptHistoryTargetKey, edge)
+      ) {
+        recallStep(readPromptHistory());
+      }
+      if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
+    })();
     return true;
   };
 
@@ -226,7 +232,7 @@ export function composerCommandKeyHandler(input: {
     const submissionIntent = composerSubmissionIntentForKey({
       event,
       keybindings,
-      context: getShortcutContext(event.target),
+      context: () => getShortcutContext(event.target),
       isSoftwareKeyboardOpen,
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running" || phase === "connecting",
@@ -236,8 +242,18 @@ export function composerCommandKeyHandler(input: {
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
-    const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
+    // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const trigger =
+      !isLiteralPendingAnswer &&
+      (key === "Escape" ||
+        key === "ArrowDown" ||
+        key === "ArrowUp" ||
+        key === "Enter" ||
+        key === "Tab" ||
+        key === "ArrowRight")
+        ? resolveActiveComposerTrigger().trigger
+        : null;
+    const menuIsActive = trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
@@ -255,12 +271,14 @@ export function composerCommandKeyHandler(input: {
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
-      if (key === "ArrowDown" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowDown");
-        return true;
-      }
-      if (key === "ArrowUp" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowUp");
+      if (
+        (key === "ArrowDown" || key === "ArrowUp") &&
+        currentItems.length > 0 &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        nudgeComposerMenuHighlight(key);
         return true;
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {
@@ -270,7 +288,7 @@ export function composerCommandKeyHandler(input: {
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (
-      key === "Tab" &&
+      (key === "Tab" || key === "ArrowRight") &&
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&

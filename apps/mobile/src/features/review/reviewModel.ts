@@ -59,6 +59,9 @@ export interface ReviewRenderableLineRow {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
   readonly newLineNumber: number | null;
+  /** Where the row sits on each side, including the side it does not consume. */
+  readonly oldPosition: number;
+  readonly newPosition: number;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -369,8 +372,9 @@ function buildRenderableRows(
       context: hunk.hunkContext ? stripTrailingNewline(hunk.hunkContext) : null,
     });
 
-    let deletionLineNumber = hunk.deletionStart;
-    let additionLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let deletionLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let additionLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionTokenIndex = hunk.deletionLineIndex;
     let additionTokenIndex = hunk.additionLineIndex;
 
@@ -383,6 +387,8 @@ function buildRenderableRows(
             change: "context",
             oldLineNumber: deletionLineNumber,
             newLineNumber: additionLineNumber,
+            oldPosition: deletionLineNumber,
+            newPosition: additionLineNumber,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -411,6 +417,8 @@ function buildRenderableRows(
           change: "delete",
           oldLineNumber: deletionLineNumber,
           newLineNumber: null,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -433,6 +441,8 @@ function buildRenderableRows(
           change: "add",
           oldLineNumber: null,
           newLineNumber: additionLineNumber,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,
@@ -769,6 +779,11 @@ export function applyReviewDiffMetadata(
     { additions: 0, deletions: 0 },
   );
   const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const seenPaths = new Set<string>();
+  for (const file of previewDiff.files) {
+    if (seenPaths.has(file.path)) stats.delete(file.path);
+    seenPaths.add(file.path);
+  }
   const files = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;

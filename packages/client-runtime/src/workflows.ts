@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -99,6 +100,34 @@ export function workflowRunRefreshKey(
 ): unknown {
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
+}
+
+/**
+ * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
+ * it and its questions can be answered.
+ */
+export function withWorkflowRun(
+  snapshot: WorkflowRunsSnapshot,
+  detail: WorkflowRunDetail | null,
+): WorkflowRunsSnapshot {
+  if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    runs: [...snapshot.runs, detail.run],
+    questions: [...snapshot.questions, ...(detail.questions ?? [])],
+  };
+}
+
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run } of node.children) children.set(run.runId, run);
+  return [...children.values()];
 }
 
 export interface WorkflowRunNode {
@@ -290,7 +319,7 @@ export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): bo
  * The filter value for the questions listed as Other: asked with no kind, or with one their
  * workflow does not declare. A workflow cannot declare a blank kind.
  */
-export const WORKFLOW_OTHER_KIND = "";
+const WORKFLOW_OTHER_KIND = "";
 
 export interface WorkflowQuestionKind {
   /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
@@ -317,7 +346,7 @@ function workflowListedKind(
 }
 
 /** The first run among these, or the runs they invoked, that itself asks a question listed under this kind. */
-export function workflowRunAskingKind(
+function workflowRunAskingKind(
   workflows: ReadonlyArray<WorkflowSummary>,
   nodes: ReadonlyArray<WorkflowRunNode>,
   kind: string,
@@ -872,8 +901,9 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
  * Null when all of it fits.
  */
 export function workflowSaidStart(said: string, limit: number): string | null {
-  if (said.length <= limit) return null;
-  const paragraphs = said.split(/\n{2,}/);
+  const normalized = said.replace(/\r\n?/g, "\n");
+  if (normalized.length <= limit) return null;
+  const paragraphs = normalized.split(/\n{2,}/);
   let kept = paragraphs[0]!;
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
@@ -889,7 +919,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
     kept = `${kept.slice(0, end)}…`;
   }
-  return kept === said ? null : kept;
+  return kept === normalized ? null : kept;
 }
 
 const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
@@ -939,10 +969,29 @@ export function workflowStepReferences(
   return references.filter((reference) => reference.steps.includes(step));
 }
 
-/** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
-export function workflowStepTime(ms: number, resolve: M = mFallback): string {
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/**
+ * A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. `locale` is the app's
+ * formatting locale; `undefined` follows the host's, like `Intl`.
+ */
+export function workflowStepTime(
+  ms: number,
+  resolve: M = mFallback,
+  locale: string | undefined,
+): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
-    return resolve(msg`${{ seconds: (Math.max(ms, 100) / 1000).toFixed(1) }}s`);
+    let format = tenthFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      });
+      tenthFormats.set(locale, format);
+    }
+    // Round with toFixed first: Intl rounds 1.45 up to 1.5, where the column has always read 1.4.
+    const seconds = format.format(Number((Math.max(ms, 100) / 1000).toFixed(1)));
+    return resolve(msg`${{ seconds }}s`);
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve(msg`${{ seconds }}s`);
@@ -1059,6 +1108,7 @@ export function workflowOneLine(text: string): string {
       "$2",
     )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
-  const end = plain.search(/[.!?](\s|$)/);
-  return end === -1 ? plain : plain.slice(0, end + 1);
+  // CJK sentences end in full-width marks with no space after them, before any closing quote.
+  const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  return end === null ? plain : plain.slice(0, end.index + end[0].length);
 }
