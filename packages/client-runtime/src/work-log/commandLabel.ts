@@ -1294,34 +1294,13 @@ type WindowsShellPayload = {
   readonly program: string | null;
 };
 
-// The file system is out of reach here, so this stands in for cmd's "names an existing
-// executable": one path to a .bat, .cmd, .com or .exe file whose first word is not a
-// program by itself (a path with no extension). A wildcard, an option, a second
-// drive or a name ending in a space cannot be part of one path.
-function looksLikeSpacedExecutablePath(text: string): boolean {
-  const firstWord = text.match(/^\S*/u)![0];
-  return (
-    /\s/u.test(text) &&
-    /\.(?:bat|cmd|com|exe)$/iu.test(text) &&
-    !/[*?]|\s[-\\/]|[\\/]\s|.:.*:|^(?![A-Za-z]:).*:/su.test(text) &&
-    /[\\/]/u.test(firstWord) &&
-    !firstWord.split(/[\\/]/u).at(-1)!.includes(".")
-  );
-}
-
-// cmd reads the text after /c or /k itself: it keeps the quotes when there are exactly
-// two, around an executable's name holding whitespace and none of &<>()@^| (never
-// with /s), and otherwise drops the first and the last quote. Returns the command
-// line cmd runs where the tokens misread it, else null.
-function cmdQuotedCommandLine(payload: string, stripsQuotes: boolean): string | null {
-  if (payload[0] !== '"') return null;
+// cmd reads the text after /c or /k itself. When that text opens with a doubled
+// quote, cmd drops the first and the last quote and runs the rest, so the inner
+// quotes still hold a spaced program path together. Returns that command line.
+function cmdDoubleQuotedCommandLine(payload: string): string | null {
   const lastQuote = payload.lastIndexOf('"');
-  if (payload[1] === '"') {
-    return lastQuote > 1 ? payload.slice(1, lastQuote) + payload.slice(lastQuote + 1) : null;
-  }
-  const quoted = payload.slice(1, lastQuote);
-  return !stripsQuotes && !/["&<>()@^|]/u.test(quoted) && looksLikeSpacedExecutablePath(quoted)
-    ? payload
+  return payload.startsWith('""') && lastQuote > 1
+    ? payload.slice(1, lastQuote) + payload.slice(lastQuote + 1)
     : null;
 }
 
@@ -1354,12 +1333,10 @@ function windowsShellPayloadProgramName(
   };
 
   if (shell === "cmd" || shell === "cmd.exe") {
-    let stripsQuotes = false;
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
-      if (option === "/s") stripsQuotes = true;
       if (option !== "/c" && option !== "/k") continue;
-      const commandLine = cmdQuotedCommandLine(textAfterToken(index), stripsQuotes);
+      const commandLine = cmdDoubleQuotedCommandLine(textAfterToken(index));
       return {
         matched: true,
         program:
