@@ -1,16 +1,19 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
+import { Locator, Story } from "effect/ui/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import * as Effect from "effect/Effect";
 
 import { patchReviewComment } from "../../lib/pierreDiff.ts";
 import {
   BuildGuideLineComment,
   LoadGuide,
+  LoadGuideDiff,
   PullRequestGuideTab,
   PullRequestGuideTabEvents,
   PullRequestGuideTabMessage,
 } from "./PullRequestGuideTab.ts";
+import { ReadGuideProgress } from "./guideTour.ts";
 
 const reference = {
   environmentId: EnvironmentId.make("memory"),
@@ -124,4 +127,64 @@ it.effect("the asked-about lines quote the excerpt's diff", () =>
     });
     assert.include(comment?.diff ?? "", "const b = 2;");
   }),
+);
+
+it.effect(
+  "an open guide file row shows its whole path and its note on a line of its own, as apps/web (#50544)",
+  () =>
+    Effect.gen(function* () {
+      const path = "apps/web-effect/src/components/pullRequest/a-long-file-name.ts";
+      const s = yield* HtmlScene.make(PullRequestGuideTab, {
+        reference,
+        theme: "dark",
+        headSha: "abc",
+        title: "Routes",
+        url: "https://github.com/pingdotgg/t3code/pull/142",
+        canInlineComment: true,
+        pendingCount: 0,
+      });
+      s.resolve(
+        LoadGuide,
+        PullRequestGuideTabMessage.SucceededLoadGuide({
+          result: {
+            currentHeadSha: "abc",
+            run: null,
+            guide: {
+              headSha: "abc",
+              generatedAt: "2026-12-01T00:00:00.000Z",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("devReplay"),
+                model: "showcase",
+              },
+              stops: [
+                {
+                  title: "Wire it",
+                  summary: "One layer.",
+                  attention: null,
+                  excerpts: [],
+                  files: [{ path, note: "Renamed the export" }],
+                  notes: [],
+                  questions: [],
+                },
+              ],
+            },
+          },
+        }),
+      );
+      s.resolve(
+        LoadGuideDiff,
+        PullRequestGuideTabMessage.SucceededLoadGuideDiff({ files: [], nextCursor: null }),
+      ).resolve(ReadGuideProgress, null);
+      const row = HtmlLocator.role("button", { name: new RegExp(path) });
+      s.expect(row).toHaveAttribute("aria-expanded", "false");
+      s.expect(Locator.text("apps/web-effect/", { exact: true })).toBeAbsent();
+      s.click(row);
+      s.expect(row).toHaveAttribute("aria-expanded", "true");
+      // The wrapped path draws one segment per directory, as apps/web's TooltipPath.
+      s.expect(Locator.text("apps/", { exact: true })).toExist();
+      s.expect(Locator.text("Renamed the export", { exact: true })).toHaveAttribute(
+        "class",
+        /\bbasis-full\b/,
+      );
+    }),
 );

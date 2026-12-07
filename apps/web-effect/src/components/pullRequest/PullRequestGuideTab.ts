@@ -42,6 +42,7 @@ import {
   PlainButton,
   Spinner,
   Textarea,
+  Tooltip,
 } from "../../ui/index.ts";
 import {
   excerptPatch,
@@ -231,7 +232,7 @@ export class LoadGuide extends Command.Service<LoadGuide>()("pullRequests/LoadGu
 }
 
 /** One page of the pull request's diff, for the files the tour's stops point at. */
-class LoadGuideDiff extends Command.Service<LoadGuideDiff>()("pullRequests/LoadGuideDiff", {
+export class LoadGuideDiff extends Command.Service<LoadGuideDiff>()("pullRequests/LoadGuideDiff", {
   args: { reference: PullRequestRefArgs, cursor: Schema.NullOr(Schema.String) },
   success: PullRequestGuideTabMessage,
   mode: "switch",
@@ -707,6 +708,8 @@ function GuideStop(
                           .attr("aria-expanded", open ? "true" : "false")
                           .class(
                             "flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                            // apps/web: an open row shows the whole path and its note on a line of its own.
+                            open ? "flex-wrap" : "",
                           )
                           .children(
                             h.span
@@ -714,12 +717,24 @@ function GuideStop(
                               .children(LucideIcon(h, ChevronRight, { size: 14 })),
                             h.span.class(MUTED).children(LucideIcon(h, File, { size: 14 })),
                             h.span
-                              .class("min-w-0 truncate font-mono text-foreground")
+                              .class(
+                                "min-w-0 truncate font-mono text-foreground",
+                                open ? "sr-only" : "",
+                              )
                               .children(entry.path),
+                            open
+                              ? h.span
+                                  .attr("aria-hidden", "true")
+                                  .class("block min-w-0 flex-1 font-mono text-foreground")
+                                  .children(Tooltip.Path(h, entry.path))
+                              : null,
                             entry.note !== undefined && entry.note.trim() !== ""
                               ? h.span
                                   .class(
-                                    `ml-auto min-w-0 truncate ${MUTED} @max-[30rem]/guide:hidden`,
+                                    `ml-auto min-w-0 ${MUTED}`,
+                                    open
+                                      ? "order-last basis-full pl-11 whitespace-normal wrap-anywhere"
+                                      : "truncate @max-[30rem]/guide:hidden",
                                   )
                                   .children(entry.note)
                               : null,
