@@ -9217,6 +9217,7 @@
   "9e1e62e0dcb6c4a6": "Cite selection in composer",
   "3f14c9a413fb5094": "Shorten selection",
   "66181bbbc33b88fc": "Cite",
+  "b6b373dd217d8ca9": "Ask in side chat",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "command",
   "b6ef047cb7b6c0dd": "monitor",
@@ -12284,6 +12285,7 @@
   ],
   "8b66f7a0e87bdd36": "Fit width",
   "7a7a8dede71dc0db": "Find in PDF",
+  "00599d4c3d46849e": "Find in file",
   "c1c52ebba3cc943a": "Next matching page",
   "b2c0f3e7631946a4": "Loading image…",
   "d97b3b273277772c": "Fit image",
@@ -22740,5 +22742,7 @@
   "15cf1e5f6faf65ee": "No voice matches.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
-  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"
+  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment."
 }

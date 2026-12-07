@@ -12773,6 +12773,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modelo indisponível",
+  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gerenciar modelos ocultos",
   "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
@@ -12780,11 +12782,13 @@
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
   "cd31d4062208981f": "Todos os provedores",
   "fd0e3dabf28f6c06": "Configurações da thread",
-  "172840d0f1bef435": "Fechar configurações da thread",
+  "92482884b20a2264": "Cancelar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
   "3810eda57e4cf9bb": "Mostrar modelos legados",
+  "6981a79a41fb2188": "Salvar",
+  "58ca2fa0558f5710": "Concluído",
   "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
@@ -13881,5 +13885,11 @@
     ]
   ],
   "aee6ee218f9a6d73": "Desmarca esta thread.",
-  "7e2ae05570ad9a39": "Seleciona esta thread."
+  "7e2ae05570ad9a39": "Seleciona esta thread.",
+  "56ef974c72b05473": "Tirar foto",
+  "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
+  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
 }
