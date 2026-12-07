@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Résolution des deltas",
   "72ff7998c0bc5796": "Extraction des fichiers",
   "f999afca00c8768e": "Bloqué",
-  "1c0b60942485e277": [["organization"], " gère les mises à jour de mTalk."],
-  "3790963245580be2": [
+  "9d25e949b29cc42b": [["organization"], " manages mTalk updates."],
+  "5bf1a96faf0228df": [
     ["organization"],
-    " gère les mises à jour de mTalk. Seules les versions stables peuvent être installées."
+    " manages mTalk updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " limite les fils au mode Supervisé."],
   "3d01047596ba4f86": [
@@ -61,7 +61,7 @@
   "173fdc5b4643db9d": "Non installé sur cette machine.",
   "844111bf06abda7b": "Nécessite l’accès au Trousseau pour lire ses cookies.",
   "5200d1e06ba2b6af": "Aucune clé de chiffrement dans votre Trousseau. Connectez-vous une fois à ce navigateur, puis réessayez.",
-  "5ca851d41763ed6e": "Accordez à mTalk l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
+  "d0da19cb9c0a5623": "Give mTalk Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quittez d’abord le navigateur pour que sa base de cookies puisse être lue.",
   "a9c9b92f663fa340": "L’import depuis ce navigateur n’est pas possible sur cette plateforme.",
   "d8429a8868b599d8": "Impossible d’accéder au trousseau du système. Vérifiez que le trousseau de votre bureau est lancé et déverrouillé, puis réessayez.",
@@ -2621,23 +2621,23 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ce client nécessite un serveur plus récent. Mettez à jour mTalk sur ",
+  "60a70dd16905e5f0": [
+    "This client requires a newer server. Update mTalk on ",
     ["host"],
-    " pour vous connecter."
+    " to connect."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
   "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
-  "48914c27b7c236c1": [["host"], " utilise une ancienne version de mTalk"],
+  "e5fc11c531026e43": [["host"], " runs an older mTalk"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
   "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
-  "ff7dd3aab2eb7853": ["Le tunnel fonctionne, mais mTalk sur ", ["host"], " n’a pas répondu"],
-  "d5e292bd317ce0f5": ["mTalk sur ", ["host"], " a envoyé une réponse inattendue"],
+  "aa8fa41e016fd213": ["Tunnel works, but mTalk on ", ["host"], " did not answer"],
+  "453e15772afee11d": ["mTalk on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
   "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
@@ -2647,16 +2647,16 @@
   "c987a6d0235cc6c4": "Cet appareil ne parvient pas à joindre T3 Connect",
   "8f820ec6dbabefd2": ["Cet appareil ne parvient pas à joindre le tunnel de ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
-  "51ae508ed80acee6": ["mTalk sur ", ["host"], " n’a pas accepté cet appareil"],
-  "0bdc021cb93821d7": ["mTalk sur ", ["host"], " n’a pas répondu"],
+  "7f81b06a9c613aa7": ["mTalk on ", ["host"], " did not accept this device"],
+  "dae9d3d648b1a9a3": ["mTalk on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "Sur ",
     ["host"],
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. mTalk se reconnecte tout seul.",
-  "6c121f1343c70355": "Patientez un instant. mTalk réessaie tout seul.",
-  "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez mTalk sur cet appareil.",
+  "64513325f49330c6": "Connect this device to the internet. mTalk reconnects on its own.",
+  "e9f7663c742b0b80": "Wait a moment. mTalk retries on its own.",
+  "a44cec27c80bb929": "If it keeps waiting, reload or restart mTalk on this device.",
   "d8acbd125d2486c5": [
     "Sur un appareil déjà connecté à ",
     ["host"],
@@ -2676,7 +2676,7 @@
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Mettez à jour mTalk sur ", ["host"], "."],
+  "03380082d38a3585": ["Update mTalk on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
@@ -2688,18 +2688,18 @@
     ["host"],
     ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
   ],
-  "5aa542d96a0586e4": "Patientez une minute. mTalk réessaie tout seul.",
-  "da20a85d67fc4a71": "Patientez quelques minutes. mTalk réessaie tout seul.",
+  "187460c783c51607": "Wait a minute. mTalk retries on its own.",
+  "ae8257f5b9e04adb": "Wait a few minutes. mTalk retries on its own.",
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
-  "22c061bbf746d551": ["Vérifiez que ", ["host"], " est allumé et que mTalk y est lancé."],
+  "761b55058582ae46": ["Make sure ", ["host"], " is awake and mTalk is running on it."],
   "39eb7a38b5f05efa": [
     "Un VPN ou un nœud de sortie Tailscale sur ",
     ["host"],
     " peut bloquer le tunnel (port 7844). Désactivez-le ou autorisez le tunnel."
   ],
-  "3819e28f9f4791d8": ["Ouvrez ou redémarrez mTalk sur ", ["host"], "."],
+  "b5c98c89d1c5de5e": ["Open or restart mTalk on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Vérifiez que ", ["host"], " est allumé et en ligne."],
-  "66be29976146fa46": "Redémarrez mTalk sur cet appareil.",
+  "2097298e3f5eb740": "Restart mTalk on this device.",
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
@@ -2717,11 +2717,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Vérifiez que mTalk est lancé sur ", ["host"], "."],
+  "7185ebb9e32db090": ["Make sure mTalk is running on ", ["host"], "."],
   "908211dc25baaa25": "Réessayez. Si l’échec persiste, copiez les diagnostics.",
   "d794ec1b0592d85a": "Cet appareil",
   "febd60fc49e52e52": ["Tunnel de ", ["host"]],
-  "77cf0dd437e97fc8": ["mTalk sur ", ["host"]],
+  "26dc4a4d768a051a": ["mTalk on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "Statut HTTP",
   "5097e97ca9105f0b": "Tentatives",
@@ -2739,12 +2739,12 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "14c3786a3f156c23": [
-    "Cette adresse exécute désormais une autre installation de mTalk (",
+  "93bb7568484c19c9": [
+    "This address now runs a different mTalk install (",
     ["actual"],
-    ", et non ",
+    ", not ",
     ["expected"],
-    "). Supprimez cette connexion et ajoutez-la à nouveau."
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "0a923bdf389555ac": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
@@ -2767,7 +2767,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["mTalk sur ", ["host"], " était trop occupé pour répondre."],
+  "aa7acd79d6f60a93": ["mTalk on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
@@ -2778,12 +2778,8 @@
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
   "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
-  "b621c5f18bf15dbe": [
-    "Mettez à jour mTalk sur ",
-    ["host"],
-    " manuellement ; il ne peut pas se mettre à jour seul."
-  ],
-  "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de mTalk."],
+  "a65fe20b8f616c70": ["Update mTalk on ", ["host"], " manually; it cannot update itself."],
+  "0a4bd5d6426358b3": [["host"], " did not come back on a compatible mTalk version."],
   "967e098b5f1cd486": "Disponible",
   "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
@@ -2945,7 +2941,7 @@
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
   "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
   "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
-  "9aaa21da01497d8d": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez mTalk sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
+  "b236dc6eb0bb7c44": "Offline for a while, so its T3 Connect tunnel was removed. Start mTalk on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Impossible de charger la clé de preuve DPoP du relais.",
   "9516251633488486": "Délai dépassé pour l’échange du jeton d’accès DPoP du relais.",
   "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
@@ -3043,8 +3039,8 @@
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "2682ac8c9cb59733": "Échec de l’envoi. Touchez pour réessayer.",
   "e8e07f50232cd188": "0 octet",
-  "afdd4f7405c2b82b": [["size"], " Mo"],
   "355422b3b11276a5": [["size"], " Ko"],
+  "afdd4f7405c2b82b": [["size"], " Mo"],
   "de748d475a22455f": [["count"], " Mo"],
   "6cb5e268412dbce5": [["count"], " Ko"],
   "8393d630bdc22274": [
@@ -3333,12 +3329,12 @@
   "94e485621988ab44": ["Chemin : ", ["path"]],
   "ff56417bdb195448": ["Environnement : ", ["environment"]],
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
-  "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de mTalk. Les sessions du fournisseur sont conservées.",
-  "f8991a490732b907": "Tous les fils archivés sont supprimés de mTalk. Les sessions du fournisseur sont conservées.",
+  "e40aa4387071155f": "Those threads and any archived threads are deleted from mTalk. Provider sessions are kept.",
+  "1f94e4162ed24e34": "Any archived threads are deleted from mTalk. Provider sessions are kept.",
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
-  "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez mTalk.",
+  "5e0ad8c1c9657813": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen mTalk.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
   "d08ccb18ce9f350f": "La connexion HTTP de l’environnement n’est pas prête.",
@@ -3578,7 +3574,7 @@
   "86fd5e56fce46f08": "Hook configuré",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
-  "ec72bcb7a2beb08b": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. mTalk ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
+  "8936cf6f5374578d": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. mTalk can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -5458,6 +5454,18 @@
   "baeb1c0595509188": "Répertoire ZIP64 non pris en charge.",
   "fd84b9005becf313": "Ce répertoire ZIP64 est trop volumineux ou endommagé.",
   "cc563f6e2a0129a4": "Ce répertoire ZIP est endommagé.",
+  "1b81b5020415a27d": [
+    "Impossible de vérifier à qui appartient le processus en écoute sur le port ",
+    ["port"],
+    "."
+  ],
+  "a860c4345ebe7222": "Ce hub est déjà ajouté",
+  "73be143d5107a033": "Aucun hub avec une clé de gestion dans un emplacement standard n’a été trouvé sur ce port.",
+  "3511278d5dd9baa7": "en avance",
+  "0917c826a5fdee5a": "au rythme",
+  "6cd96f5df77bdddd": "en dessous du rythme",
+  "2e9a6585b67178ab": [["label"], " : ", ["remaining"], " % restant"],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% dans ", ["duration"]],
   "0bb31efa69b62247": "Voir l’environnement",
   "f79fceddc0490be3": "Lire les fils, le statut, les points de contrôle et la configuration.",
   "d4d523fadb7d9297": "Gérer les tâches",
@@ -5517,15 +5525,15 @@
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
-  "1d532ae8b2574e59": [
-    "Ce prompt dépasse ",
+  "312ce633c66753e1": [
+    "This prompt is longer than ",
     ["maxLength"],
-    " caractères, mTalk ne l’a donc pas ouvert."
+    " characters, so mTalk did not open it."
   ],
-  "6c259b0d84925fb1": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. mTalk ne l’a pas ouvert.",
-  "5ce2e1997e265e92": "Ce lien désigne une pull request que mTalk ne peut pas lire.",
+  "e324792618bcb052": "This prompt had only hidden characters, so it may be malicious. mTalk did not open it.",
+  "20b695870f427555": "This link names a pull request mTalk cannot read.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que mTalk ne peut pas lire.",
+  "99076abc746af596": "This link names a repository mTalk cannot read.",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -6017,7 +6025,7 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "33097b99f6ffff3b": "Le fichier n’est pas disponible sur cet ordinateur.",
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
-  "e053282fe38fdc95": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de mTalk.",
+  "799ec0bab0fb2700": "Version mismatch. Try syncing the client and server to the same mTalk version.",
   "5a9071da109c45cb": "Ce fichier de thème n’est pas un JSON valide.",
   "891e0ec4c7b45484": "Thème VS Code",
   "a7bcc4ed3e4e3383": "Ce thème VS Code n’a pas de couleur « editor.background » ; impossible d’en dériver une palette.",
@@ -6092,8 +6100,8 @@
   "71ef516a6e88d519": "Impossible de charger la clé de preuve DPoP.",
   "3f9563182b529c14": "Impossible de signer la preuve DPoP.",
   "ff1dd4ea3170126c": "Impossible de vérifier la disponibilité du client relais.",
-  "a70625f38285bc8f": [
-    "mTalk ne peut pas installer automatiquement le client relais sur ",
+  "59b08a2fac1962d2": [
+    "mTalk cannot install the relay client automatically on ",
     ["platform"],
     "-",
     ["arch"],
@@ -6415,7 +6423,7 @@
   "a3bf0c85c10be78d": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "809d0e3585ae77f9": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "2bf8fbd744403f7e": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
-  "d8eefaa63f4e7c6d": "Mettez à jour le serveur mTalk de cet environnement pour utiliser les discussions annexes.",
+  "c5d358e886522b51": "Update this environment's mTalk server to use side chats.",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
   "f8abce94738017ae": "Échec du compactage du contexte.",
@@ -6430,6 +6438,7 @@
     ]
   ],
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
+  "4cf9f622f256004d": "Dossier de travail introuvable",
   "4a57287a5c4bd4c6": "Préparation de la machine",
   "0d6d366bbbfd7ebe": "Retour en arrière dans la conversation",
   "5fe8a6634a3529f6": "Envoi des commentaires",
@@ -6480,7 +6489,7 @@
   "7ad1ff3a368cfe88": "Nouveau fil dans...",
   "571ffaa4bc0b1432": "Nouveau fil sans projet",
   "9a9813c9ac981d18": "Trier un ticket",
-  "e11e974339bb75ad": "Un agent examine un problème de mTalk et vous aide à ouvrir un ticket",
+  "45edc0bdc94f2bdb": "An agent investigates a mTalk problem and helps file an issue",
   "f6386ab1adfc0f0a": "Rechercher dans le fil actuel",
   "0a11016604287688": "Rechercher dans la page du navigateur",
   "1e4799a24780496c": "Copier le lien du prompt",
@@ -6498,7 +6507,7 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
-  "c239ef746faef305": "Utiliser mTalk dans une autre app (MCP)",
+  "e5c2b6235b302ff8": "Use mTalk in another app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
@@ -6514,6 +6523,9 @@
   "e4bcec8832791e02": "Échec de l’ouverture du projet",
   "2ec3448d40aa5a90": "Impossible d’ajouter le projet",
   "5082405bb2a3d920": "Cette connexion ne peut pas ajouter de projets.",
+  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
+  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
+  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
   "e6aeb62f76f62ea7": "Nom du dépôt incomplet",
   "981cff7e9d5799b3": "Échec de la recherche du dépôt",
   "24f2dbfdf9fed41a": "Clonage indisponible",
@@ -6526,6 +6538,8 @@
   "ad9786acbc987855": "Créer un dépôt privé",
   "6e384a750c45e36f": ["Créer un dépôt privé sur ", ["host"]],
   "8fba2e6a4e322633": ["Votre compte ", ["host"]],
+  "e7bd97e7e42f893c": "Choisir un dossier de travail",
+  "39db243430e8a76e": "Utiliser ce dossier",
   "afeb64b247fd2852": "Créer et cloner",
   "5af4328e261126f1": "Cloner",
   "81afb4e119ef782b": "Créer et ajouter",
@@ -6536,6 +6550,7 @@
   "e830dd7964291ac8": "Mettez à jour le serveur pour l’activer.",
   "e42d269c5e4530d6": "Impossible d’exécuter la commande",
   "e0e454ea066773e1": "Une erreur inattendue s’est produite.",
+  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
   "cf90179b9f9ca510": "Impossible d’ajouter le projet WSL",
   "8d2f1c8737f1706f": "Démarrez le backend WSL correspondant, puis choisissez à nouveau le dossier.",
   "8d74df14454ea6d5": "Choisissez un dossier dans l’environnement où le dépôt est cloné.",
@@ -6543,6 +6558,7 @@
   "50438f6f8c6a1bfd": "Créer",
   "034129c5fe38c1ab": ["Créer (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Enregistrement…",
   "3de978c3bdd21ee5": "Clonage",
   "a43f59dc4c63b58f": "Basculer",
   "31b2ff2fd55d999b": "Sélectionner",
@@ -6689,6 +6705,11 @@
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Dernier tour",
   "44ef16f15cee8fc2": "Dossier du projet",
+  "e1672565cc9545a3": "Chargement du diff de l’appel d’outil...",
+  "fe4b289ff5686116": "Chargement du diff du point de contrôle...",
+  "8fa199f02cb1cd36": "Chargement des modifications non commitées...",
+  "77db329b7ed9ed27": "Chargement du commit...",
+  "3f0383fb3807f7e0": "Chargement des modifications...",
   "6a04fa75dce373d6": "Le contenu des fichiers du diff n’est pas disponible pour cette sélection.",
   "9f481f15058d36fd": ["Portée du diff : ", ["scope"]],
   "796b2a85a59aadcf": ["Ouvrir le commit ", ["sha"]],
@@ -6748,11 +6769,6 @@
     "."
   ],
   "89a9b0978998f956": "Contenu vide.",
-  "e1672565cc9545a3": "Chargement du diff de l’appel d’outil...",
-  "fe4b289ff5686116": "Chargement du diff du point de contrôle...",
-  "8fa199f02cb1cd36": "Chargement des modifications non commitées...",
-  "77db329b7ed9ed27": "Chargement du commit...",
-  "3f0383fb3807f7e0": "Chargement des modifications...",
   "86baff2955934c9e": "Aucune modification nette dans cette sélection.",
   "0c034466ee848dbd": "Aucun patch disponible pour cette sélection.",
   "3305c46717f8dac4": [
@@ -6795,7 +6811,7 @@
   "2c7dd1701c1e4878": "Le fournisseur a enregistré le contenu du fichier sans diff.",
   "7af7238975f15a8f": "Chargement du code...",
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
-  "6d1ddb14a32cd331": "Environnement mTalk",
+  "c829b9353f7915f1": "mTalk environment",
   "6f06b922ea9c03e7": "Machine absente de cette app",
   "ad68fc61081a248e": "VM cloud",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7128,25 +7144,40 @@
   "809d74fd98dd8b0f": "Basculer sur une branche de fonctionnalité et continuer",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
-  "db949852ac5b4c41": "Ça aide vraiment mTalk à grandir.",
+  "fbf4f3af25b77655": "It really helps mTalk grow.",
   "3c5be802ccc64b05": "Ouvrir GitHub",
-  "dd3a8796f47ecdb8": "Vous aimez mTalk ?",
+  "68a0d13bbdf3abd6": "Enjoying mTalk?",
   "99020a2649fd8ba8": "Donnez-nous une étoile sur GitHub pour nous le faire savoir !",
   "0bd1b8f50cb4b363": "Mettre une étoile sur GitHub",
   "a9c009ddc444e832": "Ignorer",
   "6df5a5badc04a75a": "Cet ordinateur est éteint",
   "ae659281075cedc6": "Aucun ordinateur connecté",
   "3ad17519c118edf8": "Rallumez-le ou connectez un autre ordinateur.",
-  "1fa714c0c7855545": "Vos agents tournent sur votre ordinateur.",
-  "5ba39b13f1bfe4f5": "Vos agents tournent sur votre ordinateur. Lancez d’abord mTalk dessus.",
+  "6ec08fc41d6bc29d": "Your agents run on your computer. Start mTalk there first.",
   "0e2f68b7c6915c72": "Ouvrir Environnements",
-  "6b4bbecf3df324fa": "Réessayer la connexion",
-  "83be7aade7ff6360": "Connecté",
-  "ec21b232e0eacd4a": "Se connecter",
-  "665d27df5960e6b2": "En attente de votre ordinateur…",
-  "c65de112b48a66ed": "Ajouter un lien d’appairage",
   "bc8ab792af1d656f": "Exécutez sur votre ordinateur :",
-  "0ba14e4e920cfa00": "Ou téléchargez l’app desktop",
+  "c65de112b48a66ed": "Ajouter un lien d’appairage",
+  "e656320ba55dca04": "Terminal",
+  "5efc72c86adec3f5": "Cette connexion ne peut pas contrôler les terminaux.",
+  "cbd74fb932556cd7": "Vérifiez la commande, puis appuyez sur Enter pour l’exécuter.",
+  "2d4cbcfc669f3fc1": "Could not open the terminal.",
+  "2607b579b088f466": "Preparing command…",
+  "35deec95da214069": "Opening terminal…",
+  "8ea6b18a95b11d41": [
+    "Exécutez",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "dans ce terminal."
+  ],
+  "9bbecec926c3b695": "Réessayer",
   "0e79b7a6508a6286": "Puis",
   "363b9991fa23d36b": [
     "Ignorez l’installation si vous avez déjà ",
@@ -7486,7 +7517,7 @@
   "d71dae2d1974f886": ["Appuyez à nouveau sur ", ["shortcut"], " pour quitter"],
   "95edd468c7119d8f": "Impossible de rouvrir la vue",
   "158a785cabe10dda": "Panneau de l’espace de travail",
-  "bd64f274f3a7c225": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop mTalk.",
+  "f20828ce56f32176": "Browser previews are only available in the mTalk desktop app.",
   "0391227db64b87f9": "Les terminaux ne sont disponibles que depuis un fil de projet.",
   "102c7f0fb471514a": "Les fichiers ne sont disponibles que lorsqu’un projet est ouvert.",
   "f50dec606ae09c8d": "Le diff n’est disponible que pour les fils de serveur dans des dépôts Git.",
@@ -7503,7 +7534,6 @@
   "e16e8202786b7d0a": "Réactiver le son de l’onglet",
   "b9a80f392159f169": "Couper le son de l’onglet",
   "4aade0e144617518": "Navigateur",
-  "e656320ba55dca04": "Terminal",
   "e80ac53c256085a3": "Fichiers",
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Éléments associés",
@@ -7601,10 +7631,10 @@
   "a44c52a5872e5f6a": "Impossible de copier la commande de mise à jour dans le presse-papiers.",
   "d301890d58e8e79d": "L’API Presse-papiers n’est pas disponible pour copier la commande de relance.",
   "2bf4d5fc40e2f0fa": "Impossible de copier la commande de relance dans le presse-papiers.",
-  "5212684812814585": [
-    "Mettre à jour les apps desktop mTalk sur ",
+  "b2c527c76670bf8d": [
+    "Update the mTalk desktop apps on ",
     ["servers"],
-    " ? Elles vont se fermer et se relancer sur ces machines."
+    "? They will close and relaunch on those machines."
   ],
   "4b615738deb70c94": "Tout mettre à jour",
   "fcd997c4fbc229c5": "Commande de mise à jour copiée",
@@ -7624,10 +7654,10 @@
     "` en utilisant la même sous-commande et les mêmes options. Cela ne met pas à jour une commande t3 installée."
   ],
   "bb3c0629dd10fa7b": "Impossible de copier la commande de mise à jour",
-  "1b9a7ec8537ef018": [
-    "Mettre à jour l’app desktop mTalk qui fait tourner ",
+  "3eac7647085de62a": [
+    "Update the mTalk desktop app that runs the ",
     ["serverLabel"],
-    " ? Elle va se fermer et se relancer sur cette machine."
+    "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "Copier la commande de mise à jour",
   "e57d9acafee56822": "Copier la commande de relance",
@@ -7785,6 +7815,9 @@
   "4f55be1fe16f685e": "Sur une autre machine, l’agent de cette machine ne peut donc pas le lire. Retirez-le ou revenez en arrière pour envoyer.",
   "5bbac0e5afeec779": "Fil actuel",
   "1f5e04895bb5ed00": ["Fil, ", ["title"]],
+  "91dd9851247de1ac": "cet environnement",
+  "02158996aa76f7f1": "Recherche…",
+  "4fb8f22ba6bb3b31": "Échec de la recherche",
   "06bdcfa05cbfd906": "Choisir un fil",
   "113f80410a1d881b": "Rechercher des fils ou des projets...",
   "06a8cac168bb5f7d": [
@@ -8285,9 +8318,9 @@
   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
   "37f1cbba3275d771": "Cette installation utilise la bonne architecture.",
-  "0a9ab095e055f9f1": "Ce Mac est équipé d’Apple Silicon, mais mTalk exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
-  "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais mTalk exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
-  "8f474b265b1c1c18": "Ce Mac est équipé d’Apple Silicon, mais mTalk exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
+  "4a907e18515facc7": "This Mac has Apple Silicon, but mTalk is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "ac3b8a02bca84fba": "This Mac has Apple Silicon, but mTalk is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "2255d706dda2e092": "This Mac has Apple Silicon, but mTalk is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "58403ab5a809153d": [
     "La mise à jour ",
     ["version"],
@@ -8314,12 +8347,14 @@
     ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
   ],
   "da7dbb06eb0521bc": "À jour",
-  "3ac5c5f3a546423a": [
-    "Installer la mise à jour ",
+  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
+  "f44a122983fb1952": "Mise à jour prête à être installée",
+  "f2554912c6be654e": [
+    "Install update ",
     ["version"],
-    " et redémarrer mTalk ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer."
+    " and restart mTalk?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "3675d866837f3ca0": "Installer la mise à jour et redémarrer mTalk ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer.",
+  "591e07fbb5283867": "Install update and restart mTalk?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "592fa6b64e637926": "Les mises à jour automatiques ne sont pas disponibles dans cette version.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "785d723afe13e35d": "Rechercher des mises à jour",
@@ -8400,6 +8435,7 @@
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
+  "37217296b2d03faf": "Déplacer vers un projet…",
   "73b1134b02efda15": "Continuer sur une autre machine…",
   "c3f232dde5df8094": "Afficher tous les projets",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
@@ -8445,17 +8481,17 @@
     ["label"],
     ", une autre machine. Ajoutez-la plutôt comme environnement à part entière."
   ],
-  "5931f5f876e1383d": [
+  "aeb66fa380aaf86e": [
     ["label"],
-    " exécute mTalk ",
+    " runs mTalk ",
     ["serverVersion"],
-    ", mais cette app desktop est en ",
+    ", but this desktop is ",
     ["appVersion"],
-    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur ",
+    ", and that server could not accept its pairing. Restart the T3 server on ",
     ["label"],
-    " pour qu’il exécute ",
+    " so it runs ",
     ["appVersion"],
-    ", puis réessayez."
+    ", then retry."
   ],
   "c491de1edb2de01a": "Connectez-vous à T3 Connect pour connecter cet environnement.",
   "1ffd2114f5398807": "La session T3 Connect est indisponible.",
@@ -8628,7 +8664,7 @@
     ["error"],
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
   ],
-  "d2c9a067a5175e4c": "mTalk n’a pas pu ajouter le projet.",
+  "9e5f133c90a22763": "mTalk could not add the project.",
   "fb68ae7ea4686b5e": "Connectez l’environnement sélectionné et réessayez.",
   "12c17fc60b42a941": ["Connectez ", ["environment"], " et réessayez."],
   "03a98c96b3759e56": [["title"], " sur l’environnement actuel"],
@@ -8671,7 +8707,7 @@
     ["command"],
     " dans un terminal sur cette machine."
   ],
-  "540d71acaee1e158": "mTalk n’a pas pu ouvrir de nouveau fil.",
+  "10ade1b7e1f2813c": "mTalk could not open a new thread.",
   "2154e532c4f5d9e7": "Lancement du tri…",
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
@@ -8856,6 +8892,310 @@
   "3c508acf751e65ff": "Contenu enregistré après",
   "d3d4906c67de01ee": "Explorateur de fichiers",
   "3a046338454e5d36": "Fichiers",
+  "b294dea06bacbabe": "Fleet settings saved",
+  "e198dbd11c14bf96": "Failed to save fleet settings",
+  "b3d885cfdce0b36f": "Fleet index synced",
+  "0b6e31ff434590a1": [["threads"], " local threads updated · ", ["peers"], " peers synced"],
+  "6aebf59f533e2194": "Fleet sync failed",
+  "92064af905aefab2": ["Added ", ["repo"], " to Fleet Repo Catalog"],
+  "ec6962c7e9684625": "Could not add repository",
+  "7ee5781c067d1ad6": ["Imported ", ["count"], " repositories"],
+  "2d0f7d177fe75701": ["Clone root: ", ["root"]],
+  "c6455dd5c68ae7fe": "Import failed",
+  "0cb531dca89fc4ab": ["Cloned ", ["repository"]],
+  "b9ddd1c3d4b99b7a": ["Registered ", ["repository"]],
+  "7947813cb701607b": ["Failed to clone ", ["repository"]],
+  "8f761dd2e82d6d3d": "Syncing…",
+  "a093297f47342f14": "Sync Now",
+  "dfb49fe819d21272": "Mirror (pull & index peers)",
+  "278711fee0d6fead": "Spoke (local index + serve feed)",
+  "5bfc102ad9398f6b": [
+    "Index size: ",
+    ["size"],
+    " · ",
+    ["threads"],
+    " threads · ",
+    ["items"],
+    " items · ",
+    ["repos"],
+    " repos"
+  ],
+  "553ce5a2085f0739": "Save Fleet Config",
+  "c73a1948a406f423": [["threads"], " threads · ", ["items"], " items · synced ", ["when"]],
+  "52aca8b45c2e65ec": "Optional machine key in roots",
+  "ad925d343f4dafe5": "{\"roots\": {\"mac\": \"~/Documents\"}, \"repos\": [{\"repo\": \"owner/repo\"}]}",
+  "2397bb67f038befd": "owner/repo",
+  "ea95a9e664470858": "Optional dir override",
+  "4cb1fa12beb17257": ["Present on: ", ["machines"]],
+  "8d083ecc75082ac8": "Not cloned on any indexed Mac yet",
+  "e6c41e1fbbe549e4": "Cloning…",
+  "897bd183292fee75": "Clone here",
+  "dd436dad7c39abd7": "Fleet Mirror Search & Repo Catalog",
+  "bb390408746101bb": "Keep a compact local FTS5 mirror of threads, tool calls, and archived chats from linked Macs (even when peers are asleep), plus a shared repo catalog for one-click clone.",
+  "f49bb83b202dd421": "Machine Role",
+  "a0943919f8aa9e0a": "Default Clone Root",
+  "2444023d0613a36a": "Index Cap (MB)",
+  "139ad1bd5970f96a": "Sync Interval (s)",
+  "b77230c585903a72": "Loading fleet status…",
+  "3a00339601d38770": "Indexed Fleet Machines",
+  "9fbaaca157bae13f": "This Mac",
+  "ce96fc01807cae19": "Online",
+  "3fb9fd19e6c72d3d": "Asleep · cached",
+  "54cd1b34560af1bd": "Fleet Repo Catalog",
+  "c7e6a708043a3428": "Import repos.json",
+  "a1e397d5b6c1877e": "Paste a repos.json manifest containing roots and repos.",
+  "cf2efafd2c1a5ac7": "Import Catalog",
+  "b66deaac2f0f3c95": "Add Repo",
+  "c14ffd4164cc8070": "Cloned here",
+  "189d70638d8dbeb5": "No catalog repositories yet. Click Sync Now to index local git projects or import repos.json.",
+  "ef33152014b4b1b3": ["Update available (", ["tag"], ")"],
+  "c9b26c6f734851df": "mTalk is up to date",
+  "3ef224a6d1edb064": "Impossible de rechercher des mises à jour",
+  "3ff09b735c18630f": "Updating mTalk",
+  "7f4321ad64b81524": "Desktop App",
+  "1ffdf8dd65890d0d": [
+    "Running",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "fde79da281179ed6": "Running local build",
+  "a638ea15c994de6e": "Up to date",
+  "3ce8255d2d9623f2": "Downloading & restarting…",
+  "e78a4ea2cff413f5": [
+    "Update to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c277da3258e1a07f": [
+    "Release ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "cb7e37cc5c7f83de": "Check for updates",
+  "262caef9d1afd61e": ["Update mTalk to ", ["tag"]],
+  "e2b5b03f1a29fb58": "Updating & restarting…",
+  "db046a8f9e7a298a": "Update mTalk",
+  "bee1dc08640d11db": "Signed in with GitHub",
+  "f3d67c8ad2c22177": "GitHub sign-in expired",
+  "a26678a1e8bab18c": "GitHub sign-in denied",
+  "5ef7e05ef562b406": ["Update available on ", ["count"], " remote Mac(s)"],
+  "d217f3d252b89e9d": "All connected remote Macs are up to date",
+  "bfa80ffc96b45f22": ["Updating ", ["label"]],
+  "3ec6314e2ce9d16b": ["Update failed on ", ["label"]],
+  "7454166abdfd4558": "Remote access enabled",
+  "3556b6d56b30ffe7": "Cloudflare Tunnel setup failed",
+  "d283dfd322eadc4c": "Cloudflare Tunnel disconnected",
+  "e07dcc83d4d497cc": "Code copied to clipboard",
+  "97d43e24fdd51945": "Could not start GitHub sign-in",
+  "124c3231405a3d68": "Fleet synced with GitHub",
+  "cfab4492c4e1d9a2": "Sync failed",
+  "a6487a1c5737a863": "Signed out of GitHub Fleet",
+  "4cd73ea58480e55a": "Selected config repository",
+  "8619349a112de4e3": "mTalk Desktop",
+  "45712926cb2e7556": "mTalk Peer Link",
+  "6e7b13e85e075f50": ["Connecté à ", ["label"]],
+  "b7637d8c892a1582": ["Could not connect to ", ["label"]],
+  "dfa1cca5d4b0dd82": "Make sure the machine is online and signed into the same GitHub account.",
+  "92309ecfbb540479": ["Connected ", ["count"], " of ", ["total"], " Macs"],
+  "b34690262b697323": "Could not connect to any Mac in your fleet",
+  "3621e29e5308e393": ["Online (", ["count"], " edge connections)"],
+  "2972f2817ea47c52": "Connexion…",
+  "921e608e5fef7ef6": "Erreur",
+  "84b3ce0c4b15fd18": "Not enabled",
+  "2c8cee1ea2e04fdf": "Iv23...",
+  "cf9b3f2f9b4b818a": "Code copied",
+  "fbc74cf210629550": "Paste Cloudflare API token",
+  "f9f3f5a213e56730": "Jamais",
+  "9c75ae23f1b323d3": "No endpoints",
+  "37b0efe0fd4ad862": "Your mTalk Fleet",
+  "9fab8e180f5f18e6": "Guided Fleet Setup",
+  "f0aaba9fa5162413": [
+    "Signed in as",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "@",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " · ",
+    {
+      "t": "span",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " (",
+    {
+      "i": 5,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4bb8a2f9b2196e8e": "Connect this Mac once and every other Mac and iPhone discovers it automatically.",
+  "24ff6e2760fd26d8": "Sync",
+  "fb4516dffeebe159": "Terminé",
+  "d28d08f6b60565b1": "Edit setup",
+  "438699a7e0ef251b": "Sign in with GitHub",
+  "78a1a02732fc74e8": "Se déconnecter",
+  "b68937536e9a123b": [
+    "Uses your private",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "repository as your personal fleet directory, with zero mTalk servers or accounts."
+  ],
+  "8147201e0226c9fc": "GitHub App Client ID",
+  "6dea47dfc4931e64": "App slug (optional)",
+  "858dcecbe8550cec": "Starting sign-in…",
+  "6451b3b90800ff98": "Use custom GitHub App",
+  "691469d83b51869a": "Paste this code in the GitHub tab that just opened:",
+  "ffd3cdd328e21c9d": "Copier",
+  "728d9cd7a0cb2229": "Open github.com/login/device",
+  "e7c3bac31e4dd263": "Waiting for approval… this advances automatically.",
+  "f58914e2f6530ec9": [
+    "Signed in as @",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", but the GitHub App does not have access to a",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    },
+    " ",
+    "repo yet."
+  ],
+  "ef991a9a9ede81ca": "Create private mtalk-config repo",
+  "6ab60cf4035ec710": "Grant app access",
+  "8911a19e1aae434d": "Re-check",
+  "1f51086a482dcd8c": "Repository:",
+  "c586eb910762984b": "Enable Remote Access (Free Cloudflare Tunnel)",
+  "d356add77d113720": "Déconnecter",
+  "83c6252963eeaae2": [
+    "Cloudflare is already authorized for",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". One click creates a free tunnel and DNS record automatically."
+  ],
+  "0216072b5fbfe1d7": "Opens Cloudflare in your browser once so you can pick your domain, then creates a free tunnel and DNS record automatically. No API tokens needed.",
+  "c08a4ca87eefacd1": "This Mac's short name",
+  "f38aa150306b0ec7": [
+    "Public URL:",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "https://",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "474d37bc805bc9b3": "Creating tunnel…",
+  "881d82ad68a0cd46": "Waiting for Cloudflare login…",
+  "e651fca74578a819": "Enable Remote Access",
+  "0e9f5b9020066b13": "Connect with Cloudflare",
+  "5308d3cf4c5374ac": "Advanced: paste tunnel or API token",
+  "3162b2b29cd0da1b": "Your Cloudflare domain",
+  "e8306ba8d79eacf0": "Cloudflare API Token (used once, never stored)",
+  "745e372f93a4c823": "Create token (Tunnel:Edit + DNS:Edit)",
+  "088ff0dd4513f4b1": "Provisioning tunnel…",
+  "d454bb81da5b4a7a": "Create & Connect Tunnel",
+  "281424e5873ceb73": "Back to 1-click Cloudflare",
+  "a6f3759ff204de7a": "Tunnel hostname",
+  "a4c2952c1f53953f": "Tunnel token",
+  "c404674ac931b4cd": "Connecting…",
+  "54a30779cf6fe4bf": "Connect Tunnel",
+  "c1721cdac3a360db": "Use API token",
+  "4f72af171206c3f1": "Macs de votre flotte",
+  "3d1aa7cb13dfa072": [
+    "Last synced: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "fc2d4979a3b765b6": "Check remote updates",
+  "144b002c8f9896e9": "Connecting all…",
+  "a413eb6529e425f9": [
+    "Connect all (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "23b752d6464ddb91": "No other Macs published yet. Open mTalk on another Mac and complete Steps 1–2, or open mTalk on iPhone and tap Sign in with GitHub.",
+  "6b1da89bf7daab6e": "Update",
+  "90f46dbf8782cfde": "Se connecter",
+  "4c4631aa2c6af198": "On iPhone: open mTalk → Add environment → tap Sign in with GitHub → Connect all Macs.",
+  "fa19d6dfe885a810": "Confortable",
+  "82489df317cb56f7": "Large",
+  "238e97d628be7d44": "Pleine largeur",
+  "5e7296f61a244281": "Custom",
+  "f19fcf5befd405f3": [["pixels"], " px"],
+  "32c32aa9d218981f": "Largeur de la discussion",
+  "32515960452a822f": ["Chat width: ", ["mode"]],
+  "b836651426b69cb7": "Custom chat width",
+  "208045db6e3afd21": "Use this width as the default for all threads",
+  "b456b4545e1f2e10": "Revert this thread to the app default",
+  "d3b7b076ae79fe4a": "Width",
+  "1c5879d287821457": "Définir par défaut",
+  "6d49999f19231b80": "Réinitialiser",
+  "2d5829a7008b8312": ["Asleep · synced ", ["syncedAgo"]],
+  "ee8f0b386a3ac6b4": "tool",
+  "2a7dee8e5c0b7d03": "archived",
+  "e30dad470993226d": [["machine"], " is asleep (synced ", ["syncedAgo"], ")"],
+  "eeac94e4d8fd2e3a": "Fleet Mirror (Other Macs, Tools & Archived)",
+  "3c52020b8cfcb384": ["Cloner ", ["repository"]],
+  "2aabfae63ec92ee4": ["Not on this Mac yet (on ", ["machines"], ") · Clone & register"],
+  "686e46da91179737": "Not on this Mac yet · Clone from Fleet Repo Catalog",
+  "698943f7f0244c20": ["Cloning ", ["repository"], "…"],
+  "aadff9d26be44a59": "Cloning into your configured Fleet clone root.",
+  "4b50c3c02cf4ac78": "Check git credentials and destination path.",
+  "f8ed63026feaa650": "Clone from Fleet Repo Catalog",
   "76711c22a3f59fcb": "L’API Presse-papiers n’est pas disponible pour copier le rapport d’erreur.",
   "7a679c7892b828b7": "Impossible de copier le rapport d’erreur dans le presse-papiers.",
   "207c38a9d85f6d9a": "Une erreur de routage inattendue s’est produite.",
@@ -8902,7 +9242,7 @@
     " pour modifier ses paramètres."
   ],
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
-  "5941315e5a7107f4": "Ouvrez mTalk dans l’app desktop pour utiliser l’aperçu intégré.",
+  "686a08e1f640c131": "Open mTalk in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -8975,23 +9315,10 @@
   "516ba3b741c07f77": "Paramètres de lancement du terminal non valides",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
-  "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
-  "697606d455431465": "Ce lien de connexion est incomplet",
-  "f3232d0fa98c4014": "Fermez cette page et relancez la connexion depuis votre agent.",
-  "47ab21883dc618d5": "Ouvrez cette page dans sa propre fenêtre",
-  "9da717fbc5b08a6d": "Pour votre sécurité, les connexions d’agents ne peuvent pas être approuvées depuis un autre site.",
-  "292e4d639a9c548c": "Impossible de charger la connexion",
-  "a8a2b3f10923f3d5": "La connexion T3 Connect ne s’est pas chargée. Vérifiez votre connexion, puis réessayez.",
-  "8083855caa76e0e9": "Connexion d’un agent",
-  "d932b7ebd3eaf0d5": "Connexion à T3 Connect",
-  "c676da8becd21c5a": "Un instant, le temps de charger votre compte.",
-  "d6c43dfe20214413": "Connectez-vous pour approuver",
-  "28febb238a1a8954": "Connectez-vous à T3 Connect avec le compte auquel cet environnement est associé.",
-  "f1002e7e5d33605c": "Utiliser plutôt un code de connexion",
-  "5913b58cf86d9b58": "Utiliser un autre compte",
   "cbb0ab0547a749c5": "Lecture seule",
   "9240bd2df689ab30": "Lire les projets et les fils. Ne peut rien démarrer, envoyer ni modifier.",
   "a6a09f42e0a46d4c": "L’environnement a renvoyé une adresse que cette page n’ouvrira pas.",
+  "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
   "c869b4b20ebcd982": "La connexion n’a pas pu se poursuivre.",
   "3a3b74e78a9cdfbb": "Vérification de la demande de connexion",
   "bf6cf9f06276433c": "Un instant, le temps que cet environnement vérifie la demande de l’agent.",
@@ -9002,6 +9329,7 @@
   "ff2be1207818c3c8": "Choisissez ce qu’il peut faire",
   "0c4ec0d50bf9f420": ["Approuver ", ["level"]],
   "64a47e3d433dc74c": "Refus…",
+  "8083855caa76e0e9": "Connexion d’un agent",
   "1017e5f07acb58b8": "Fermez cette page et relancez la connexion depuis votre agent.",
   "dfcb681be96b3254": [
     "Cet agent veut utiliser les fils de tous les projets sur",
@@ -9073,15 +9401,15 @@
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
-  "33194f3e1b80f838": [
-    "Obtenez-en un via Utiliser mTalk dans une autre app (MCP), Paramètres → Partage et accès, ou",
+  "b610dd08413fc1e1": [
+    "Get one from Use mTalk in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " sur cette machine."
+    " on this machine."
   ],
   "49e3cf16b3ac3e5f": "Accès",
   "9699d255b374e215": "Ce qu’il peut faire",
@@ -9739,8 +10067,6 @@
   "02a9a9ff42e37247": "un environnement associé",
   "4004d4b5a854dac4": ["Sur ", ["label"], " via ", ["via"], " · En cours"],
   "bff148052d4f9ff3": ["Sur ", ["label"], " via ", ["via"]],
-  "91dd9851247de1ac": "cet environnement",
-  "6e7b13e85e075f50": ["Connecté à ", ["label"]],
   "1c2c38af6c109fe0": "Cet appareil y est appairé et peut utiliser ses fils.",
   "e92cc2a7387f69a1": ["Connexion à ", ["label"], "…"],
   "46825d7858411a48": [["label"], " n’est pas accessible depuis cet appareil"],
@@ -9832,6 +10158,8 @@
   ],
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "247271111f0b1553": ["Se connecter à ", ["server"]],
+  "83be7aade7ff6360": "Connecté",
+  "ec21b232e0eacd4a": "Se connecter",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "2281dc87b05d4a4c": "Démarrage de la connexion…",
   "f91296e641fed934": "Ouvrir la page de connexion",
@@ -9848,7 +10176,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Réessayer",
   "de5331276861cb54": "Copier le message",
   "e9425ec49c42b470": "Réflexion",
   "eb3d2650a8b6632a": "Recherche web",
@@ -10140,13 +10467,13 @@
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "de5c52c3f47ff209": "Envoyé par mTalk",
+  "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "6f0e108a57a89d78": "Pull requests indisponibles",
-  "41a63028636d3638": "Mettez à jour le serveur mTalk de cet environnement pour parcourir les pull requests.",
+  "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
-  "c9036646186708d6": "Mettez à jour le serveur mTalk de cet environnement pour parcourir les tickets.",
+  "7bccf8cf759b9df4": "Update this environment's mTalk server to browse issues.",
   "d11234c744676a1e": ["Afficher ", ["label"]],
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
@@ -10323,7 +10650,7 @@
   "2a38ecc77815d9a8": "Les agents attendent sans cesse que le système libère de la mémoire.",
   "b4d3e3d43fd03323": "Disque",
   "76e2fbdd0af19a6b": [["free"], " libres"],
-  "b1f5101e4ce5006d": "Là où mTalk conserve ses données et ses worktrees",
+  "bf565ef1791b2c6c": "Where mTalk keeps its data and worktrees",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
   "f3e7ef7251a8e6f4": "Ajouté à la zone de saisie",
   "14f9582ca9470f21": "La tâche est dans la zone de saisie. Relisez-la, puis envoyez.",
@@ -10510,8 +10837,6 @@
   "eb14f029220a1981": "Ignorer l’erreur",
   "e2dd1df33d37f171": "Limite d’utilisation ChatGPT atteinte",
   "847d9f569fae7112": "Copier la demande pour l’administrateur",
-  "02158996aa76f7f1": "Recherche…",
-  "4fb8f22ba6bb3b31": "Échec de la recherche",
   "de15a761c845d969": "Résultat précédent",
   "0a64b8e3c2f85eed": "Résultat suivant",
   "a5c773ea160bd33a": "Fermer la recherche",
@@ -10670,6 +10995,20 @@
   ],
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
+  "98221e86b713e652": "Vérification…",
+  "82bae19370780d87": "Vérifier à nouveau",
+  "16a8dea865f34121": "Projet de destination",
+  "0ee67c40e79362f8": "Dossier de travail introuvable",
+  "32cfc1bf9dd250a7": "Changer le dossier du projet",
+  "23e7449cfd05fb45": "Choisir un dossier",
+  "9f7c800f44d9f94c": "Continuer sans projet",
+  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
+  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
+  "6837963e9a802a65": "Dossier actuel",
+  "cf13d3cec58613fb": "Aucun projet",
+  "7ac4455553fe632a": "Continuer",
+  "dbdefddd97dbdbac": "Déplacer le fil",
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
@@ -10866,7 +11205,7 @@
   "75cdbffdefbbae3a": "Mode Ultrafast activé",
   "79c3a186139f8c86": "Mode Fast activé",
   "a772b49a38a3db40": "Qu’est-ce qui n’a pas marché ?",
-  "0cb5a221e9e13a4e": "L’agent lit ici les journaux et le code source de mTalk, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
+  "9c9d49418a82585d": "The agent reads mTalk's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "Cette machine",
   "275a97b4af3c6482": "Copier la commande, pour un terminal",
   "e7588632064e0364": "Copié",
@@ -10962,6 +11301,7 @@
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "991e292dfcee7568": ["Ignorer (", ["shortcut"], ")"],
   "670c758e070f7814": "Impossible de lister les micros. Le micro par défaut du système fonctionne toujours.",
+  "fa38abe377bfcea4": "Microphone enregistré",
   "2d305326dda2e5da": "Par défaut du système",
   "0dc5834118cf4447": "Configurer la saisie vocale",
   "578735bb1c0efe74": "La saisie vocale est prête",
@@ -11176,6 +11516,7 @@
   "0a58171324dc365f": "Impossible d’ouvrir l’aperçu",
   "d20f79d41609a48e": "Bloc de code de la discussion",
   "31b60d3150b19482": "Cette question n’accepte pas de pièces jointes.",
+  "ae7c801438d57a3c": ["« ", ["name"], " » n’a pas pu être lu comme une image."],
   "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "e6fe89c225496515": [
     "'",
@@ -11190,7 +11531,6 @@
     ["shortcut"],
     " pour garder un long collage dans le texte."
   ],
-  "ae7c801438d57a3c": ["« ", ["name"], " » n’a pas pu être lu comme une image."],
   "019717b4c58809c6": [
     "« ",
     ["name"],
@@ -11423,7 +11763,7 @@
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
   "edf6969e56e3b571": "Échec de la déconnexion.",
   "bc57fdef2cf44507": ["Serveur ", ["environment"]],
-  "b83f5703f97a76a1": "serveur",
+  "7019e696d2553d38": "server",
   "d64269d2c1506700": "Masquer les fils de ce serveur. Réactivez-le dans Environnements.",
   "b06850d51cab5711": [["environment"], " attend d’approuver cet appareil"],
   "a6528cf818473317": [["environment"], " se reconnecte"],
@@ -11459,151 +11799,6 @@
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
   "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
-  "4640f697bfdc6447": "approbations",
-  "cba84391fe8c5d31": "demandes de réponse",
-  "ff97ee611373f57a": "fins de tâche",
-  "637fd187f565bc6f": "échecs",
-  "2c0e14bf17abcc78": "Les notifications push sont désactivées sur cet appareil.",
-  "d9d8a9c7240fe119": ["Alertes activées pour : ", ["alerts"], "."],
-  "78ebe2cc42dcb3fa": "Les notifications push sont activées, mais aucun type d’alerte n’est sélectionné.",
-  "3577f8e035557271": "Date de mise à jour indisponible",
-  "330a7924408d8b10": ["Mis à jour le ", ["date"]],
-  "ee856ecaee625d1e": [["label"], " : activé"],
-  "beda20172c27fcda": [["label"], " : désactivé"],
-  "d00ce5f6ca7e5cb0": "Notifications push",
-  "6c0a71b163b635a6": "Activités en direct",
-  "acde508d4b005bc8": "Chargement des clients mobiles",
-  "5f22769ea6e0ca23": "Clients mobiles",
-  "e3fdf96d0915cc82": "Appareils mobiles qui reçoivent les notifications de vos environnements.",
-  "fe4e834cd36123fe": "Aucun client mobile",
-  "3260726e13a6882b": "Installez mTalk sur votre téléphone et connectez-vous à T3 Connect pour recevoir les notifications push et les Activités en direct.",
-  "de111af2fe5653a6": "Impossible de charger les clients mobiles",
-  "789f6d23627d33da": "Paramètres T3 Connect",
-  "095fd3460c161958": "Il ne figure plus sur votre compte T3 Connect.",
-  "fba00de8e861f8c1": "Paramètres T3 Connect",
-  "9bcc27e193d36027": [
-    "Retirer ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de cet appareil ?"
-  ],
-  "e4881cc289fa945c": "Cela oublie ici son appairage, ses identifiants et ses fils en cache.",
-  "eb464eca3db75e1b": [
-    "Il reste sur votre compte T3 Connect et conserve son emplacement d’hôte. Désinscrivez-le dans",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour le libérer."
-  ],
-  "2addce828118b02b": [
-    "Cela ne modifie pas votre compte T3 Connect. Pour l’y désinscrire, utilisez",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Retirer de cet appareil",
-  "16a86ee8ddca9ea4": [
-    "Associez un compte T3 Chat payant pour plus de tunnels T3 Connect : jusqu’à ",
-    ["pro"],
-    " avec Pro, ",
-    ["premier"],
-    " avec Premier."
-  ],
-  "b585750ca136f35d": "Non associé",
-  "9a17753b519411c1": "Vous confirmez l’association sur t3.chat.",
-  "1cfb37b6d2f91c9e": "Dissociation…",
-  "924e0352121dc0b3": "Dissocier",
-  "e544353b2d8a5979": "Ouverture…",
-  "7a4db055ee56bc24": "Associer T3 Chat",
-  "047c980f665d118c": [
-    "Premier · jusqu’à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tunnels"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · jusqu’à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tunnels.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Passez à Premier sur T3 Chat"
-    },
-    " ",
-    "pour en avoir ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Passez à l’offre supérieure sur T3 Chat"
-    },
-    " ",
-    "pour plus de tunnels"
-  ],
-  "c62b030942233a2e": "Impossible de charger l’association T3 Chat",
-  "2b1386a3500f4e07": "Ce serveur T3 Connect ne prend pas en charge l’association à T3 Chat.",
-  "ac298836b1483a1a": [
-    "Confirmez sur",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    ", puis sélectionnez Actualiser."
-  ],
-  "cf09d31e268af127": "Réessayer T3 Connect",
-  "6fa695d3a822bb9e": "Se connecter à T3 Connect",
-  "e6c774f715d65012": "Date d’association indisponible",
-  "94faa9bf76c95da8": ["Associé le ", ["date"]],
-  "d72c13c30407b66f": "Tunnel géré",
-  "e05efae41456075d": "Publication de l’activité uniquement",
-  "0f5ad7a7eada5770": ["Confirmer la désinscription de ", ["environment"]],
-  "531e92cd18322177": "Désinscription…",
-  "69ab232e17f6e4b2": "Désinscrire",
-  "5edb5dd2581f34f0": "Serveur désinscrit",
-  "e9942aa9c39c7e16": "L’accès T3 Connect a été révoqué et un emplacement d’hôte est désormais disponible.",
-  "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",
-  "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
-  "e8205a3b0f0edb04": "Environnements inscrits sur votre compte. Les connexions de cet appareil se gèrent dans les Paramètres.",
-  "1ff145de35f3d3d2": "Désinscrire",
-  "f46ef5a6005bb954": "Désinscrire le serveur",
-  "1e7a0f55656d5f9e": [
-    "« ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " » sera retiré de ce compte."
-  ],
-  "f5dfd8cd69fc27fd": "L’accès T3 Connect sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte se libérera. Les connexions locales de vos appareils ne sont pas modifiées.",
-  "7364ee75aca1673d": "Passer à l’offre supérieure sur T3 Chat",
-  "aba7671e39196e96": "Impossible de charger les environnements T3 Connect",
-  "6e9c36110fff2893": "Chargement des environnements…",
-  "9a436356fa2081b5": "Aucun environnement T3 Connect",
-  "a781423e2493c002": "Associez un environnement depuis ses Paramètres locaux pour le rendre disponible via T3 Connect.",
-  "48beca36dbecf6fa": "Impossible de lancer l’association",
-  "242daa80a976a113": "Impossible de dissocier T3 Chat",
   "afae21a9147c094f": "Route T3 Connect ajoutée",
   "3012aa4f77a3c1cb": "Environnement ajouté",
   "156c6b6e6375a621": [
@@ -11620,62 +11815,13 @@
   "05ef30f104d234b1": "Relais hors ligne",
   "d0ffdce542456c62": "Vérification de l’état du relais…",
   "0ed43d49be8a8631": "État du relais indisponible",
-  "2972f2817ea47c52": "Connexion…",
   "8ac7383058617d75": "Disponible",
-  "98221e86b713e652": "Vérification…",
   "4e2581faaf504db5": "Vérification de l’état du relais",
   "26f1c8878ff5e122": "Ajout…",
   "b7839c9072cf0aa7": "Ajouter une route",
   "b807c0ec8ad11835": "Ajouter",
+  "aba7671e39196e96": "Impossible de charger les environnements T3 Connect",
   "c246e33dafd359cc": "Ajouter",
-  "6e9c8c936d00accd": "Demande d’autorisation",
-  "574d77de110f6229": "Ce lien de connexion est incomplet",
-  "44a4ac4b96c80f53": "Il manque la demande d’autorisation dans le lien. Relancez `t3 connect` dans votre terminal et ouvrez l’URL qui vient d’être affichée.",
-  "07f8d431b51259fc": "Autorisation dans le navigateur",
-  "4875506ed308b0d1": "Connexion de votre terminal",
-  "1bde34f41322fad2": "Redirection pour autoriser T3 Connect pour votre CLI…",
-  "b46b0a7d4c171cdd": "Connectez-vous pour continuer à autoriser T3 Connect pour votre CLI.",
-  "b3a5fbbe45a4bf16": "Publier",
-  "08f25beb431e8577": "Connecter des appareils",
-  "b0ad338a0a19ec63": "T3 Connect activé",
-  "550072068803281e": "Cet environnement est disponible pour vos autres appareils via T3 Connect.",
-  "383fb443fa6bb964": "Cet environnement publie l’activité des agents vers vos clients mobiles.",
-  "0dfb79192e603a95": "Configurer T3 Connect",
-  "087be4f220cd9c0d": "Activation…",
-  "f60a8d6d329437a6": "Publier cet environnement",
-  "f2b1b2f5a90c10f5": "Rendez cet environnement disponible pour vos autres appareils via T3 Connect.",
-  "33a5b339776a29de": "Publier l’activité des agents",
-  "61b9f342dda10bd9": "Envoyez l’activité de cet environnement vers vos clients mobiles pour les notifications push et les Activités en direct.",
-  "597e777d938cc3f1": "Exiger l’approbation des nouveaux appareils",
-  "24cb12984b89efcc": "Les appareils qui se connectent à votre compte T3 Connect attendent qu’un appareil déjà connecté ici les approuve.",
-  "830c0d59f168e295": "Reliez vos appareils en réseau. Publiez cet environnement et connectez les autres, au même endroit.",
-  "caaf2ca5395728f5": "Ne plus afficher",
-  "fb4516dffeebe159": "Terminé",
-  "a4461ecfdea68985": "Aucun autre environnement n’est encore publié sur votre compte. Publiez-en un depuis un autre appareil et il apparaîtra ici.",
-  "1a8f76b3aee18b3c": "Vérification de l’installation actuelle",
-  "eff1b91c43c2b398": "En attente de l’installateur",
-  "5e9af86ca862bfd6": "Téléchargement du client relais",
-  "10380e725279d57a": "Vérification du téléchargement",
-  "a6d3f13cd3487e36": "Installation du client relais",
-  "cc1b93a186ef9ecd": "Validation de l’exécutable",
-  "3d8d39f959fa89d0": "Activation de l’installation",
-  "3b60fb128c3c1e17": "Installer le client relais ?",
-  "cf6558acffa20924": "mTalk prépare cet environnement pour un accès sécurisé via T3 Connect.",
-  "c9916e8ceda11dc2": "mTalk a besoin du client relais pour rendre cet environnement disponible via T3 Connect.",
-  "6ea64dac7a097177": [["step"], " sur ", ["total"]],
-  "8ad71d41ce8a808e": "Progression de l’installation du client relais",
-  "2eadb8e0944eeee6": "Gardez mTalk ouvert pendant l’installation du client relais.",
-  "0932e0330e2f409d": "Client relais géré",
-  "09e245b0d699fee4": [
-    "mTalk va télécharger et installer la version",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " en local."
-  ],
-  "f042fc0f38af7e57": "Télécharger et installer",
   "07aba5247a9f1d38": [
     "Associez T3 Chat Pro pour jusqu’à ",
     ["pro"],
@@ -11697,6 +11843,7 @@
   "a774184c3c531c9b": "Passez à Tailscale ou obtenez plus de tunnels en améliorant votre abonnement T3 Chat (désolé !)",
   "a9a310f1ecb28055": "Passez à Tailscale ou désinscrivez un environnement que vous n’utilisez plus (désolé !)",
   "2e8204f5adb9ab51": "Associer T3 Chat",
+  "7364ee75aca1673d": "Passer à l’offre supérieure sur T3 Chat",
   "15d0b952ce2b6cf7": "Gérer les tunnels",
   "2851d4a61427a90d": "Vous n’avez plus de tunnels (ils nous coûtent de l’argent).",
   "923433741e1c10a2": "Connecté",
@@ -11719,8 +11866,8 @@
   "be40f211fbbc30c2": "Échec de la demande de vérification SSH.",
   "525b4957642458df": "Cette demande de vérification SSH a expiré. Essayez de vous reconnecter.",
   "f76ea65218a25f9f": "Vérification SSH requise",
-  "cfbb06329c48922a": [
-    "Saisissez le mot de passe ou le code de vérification demandé par",
+  "31b9919ca71f3b3b": [
+    "Enter the password or verification code required by",
     " ",
     {
       "t": "code",
@@ -11730,10 +11877,9 @@
         "v": "v"
       }
     },
-    ". mTalk transmet votre réponse au processus SSH local et la garde en mémoire pour la réutiliser avec cet hôte. mTalk ne l’écrit pas sur le disque."
+    ". mTalk passes your response to the local SSH process and keeps it in memory to reuse for this host. mTalk does not write it to disk."
   ],
   "1c26f62937f27d39": "Des clés SSH peuvent remplacer un mot de passe, mais votre serveur peut toujours exiger un code de vérification.",
-  "7ac4455553fe632a": "Continuer",
   "542ef10ed251b050": "Délai dépassé pour la commande de pliage.",
   "f3e4e502366e1243": "Impossible de changer la position de pliage.",
   "0529864c1b04faee": "Commandes de pliage Android",
@@ -11862,13 +12008,11 @@
   "fe07417ad744e88c": "Accès des agents",
   "aef0117743a4cfda": "Activer le hub d’appareils",
   "3e49cb6102c735e1": "Autoriser les agents à contrôler les appareils",
-  "3d7f0127e2fee356": "Enregistrement…",
   "bb13948928f4ce11": "Installation…",
   "f2a8281b4b9a0ea7": "Installation du hub d’appareils…",
   "6167b12a3a0fa3de": "Démarrage du hub d’appareils…",
   "ddca2d2d63ab2f5e": "Mise à jour du hub d’appareils…",
   "c56f3a08b145b57d": "Le hub d’appareils est prêt.",
-  "82bae19370780d87": "Vérifier à nouveau",
   "991c8c9cf2049469": "Installation des outils de l’agent…",
   "d29cec697cb73237": "Démarrage des outils de l’agent…",
   "ac676312546f0910": "Mise à jour de l’accès des agents…",
@@ -11999,8 +12143,8 @@
   "f3722f25e8b86480": "Supprimer le commentaire",
   "af7899e312a4e8a6": "Ajouter un commentaire…",
   "2460963f1dc69e20": ["Commenter les lignes ", ["rangeLabel"]],
-  "e0148ba13fb4142d": "Commenter",
   "be7ff035ead03fdb": [["shortcut"], " pour envoyer"],
+  "e0148ba13fb4142d": "Commenter",
   "fb7f161a96a63695": "Chargement du diff…",
   "b69b7d542a6b90d3": "Réessayer de charger le diff",
   "77b6eadd6d957a32": "Aperçu partiel du diff",
@@ -12359,6 +12503,14 @@
   "46cff07dcff340b3": "Cette archive ne contient aucune entrée lisible.",
   "2880df3937daae2b": "Cette entrée de l’archive n’est pas disponible.",
   "a94654682a3c939c": "Les aperçus des entrées sont limités à 10 Mo.",
+  "ce02217e83bceb77": "Cette image disque est endommagée.",
+  "e18015e452847023": "L’aperçu prend en charge les images disque contenant un volume HFS+.",
+  "9e9790c111ff47b6": "Cette image disque utilise APFS, qui ne peut pas encore être prévisualisé.",
+  "77d412cf9a4857cc": "Cette image disque est chiffrée.",
+  "08ec49219b8af68b": "Lister cette image disque nécessite plus de 128 Mo de données.",
+  "4759a926847895e6": "Cette image disque contient plus de 100 000 entrées.",
+  "329513aa4f6f5551": "Cette image disque utilise un format de compression impossible à prévisualiser. Les images zlib et ADC sont prises en charge.",
+  "9f09c8b236bb151d": "Ce fichier est stocké compressé et ne peut pas être prévisualisé.",
   "64c08ade8fee2cbe": "Cette table n’est pas disponible.",
   "c721b2d1d3a71b6e": "Les aperçus de bases de données sont limités à 100 tables.",
   "1dee3d6aebe912dd": "Les aperçus de texte prennent en charge les fichiers jusqu’à 256 Mo.",
@@ -12661,7 +12813,7 @@
     ". Chaque app nécessite toujours votre approbation."
   ],
   "0433d09e488ada99": ["Connectez-vous d’abord à ", ["environment"], "."],
-  "dfeb121b3d5b58c6": ["Mettez à jour mTalk sur ", ["environment"]],
+  "10865955ab4f6075": ["Update mTalk on ", ["environment"]],
   "77270e69fabec88c": [
     "Cet appareil a besoin de l’autorisation Voir le relais sur ",
     ["environment"],
@@ -12702,9 +12854,10 @@
   "af036929f69c9eca": ["Associé : ", ["environments"]],
   "9ec433045537acfc": "Vérifier à nouveau",
   "88f60e3d23ebcdd8": "Vérification de T3 Connect…",
+  "6fa695d3a822bb9e": "Se connecter à T3 Connect",
   "5492129175e04f8d": "Votre compte T3 Connect n’a plus de tunnels.",
-  "303d2bfe3f92dfd1": [
-    "Redémarrez mTalk sur ",
+  "bc089b268210e6ca": [
+    "Restart mTalk on ",
     {
       "i": 1,
       "v": "v"
@@ -12798,7 +12951,7 @@
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
   "a88b5d1676f9a308": "Connexion en cours",
   "a57764994115b134": "Impossible de charger vos paramètres enregistrés.",
-  "ea18b97c64846a15": "mTalk n’a pas pu confirmer cet espace de travail.",
+  "63641c88a04cc90e": "mTalk could not confirm this workspace.",
   "cc423ba542c74378": "Recharger",
   "d3552539c76d387a": "Limite d’analyse atteinte. Certains projets ou certaines conversations peuvent manquer.",
   "27e2c59b9e59f246": "Cette connexion ne peut pas importer de projets ni d’historique de fils.",
@@ -12840,7 +12993,6 @@
   "d2c60c72dce56502": "Se connecter",
   "c1e424b1544bf550": "Détails",
   "c3d8d2c3bec5635f": "Configurer",
-  "5efc72c86adec3f5": "Cette connexion ne peut pas contrôler les terminaux.",
   "441292fac46ad155": "Cette connexion ne peut pas gérer les agents.",
   "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Ajouter d’autres agents",
@@ -12881,14 +13033,8 @@
   ],
   "7f07dbeb56cf7789": ["Impossible de vérifier à nouveau les projets. ", ["error"]],
   "37594e7aadec2c39": "Téléphone",
-  "a561dea696a57dbd": "App mTalk pour iPhone et Android",
-  "d555ef79e7e50037": "Vérifier T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect est activé, mais l’app ne parvient pas à joindre cet ordinateur.",
-  "2a87380f9cfca8b4": "Connecté. Partagez cet ordinateur pour que l’app puisse le joindre.",
+  "0e64cd9e82b5eeea": "mTalk app for iPhone and Android",
   "1f756cddcf5cbbd2": "Impossible d’enregistrer la configuration de Codex",
-  "cbd74fb932556cd7": "Vérifiez la commande, puis appuyez sur Enter pour l’exécuter.",
-  "e0d076c5eb27f9e9": "Impossible d’ouvrir le terminal de configuration.",
-  "3bc215a0bf819a72": "Préparation de la commande...",
   "f05e14274ba999ff": ["Installer ", ["agent"]],
   "b4279af606b15e73": [
     [
@@ -12932,7 +13078,7 @@
     ]
   ],
   "e91952ce5869d80c": "maintenant",
-  "edf393ff951b533a": "Bienvenue dans mTalk",
+  "5ef4298e3cfeea81": "Welcome to mTalk",
   "85e54785ad23f0a9": [
     "Configuration de",
     " ",
@@ -12948,13 +13094,13 @@
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
-  "b089e0792d542bed": [
-    "mTalk collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
+  "3925a1d4d931bae8": [
+    "mTalk collects pseudonymous product usage data to improve the app. To opt out, see the",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "politique de confidentialité"
+      "c": "privacy policy"
     },
     "."
   ],
@@ -12981,13 +13127,13 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "mTalk peut lire votre historique de sessions ",
+  "951b81676e3fceba": [
+    "mTalk can read your ",
     {
       "i": 1,
       "v": "v"
     },
-    " pour trouver les dossiers dans lesquels vous avez travaillé et leurs remotes git."
+    " session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "Trouver mes projets",
   "1c90379ba4454864": "Afficher aussi mes statistiques d’utilisation de ces agents, ce qui peut lire leur connexion pour vérifier les limites",
@@ -13006,28 +13152,10 @@
       "v": "v"
     }
   ],
-  "0070a15f6b693068": "Utilisez mTalk sur votre téléphone",
+  "2df36c2ff66e0dfa": "Use mTalk on your phone",
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",
-  "1b4364ef89b07f35": "Impossible de vérifier T3 Connect.",
-  "7b10d40dd15938e5": "Votre téléphone peut joindre cet ordinateur. Connectez-vous à l’app avec le même compte.",
-  "8330812e7b81f020": "T3 Connect est activé pour cet ordinateur. Connectez-vous à l’app avec le même compte.",
-  "b625d6ba3be34a56": "Connectez-vous à T3 Connect ici, puis dans l’app avec le même compte.",
   "2eb756ce7da7d95d": "Prêt",
   "fc05a3512bf05489": "Vérification…",
-  "8ea6b18a95b11d41": [
-    "Exécutez",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "dans ce terminal."
-  ],
   "9d9b9624c7bd95df": "Autres dossiers",
   "cf0f6af764c149e2": [
     "Ajouté à ",
@@ -13111,7 +13239,7 @@
   ],
   "ea8745cfdf25286d": "Effacer les cookies",
   "2f7b5572591cd41e": "Vider le cache",
-  "08f60905277199d4": "L’aperçu n’est disponible que dans l’app desktop mTalk.",
+  "8e9a6f77a4c7a507": "Preview is only available in the mTalk desktop app.",
   "4c3c081c81a78125": "Appairez à nouveau ce client avec l’accès à l’aperçu pour contrôler les aperçus du navigateur.",
   "62b5ae473fdf126c": ["Retirer ", ["url"], " de l’historique"],
   "88520f583bd9918c": "Masquer les détails",
@@ -13180,7 +13308,7 @@
   "b0a1af4e89b4e8f3": "Impossible de capturer l’élément sélectionné",
   "41ac21fdaa637d6d": "L’annotation a été conservée sans la capture d’écran.",
   "9549a160004549ab": "La page ne s’est pas chargée. La sélection est indisponible tant que la page n’est pas affichée",
-  "770d6036de8dbcb7": "Cet onglet est ouvert dans l’app desktop mTalk.",
+  "090111bba780f25c": "This tab is open in the mTalk desktop app.",
   "f106196e1bc1a00a": "Impossible de détacher l’aperçu",
   "0e3e43dd1a4b9723": "Aperçu flottant du navigateur",
   "8e68e7854bab1b9f": "Fermer l’aperçu détaché",
@@ -13211,25 +13339,25 @@
   "38227f5b6b4c543f": "Ouvrir ce prompt",
   "167cf684e9d85641": "Il s’ouvre en brouillon. Rien ne s’exécute tant que vous n’appuyez pas sur Envoyer.",
   "7c0f0bd5e505a698": "Ouvrir ce fil",
-  "f66c1ed8d17e4dd5": "Il s’ouvre dans mTalk si vous êtes connecté à la machine sur laquelle il tourne.",
+  "b4919816fb5cebe5": "It opens in mTalk if you're connected to the machine it runs on.",
   "cbc73ea0c2e9b6cb": "Ouvre l’un de vos fils.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Dépôt ", ["repository"]],
   "cd186c9e57ca07aa": ["Modèle ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "dcbd9544dba71d67": [
     [
       "count",
       "plural",
       {
         "one": [
-          "mTalk a supprimé ",
+          "mTalk removed ",
           ["count"],
-          " caractère caché. Lisez le prompt avant de l’envoyer."
+          " hidden character. Read the prompt before you send it."
         ],
         "other": [
-          "mTalk a supprimé ",
+          "mTalk removed ",
           ["count"],
-          " caractères cachés. Lisez le prompt avant de l’envoyer."
+          " hidden characters. Read the prompt before you send it."
         ]
       }
     ]
@@ -13238,7 +13366,7 @@
   "60abb7032bfcfda5": "Ouvrir dans l’app desktop",
   "74da45ffb53c3ab1": "Ce prompt contenait des caractères cachés, il est peut-être malveillant",
   "2053d7c11214c657": "Continuer ici",
-  "5765f408ae142259": "Obtenir mTalk",
+  "38c7149d0eca8bcf": "Get mTalk",
   "d2e48075c05360e5": "Mémoriser mon choix",
   "f3498c9e655a4498": [
     "Le lien demandait ",
@@ -13253,7 +13381,7 @@
     " ne propose pas ici ; son modèle par défaut est donc utilisé."
   ],
   "4b20f4873b1cf837": "Aucune de vos machines ne peut démarrer de fil sans projet pour le moment.",
-  "fb8af8e37b486a3b": "Cette machine ne peut pas cloner depuis un lien. Mettez-y mTalk à jour, ou clonez le dépôt depuis la palette de commandes.",
+  "f50c2857c37a04b0": "This machine cannot clone from a link. Update mTalk on it, or clone the repository from the command palette.",
   "d15324f768b3e25e": "Le clonage a démarré, mais son projet n’est pas apparu.",
   "59be9c259fa76f57": ["Clonage de ", ["repository"]],
   "1fe57bd1a1dcff23": "Ouvrez à nouveau ce lien une fois le clonage terminé.",
@@ -13261,7 +13389,6 @@
   "cc5c1e55d947a0aa": "Ce lien est ouvert",
   "4f62bdd48ed8f5bd": ["Vous n’avez pas ", ["repository"]],
   "30517cfce6e466aa": "Clonez-le pour y travailler ici, ou commencez sans projet.",
-  "3c52020b8cfcb384": ["Cloner ", ["repository"]],
   "04481c193cb84b5b": ["Récupérer ", ["pullRequest"], " ?"],
   "6ab05624c14e5ef9": "Cela place le code de la pull request dans un nouveau worktree et y exécute le script de configuration de votre projet.",
   "80f4072d6a200117": "Récupération...",
@@ -14935,7 +15062,7 @@
   "a29603c0eaad2794": "Rechercher des pull requests, ou label:bug",
   "15ee8bc75c1646fe": "Sélectionnez d’abord une pull request",
   "73b5306b70c02abc": "Chargement des pull requests…",
-  "7b70b87449bbc2ac": "Mettez à jour vos serveurs mTalk pour parcourir les pull requests.",
+  "d894186cad774f71": "Update your mTalk servers to browse pull requests.",
   "afacf4f25b6a2a2a": [["error"], " Affichage des dernières pull requests chargées."],
   "0dbb6316a2cd3f42": "Mise à jour des pull requests",
   "46980a32845968e2": "Chargement d’autres éléments",
@@ -15391,10 +15518,10 @@
   "5cfe84c84ebab779": ["Se connecter à ", ["environment"]],
   "92d06a062c5b5236": "Ajouter un environnement",
   "57523972fdd8efe5": "Appairez à nouveau cette machine via une autre adresse, comme son nom Tailscale. Elle rejoint les routes existantes au lieu d’ajouter une deuxième machine.",
-  "063bcb497a48e505": [
-    "Créez un code d’appairage sur ",
+  "068294ac3043a405": [
+    "Create a pairing code on ",
     ["environment"],
-    ", dans ses Paramètres → Partage et accès ou avec `t3 auth pairing create`, puis saisissez-le ici."
+    ", in its Settings → Sharing & access or with `mtalk auth pairing create`, and enter it here."
   ],
   "b8202934a70c3f04": "Appairez un autre environnement à ce client.",
   "6376c778fad07067": "Saisissez un hôte de backend et un code d’appairage.",
@@ -15499,9 +15626,6 @@
   "e1ade8e1d15f6e0d": "Illustration Nightly",
   "e37677a15b1dc4dc": "Illustration Dev",
   "83e9890e28774019": "Pastille de version",
-  "fa19d6dfe885a810": "Confortable",
-  "82489df317cb56f7": "Large",
-  "238e97d628be7d44": "Pleine largeur",
   "3030dbd27556b44d": "Comme la discussion",
   "6e884c1f8bd20472": "Mot",
   "355a2fee28a2a337": "Barres",
@@ -15519,7 +15643,6 @@
   "0652b727552bc684": "Opacité du verre",
   "1813954669ddaa0c": "Définissez la largeur maximale des messages et de la zone de saisie sur les grands écrans.",
   "7f4b166614d1fe7c": "Réinitialiser la largeur de la discussion à la valeur par défaut",
-  "32c32aa9d218981f": "Largeur de la discussion",
   "178bafafeb9d19bb": "Confortable (par défaut)",
   "c4b380f3ddfed211": "Permet aux aperçus HTML d’une discussion d’être plus larges que ses messages, qui restent centrés.",
   "1c8dbd99150e8f2e": "Réinitialiser la largeur des aperçus HTML à la valeur par défaut",
@@ -15627,7 +15750,6 @@
   "3ac47fc45cfe7327": "Ce client peut créer ou révoquer l’accès d’autres appareils.",
   "d7b3a54919b1e460": "Aucun lien d’appairage ni aucune session client.",
   "cbff27b770de81c2": "Configuration requise",
-  "1c5879d287821457": "Définir par défaut",
   "4082cde5252183e6": "Joignable à",
   "61918b75e76d6335": "Équilibré",
   "60be730d7d5032dc": "Performance",
@@ -15709,8 +15831,8 @@
   "cd5e05a529847cb4": "Impossible d’ouvrir les Réglages Système. Réessayez Autoriser.",
   "47fc369e9a4a7dd4": "Accès complet au disque",
   "a7d90441942c4c42": ["Lire les cookies de ", ["browser"], " pour cet import."],
-  "77251d338cdf52b3": "L’accès est toujours requis. Quittez et rouvrez mTalk si vous venez de l’autoriser, puis relancez l’import.",
-  "21e392c4f60f319d": "Si l’accès ne se met pas à jour après l’avoir autorisé, quittez et rouvrez mTalk, puis relancez l’import.",
+  "fa244f73a10bc521": "Access is still required. Quit and reopen mTalk if you just allowed it, then retry the import.",
+  "7e4b45c28e04b099": "If access doesn't update after you allow it, quit and reopen mTalk, then retry the import.",
   "e4955b221bd7c8ed": "Vous avez atteint la limite de profils. Choisissez un profil existant dans lequel importer.",
   "85ad4f28189b521f": "Depuis",
   "d61bde17529b8cf1": "Vers",
@@ -15787,20 +15909,21 @@
     " est ouvert, ses cookies ne peuvent donc pas encore être lus. Quittez-le, puis continuez."
   ],
   "33e46d95a6e43975": "Je l’ai quitté",
-  "9623c035979e93f8": [
-    "Autoriser mTalk à lire les cookies de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a3129436abe86cbd": [
-    "Pour importer les cookies de ",
+  "2ac54f22ad72c8eb": [
+    "Let mTalk read ",
     {
       "i": 1,
       "v": "v"
     },
-    ", mTalk a besoin de l’accès complet au disque. Activez-le dans les Réglages Système, puis revenez terminer l’import. Vous pourrez le révoquer une fois l’import terminé."
+    "’s cookies"
+  ],
+  "41822f3eb6f84021": [
+    "To import cookies from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", mTalk needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "defcbc970d66a405": [
     "Importer depuis ",
@@ -15855,7 +15978,7 @@
   "23c1cb8450787fa4": "Préparation des modifications…",
   "e5303c69b96c06dc": "Vérifier les modifications",
   "c2ab637b0bf64772": "Connexion à votre bureau…",
-  "a0b6b4d806b5ec1a": "Redémarrez mTalk pour terminer la connexion de votre raccourci.",
+  "1ade54df890f19f0": "Restart mTalk to finish connecting your shortcut.",
   "85474a0da7454f91": "Utilisez le fichier de paramètres des raccourcis de votre bureau. Un --config personnalisé ou NIRI_CONFIG peut changer son emplacement.",
   "b62fb1454a000d47": "Utilisez le fichier de paramètres des raccourcis de votre bureau. Sous Omarchy, utilisez votre propre fichier de raccourcis, pas celui par défaut.",
   "1fea9b88e86bfcea": ["Sauvegarde : ", ["path"]],
@@ -15869,10 +15992,10 @@
   "256a718904049152": "Raccourci",
   "8e69f303e7e62311": "Appuyez sur votre raccourci. Esc pour annuler.",
   "8ab8ef3dc5c9ccbe": "Seules ces modifications seront enregistrées. Nous conserverons une sauvegarde.",
-  "95e47bf4ef6fd9ca": "Autorisez mTalk à lire les paramètres de votre bureau. Vous vérifierez ici toute modification avant de l’enregistrer.",
+  "fda2b811c5bef2d3": "Allow mTalk to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "Dépannage",
   "b472a7b2482b54bf": "Fichier de paramètres",
-  "09015c1f17899798": "mTalk lit aussi tous les fichiers inclus par ce fichier.",
+  "3c2ffee80c8faae7": "mTalk also reads any files included by this file.",
   "527020f2ae8b43af": [
     "Lié à ",
     {
@@ -15885,14 +16008,13 @@
   "e1fcc4b74faaae02": "Supprimer le raccourci…",
   "efa55bbb1d3aa45e": "Vérifier les modifications",
   "3e02b74615e20d82": "Configuration manuelle",
-  "5d5c589966c37d41": [
-    "Désactivez la capture dans mTalk pour l’arrêter. Supprimez le raccourci de ",
+  "7ec7430b6a26e316": [
+    "Turn capture off in mTalk to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "pour libérer les touches."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "J’ai ajouté le raccourci",
   "cfbbe439fd61d6dd": "Compte ChatGPT à connecter",
@@ -15902,7 +16024,7 @@
   "647aa17e2ff223b1": "Supprimer la connexion",
   "182883a609f139c2": "Continuer avec ChatGPT",
   "6b9b6ebc5d641bc1": "Votre forfait ChatGPT est connecté",
-  "8eadb8b01f860f30": "L’utilisation éligible dans mTalk passe par votre forfait ChatGPT. Gérez votre utilisation partagée et vos paramètres de crédits dans ChatGPT.",
+  "75591cfd4e6eb543": "Eligible usage in mTalk uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -15917,12 +16039,12 @@
   "e2965944edd98775": "Impossible d’installer t3",
   "53d25c6a8148e181": "Impossible de supprimer t3",
   "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
-  "c194e14b8355cfd1": [
-    "Un autre t3 situé à ",
+  "5388d53d5ea572fe": [
+    "Another t3 at ",
     ["path"],
-    " passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de mTalk."
+    " runs first in a new terminal. Remove it to use mTalk's."
   ],
-  "003d296d65c98d09": "Exécutez la CLI de mTalk sous le nom `t3` depuis n’importe quel terminal.",
+  "129d51996d16d3a1": "Run mTalk's CLI as `t3` from any terminal.",
   "497204e7b2dfae2d": ["Installé dans ", ["path"], ". Ouvrez un nouveau terminal pour l’utiliser."],
   "08a21c563e58a6e1": [
     "Installé dans ",
@@ -16044,10 +16166,10 @@
   "73e395d4cb08ad28": "Installation de Codex.",
   "2d911c334e9f2a0d": "Vérification de Codex.",
   "cbbe7293960a5d6f": ["Utilise votre Codex installé · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Géré par mTalk · v", ["version"], "."],
+  "ea0fce4126ac6931": ["Managed by mTalk · v", ["version"], "."],
   "ce84e0c74d921247": "Utilise votre Codex installé.",
-  "971ac9e4c3a1fbad": "Géré par mTalk.",
-  "76b43259ce12e1d7": "mTalk télécharge et gère Codex pour vous.",
+  "6acf43c2dba644cb": "Managed by mTalk.",
+  "e80782aea095d131": "mTalk downloads and manages Codex for you.",
   "66f98835467ce801": "Finalisation de la connexion...",
   "222f13f4adfb81ed": ["Continuez en tant que ", ["email"], " sur OpenAI."],
   "ba40572040ee5f0f": "Terminez la connexion dans votre navigateur.",
@@ -16067,7 +16189,7 @@
   "9556324c52e143d4": "Configuration de Codex",
   "564d9e9e3de4ea8d": "Impossible de lire l’état de la configuration de Codex. Reconnectez-vous et réessayez.",
   "9a12ec418f919ea5": "Chemin du binaire",
-  "1e1898a41b16669f": "Sélectionné par mTalk.",
+  "5102971acb257fe8": "Selected by mTalk.",
   "5154ad8f04662671": "Chemin du binaire Codex",
   "3dade534f028d632": "Impossible de lire le chemin du runtime",
   "9fe8ab688d5a67b8": "Chemin CODEX_HOME",
@@ -16093,14 +16215,12 @@
   "71adc93e24141120": "Vérification...",
   "adb02e7b08c65a4a": "Continuer avec ChatGPT",
   "ad6392ce4488c5dc": "Utiliser la CLI existante",
-  "631ca7968ee42f73": "Si la connexion ne revient pas à mTalk, collez l’URL de la dernière page localhost.",
-  "90f46dbf8782cfde": "Se connecter",
+  "5b47db01ce37f3cb": "If sign-in doesn't return to mTalk, paste the URL from the final localhost page.",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
   "90ad13e5c4703e22": "Utilisez T3 desktop pour un retour automatique",
   "ee07cdc25d1562d0": "Mettre à jour Codex",
   "c4e68ca143d1cb28": "Changer de compte",
-  "d356add77d113720": "Déconnecter",
   "a7c971fa72a5be93": "Appareils T3 Connect",
   "9cadf972da80c2d7": ["Révoquer ", ["name"], " ?"],
   "495adccdce09ec07": "Impossible de révoquer l’appareil",
@@ -16237,7 +16357,7 @@
   "4b3ae2362abf9fda": "Backend WSL",
   "40054beb65cb31c5": "(par défaut)",
   "d239ed7c6e542da6": "WSL uniquement",
-  "b9afdfa7a2a0bdc8": "Exécuter uniquement le backend WSL. mTalk redémarre quand ce paramètre change.",
+  "56cf6879010fdbbf": "Run only the WSL backend. mTalk restarts when this changes.",
   "ba3bf51fa2a6ae22": "Exécuter uniquement WSL",
   "6a8d63ab52d247dd": "Utiliser Tailscale Serve pour exposer ce backend via une URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Activer Tailscale HTTPS",
@@ -16264,8 +16384,8 @@
   "a353886ba6693ab7": "Clients autorisés",
   "320abbac2c297ca3": "Activer l’accès réseau ?",
   "e3f8e8aa11137a18": "Désactiver l’accès réseau ?",
-  "3b8f7de77090e308": "Permettez à vos autres appareils de se connecter à mTalk via le réseau. Appairez des appareils pour leur donner accès. mTalk va redémarrer.",
-  "c54e82dfb776c756": "Les appareils connectés via votre réseau local seront déconnectés. Les tunnels existants, comme T3 Connect ou Tailscale HTTPS, continuent de fonctionner. mTalk va redémarrer.",
+  "66f41bf8ecaadc2f": "Let your other devices connect to mTalk over the network. Pair devices to give them access. mTalk will restart.",
+  "76c196d6c7a7cde7": "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. mTalk will restart.",
   "cbe80eca0e698d0a": "Redémarrer et activer",
   "2628614d596fcd69": "Redémarrer et désactiver",
   "a2d5eb6f5a1d67ea": "Désactiver WSL et revenir à Windows ?",
@@ -16274,12 +16394,12 @@
   "25514bc3306419ab": "Démarrer le backend WSL",
   "05274816cd0b8669": "Exécuter uniquement le backend WSL ?",
   "c3e67c8230a47a12": "Réactiver le backend Windows ?",
-  "3cc29418bc44d000": "mTalk va redémarrer sur le backend Windows. Les fils et projets ouverts dans WSL restent en sécurité dans la distribution et redeviennent disponibles quand vous réactivez WSL.",
-  "fe18ba9e7509e759": "Le backend WSL va s’arrêter. Les fils et projets ouverts dans WSL restent en sécurité dans la distribution, mais ils seront indisponibles dans mTalk jusqu’à ce que vous réactiviez WSL.",
-  "fbf7274fe7a1fbfe": "mTalk va redémarrer le backend WSL sur la nouvelle distribution. Les sessions encore en cours sur la distribution actuelle seront interrompues.",
+  "2ee3dc1257b6edd6": "mTalk will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "e5291e69df854174": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in mTalk until you re-enable WSL.",
+  "228adcc9f9e0bf5c": "mTalk will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "bf5ef5a44a36a059": "Exécuter le backend WSL en parallèle du backend Windows, ou arrêter le backend Windows et utiliser uniquement WSL ? Vous pourrez changer cela plus tard dans les Paramètres.",
-  "0255a98cce960cf6": "mTalk va redémarrer et lancer uniquement le backend WSL. Vos projets côté Windows ne seront pas accessibles tant que vous n’aurez pas désactivé cette option.",
-  "1014abcc6eb046f1": "mTalk va redémarrer et relancer le backend Windows en parallèle de WSL.",
+  "00308b8067e5c76e": "mTalk will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "1f8e8bde2297dcda": "mTalk will restart and bring the Windows backend back up alongside WSL.",
   "033c5775e5fb5b00": "Utiliser uniquement WSL",
   "c920939b5c6dd8af": "Exécuter les deux backends",
   "81c78109f4ae0e38": "Passer à Windows",
@@ -16308,10 +16428,10 @@
   "5efa21c55ba2ac54": "Cette connexion peut créer des liens d’accès, mais ne peut pas voir les clients autorisés.",
   "40335d08877bc746": "Application…",
   "84fc63fcbcce915e": "Désactiver Tailscale HTTPS ?",
-  "ffc4349140138783": "mTalk va redémarrer le backend local sans Tailscale Serve.",
+  "723a5d1775e4f13d": "mTalk will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "Redémarrage…",
   "cd7ad8d91a063d09": "Configurer Tailscale HTTPS ?",
-  "fba4061567111460": "mTalk va redémarrer le backend local avec Tailscale Serve activé et demander à Tailscale de relayer le trafic HTTPS vers ce backend.",
+  "327e842222917233": "mTalk will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Saisissez un port entre 1 et 65535.",
   "82af9c66caf2f40c": "Point de terminaison HTTPS",
@@ -16342,16 +16462,15 @@
   "28a7fc63df8afd24": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
   "60edca873aeab5aa": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Lancez la commande sur chaque machine pour le récupérer. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
   "63e94f9165c2d8be": [["amount"], " sur ", ["environment"]],
+  "82a19875e7a87a72": "Database compaction",
   "5e566004b35a229c": ["Récupération de ", ["amount"], " sur ", ["environment"]],
-  "b1212aaa86cd9e37": ["mTalk y redémarre et revient dans environ ", ["minutes"], " min."],
+  "3b0aa8afab0087be": ["mTalk there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Impossible de récupérer l’espace sur ", ["environment"]],
-  "ef19ce3a31623053": [
-    "Redémarre mTalk sur cette machine. Il sera hors ligne pendant environ ",
-    ["minutes"],
-    " min."
-  ],
+  "2b9ce6ec75393d5c": ["Restarts mTalk there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["La dernière tentative a échoué : ", ["reason"]],
   "2b083cdcf213ce2f": "Récupérer",
+  "ec4f4829528daad0": "Close terminal",
+  "fe219642547fa0bf": "Run in terminal",
   "32441d85d8403ba4": "Copier la commande",
   "ce4546e7cc603908": [
     "Récupérer ",
@@ -16366,18 +16485,18 @@
     },
     " ?"
   ],
-  "40864ced7f2450e1": [
-    "mTalk sur ",
+  "a8b05e1a06424b1b": [
+    "mTalk on ",
     {
       "i": 1,
       "v": "v"
     },
-    " s’arrête, reconstruit sa base de données et redémarre. Il sera hors ligne pendant environ ",
+    " stops, rebuilds its database, and starts again. It will be offline for about ",
     {
       "i": 2,
       "v": "v"
     },
-    " min. Les agents en cours s’arrêtent au redémarrage."
+    " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "Redémarrer et récupérer",
   "2f712bd044f73b7d": "Vérification des environnements…",
@@ -16972,9 +17091,9 @@
   "82af8a0e0d14fc69": "URL de recherche personnalisée",
   "31d7676b713825e4": "Utilisez %s à l’emplacement des termes de recherche.",
   "a34a786b38317a5a": "Saisissez une URL http ou https contenant %s. En attendant, les recherches utilisent DuckDuckGo.",
-  "990d57f287b68a18": "Un clic sur un lien de pull request l’ouvre dans mTalk. Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git.",
-  "7db68e9926f245ec": "Réinitialiser l’ouverture des pull requests dans mTalk à la valeur par défaut",
-  "90aa1603550454ad": "Ouvrir les pull requests dans mTalk",
+  "ecfc3ffb56f66cd6": "Clicking a pull request link opens it in mTalk. Turn off to open pull request links like any other link, on your git host.",
+  "d16a902dd40555d4": "Reset open pull requests in mTalk to default",
+  "f236d91ee7bb2190": "Open pull requests in mTalk",
   "62017ef7b25bf4cd": "Paramètres des appareils non enregistrés dans tous les environnements",
   "1fa14cc049b3d8bc": ["Impossible de mettre à jour ", ["environments"], "."],
   "b54d5742ca89d371": "Mettre à jour",
@@ -17195,7 +17314,7 @@
   "0d1271defa812dae": "Ouvrir keybindings.json",
   "ba861fd9cbf4595e": "Connectez un environnement pour modifier les raccourcis clavier.",
   "d2579ef5c9a5da83": "Cette connexion peut afficher les raccourcis clavier mais pas les modifier.",
-  "64b7e0256ef5677d": "mTalk ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
+  "a6f9248e6ac2529a": "mTalk does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "Le raccourci correspondant le plus récent l’emporte quand les deux conditions peuvent s’appliquer.",
   "bc73d7a0c9ccc021": "Corrigez l’expression ci-dessus pour continuer l’édition visuelle.",
   "7189314b73d9fe61": "Non attribué",
@@ -17207,14 +17326,13 @@
   "67b629d0f2dcabdb": "À ma demande",
   "7649181bd2173f19": "Automatique",
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
-  "a5660eb857f3a3e2": "À votre demande, les agents vous présentent un court rapport sur mTalk et l'envoient à l'équipe T3 si vous l'approuvez.",
-  "f3bab99c3035d8e4": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans mTalk, comme un outil T3 qui échoue.",
+  "53272850f4fbbb2c": "When you ask, agents show you a short report about mTalk and send it to the T3 team if you approve.",
+  "e5205023a1729bb4": "Agents also report mTalk problems they hit on their own, such as a T3 tool that failed.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
-  "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
@@ -17250,24 +17368,23 @@
     },
     ". Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent."
   ],
-  "ce6a3933a976ac7e": [
-    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
+  "7a6d8583ef46648e": [
+    "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
       "t": "a",
       "i": 1,
       "c": "Simlock"
     },
-    ",",
     " ",
-    "ajouté dans",
+    "pool, added in",
     " ",
     {
       "t": "Link",
       "i": 2,
-      "c": "Appareils"
+      "c": "Devices"
     },
-    ". Une version alpha susceptible de changer ou de casser. mTalk n’installe jamais Simlock."
+    ". An alpha that may change or break. mTalk never installs Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
@@ -17358,7 +17475,7 @@
   "03860d65c4052ab5": "Vérification des machines déjà associées…",
   "6ae265d3fb660da8": "Impossible de charger les environnements associés",
   "0b6c86f601844b68": "Aucun environnement associé",
-  "d50466100b38d76a": "Associez une autre machine qui exécute mTalk, comme un VPS, pour que les agents d’ici puissent y lancer et piloter des fils.",
+  "52ba8023f9efbf20": "Link another machine running mTalk, such as a VPS, so agents here can launch and drive threads there.",
   "193ef0f7d070bed2": [["via"], " n’a pas pu obtenir de code d’appairage auprès de ", ["target"]],
   "bd3cdefd7c725f7f": "Saisissez plutôt son adresse et un code d’appairage fourni par cette machine.",
   "0e731b3862330fb5": "Impossible d’associer l’environnement",
@@ -17389,10 +17506,10 @@
     " prend fin aussi s’il répond."
   ],
   "0c2beb684fd0c722": [["label"], " n’a pas répondu"],
-  "17acf807aa38a29a": [
-    "Révoquez « mTalk · … » dans Partage et accès sur ",
+  "55ac7e1983908d58": [
+    "Revoke \"mTalk · …\" in ",
     ["label"],
-    " pour y fermer aussi la session."
+    "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "Impossible d’oublier l’association",
   "130e51beb6cf5aad": "Associer un environnement",
@@ -17410,17 +17527,16 @@
   "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
   "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
-  "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser mTalk uniquement avec des environnements distants.",
+  "1437f1b0f4595214": "Run agents on this computer. Turn off to use mTalk only with remote environments.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
   "c876a52d35e9bda6": "Environnement local",
   "98f22d2462790e6b": "Désactiver l’environnement local ?",
   "b0923967c1b81c03": "Activer l’environnement local ?",
-  "7df5338e0ff40aa1": "mTalk va redémarrer sans exécuter de serveur sur cet ordinateur. Les agents et terminaux en cours ici s’arrêteront, et les autres appareils ne pourront plus se connecter à cet ordinateur. Vos projets, votre historique et vos environnements distants ne sont pas affectés.",
-  "e23483a27292247a": "mTalk va redémarrer et exécuter à nouveau un serveur sur cet ordinateur.",
+  "600ecc3bd68e45e5": "mTalk will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "3dd8680b717c1202": "mTalk will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Redémarrer et désactiver",
   "6cf55bab5d92fa90": "Redémarrer et activer",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
-  "fa38abe377bfcea4": "Microphone enregistré",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
   "efea9381e4240de0": ["Descendre ", ["name"]],
   "83cae9e2273bb008": ["Oublier ", ["name"]],
@@ -17447,21 +17563,21 @@
   "9c44d877725e13a7": "Connectez-vous à votre serveur depuis votre téléphone ou votre tablette.",
   "a70037f5ab490816": ["Lien ", ["store"]],
   "cdcdc54a444a3636": "Scannez avec l’appareil photo de votre téléphone.",
-  "3f2d35c74165d3fb": [
-    "Nous déconseillons de gérer plusieurs comptes ",
+  "4f34d72313728fa2": [
+    "We do not recommend managing multiple ",
     {
       "i": 1,
       "v": "v"
     },
-    " dans mTalk.",
+    " accounts in mTalk.",
     " ",
     {
       "t": "a",
       "i": 2,
-      "c": "En savoir plus"
+      "c": "More info"
     }
   ],
-  "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que mTalk est ouvert.",
+  "3fd7bfe21c3a7668": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while mTalk is open.",
   "8f3543ce0f2efc8f": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "ef17f1556922239b": "Les notifications ne sont pas disponibles dans ce navigateur. Le son seul reste disponible.",
   "9ee6f063bf6f5ed6": "Autorisez les notifications dans les paramètres de votre navigateur ou de votre système, puis choisissez à nouveau cette option. Le son seul reste disponible.",
@@ -17746,7 +17862,6 @@
   "366e370da9d8b04c": "Ouvrir le navigateur",
   "50c877d9fa8db3ec": "Copier le lien de connexion",
   "663df6ba60de573b": "Ouvrir la documentation",
-  "78a1a02732fc74e8": "Se déconnecter",
   "cc3ba9e67fbfaf2b": [
     "Saisissez le code",
     " ",
@@ -17794,6 +17909,7 @@
   "cefb1c0307768675": "Non pris en charge",
   "bd07ccc79ad985fc": "Prise en charge limitée",
   "99bf362c59c64097": [["status"], ", voir les détails"],
+  "87730a4651f34645": "Run update command in terminal",
   "2e8d6bb7d3ab294e": ["Sélectionner ", ["provider"]],
   "18e3d04a9ccf0009": ["Mise à jour · ", ["progress"]],
   "c8dd07c646952679": ["Réinitialiser l’activation de ", ["provider"], " à la valeur par défaut"],
@@ -17802,6 +17918,7 @@
   "edf15df3ca3a5494": ["Supprimer l’instance ", ["instanceId"]],
   "6b841ed86e53896b": "Pilote",
   "2ae162803828606a": "Statut",
+  "a7bd3fd9cd31f9eb": [["provider"], " terminal"],
   "c2beebce85252a36": "Nom affiché",
   "502e1de56ce98af5": "Libellé de l’instance",
   "9cd256a649ccf009": "Accès à l'utilisation",
@@ -17820,6 +17937,7 @@
     }
   ],
   "04f54f84318fea01": "ou mettez à jour manuellement avec",
+  "171f200bd52aa038": "Run update in terminal",
   "8e728d2eab98cf3d": "Continuer l’authentification",
   "a6f85db69fe94dc7": [
     "Cette instance utilise",
@@ -17834,6 +17952,8 @@
     },
     ", qui n’est pas disponible dans cette version. Sa configuration est conservée."
   ],
+  "3e81992f93b953ac": "Install in terminal",
+  "94029ca38f69e196": "Sign in in terminal",
   "b534d4cd528ede39": "Les préférences de modèle et les modèles personnalisés sont enregistrés dans l’environnement sélectionné et partagés entre les appareils connectés.",
   "7a011c17a2c1423b": "Mode rapide",
   "5d6fbee1bb17357c": "Sans raisonnement",
@@ -17922,7 +18042,7 @@
   "49c842ce00271970": "Chemin du binaire de la CLI Kiro.",
   "8c50f508a32ef536": "Chemin du binaire Muse Code sur cet environnement. Connectez-vous avec muse login sur cet hôte.",
   "55c5e772a15a272b": "Chemin du binaire OpenCode.",
-  "a52641d13d0ce376": "Laissez vide pour que mTalk lance le serveur quand nécessaire.",
+  "79ec2d49e8333dd7": "Leave blank to let mTalk spawn the server when needed.",
   "85ed7d87f9d82e97": "Stocké séparément sur l’hôte.",
   "05100e67460b0231": "Chemin du binaire de l’agent de code Pi.",
   "0cd1d572e8d4d0de": "Arguments CLI supplémentaires passés à pi --mode rpc au démarrage de la session.",
@@ -17970,6 +18090,7 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
+  "5e51fc3cc658f597": "This environment does not support this setting. Update mTalk on it.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
@@ -18260,6 +18381,7 @@
       }
     ]
   ],
+  "7310e6f79cf32a19": [["environment"], " terminal"],
   "356a351409aa54b5": ["serveur ", ["label"]],
   "7c16da895b8f6c2a": "Mettre à jour",
   "b0c86b3130480d20": ["Éteindre ", ["label"]],
@@ -18268,6 +18390,8 @@
   "257f2edb4e1d924d": "Allumer",
   "587680cf8c576047": ["Plus d’actions pour ", ["label"]],
   "72d9ee76f49fdc3f": "Masquer les routes",
+  "1b2146f6e61d72ec": "Close terminal",
+  "b0fa7077d63b1b71": "Open terminal",
   "ef20582ba8216c2d": "Retirer de cet appareil…",
   "aaa7548f8f1caed4": [
     "Tunnel connecté. Donnez cette URL à un agent hébergé, comme ChatGPT : ",
@@ -18293,6 +18417,7 @@
   "6268eb400821094a": "Cet environnement n’est plus disponible via T3 Connect.",
   "5039c51daa949346": "Activité des agents activée",
   "bb7518996f4e5b4a": "Activité des agents désactivée",
+  "383fb443fa6bb964": "Cet environnement publie l’activité des agents vers vos clients mobiles.",
   "1dd3bbf9648270cd": "Cet environnement va cesser de publier l’activité des agents.",
   "9e1e1979787e6e67": "Webhooks conservés hors ligne",
   "2cab47bc07d1607d": "Webhooks plus conservés",
@@ -18301,25 +18426,28 @@
   "edb54d5ea6d50d9e": "Connectez-vous pour rendre cet environnement disponible sur vos autres appareils via T3 Connect.",
   "4f96b56e5ee2e4dc": "Cet environnement a été retiré de T3 Connect. Activez-le pour l’associer à nouveau.",
   "ab9e1df2e5b6ad0b": "T3 Connect est activé, mais les autres appareils ne peuvent pas joindre cet environnement.",
+  "550072068803281e": "Cet environnement est disponible pour vos autres appareils via T3 Connect.",
   "62af7bbbac72b205": "T3 Connect est activé. L’accessibilité n’a pas encore été vérifiée.",
   "fecead165d17a845": "T3 Connect est désynchronisé. Cet environnement est associé uniquement pour publier l’activité des agents, les autres appareils ne peuvent donc pas se connecter. Activez T3 Connect pour le réparer.",
+  "f2b1b2f5a90c10f5": "Rendez cet environnement disponible pour vos autres appareils via T3 Connect.",
   "96c9afd98d0a44c0": "Cet environnement a été retiré de T3 Connect. Lancez `t3 connect link` sur l’hôte pour l’associer à nouveau.",
-  "a34cfac991ecd766": "Lancez `t3 connect link` sur l’hôte, puis redémarrez mTalk sur cette machine.",
+  "d4c62f243ca184b8": "Run `t3 connect link` on the host, then restart mTalk there.",
   "6e2e0ba1e1976ebf": "Connectez-vous pour envoyer l’activité vers les notifications mobiles et les Live Activities.",
   "ca17332d83eb1bd3": "Envoie l’activité vers les notifications mobiles et les Live Activities sans T3 Connect.",
   "d7034d415686736e": "Publier l’activité des agents sur les clients mobiles",
   "27a7289166eacd48": "Conserve les requêtes webhook jusqu’à 24 heures pendant que cet environnement est hors ligne, puis les livre. Désactivé : T3 Connect se contente de transférer les requêtes et ne stocke rien.",
   "5f669fd5872b89f4": "Conserver les requêtes webhook pendant que cet environnement est hors ligne",
+  "24cb12984b89efcc": "Les appareils qui se connectent à votre compte T3 Connect attendent qu’un appareil déjà connecté ici les approuve.",
   "3d1d92c9a884cd2a": "Exiger l’approbation des nouveaux appareils T3 Connect",
   "3bcb3fc1a1c35db7": "Votre session n’est pas autorisée à gérer l’accès.",
   "02e1b594e2acb6ed": "T3 Connect",
   "74e07ef595e2da40": "Pour modifier ces paramètres, appairez cette connexion avec les autorisations Voir le relais et Gérer le relais.",
   "381a8aa201ad37bb": "Cliquez sur « Ajouter un environnement » pour appairer un autre environnement, ou connectez-en un depuis T3 Connect.",
   "65bd4de1da736b95": "Cliquez sur « Ajouter un environnement » pour appairer un autre environnement.",
+  "b0e84e35de44a0c3": "Terminal",
   "a7f525695195f5b3": "Renommer…",
   "579a261154e2db62": "Copier l’URL MCP",
   "4a1e6124e121d54f": "Copier l’ID de trace",
-  "ffd3cdd328e21c9d": "Copier",
   "8693499e957364d1": "Obtenir plus de tunnels",
   "903d91cbbe864b52": "Aucun environnement distant enregistré",
   "b7ea7dfbb8ca647c": "Di",
@@ -18414,7 +18542,7 @@
   "4f24fa4f183c947d": "Intervalle non valide",
   "20ff7cde5d7004c3": "Saisissez un intervalle d’au moins une minute.",
   "5e234c337a1af33b": "Une fois n’est pas disponible ici",
-  "5c0fceefa6b12b2c": "Cet environnement exécute une ancienne version de mTalk. Mettez-le à jour pour planifier une tâche ponctuelle, ou choisissez une autre planification.",
+  "19403f21a5fe0c78": "This environment runs an older mTalk. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "Le chemin du checkout est requis",
   "cab08d42617e77cc": "Saisissez le chemin du checkout où exécuter la tâche.",
   "e9cb2528597b7ea5": "Impossible d’enregistrer la tâche planifiée",
@@ -18558,13 +18686,13 @@
   "64f4418aeb64d5dc": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
   "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "Mettez à jour mTalk sur ",
+  "5639044695f7539a": [
+    "Update mTalk on ",
     {
       "i": 1,
       "v": "v"
     },
-    " pour gérer ses fournisseurs de secrets."
+    " to manage its secret providers."
   ],
   "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
   "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
@@ -18599,7 +18727,6 @@
   "26fa470bd81ee396": "Ces autorisations s’appliquent à la connexion actuelle de ce client.",
   "1782dacf498be3dc": "Conventions du dépôt",
   "06365705636b0fb8": "Conventional Commits",
-  "f9f3f5a213e56730": "Jamais",
   "747a2a601e144c99": "Modèle de génération de texte",
   "a0eb7688cfcce321": "Modèle de rédaction pour la gestion de versions",
   "efc2eb36edee473b": "Hériter",
@@ -18655,6 +18782,7 @@
   "75824e151ce4baeb": "Police du prompt",
   "116978c1acb7c03c": "Police du code",
   "4cd47a014ad813a1": "Police du terminal",
+  "00a02d9f361fedee": "Lissage des polices",
   "0379c50b189c248a": "Fenêtre d’affichage du navigateur",
   "16e9aabb21d65288": "Zoom du navigateur",
   "f8117eec5bb99dd1": "Apparence du navigateur",
@@ -18687,7 +18815,6 @@
   "a03f1edc7c67a30c": "La confirmation de la mise à jour a échoué.",
   "d37284be709c98cf": "Impossible d’installer la mise à jour",
   "922783a6b2755f58": "L’installation a échoué.",
-  "3ef224a6d1edb064": "Impossible de rechercher des mises à jour",
   "3bd99f4244a51051": "La recherche de mises à jour a échoué.",
   "a2574f8f3909bcee": "Télécharger",
   "4785cb44c3a35f8c": "À jour",
@@ -18731,6 +18858,7 @@
   "d5110e041bd41b25": "Options de report",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "50ae4184e50fc9f0": "Contexte de la zone de saisie",
+  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "7ab7e47220db2448": "État par défaut des fichiers du diff",
   "705185649eb930eb": "Modifications d’espaces dans le diff",
   "462923364881e9ec": "Ouvrir proactivement les panneaux des pull requests et des modifications",
@@ -18761,6 +18889,7 @@
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
+  "8055997b5302ce6e": "App Updates",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",
@@ -18890,9 +19019,9 @@
   ],
   "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "4caaafb5bd6e5556": "Mentions légales",
-  "3f03f3e80b3c8c28": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par mTalk.",
+  "67d9cb01cf67b518": "How we handle your data, including the pseudonymous product usage data mTalk collects.",
   "839480a750be0623": ["Comment nous traitons vos données. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par mTalk.",
+  "fb84b7bbf385b51d": "Notices for dependencies, assets, and optional tools used by mTalk.",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -19132,7 +19261,6 @@
   "d2bbafbd1f0b3c3f": "Personnaliser",
   "d09966287c279086": "Lignes de fil de la barre latérale",
   "7d30d1a52baa9b9e": "Choisissez ce qu’affiche chaque ligne de fil, et où.",
-  "6d49999f19231b80": "Réinitialiser",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
   "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
@@ -19240,7 +19368,7 @@
   "7c4ba57761477cff": "Impossible d’autoriser la capture du texte des apps",
   "f39eb68f8fe1edc6": "Impossible de vérifier ce raccourci.",
   "33de3826e1268c6a": "Appuyez sur votre raccourci. Esc pour annuler.",
-  "fe5dae7423558ddf": ["mTalk utilise déjà ce raccourci pour « ", ["command"], " »."],
+  "3780ed70ada77648": ["mTalk already uses this for \"", ["command"], "\"."],
   "eb34ce091b425e55": "Vérification du raccourci…",
   "8babdbdd84de9c84": "Prêt à enregistrer.",
   "3f6cbae9912730a2": "Essayez un raccourci comme Ctrl+Shift+2.",
@@ -19279,7 +19407,7 @@
   "2d192f49e02b8859": "Accès",
   "17c269657b2c23a1": "Raccourci",
   "1815b62081d354ef": "Installer l’extension",
-  "61012ca3fada17ac": "L’extension GNOME de mTalk vous permet de capturer d’autres fenêtres et de les ajouter à votre brouillon. Déconnectez-vous une fois après l’installation.",
+  "1b7881bf85259d38": "The mTalk GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "08a52827eb121ee5": "Extension installée",
   "82803d4b15897dd5": "Enregistrez votre travail, puis déconnectez-vous et reconnectez-vous. Votre configuration vous attendra ici.",
   "7fa9827113b721e0": "Mettre à jour l’extension",
@@ -19287,13 +19415,13 @@
   "c0b46f14d6e28750": "Autoriser les extensions GNOME",
   "18d968335ebca0e2": "Ouvrez Extensions GNOME, activez les extensions, puis vérifiez à nouveau.",
   "9f3f07294dea7d56": "Activer l’extension",
-  "d68983a388835743": "Activez mTalk SnapShots pour commencer à capturer des fenêtres.",
+  "14284b8963a71384": "Enable mTalk SnapShots to start capturing windows.",
   "a89203266254bb69": "La capture est prête",
   "f9e09253d998c3a3": "Ensuite, choisissez votre raccourci.",
   "76a265aaea458a65": "La capture automatique n’est pas disponible",
   "a34017c7bb90d72b": "Utilisez Prendre une capture dans la palette de commandes pour choisir une fenêtre.",
   "9368ba432b822921": "Impossible de configurer l’extension",
-  "b699ae86604091ff": "Vérifiez mTalk SnapShots dans Extensions GNOME, puis réessayez.",
+  "1c3ce879b22e7817": "Check mTalk SnapShots in GNOME Extensions, then try again.",
   "b330a212b79494e3": "Réessayons",
   "b2ade4e31e35e148": "Impossible de vérifier les captures. Réessayez pour continuer.",
   "40ad1b4baf743921": "Vérifier l’accès à la capture",
@@ -19302,7 +19430,7 @@
   "0cc7fef8947a1735": "Essayez de réinstaller l’assistant de capture, puis vérifiez à nouveau.",
   "09b4a36d585552d2": "Mettre à jour l’assistant de capture",
   "b360e6afc4560223": "Autoriser les captures",
-  "be40edef8eae1849": "L’assistant de capture de mTalk vous permet de capturer d’autres apps et de revenir à votre brouillon. Il est inclus avec mTalk.",
+  "e2ea8c01b1fc20b7": "mTalk's capture helper lets you capture other apps and return to your draft. It's included with mTalk.",
   "1c17416799e52ded": "Choisir une fenêtre à chaque fois",
   "83c414f0c86928ae": "Votre bureau ne prend pas en charge la capture automatique. Vous choisirez plutôt la fenêtre à capturer.",
   "f23678ed61f02362": "Votre bureau peut demander une autorisation lors de votre première capture.",
@@ -19323,6 +19451,7 @@
   "4411516c61edff34": "Terminer plus tard",
   "9d6000103f37b142": "Mettre à jour l’assistant",
   "acd359d081f9b33f": "Installer l’assistant",
+  "087be4f220cd9c0d": "Activation…",
   "cb1660ea32c16e1b": "En cours…",
   "ce52da61e7bb0e7f": "Mettre à jour l’extension",
   "1a0d358aa1047145": "Installer l’extension",
@@ -19333,7 +19462,7 @@
   "065d4e8c98bf7fd1": "Réinstaller l’assistant",
   "96f626130ea0ccc5": "La capture requiert votre attention. Revenez en arrière pour vérifier l’accès.",
   "435b1ca4e061c17d": "Impossible de terminer cette étape. Réessayez ou consultez Avancé pour obtenir de l’aide.",
-  "cb2d986e3d65b30a": "Inclus avec mTalk. Aucun téléchargement nécessaire.",
+  "df4fcc16aeb90d23": "Included with mTalk. No download needed.",
   "e67452f247cc5272": "Désactiver l’extension",
   "199401965e68b97b": "Supprimer l’assistant de capture",
   "1da20f6040c60f86": [
@@ -20061,7 +20190,6 @@
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
   "4206a8260db40259": "Arrière-plan du terminal",
-  "921e608e5fef7ef6": "Erreur",
   "f9dacebb4b0c056b": [
     "« ",
     ["label"],
@@ -20146,7 +20274,7 @@
   "2d5c2ae988aab0e2": "Ce fichier de thème n’est pas valide.",
   "e0dba26c06830eb7": "Choisir des fichiers",
   "7a0519cb192a9918": "Lecture…",
-  "d9faaa2e9a656592": "Déposez des fichiers .json mTalk ou VS Code",
+  "fa43cf15cd65b074": "Drop mTalk or VS Code .json files",
   "d9b33fc9ec6e71e5": "Ajouter un thème",
   "bd980445dcea2bc1": "ou importer un fichier",
   "00980f2deaad3a4c": "JSON du thème",
@@ -20324,7 +20452,6 @@
   "5d3d77350b09e739": "Taille de police du terminal",
   "c5523964c6410c74": "Utilise un lissage du texte en niveaux de gris plus fin au lieu de celui de macOS par défaut.",
   "72459557623bb3a4": "Réinitialiser le lissage des polices à la valeur par défaut",
-  "00a02d9f361fedee": "Lissage des polices",
   "59fc7da969abeb76": "Renvoie à la ligne les lignes longues dans les blocs de code, les diffs et les aperçus de fichiers par défaut.",
   "2f235e2cee4e0fa0": "Réinitialiser le retour à la ligne à la valeur par défaut",
   "dd67785d7253cec3": "Renvoyer à la ligne le code, les diffs et les aperçus de fichiers par défaut",
@@ -20352,7 +20479,7 @@
   ],
   "203b0c7de6b8a59b": ["Passer à ", ["label"], " ?"],
   "b12bea69716ccd10": "Les mises à jour de cette app sont désactivées ici, réinstallez-la vous-même pour changer.",
-  "b5e89aa812a44aa8": "Si mTalk ne se rouvre pas après le redémarrage, ouvrez-le à nouveau.",
+  "96f35b9d2b244873": "If mTalk does not reopen after it restarts, open it again.",
   "af1ffbe630449b72": ["Passer à ", ["label"]],
   "3f2a49a89d19f97d": [
     "Passer à ",
@@ -20426,6 +20553,12 @@
   "d3b8e536205dde84": "Modèle pour le nettoyage des transcriptions, par exemple un modèle moins cher ou plus rapide. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
   "75449ad90d0c0de2": "Impossible de charger les modèles de transcription",
+  "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
+  "0f9626425493a0bf": "Aucun modèle vocal n’est chargé.",
+  "2dcf064bdd98aea1": "L’état du modèle en mémoire est indisponible.",
+  "7a04546cd84a02fd": "Le modèle se rechargera lors de la prochaine transcription.",
+  "dc6f407ba5e69d41": "Modèle en mémoire",
+  "eeb001ea5e6cefc8": "Impossible de décharger le modèle",
   "ab732b0fa2fbcd09": "Transcription en continu",
   "ee06631d954671d1": "Transcrit pendant l’enregistrement. Désactivez pour transcrire après l’arrêt, ce qui peut aider quand la transcription en direct prend du retard.",
   "8fa4062d32019264": "Ce modèle ne prend pas en charge le streaming natif.",
@@ -20437,13 +20570,6 @@
   "5c46bffea2df776d": "GPU sélectionné",
   "41672160686ac197": "Décharger le modèle",
   "df473787d3255703": "Libère la mémoire du modèle dans l’environnement après une période d’inactivité.",
-  "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
-  "0f9626425493a0bf": "Aucun modèle vocal n’est chargé.",
-  "2dcf064bdd98aea1": "L’état du modèle en mémoire est indisponible.",
-  "7a04546cd84a02fd": "Le modèle se rechargera lors de la prochaine transcription.",
-  "dc6f407ba5e69d41": "Modèle en mémoire",
-  "eeb001ea5e6cefc8": "Impossible de décharger le modèle",
-  "adbdddea9a7ee3ec": "Décharger maintenant",
   "8b1eae2b2d097c84": "Impossible de changer le moment où le modèle est déchargé",
   "4c322a734555389a": "Le plus petit",
   "7093490e3e3d7f13": "Le plus précis",
@@ -20529,6 +20655,7 @@
   "f4c5cba0cd5dbb68": "Utiliser le modèle",
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Connectez d’abord un environnement.",
+  "adbdddea9a7ee3ec": "Décharger maintenant",
   "a4f43ec3d6dbdef6": "Auto",
   "dc4980666a27677e": "Toutes les langues",
   "111dbc8f88feacff": "Aucune langue ne correspond.",
@@ -20612,7 +20739,7 @@
   "d0e96f3fe761fab8": "API personnalisée",
   "8666717172688da8": "Vérification du statut du fournisseur",
   "e855a298a345f695": "En attente des détails d’installation et d’authentification du serveur.",
-  "c0e943a50a58a9bf": "Ce fournisseur est installé mais désactivé pour les nouvelles sessions dans mTalk.",
+  "1e98092f83b79f78": "This provider is installed but disabled for new sessions in mTalk.",
   "0e32cc7d63961210": "Introuvable",
   "f07b905ec4f8c3cb": "CLI non détectée dans le PATH.",
   "08edaeb8f59af541": ["Non authentifié · ", ["method"]],
@@ -20669,7 +20796,6 @@
   "12036a935185b94f": "Connectez un environnement pour enregistrer ce paramètre.",
   "a13bf104e9658b64": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "ccbf9b85953438d9": "Connectez les environnements pour réinitialiser ces remplacements.",
-  "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y mTalk à jour.",
   "bb07d11abf370eed": "Détails de la règle d’arrière-plan",
   "0a8e9faa011e7f80": ["Réinitialiser ", ["title"], " à la valeur par défaut"],
   "c0b6755ebd063022": "Réinitialiser le remplacement à la valeur par défaut",
@@ -20731,10 +20857,9 @@
   "72710f5a2462e0da": "couleurs bordures interface",
   "b6ed2aab885b4c44": "transparent transparence opaque menus boîtes de dialogue zone de saisie",
   "621bd3cfb98d4ac9": "rouge vert bleu orange ajouts suppressions modifications compteurs palette daltonien",
-  "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
+  "a94421d64918cab0": "wide full custom slider width column layout messages composer monitor",
   "43641551d79f7e37": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
-  "817c75fd131771b6": "personnaliser afficher masquer panneau carte environnement éditeur scripts branche pull request modifications git serveurs automatisations lignée utilisation limites 5 heures hebdomadaire quota jetons fenêtre de contexte",
-  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
+  "32aa0ba4dc0e8384": "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window chat width",
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
@@ -20892,9 +21017,11 @@
   "8e35418e7d8df684": "tunnel géré cloud autres appareils tunnels distants limite t3 chat",
   "cbd886a9eb4918dc": "URL MCP",
   "7d0153532b939385": "agents externes chatgpt claude codex hébergé bot oauth serveur adresse copier",
+  "597e777d938cc3f1": "Exiger l’approbation des nouveaux appareils",
   "837fdf5088c8882a": "t3 connect appareils approuver refuser confiance révoquer code d’appairage sécurité compte",
   "8ff171e5aaff7018": "Conserver les webhooks hors ligne",
   "60669bf712200346": "webhook automatisations file d’attente hors ligne boîte aux lettres t3 connect",
+  "33a5b339776a29de": "Publier l’activité des agents",
   "2871d7ead7da3488": "mobile notifications push live activities tunnel cloud",
   "918229b38ab2c831": "Tunnel d’aperçu",
   "f3ad6fb1c4a347e5": "localhost loopback redirection de ports ouvrir sur cet appareil onglets navigateur diffusion sécurité port forwarding",
@@ -20980,7 +21107,7 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "18600b36873c0a35": "Accueil mTalk",
+  "e01e3e0aca14c468": "mTalk home",
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
   "aba2fe3ecdb4e1ed": [
@@ -21000,7 +21127,7 @@
   "559c03ba240f117f": "Le serveur de cet ordinateur n’est pas encore connecté",
   "4f9941ad8ed5c541": "Réessayez quand il sera connecté.",
   "9a31dcf7a4717ebd": ["Impossible d’ajouter « ", ["name"], " »"],
-  "b77bc7ec08065beb": "mTalk n’a pas pu lire le chemin du dossier.",
+  "1266d18b5c0a8392": "mTalk could not read the folder's path.",
   "975137f883225ea8": "Seuls des dossiers peuvent être ajoutés comme projets",
   "b1334089f58d4000": "Déposez des fichiers sur un fil pour les joindre.",
   "ba96aa0a018ba351": "Déposez des dossiers pour ajouter des projets",
@@ -21018,10 +21145,9 @@
   "20de429f218cecde": [["name"], " est surchargé"],
   "cc68f10e6c5a1150": "Les agents attendent sans cesse que le système libère de la mémoire, ils peuvent donc cesser de répondre. Arrêter le plus gros agent aide les autres.",
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
-  "54088d2b7b56b87b": [
-    "Il reste ",
+  "8c7d2b4fb89f62eb": [
     ["free"],
-    " là où mTalk conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
+    " left where mTalk keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Le travail attend un processeur libre la plupart du temps, les agents et les builds sont donc lents.",
   "a6932d527b6e3772": "Le travail attend la plupart du temps des lectures et écritures disque, les agents sont donc lents.",
@@ -21296,10 +21422,22 @@
     ]
   ],
   "14eb31f3eb6dda11": "Mettre à jour",
+  "c8bac68c57d8335f": [
+    "Serveurs vers",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
-  "c7a96a282279387e": "mettez à jour mTalk sur cette machine",
+  "53b145325f3598ae": "update mTalk on that machine",
   "4a537961b4c9ed6d": "non connecté",
   "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
   "034c3b83bc55849a": ["sur le canal ", ["channel"]],
@@ -21550,12 +21688,12 @@
   "ef55990f7990c126": [["machine"], " : ", ["failure"]],
   "a7be9c004ebea0fa": ["Pas revenu après ", ["minutes"], " minutes"],
   "2d7f09fb99b5c4a9": "La mise à jour ne s’est pas appliquée",
-  "03deefc7f37055c1": [
-    "mTalk est toujours en ",
+  "fb49a0cc91a1046c": [
+    "mTalk is still on ",
     ["current"],
-    ". Installez à nouveau ",
+    ". Install ",
     ["version"],
-    " depuis le bouton de mise à jour."
+    " again from the update button."
   ],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
@@ -21583,13 +21721,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", étape ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", étape ", ["number"]],
   "8d802467f2a7f93b": "Afficher l’utilisation des agents ?",
-  "7722abfa18e471c0": "mTalk lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "09d0f306c55489a7": "mTalk reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "Ne pas autoriser",
   "c23c1f8ee3808edb": "Autoriser",
   "bdce0ad68690fdc1": "Lit son historique de sessions, ainsi que sa connexion pour rattacher les limites à votre compte et demander à Anthropic vos crédits de réinitialisation.",
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
   "53e3445f40979e50": "Lit son historique de conversations.",
-  "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à mTalk.",
+  "bcfa24bff9715599": "Asks Grok Build for your account's usage, using the API key you gave mTalk.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
@@ -21599,7 +21737,6 @@
   "31f9b9adac633168": "Plus aucun crédit de réinitialisation.",
   "24b652dda26e8062": "Ce crédit a déjà été utilisé.",
   "db30cb90467b0d08": [["label"], " : ", ["remaining"], " % restant, ", ["resetsIn"]],
-  "2e9a6585b67178ab": [["label"], " : ", ["remaining"], " % restant"],
   "c87fc6747c147890": [
     ["label"],
     " : ",
@@ -21660,6 +21797,7 @@
       "v": "v"
     }
   ],
+  "5e11ff0d5ef8c6e4": "Les barres indiquent ce qu’il reste.",
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
@@ -21929,7 +22067,184 @@
   "8e97cf734b4463e7": "Créer",
   "2ec0d5108fd6cebe": "Aucun workflow pour l’instant. Créez le premier fichier ici ou demandez à un agent d’en écrire un dans ce dossier.",
   "5601350626e8cfe9": "Ne se charge pas",
+  "4ac409f8bf70ce6e": "Autres",
+  "7d6347e616f3d1dd": "Impossible de charger les exécutions de workflow",
+  "e9afc8b777d5ad22": "Cette exécution n’est pas ici",
+  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
+  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
+  "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
+  "7f9ba1635ae9dda1": "Exécutions de workflow",
+  "7782481f5c90d8ae": "Questions en attente de votre réponse",
+  "929542200fbf35bf": "Filtrer",
+  "6ab17ee6d574224b": "Filtrer les exécutions",
+  "d3f471b112c784d1": "Filtrer les questions",
+  "7a14fd27fb7d2023": "Workflow",
+  "1f234f546c8cb9d5": "Tous les workflows",
+  "1678039af0cea7ea": "Type de question",
+  "543a3951db444a35": "Tous les types",
+  "a38e1ea592180dcf": "Ordre",
+  "ac0aa5d12ede894b": "Chargement des exécutions de workflows",
+  "cbffef669b8d6c8f": "Pas encore exécuté.",
+  "3c5913885f50099a": "Aucune exécution ne correspond au filtre.",
+  "faddd2cd3785f761": "Rien n’attend votre réponse.",
+  "42db5ac20ca78625": "Aucune question ne correspond au filtre.",
+  "9df234c85ea4dd13": "Exécutions",
+  "cf89c8609f7d9be1": "Questions",
+  "ddb4eff81475fcdd": "Fermée ailleurs",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution"],
+        "many": [["count"], " exécutions"],
+        "other": [["count"], " exécutions"]
+      }
+    ]
+  ],
+  "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
+  "eea200a1bede92b3": [["count"], " en attente"],
+  "417e75621733422e": [["count"], " répondues"],
+  "63b544ca065ab8d5": "Masquer les éléments ignorés",
+  "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
+  "db71c0643c33a4eb": "L'exécution sélectionnée",
+  "1a0156884c000be7": "La question sélectionnée",
+  "e9a2106deb26d981": "Retour à la liste",
+  "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
+  "f12c220132c148da": "Motif (r). Joint à la réponse que vous choisissez.",
+  "df319c2f329d9589": "L'exécution",
   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
+  "43940245d18474c4": "Ouvrir sur le web",
+  "5b2d286c615193ef": "Élément lié",
+  "3b1102df77761fb7": "Rien ici n'attend votre réponse.",
+  "6abe01667275d0ab": "File d'attente vide.",
+  "98c3e3f0f7430d74": [["count"], " répondues dans cette session. "],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre attend hors de ce filtre."],
+        "many": [["count"], " autres attendent hors de ce filtre."],
+        "other": [["count"], " autres attendent hors de ce filtre."]
+      }
+    ]
+  ],
+  "ca238566fb4e2e4a": "Raccourcis clavier",
+  "cae5c3205c01d062": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Un fichier de workflow présente un problème."
+    },
+    " ",
+    "La dernière version valide continue de s’exécuter."
+  ],
+  "ed8ce6ebc73dc12d": "Ouvrir le fichier",
+  "145e1f7503ba3b2c": [
+    "Cet environnement n’a aucune exécution avec ce lien.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Retour aux exécutions"
+    }
+  ],
+  "783e616cb0476c17": [
+    "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un dans",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Définitions"
+    },
+    ", ou demandez-le à un agent.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Lire le guide"
+    }
+  ],
+  "4af0894e3bf41cce": "Chargement de l'exécution…",
+  "5d8d278ff828102d": "Tous les workflows",
+  "3b0f1659172107e4": "Tous les types",
+  "33f61ceb98a7f91d": "Plus anciennes d’abord",
+  "fafb84c35e1cd95d": "Plus récentes d’abord",
+  "7934a79b6cf5cf3e": "Retour à la liste",
+  "5609160185fd6322": [
+    "posée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c98009be9a273b31": "Ouvrir l’exécution",
+  "92b3fd4692be3196": "Cette question a été fermée ailleurs ; impossible d'y répondre ici. Appuyez sur J pour passer à la suivante.",
+  "4533c2667c3e567d": [
+    "Répondu : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". L'exécution continue sans vous."
+  ],
+  "77073122a060f708": [
+    "Envoi de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "04d149d37bd64a45": [
+    "Non répondu : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Rien n'a changé ; réessayez."
+  ],
+  "0dba2de5d251a13e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nécessite un motif. Saisissez-le, puis appuyez sur"
+  ],
+  "6e6338dff630da85": [
+    "Répondre ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ? Appuyez sur"
+  ],
+  "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
+  "5a67b54b4d3b5e88": "Choisissez avec un chiffre puis confirmez avec Entrée, ou cliquez sur un choix.",
+  "2c88228dcf68136f": "Cliquez sur un choix, ou appuyez sur Esc et choisissez avec un chiffre.",
+  "a0853e7a9b995cd3": "Retour à la décision",
+  "1513a15edb785f58": "Retour à l'exécution",
+  "a9daa49a2cea608e": "Retour à la question",
+  "b46c8cabe10d10dc": "Ce qu'a fait l'exécution",
+  "6bc7d41e095831d3": "Tout afficher",
+  "fab2b840662befd1": "retour à la décision",
+  "10adc9b6e0f77f91": "retour à l'exécution",
+  "63b70a451c08e1aa": "retour à la liste",
+  "0bfd940ca0057c26": "défiler",
+  "4150fabf1c2ab1e0": "ses commandes",
+  "80c048a9aa342fd6": "déplacer",
+  "ad54b42fb39e5444": "passer d'une commande à l'autre",
+  "88e1a60a5763ae49": "appuyer",
+  "6ae2c21c8ce9a9be": "choisir une option",
+  "ed21071d64e5b294": "confirmer",
+  "de36e8073b449873": "annuler",
+  "de83551dc1d3e27f": "ouvrir l'élément lié",
+  "0f2d3267c005ee86": "motif",
+  "e5f0a740f34abf81": "ouvrir l'exécution",
+  "b64bad46b0393fcc": "lire l'exécution",
+  "8779da9f65deb1b4": "filtrer",
   "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
@@ -22005,7 +22320,6 @@
   "00bca85ab38e38e2": "Raison de la pause",
   "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
   "cd3a5d96dda4cc72": "Impossible de répondre à la question",
-  "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "004c41aff9c97873": "Exécutions",
   "2996e0b92cb5a68f": [
@@ -22102,7 +22416,6 @@
       "v": "v"
     }
   ],
-  "c98009be9a273b31": "Ouvrir l’exécution",
   "1c8fbdd3d75ac3ae": [
     "Fil sur ",
     {
@@ -22113,6 +22426,7 @@
   "3d9761e81798fcd8": "Reprendre",
   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
+  "baafd874834e2074": "Aller à la décision",
   "5ff658b6115e1070": [
     "question posée",
     " ",
@@ -22132,55 +22446,22 @@
     },
     " nécessite une raison."
   ],
-  "7f9ba1635ae9dda1": "Exécutions de workflow",
-  "faddd2cd3785f761": "Rien n’attend votre réponse.",
-  "4ac409f8bf70ce6e": "Autres",
-  "7d6347e616f3d1dd": "Impossible de charger les exécutions de workflow",
-  "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
-  "7a14fd27fb7d2023": "Workflow",
-  "543a3951db444a35": "Tous les types",
-  "cbffef669b8d6c8f": "Pas encore exécuté.",
-  "63b544ca065ab8d5": "Masquer les éléments ignorés",
-  "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
-  "cae5c3205c01d062": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": "Un fichier de workflow présente un problème."
-    },
-    " ",
-    "La dernière version valide continue de s’exécuter."
-  ],
-  "ed8ce6ebc73dc12d": "Ouvrir le fichier",
-  "2400254d362de84d": "Chargement des exécutions de workflow…",
-  "783e616cb0476c17": [
-    "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un dans",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Définitions"
-    },
-    ", ou demandez-le à un agent.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Lire le guide"
-    }
-  ],
-  "5d8d278ff828102d": "Tous les workflows",
-  "3b0f1659172107e4": "Tous les types",
+  "5b89593fcd070edf": "peut-être bloquée",
   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
   "4963c6955bddfb92": "Chargement du fil…",
   "11dd359b78813cb2": "Fil d’Ariane des workflows",
-  "6dee991a67aeabcf": "Environnement",
+  "c0f3b7744b8c261b": "Environment",
+  "1cc2901cea59419c": "Affichage des workflows",
+  "5a91caa9e89d9378": "Définitions",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Définitions",
+  "bf25ea7a59cfa33d": "Vous attendent",
+  "ff20ebd6cbe36638": "Toutes les exécutions",
   "f0a212aadfe1257b": "Chargement de l’éditeur…",
+  "2400254d362de84d": "Chargement des exécutions de workflow…",
   "20f194e003885e95": [
     "Activez-les pour ce serveur dans",
     " ",
@@ -22202,6 +22483,50 @@
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",
+  "4f034ece7efed4f8": ["Vérifié ", ["age"]],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "0e36da0aa64af528": [["balance"], " crédits"],
+  "a5a194329ff11ad4": [["requests"], " requêtes"],
+  "c3620fb6a54d6321": [["failures"], " échecs"],
+  "d33ab425ff18035f": ["En attente jusqu’à ", ["time"]],
+  "6fe98493d2697fb2": "Erreur complète",
+  "376623eb0aa062f3": "Détecté sur ce Mac",
+  "3bccd13defab6f9a": "Aucun hub trouvé sur ce Mac",
+  "bd9a1823751150c8": "Chercher sur un autre port",
+  "2c85087e081fedbe": "Port de boucle locale",
+  "4495541457033308": "Utiliser la connexion agy propre à ce Mac",
+  "494386ba4a7a1ff4": "agy n’est pas installé sur ce Mac.",
+  "216236e12f4a23e6": "Recherche de hubs…",
+  "f985e24dcc1875f3": "Chercher",
+  "cdc7a3a82a76aa69": "Connecté depuis cet appareil",
+  "d9804a767d3ca658": "Non connecté depuis cet appareil",
+  "01fc9b053ea83a67": "Hôte d’utilisation",
+  "bba2028df2049381": "Aucune source d’utilisation configurée",
+  "52157f25f5f28f68": "Définir comme hôte d’utilisation",
+  "9bd5e4d1f397b4c6": "Aucun hôte d’utilisation",
+  "cf9990d66f9f32b4": [
+    "L’hôte d’utilisation ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’est pas connecté depuis cet appareil."
+  ],
+  "4e685a40d8f77f0b": [
+    "L’hôte d’utilisation ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’a aucun compte de hub lisible."
+  ],
+  "6b89e29009af4218": [
+    "Lu par ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
   "b10c32722fb81062": ["Diapositive ", ["number"]],
@@ -22211,6 +22536,7 @@
   "0e8e6c1fcc13f183": "Cette diapositive n’a pas pu être affichée.",
   "b8699141a765d996": "Diapositive masquée",
   "cc8f5047ecbc7757": "Ce classeur n’a aucune feuille visible.",
+  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
   "8884cc0b9558c120": [
     [
       "count",
@@ -22221,7 +22547,6 @@
       }
     ]
   ],
-  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
   "b59e148b58063f63": "Ces cellules n’ont pas pu être affichées. Essayez de faire défiler vers une autre zone.",
   "47c6aaf52712cbf0": "Ces cellules n’ont pas pu être affichées.",
   "949398bd7daa657e": "Redimensionnement de l’aperçu...",
@@ -22355,246 +22680,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4cf9f622f256004d": "Dossier de travail introuvable",
-  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
-  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
-  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
-  "e7bd97e7e42f893c": "Choisir un dossier de travail",
-  "39db243430e8a76e": "Utiliser ce dossier",
-  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
-  "37217296b2d03faf": "Déplacer vers un projet…",
-  "16a8dea865f34121": "Projet de destination",
-  "0ee67c40e79362f8": "Dossier de travail introuvable",
-  "32cfc1bf9dd250a7": "Changer le dossier du projet",
-  "23e7449cfd05fb45": "Choisir un dossier",
-  "9f7c800f44d9f94c": "Continuer sans projet",
-  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
-  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
-  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel",
-  "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil",
-  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
-  "f44a122983fb1952": "Mise à jour prête à être installée",
-  "c8bac68c57d8335f": [
-    "Serveurs vers",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "ce02217e83bceb77": "Cette image disque est endommagée.",
-  "e18015e452847023": "L’aperçu prend en charge les images disque contenant un volume HFS+.",
-  "9e9790c111ff47b6": "Cette image disque utilise APFS, qui ne peut pas encore être prévisualisé.",
-  "77d412cf9a4857cc": "Cette image disque est chiffrée.",
-  "08ec49219b8af68b": "Lister cette image disque nécessite plus de 128 Mo de données.",
-  "4759a926847895e6": "Cette image disque contient plus de 100 000 entrées.",
-  "329513aa4f6f5551": "Cette image disque utilise un format de compression impossible à prévisualiser. Les images zlib et ADC sont prises en charge.",
-  "9f09c8b236bb151d": "Ce fichier est stocké compressé et ne peut pas être prévisualisé.",
-  "7782481f5c90d8ae": "Questions en attente de votre réponse",
-  "929542200fbf35bf": "Filtrer",
-  "6ab17ee6d574224b": "Filtrer les exécutions",
-  "d3f471b112c784d1": "Filtrer les questions",
-  "1f234f546c8cb9d5": "Tous les workflows",
-  "1678039af0cea7ea": "Type de question",
-  "a38e1ea592180dcf": "Ordre",
-  "ac0aa5d12ede894b": "Chargement des exécutions de workflows",
-  "3c5913885f50099a": "Aucune exécution ne correspond au filtre.",
-  "42db5ac20ca78625": "Aucune question ne correspond au filtre.",
-  "9df234c85ea4dd13": "Exécutions",
-  "cf89c8609f7d9be1": "Questions",
-  "ddb4eff81475fcdd": "Fermée ailleurs",
-  "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
-  "eea200a1bede92b3": [["count"], " en attente"],
-  "417e75621733422e": [["count"], " répondues"],
-  "db71c0643c33a4eb": "L'exécution sélectionnée",
-  "1a0156884c000be7": "La question sélectionnée",
-  "e9a2106deb26d981": "Retour à la liste",
-  "f12c220132c148da": "Motif (r). Joint à la réponse que vous choisissez.",
-  "df319c2f329d9589": "L'exécution",
-  "43940245d18474c4": "Ouvrir sur le web",
-  "5b2d286c615193ef": "Élément lié",
-  "3b1102df77761fb7": "Rien ici n'attend votre réponse.",
-  "6abe01667275d0ab": "File d'attente vide.",
-  "98c3e3f0f7430d74": [["count"], " répondues dans cette session. "],
-  "ca238566fb4e2e4a": "Raccourcis clavier",
-  "4af0894e3bf41cce": "Chargement de l'exécution…",
-  "33f61ceb98a7f91d": "Plus anciennes d’abord",
-  "fafb84c35e1cd95d": "Plus récentes d’abord",
-  "7934a79b6cf5cf3e": "Retour à la liste",
-  "5609160185fd6322": [
-    "posée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92b3fd4692be3196": "Cette question a été fermée ailleurs ; impossible d'y répondre ici. Appuyez sur J pour passer à la suivante.",
-  "4533c2667c3e567d": [
-    "Répondu : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". L'exécution continue sans vous."
-  ],
-  "77073122a060f708": [
-    "Envoi de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "…"
-  ],
-  "04d149d37bd64a45": [
-    "Non répondu : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Rien n'a changé ; réessayez."
-  ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nécessite un motif. Saisissez-le, puis appuyez sur"
-  ],
-  "6e6338dff630da85": [
-    "Répondre ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ? Appuyez sur"
-  ],
-  "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
-  "5a67b54b4d3b5e88": "Choisissez avec un chiffre puis confirmez avec Entrée, ou cliquez sur un choix.",
-  "2c88228dcf68136f": "Cliquez sur un choix, ou appuyez sur Esc et choisissez avec un chiffre.",
-  "a0853e7a9b995cd3": "Retour à la décision",
-  "1513a15edb785f58": "Retour à l'exécution",
-  "a9daa49a2cea608e": "Retour à la question",
-  "b46c8cabe10d10dc": "Ce qu'a fait l'exécution",
-  "6bc7d41e095831d3": "Tout afficher",
-  "fab2b840662befd1": "retour à la décision",
-  "10adc9b6e0f77f91": "retour à l'exécution",
-  "63b70a451c08e1aa": "retour à la liste",
-  "0bfd940ca0057c26": "défiler",
-  "4150fabf1c2ab1e0": "ses commandes",
-  "80c048a9aa342fd6": "déplacer",
-  "ad54b42fb39e5444": "passer d'une commande à l'autre",
-  "88e1a60a5763ae49": "appuyer",
-  "6ae2c21c8ce9a9be": "choisir une option",
-  "ed21071d64e5b294": "confirmer",
-  "de36e8073b449873": "annuler",
-  "de83551dc1d3e27f": "ouvrir l'élément lié",
-  "0f2d3267c005ee86": "motif",
-  "e5f0a740f34abf81": "ouvrir l'exécution",
-  "b64bad46b0393fcc": "lire l'exécution",
-  "8779da9f65deb1b4": "filtrer",
-  "baafd874834e2074": "Aller à la décision",
-  "5b89593fcd070edf": "peut-être bloquée",
-  "1cc2901cea59419c": "Affichage des workflows",
-  "5a91caa9e89d9378": "Définitions",
-  "bf25ea7a59cfa33d": "Vous attendent",
-  "ff20ebd6cbe36638": "Toutes les exécutions",
-  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
-  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
-  "e9afc8b777d5ad22": "Cette exécution n’est pas ici",
-  "145e1f7503ba3b2c": [
-    "Cet environnement n’a aucune exécution avec ce lien.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Retour aux exécutions"
-    }
-  ],
-  "53df0600313b6fc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " exécution"],
-        "many": [["count"], " exécutions"],
-        "other": [["count"], " exécutions"]
-      }
-    ]
-  ],
-  "032890dd9de2a6a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " autre attend hors de ce filtre."],
-        "many": [["count"], " autres attendent hors de ce filtre."],
-        "other": [["count"], " autres attendent hors de ce filtre."]
-      }
-    ]
-  ],
-  "0e36da0aa64af528": [["balance"], " crédits"],
-  "d33ab425ff18035f": ["En attente jusqu’à ", ["time"]],
-  "6fe98493d2697fb2": "Erreur complète",
-  "376623eb0aa062f3": "Détecté sur ce Mac",
-  "3bccd13defab6f9a": "Aucun hub trouvé sur ce Mac",
-  "bd9a1823751150c8": "Chercher sur un autre port",
-  "73be143d5107a033": "Aucun hub avec une clé de gestion dans un emplacement standard n’a été trouvé sur ce port.",
-  "2c85087e081fedbe": "Port de boucle locale",
-  "4495541457033308": "Utiliser la connexion agy propre à ce Mac",
-  "494386ba4a7a1ff4": "agy n’est pas installé sur ce Mac.",
-  "f985e24dcc1875f3": "Chercher",
-  "4f034ece7efed4f8": ["Vérifié ", ["age"]],
-  "a5a194329ff11ad4": [["requests"], " requêtes"],
-  "c3620fb6a54d6321": [["failures"], " échecs"],
-  "a860c4345ebe7222": "Ce hub est déjà ajouté",
-  "1b81b5020415a27d": [
-    "Impossible de vérifier à qui appartient le processus en écoute sur le port ",
-    ["port"],
-    "."
-  ],
-  "216236e12f4a23e6": "Recherche de hubs…",
-  "4f72af171206c3f1": "Macs de votre flotte",
-  "cdc7a3a82a76aa69": "Connecté depuis cet appareil",
-  "d9804a767d3ca658": "Non connecté depuis cet appareil",
-  "01fc9b053ea83a67": "Hôte d’utilisation",
-  "bba2028df2049381": "Aucune source d’utilisation configurée",
-  "52157f25f5f28f68": "Définir comme hôte d’utilisation",
-  "9bd5e4d1f397b4c6": "Aucun hôte d’utilisation",
-  "6b89e29009af4218": [
-    "Lu par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "cf9990d66f9f32b4": [
-    "L’hôte d’utilisation ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " n’est pas connecté depuis cet appareil."
-  ],
-  "4e685a40d8f77f0b": [
-    "L’hôte d’utilisation ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " n’a aucun compte de hub lisible."
-  ],
-  "3511278d5dd9baa7": "en avance",
-  "0917c826a5fdee5a": "au rythme",
-  "6cd96f5df77bdddd": "en dessous du rythme",
-  "ed3d33ec5b19a162": ["+", ["percent"], "% dans ", ["duration"]],
-  "5e11ff0d5ef8c6e4": "Les barres indiquent ce qu’il reste.",
-  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

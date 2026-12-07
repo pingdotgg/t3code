@@ -47,6 +47,7 @@ describe("thread details items", () => {
       "usage",
       "context",
       "machineLoad",
+      "chatWidth",
       "environment",
       "openIn",
       "scripts",

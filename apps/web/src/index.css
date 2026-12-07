@@ -2430,6 +2430,10 @@ code {
 
 /* HTML preview width setting. ChatCanvas measures this and never lays a
    preview out narrower than the chat column. */
+:root[data-html-preview-width="chat"] [data-chat-canvas] {
+  --html-preview-max-width: var(--chat-content-max-width);
+}
+
 :root[data-html-preview-width="wide"] {
   --html-preview-max-width: 72rem;
 }

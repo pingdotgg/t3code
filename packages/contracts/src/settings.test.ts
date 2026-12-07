@@ -569,3 +569,18 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("chat width settings", () => {
+  it("defaults chatCustomWidthRem and accepts custom width patches within bounds", () => {
+    expect(decodeClientSettings({ chatWidth: "wide" })).toMatchObject({
+      chatWidth: "wide",
+      chatCustomWidthRem: 60,
+    });
+    expect(decodeClientSettingsPatch({ chatWidth: "custom", chatCustomWidthRem: 84 })).toEqual({
+      chatWidth: "custom",
+      chatCustomWidthRem: 84,
+    });
+    expect(() => decodeClientSettingsPatch({ chatCustomWidthRem: 38 })).toThrow();
+    expect(() => decodeClientSettingsPatch({ chatCustomWidthRem: 122 })).toThrow();
+  });
+});

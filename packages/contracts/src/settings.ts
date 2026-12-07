@@ -358,8 +358,20 @@ export const LoadBalancingWeights = Schema.Record(
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
-export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
+export const ChatWidth = Schema.Literals(["comfortable", "wide", "full", "custom"]);
 export type ChatWidth = typeof ChatWidth.Type;
+
+export const MIN_CHAT_CUSTOM_WIDTH_REM = 40;
+export const MAX_CHAT_CUSTOM_WIDTH_REM = 120;
+export const DEFAULT_CHAT_CUSTOM_WIDTH_REM = 60;
+export const CHAT_CUSTOM_WIDTH_STEP_REM = 2;
+export const ChatCustomWidthRem = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_CHAT_CUSTOM_WIDTH_REM,
+    maximum: MAX_CHAT_CUSTOM_WIDTH_REM,
+  }),
+);
+export type ChatCustomWidthRem = typeof ChatCustomWidthRem.Type;
 
 /** How wide inline HTML previews grow: "chat" keeps them in the chat column. */
 export const HtmlPreviewWidth = Schema.Literals(["chat", "wide", "full"]);
@@ -431,6 +443,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
+  chatCustomWidthRem: ChatCustomWidthRem.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_CUSTOM_WIDTH_REM)),
+  ),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
@@ -2183,6 +2198,7 @@ export const ClientSettingsPatch = Schema.Struct({
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
+  chatCustomWidthRem: Schema.optionalKey(ChatCustomWidthRem),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),

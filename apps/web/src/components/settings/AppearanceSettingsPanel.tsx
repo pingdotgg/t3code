@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
+  CHAT_CUSTOM_WIDTH_STEP_REM,
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type ChatWidth,
@@ -9,9 +10,11 @@ import {
   type EffortDisplay,
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
+  MAX_CHAT_CUSTOM_WIDTH_REM,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_APPEARANCE_CONTRAST,
+  MIN_CHAT_CUSTOM_WIDTH_REM,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
 } from "@t3tools/contracts/settings";
@@ -80,6 +83,7 @@ const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
   comfortable: msg("Comfortable"),
   wide: msg("Wide"),
   full: msg({ context: "chat width" })`Full`,
+  custom: msg({ context: "chat width" })`Custom`,
 };
 
 const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string | Msg> = {
@@ -154,6 +158,15 @@ export function AppearanceSettingsPanel() {
     "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
   } as CSSProperties;
+  const chatCustomWidthRatio =
+    (settings.chatCustomWidthRem - MIN_CHAT_CUSTOM_WIDTH_REM) /
+    (MAX_CHAT_CUSTOM_WIDTH_REM - MIN_CHAT_CUSTOM_WIDTH_REM);
+  const chatCustomWidthSliderStyle = {
+    "--settings-slider-progress": `${chatCustomWidthRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - chatCustomWidthRatio}rem`,
+  } as CSSProperties;
+  const chatCustomWidthPx = Math.round(settings.chatCustomWidthRem * settings.fontSizeInterface);
+  const chatCustomWidthPxLabel = gt`${{ pixels: chatCustomWidthPx }} px`;
 
   return (
     <SettingsPageContainer>
@@ -274,31 +287,77 @@ export function AppearanceSettingsPanel() {
           {...searchableSetting("chat-width")}
           description={gt`Set how wide messages and the composer can grow on large screens.`}
           resetAction={
-            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? (
+            settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ||
+            settings.chatCustomWidthRem !== DEFAULT_UNIFIED_SETTINGS.chatCustomWidthRem ? (
               <SettingResetButton
                 ariaLabel={gt`Reset chat width to default`}
-                onClick={() => updateSettings({ chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth })}
+                onClick={() =>
+                  updateSettings({
+                    chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
+                    chatCustomWidthRem: DEFAULT_UNIFIED_SETTINGS.chatCustomWidthRem,
+                  })
+                }
               />
             ) : null
           }
           control={
-            <div className="w-full sm:w-40">
-              <Select
-                value={settings.chatWidth}
-                onValueChange={(value) => {
-                  if (value === "comfortable" || value === "wide" || value === "full")
-                    updateSettings({ chatWidth: value });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Chat width`}>
-                  <SelectValue>{m(CHAT_WIDTH_LABELS[settings.chatWidth])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="comfortable">{gt`Comfortable (default)`}</SelectItem>
-                  <SelectItem value="wide">{m(CHAT_WIDTH_LABELS.wide)}</SelectItem>
-                  <SelectItem value="full">{m(CHAT_WIDTH_LABELS.full)}</SelectItem>
-                </SelectPopup>
-              </Select>
+            <div className="flex w-full flex-col items-end gap-2 sm:w-auto">
+              <div className="w-full sm:w-40">
+                <Select
+                  value={settings.chatWidth}
+                  onValueChange={(value) => {
+                    if (
+                      value === "comfortable" ||
+                      value === "wide" ||
+                      value === "full" ||
+                      value === "custom"
+                    )
+                      updateSettings({ chatWidth: value });
+                  }}
+                >
+                  <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Chat width`}>
+                    <SelectValue>{m(CHAT_WIDTH_LABELS[settings.chatWidth])}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="comfortable">{gt`Comfortable (default)`}</SelectItem>
+                    <SelectItem value="wide">{m(CHAT_WIDTH_LABELS.wide)}</SelectItem>
+                    <SelectItem value="full">{m(CHAT_WIDTH_LABELS.full)}</SelectItem>
+                    <SelectItem value="custom">{m(CHAT_WIDTH_LABELS.custom)}</SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+              {settings.chatWidth === "custom" ? (
+                <div className="flex w-full items-center gap-3 sm:w-52">
+                  <output
+                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                    htmlFor="chat-custom-width"
+                  >
+                    {chatCustomWidthPxLabel}
+                  </output>
+                  <input
+                    aria-label={gt`Custom chat width`}
+                    aria-valuetext={chatCustomWidthPxLabel}
+                    className="settings-slider min-w-0 flex-1"
+                    id="chat-custom-width"
+                    max={MAX_CHAT_CUSTOM_WIDTH_REM}
+                    min={MIN_CHAT_CUSTOM_WIDTH_REM}
+                    onChange={(event) => {
+                      const chatCustomWidthRem = Number(event.currentTarget.value);
+                      if (
+                        Number.isInteger(chatCustomWidthRem) &&
+                        chatCustomWidthRem >= MIN_CHAT_CUSTOM_WIDTH_REM &&
+                        chatCustomWidthRem <= MAX_CHAT_CUSTOM_WIDTH_REM
+                      ) {
+                        updateSettings({ chatCustomWidthRem });
+                      }
+                    }}
+                    step={CHAT_CUSTOM_WIDTH_STEP_REM}
+                    style={chatCustomWidthSliderStyle}
+                    type="range"
+                    value={settings.chatCustomWidthRem}
+                  />
+                </div>
+              ) : null}
             </div>
           }
         />

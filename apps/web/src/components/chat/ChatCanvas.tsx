@@ -9,6 +9,11 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
+import {
+  resolveChatWidthCssValue,
+  useThreadChatWidthOverride,
+} from "../../mtalk/threadChatWidthStore";
+import { DEFAULT_CHAT_CUSTOM_WIDTH_REM } from "@t3tools/contracts/settings";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 function panelWidthTransitions(element: HTMLElement) {
@@ -155,6 +160,15 @@ export function ChatCanvas({
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+  const threadChatWidthOverride = useThreadChatWidthOverride(threadRef);
+  const threadChatWidthStyle = threadChatWidthOverride
+    ? {
+        "--chat-content-max-width": resolveChatWidthCssValue(
+          threadChatWidthOverride.chatWidth,
+          threadChatWidthOverride.chatCustomWidthRem ?? DEFAULT_CHAT_CUSTOM_WIDTH_REM,
+        ),
+      }
+    : null;
   const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
@@ -199,6 +213,7 @@ export function ChatCanvas({
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
             "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+            ...threadChatWidthStyle,
             ...htmlPreviewLane,
           } as CSSProperties
         }
