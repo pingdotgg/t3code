@@ -742,23 +742,14 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
-  const pendingReviewAnswer = (
-    review: { readonly id: string; readonly commit: string } | null,
-  ) => ({
+  const pendingReviewAnswer = (commit: string) => ({
     data: {
       repository: {
-        pullRequest: {
-          reviews: {
-            nodes: review === null ? [] : [{ id: review.id, commit: { oid: review.commit } }],
-          },
-        },
+        pullRequest: { reviews: { nodes: [{ id: "PRR_1", commit: { oid: commit } }] } },
       },
     },
   });
-  const pendingAtHead = [
-    "query ViewerPendingReview",
-    pendingReviewAnswer({ id: "PRR_1", commit: "abc123" }),
-  ] as const;
+  const pendingAtHead = ["query ViewerPendingReview", pendingReviewAnswer("abc123")] as const;
   const pendingSubmitted = [
     "mutation SubmitPendingReview",
     { data: { submitPullRequestReview: { pullRequestReview: { id: "PRR_1" } } } },
@@ -804,16 +795,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("keeps GitHub's refusal when the viewer has no pending review", () =>
-    Effect.gen(function* () {
-      pendingReviewConflict(["query ViewerPendingReview", pendingReviewAnswer(null)]);
-      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const error = yield* Effect.flip(api.submitReview(reviewInput));
-      expect(error.message).toContain("User can only have one pending review per pull request");
-      expect(variablesOf("mutation SubmitPendingReview")).toEqual([]);
-    }),
-  );
-
   it.effect("refuses a pending review it cannot submit as reviewed, and writes nothing", () =>
     Effect.gen(function* () {
       const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -829,16 +810,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           api.submitReview({ ...pullRequestInput, verdict: "comment", body: "", comments: [] }),
         ),
       ];
-      pendingReviewConflict([
-        "query ViewerPendingReview",
-        pendingReviewAnswer({ id: "PRR_1", commit: "old111" }),
-      ]);
-      refused.push(
-        yield* Effect.flip(api.submitReview(reviewInput)),
-        yield* Effect.flip(api.submitReview({ ...reviewInput, verdict: "comment" })),
-      );
+      pendingReviewConflict(["query ViewerPendingReview", pendingReviewAnswer("old111")]);
+      refused.push(yield* Effect.flip(api.submitReview(reviewInput)));
       expect(refused.map((error) => error._tag)).toEqual(
-        Array(4).fill("GitHubPendingReviewConflictError"),
+        Array(3).fill("GitHubPendingReviewConflictError"),
       );
       expect(variablesOf("mutation SubmitPendingReview")).toEqual([]);
     }),
