@@ -53,6 +53,21 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
+  // regression: Copilot's on/off setting rendered as an empty text box
+  it("shows GitHub Copilot's on-demand MCP tools setting as a switch that defaults on", () => {
+    const copilot = providerClients.get(ProviderDriverKind.make("githubCopilot"));
+    expect(copilot).toBeDefined();
+
+    const deferMcpTools = deriveProviderSettingsFields(copilot!).find(
+      (field) => field.key === "deferMcpTools",
+    );
+
+    expect(deferMcpTools).toMatchObject({ control: "switch", defaultBooleanValue: true });
+    expect(nextProviderConfigWithFieldValue({}, deferMcpTools!, false)).toEqual({
+      deferMcpTools: false,
+    });
+  });
+
   it("does not store a text value its field's schema rejects", () => {
     const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
     expect(claude).toBeDefined();

@@ -62,16 +62,26 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
   user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloaded
   everything, which put about 310k tokens into every request for the owner (about 108k in the
   Copilot app) and overflowed the default window. The matching error now says how to fix it.
-- The two entries above are on the stable branch only so far. On-demand loading has not been tried
-  against a live account.
+- **Windows builds ship Copilot's runtime.** With Binary path empty, T3 Code starts the runtime
+  from the SDK's `@microsoft/copilot-sdk-win32-*` package, which the desktop build puts in
+  `resources/node_modules`. It is built for the pinned SDK, so the installed CLI updating itself
+  no longer breaks T3 Code. sensslen's provider always started the installed CLI. Checkouts and
+  other platforms have no such package and still start `copilot` from `PATH`. It adds about 90 MB
+  to the installer and 125 loose files, for which the Windows payload file limit was raised to 260
+  (a v0.1.14 build has 229).
+- The three entries above are on the stable branch only so far.
 - A Windows-only test fix, tests for the above, and `docs/user/providers-copilot.md`.
 
 ## Why the SDK pin matters
 
-The Copilot CLI updates itself every few days. T3 Code does not. Each SDK release is built for one
-CLI release and accepts a fixed protocol version range (`copilotCliVersion` and the protocol
-constants are in the SDK package). When the CLI's protocol moves past the pinned SDK, the provider
-stops with "newer than this version of T3 Code supports". The fix is a pin bump.
+Each SDK release is built for one Copilot release (`copilotCliVersion` in the SDK package) and
+accepts a fixed protocol version range. In a Windows build the pin decides which Copilot runs:
+bump it to get a newer one.
+
+Where T3 Code starts an installed CLI instead (Binary path set, a checkout, another platform), that
+CLI updates itself every few days and T3 Code does not. When its protocol moves past the pinned
+SDK, the provider stops with "newer than this version of T3 Code supports". The fix is a pin bump,
+or on Windows clearing Binary path.
 
 ### Bumping the SDK
 
@@ -125,7 +135,8 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
    - a reply streams,
    - `git status` runs without an approval prompt and a file write asks for one,
    - the thread gets a title,
-   - Settings > Providers shows the CLI version with no incompatibility error.
+   - Settings > Providers shows the SDK's `copilotCliVersion` with Binary path empty, and no
+     incompatibility error.
 
 ## Pull request to sensslen
 

@@ -27,6 +27,7 @@ export const GitHubCopilotSettings = makeProviderSettingsSchema(
         title: "Load MCP tools on demand",
         description:
           "Copilot looks up tools from your MCP servers when it needs them instead of loading every definition into each request. Turn off only if Copilot stops finding those tools.",
+        providerSettingsForm: { control: "switch" },
       }),
     ),
     freeThreadTitles: Schema.Boolean.pipe(
