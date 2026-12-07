@@ -278,6 +278,22 @@ export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolea
   };
 }
 
+const RAW_HEADING = /<h[12][\s/>]/i;
+
+/**
+ * apps/web wordsHast's `hasRawHeading`: raw HTML writes an `<h1>` or `<h2>`, which Words' HTML
+ * can't tell from a Markdown one, so soft breaks leave every heading's lines as written.
+ */
+export function hasRawHeading(markdown: string): boolean {
+  if (!RAW_HEADING.test(markdown) || !ensureWordsInitialized()) return false;
+  const options = wordsRenderOptions(false, false);
+  const headings = (html: string) => html.match(/<h[12][\s>]/g)?.join() ?? "";
+  return (
+    headings(decoder.decode(wordsRenderToHtml(markdown, options))) !==
+    headings(decoder.decode(wordsRenderToHtml(markdown, { ...options, escapeHtml: true })))
+  );
+}
+
 function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
@@ -1397,7 +1413,10 @@ function renderMarkdown(
     drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
     if (input.userMessage === true || input.lineBreaks === true) {
-      breakSoftLines(template.content);
+      breakSoftLines(
+        template.content,
+        input.userMessage === true || !hasRawHeading(input.markdown),
+      );
     }
     drawContextChips(template.content, input.contextChips ?? []);
     drawMentionChips(template.content, input.mentions, {

@@ -129,27 +129,67 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
   }
 }
 
-/** remark-breaks, as apps/web's user messages render: a soft line break is a `<br>`. */
-export function breakSoftLines(node: Node) {
-  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-  const texts: Array<Text> = [];
-  for (let next = walker.nextNode(); next !== null; next = walker.nextNode()) {
-    const inCode = (next.parentElement?.closest("pre, code") ?? null) !== null;
-    if (next instanceof Text && next.data.includes("\n") && !inCode) texts.push(next);
+// apps/web wordsHast's CLOSES_PARAGRAPH: soft breaks stop at these.
+const BLOCK_TAGS = new Set(
+  "ADDRESS ARTICLE ASIDE BLOCKQUOTE CENTER DETAILS DIALOG DIR DIV DL FIELDSET FIGCAPTION FIGURE FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HGROUP HR LI LISTING MAIN MENU NAV OL P PLAINTEXT PRE SEARCH SECTION SUMMARY TABLE UL XMP DD DT".split(
+    " ",
+  ),
+);
+
+const isBlock = (node: Node | null) => node instanceof Element && BLOCK_TAGS.has(node.tagName);
+
+/**
+ * remark-breaks, as apps/web's wordsHast `breakLines`: a soft line break is a `<br>`, in Markdown's
+ * paragraphs, list items and underlined headings. Raw HTML keeps its lines as written, as
+ * remark-breaks never touched it: a Markdown paragraph has no attributes, Words marks its list
+ * items with `data-sourcepos`, and `headings` is false when any `<h1>`/`<h2>` is raw HTML.
+ */
+export function breakSoftLines(root: ParentNode, headings: boolean) {
+  for (const owner of root.querySelectorAll("p, li, h1, h2")) {
+    const breaks =
+      owner.tagName === "P"
+        ? owner.getAttributeNames().every((name) => name === "data-sourcepos")
+        : owner.tagName === "LI"
+          ? owner.hasAttribute("data-sourcepos")
+          : headings;
+    if (breaks) breakLinesIn(owner);
   }
-  for (const text of texts) {
-    // A block's own closing line ending is not a break.
-    const data = text.nextSibling === null ? text.data.replace(/\n+$/, "") : text.data;
-    const lines = data.split("\n");
-    // Line endings between blocks, outside any paragraph, are not soft breaks.
-    if (lines.length === 1 || lines.every((line) => line.trim() === "")) continue;
-    // A hard break's own line ending follows its <br>, and adds no second one.
-    const afterHardBreak = lines[0] === "" && text.previousSibling?.nodeName === "BR";
-    const parts = lines.flatMap((line, index) =>
-      index === 0 || (index === 1 && afterHardBreak)
-        ? [line]
-        : [document.createElement("br"), line],
-    );
-    text.replaceWith(...parts.filter((part) => part !== ""));
+}
+
+function breakLinesIn(container: Element) {
+  // A copy: lines replace their text nodes as they break.
+  for (const node of Array.from(container.childNodes)) {
+    if (node instanceof Element) {
+      if (node.tagName !== "CODE" && !isBlock(node) && !node.hasAttribute("data-markdown-math")) {
+        breakLinesIn(node);
+      }
+      continue;
+    }
+    if (!(node instanceof Text) || !node.data.includes("\n")) continue;
+    const inItem = container.tagName === "LI";
+    // A hard break's own line ending follows its <br>; line endings around a list item's blocks
+    // separate the blocks. Neither is a soft break.
+    const afterHardBreak = node.previousSibling?.nodeName === "BR";
+    const afterBlock = isBlock(node.previousSibling) || (inItem && node.previousSibling === null);
+    const beforeBlock = isBlock(node.nextSibling) || (inItem && node.nextSibling === null);
+    const lines = node.data.split("\n");
+    const parts: Array<string | HTMLBRElement> = [lines[0] ?? ""];
+    for (let index = 1; index < lines.length; index++) {
+      const line = lines[index] ?? "";
+      const breaksHere =
+        !(index === 1 && lines[0] === "" && (afterHardBreak || afterBlock)) &&
+        !(index === lines.length - 1 && line === "" && beforeBlock);
+      const last = parts.length - 1;
+      const before = parts[last];
+      if (breaksHere) {
+        if (typeof before === "string") parts[last] = before.replace(/[ \t]+$/, "");
+        parts.push(document.createElement("br"), `\n${line}`);
+      } else if (typeof before === "string") {
+        parts[last] = `${before}\n${line}`;
+      } else {
+        parts.push(`\n${line}`);
+      }
+    }
+    if (parts.length > 1) node.replaceWith(...parts.filter((part) => part !== ""));
   }
 }
