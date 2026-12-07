@@ -60,6 +60,7 @@ export interface SettingsSecret {
   readonly redacted: boolean;
   readonly sensitive: boolean;
   readonly providerInstanceId?: string;
+  readonly managedMcpServerId?: string;
   readonly environmentVariable?: string;
 }
 
@@ -97,18 +98,22 @@ export function mapSettingsSecrets(
     return next;
   };
 
-  return mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
+  const mapEnvironment = (
+    secretPrefix: string,
+    owner: { readonly providerInstanceId?: string; readonly managedMcpServerId?: string },
+    environment: ProviderEnvironment,
+  ): ProviderEnvironment =>
     environment.map((variable) => {
       const { valueRedacted: _omit, ...rest } = variable;
       // A secret reference is not itself secret; storage sees the value cleared.
       const reference = typeof variable.value === "string" ? undefined : variable.value;
       const result = map({
-        secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
+        secretName: `${secretPrefix}-${encode(variable.name)}`,
         kind: "environment",
         value: typeof variable.value === "string" ? variable.value : "",
         redacted: reference === undefined && variable.valueRedacted === true,
         sensitive: variable.sensitive,
-        providerInstanceId: instanceId,
+        ...owner,
         environmentVariable: variable.name,
       });
       if (reference !== undefined) return { ...rest, value: reference };
@@ -117,8 +122,26 @@ export function mapSettingsSecrets(
         value: result.value,
         ...(result.redacted ? { valueRedacted: true } : {}),
       };
-    }),
+    });
+
+  const mapped = mapSecretFieldGroups(settings, mapFields, (instanceId, environment) =>
+    mapEnvironment(
+      `provider-env-${encode(instanceId)}`,
+      { providerInstanceId: instanceId },
+      environment,
+    ),
   );
+  return {
+    ...mapped,
+    managedMcpServers: mapped.managedMcpServers.map((server) => ({
+      ...server,
+      environment: mapEnvironment(
+        `managed-mcp-env-${encode(server.id)}`,
+        { managedMcpServerId: server.id },
+        server.environment,
+      ),
+    })),
+  };
 }
 
 /**
