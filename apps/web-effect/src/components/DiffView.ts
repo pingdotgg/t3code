@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   chatShortcutContext,
   ShortcutValues,
@@ -27,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -42,6 +44,8 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
+import * as DesktopPreviewHost from "../services/desktop/DesktopPreviewHost.ts";
+import * as Environments from "../services/Environments.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -68,9 +72,24 @@ import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
+import { DeviceTabTarget, deviceTabId } from "./device/deviceTarget.ts";
+import {
+  ClearAgentDevices,
+  dismissedDevicesIn,
+  pendingAgentDevicesAtom,
+  PendingDeviceTab,
+  withDismissedDevices,
+} from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
-import { pullRequestPath, rightPanelStorageKey } from "./panel/panelFront.ts";
-import { PanelSurface } from "./panel/panelSurface.ts";
+import {
+  APPS_WEB_RIGHT_PANEL_KEY,
+  appsWebPersistedState,
+  panelTabsFromAppsWeb,
+} from "./panel/appsWebPanels.ts";
+import { rightPanelStorageKey } from "./panel/panelFront.ts";
+import { RightPanelStore } from "./app/appCommands.ts";
+import { rightPanelMaximizedIn, withRightPanelMaximized } from "./app/appState.ts";
+import { PanelSurface, pullRequestPath, pullRequestTab } from "./panel/panelSurface.ts";
 import {
   ClearPanelRestores,
   ClosedView,
@@ -97,7 +116,7 @@ import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
-import { storedJson } from "../lib/storage.ts";
+import { readStoredText, storedJson } from "../lib/storage.ts";
 import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
 import {
   FileDiff,
@@ -112,6 +131,7 @@ import {
   isSurfaceKind,
   launcherShortcut,
 } from "./panel/SurfaceLauncher.ts";
+import { CapturedFavicon } from "./preview/browserFavicons.ts";
 import { PreviewStart } from "./preview/PreviewStart.ts";
 import { PreviewSurface } from "./preview/PreviewSurface.ts";
 import { previewTabTitle } from "./preview/previewUrl.ts";
@@ -195,6 +215,10 @@ export const DiffViewProps = Schema.Struct({
   closedViewOwner: Schema.optional(ClosedViewOwner),
   /** The project scripts' preview URLs, which the browser lists first. */
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
+  /** apps/web's history project key: the project group the browser tabs' history is kept by. */
+  historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's or draft's project, which browser favicons are kept by. */
+  projectId: Schema.optional(ProjectId),
   /** A composer sits beside the panel: a pull request's asks go into it, as apps/web's. */
   besideComposer: Schema.optional(Schema.Boolean),
 });
@@ -203,6 +227,43 @@ export type DiffViewProps = typeof DiffViewProps.Type;
 const Surface = PanelSurface;
 type Surface = PanelSurface;
 
+const sameOrigin = (left: string, right: string) => {
+  const a = URL.parse(left);
+  const b = URL.parse(right);
+  return a !== null && b !== null && a.origin === b.origin;
+};
+
+/** apps/web's prepared connection host for `environmentId`, while it is connected. */
+const environmentHostname = (environmentId: EnvironmentId) =>
+  Stream.unwrap(
+    Effect.map(
+      Effect.serviceOption(Environments.Environments),
+      Option.match({
+        onNone: () => Stream.succeed<string | null>(null),
+        onSome: (environments) =>
+          environments.entries.pipe(
+            Stream.map(
+              (entries) =>
+                entries.find((entry) => entry.environmentId === environmentId)?.phase ===
+                "connected",
+            ),
+            Stream.changes,
+            Stream.mapEffect((connected) =>
+              connected
+                ? environments
+                    .rpc(environmentId)
+                    .resolveUrl("/")
+                    .pipe(
+                      Effect.map((url) => URL.parse(url)?.hostname ?? null),
+                      Effect.orElseSucceed(() => null),
+                    )
+                : Effect.succeed(null),
+            ),
+            Stream.changes,
+          ),
+      }),
+    ),
+  );
 const isPreviewFile = (surface: Surface) =>
   surface.kind === "file" && surface.tabMode === "preview" && surface.attachment === undefined;
 
@@ -240,7 +301,6 @@ export const DiffViewModel = Schema.Struct({
   /** What the thread's chat publishes of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
   addMenuOpen: Schema.Boolean,
-  maximized: Schema.Boolean,
   /** The window is 980px or narrower: an unmaximized panel is a modal sheet over the chat. */
   sheet: Schema.Boolean,
   /** The server hosts browser tabs it streams here; web has no local browser runtime. */
@@ -264,6 +324,12 @@ export const DiffViewModel = Schema.Struct({
   ),
   /** Each device tab's "host · version", as its panel last reported, for the tab tooltip. */
   deviceDetails: Schema.Record(Schema.String, Schema.String),
+  /** The favicon the desktop captured for each browser tab's page, by preview tab id. */
+  tabFavicons: Schema.Record(Schema.String, CapturedFavicon),
+  /** Favicon sources that failed to load, which the tab strip skips as apps/web's FaviconImage. */
+  failedFavicons: Schema.Array(Schema.String),
+  /** The host this device reaches the thread's environment at, once connected. */
+  environmentHostname: Schema.NullOr(Schema.String),
   /** Closed tabs, most recent last, for `view.reopenClosed`. */
   /** The thread's pull request and issue links, for the Pull request and Linked items tabs. */
   relations: Schema.NullOr(ThreadRelations),
@@ -345,6 +411,13 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedFloatPreviewTab: { tabId: Schema.String },
   RequestedCloseDevicePanel: { id: Schema.String },
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
+  /** A device tab opened a device, which gets its own tab (apps/web's openDevice). */
+  OpenedDeviceTab: { target: DeviceTabTarget },
+  /** Device tabs to open for this thread: the agent's (apps/web's automatic openDevice) or a float's. */
+  ReceivedAgentDevices: { targets: Schema.Array(PendingDeviceTab) },
+  ChangedTabFavicon: { tabId: Schema.String, favicon: Schema.NullOr(CapturedFavicon) },
+  FailedTabFavicon: { src: Schema.String },
+  ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
   SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
   /** Reopening put closed views back into this panel. */
@@ -468,7 +541,6 @@ const PULL_REQUEST_SURFACE: Surface = {
   path: "",
   revealLine: 0,
 };
-
 /**
  * The pull request a Pull request tab shows: the one it names, else the branch's own. A named one
  * may carry the project that reads it, when that is not the thread's.
@@ -523,7 +595,12 @@ const browserNewSurface = (profileId: string): Surface => ({
   revealLine: 0,
 });
 const TAB_DRAG_TYPE = "application/x-t3code-panel-tab";
-const storedWidth = storedJson("t3code.effect.rightPanel.width", Schema.Number);
+// apps/web's key and shape: each thread's panel keeps its own width.
+const storedWidth = (props: DiffViewProps) =>
+  storedJson(
+    `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`,
+    Schema.Finite,
+  );
 const DEFAULT_WIDTH = 540;
 // apps/web's preview panel: 360px to 70% of the window, leaving the chat column 360px.
 const MIN_WIDTH = 360;
@@ -553,7 +630,7 @@ const surfaceTitle = (
     case "file":
       return fileBaseName(surface.path);
     case "device":
-      return surface.title ?? m(msg("Device"));
+      return surface.title ?? surface.device?.name ?? m(msg("Device"));
     case "terminal":
       // apps/web names the tab after its terminal; a panel terminal starts with the first.
       return getTerminalLabel(DEFAULT_TERMINAL_ID, m);
@@ -587,6 +664,16 @@ const persistPanel = (props: DiffViewProps, model: Pick<DiffViewModel, "surfaces
     surfaces: model.surfaces.filter((surface) => surface.kind !== "browser-new"),
     activeId: model.activeId,
   });
+
+/** The panel's key in apps/web's right-panel store. */
+const panelKey = (props: DiffViewProps) =>
+  scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
+/** apps/web's setMaximized: the thread's panel stays maximized across reloads and both apps. */
+const toggledMaximize = (store: Readonly<Record<string, unknown>>, props: DiffViewProps) =>
+  RightPanelStore.set(
+    withRightPanelMaximized(store, panelKey(props), !rightPanelMaximizedIn(store, panelKey(props))),
+  );
 
 /** The panel's owner, for the closed views it remembers. */
 const ownerOf = (props: DiffViewProps): ClosedViewOwner =>
@@ -817,7 +904,66 @@ const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbac
     ? activeId
     : (surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? "");
 
-type Update = Component.Update<DiffViewModel, DiffViewMessage, DiffViewEvents, DiffViewProps>;
+type Update = Component.Update<
+  DiffViewModel,
+  DiffViewMessage,
+  DiffViewEvents,
+  DiffViewProps,
+  {},
+  DiffViewMessage,
+  { readonly rightPanelStore: typeof RightPanelStore }
+>;
+
+/** apps/web's userAction: device tabs a user action removes are remembered as dismissed. */
+const dismissingDevices = ($: Update, removed: ReadonlyArray<Surface>) => {
+  const ids = removed.flatMap((surface) => (surface.kind === "device" ? [surface.id] : []));
+  const store = $.reads.rightPanelStore;
+  const next =
+    ids.length === 0 ? store : withDismissedDevices(store, panelKey($.props), { add: ids });
+  return next === store ? [] : [RightPanelStore.set(next)];
+};
+
+/**
+ * apps/web's openDevice: the device's tab, in front; the picking tab becomes it, or gives way to
+ * the device's open tab. A device the agent opened leaves alone a panel that has its tab or where
+ * the user closed it.
+ */
+function openDeviceTab($: Update, target: DeviceTabTarget, automatic: boolean) {
+  const id = deviceTabId(target);
+  const store = $.reads.rightPanelStore;
+  const key = panelKey($.props);
+  const existing = $.model.surfaces.find((surface) => surface.id === id);
+  if (automatic && (existing !== undefined || dismissedDevicesIn(store, key).includes(id))) {
+    return $.evolve({});
+  }
+  const opened: Surface = existing ?? {
+    id,
+    kind: "device",
+    path: "",
+    revealLine: 0,
+    device: target,
+  };
+  const replaced =
+    existing === undefined
+      ? $.model.surfaces.map((surface) => (surface.id === DEVICE_SURFACE.id ? opened : surface))
+      : $.model.surfaces.filter((surface) => surface.id !== DEVICE_SURFACE.id);
+  const surfaces = replaced.some((surface) => surface.id === id) ? replaced : [...replaced, opened];
+  const removed = automatic
+    ? []
+    : $.model.surfaces.filter(
+        (surface) =>
+          surface.kind === "device" && !surfaces.some((entry) => entry.id === surface.id),
+      );
+  const dismissed = withDismissedDevices(store, key, {
+    add: removed.map((surface) => surface.id),
+    remove: id,
+  });
+  return $.evolve({ surfaces, activeId: id, addMenuOpen: false }).run(
+    persistPanel($.props, { surfaces, activeId: id }),
+    ...(dismissed === store ? [] : [RightPanelStore.set(dismissed)]),
+    ...(automatic ? [] : focusChanged($.model.activeId, id)),
+  );
+}
 
 /**
  * Closes tabs; a side chat that never ran is deleted with its tab, unless its pane already did
@@ -866,6 +1012,7 @@ function closeSurfaces(
   ];
   const persisted = $.evolve({ surfaces, activeId }).run(
     persistPanel($.props, { surfaces, activeId }),
+    ...dismissingDevices($, closing),
     ...(inOrder.length === 0
       ? []
       : [
@@ -906,6 +1053,10 @@ function restoreClosedView($: Update, view: ClosedView) {
   }
   if (view._tag !== "PanelTab") return $.evolve({});
   const surface = view.surface;
+  // apps/web's reopenClosedView opens a device tab again through openDevice.
+  if (surface.kind === "device" && surface.device !== undefined) {
+    return openDeviceTab($, surface.device, false);
+  }
   const workspaceAvailable = $.props.cwd.length > 0;
   if (
     (!workspaceAvailable &&
@@ -1108,8 +1259,16 @@ const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArra
   shownSurfaces(props, model).length > 0 ? [] : addableKinds(props, model);
 
 /** The panel's tabs and the one in front, which a commit link's lookup must find unchanged. */
-const shownTabs = (model: Pick<DiffViewModel, "surfaces" | "activeId" | "maximized">) =>
-  JSON.stringify([model.activeId, model.maximized, model.surfaces.map((surface) => surface.id)]);
+const shownTabs = (
+  model: Pick<DiffViewModel, "surfaces" | "activeId">,
+  store: Readonly<Record<string, unknown>>,
+  props: DiffViewProps,
+) =>
+  JSON.stringify([
+    model.activeId,
+    rightPanelMaximizedIn(store, panelKey(props)),
+    model.surfaces.map((surface) => surface.id),
+  ]);
 
 /** The message that acts on the thread's pending ask. */
 const requestMessage = (ask: PanelAsk): DiffViewMessage =>
@@ -1150,7 +1309,7 @@ export const DiffViewNoDeps = Html.component({
   model: DiffViewModel,
   message: DiffViewMessage,
   events: DiffViewEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, rightPanelStore: RightPanelStore },
   queries: {
     config: {
       query: LiveServerConfig,
@@ -1169,8 +1328,15 @@ export const DiffViewNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
-    const stored = Option.getOrNull(storedPanel($.props).read());
+    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs,
+    // which on a first run here are the ones apps/web had open for the thread.
+    const saved = Option.getOrNull(storedPanel($.props).read());
+    const stored =
+      saved ??
+      panelTabsFromAppsWeb(
+        appsWebPersistedState(readStoredText(APPS_WEB_RIGHT_PANEL_KEY)),
+        scopedThreadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
+      );
     // Earlier builds could save a tab twice, which stops the panel drawing.
     const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
     // One preview tab at most: the active one, else the first.
@@ -1181,14 +1347,13 @@ export const DiffViewNoDeps = Html.component({
       surface.id === previewId ? surface : keptFile(surface),
     );
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
-    return $.set({
+    const step = $.set({
       surfaces,
       activeId,
-      width: storedWidth.readOr(DEFAULT_WIDTH),
+      width: storedWidth($.props).readOr(DEFAULT_WIDTH),
       explorerOpen: storedExplorerOpen.readOr(true),
       shortcutContext: {},
       addMenuOpen: false,
-      maximized: false,
       sheet: false,
       serverBrowser: false,
       sessions: {},
@@ -1202,6 +1367,9 @@ export const DiffViewNoDeps = Html.component({
       sideChatStarting: false,
       sideChatTabs: {},
       deviceDetails: {},
+      tabFavicons: {},
+      failedFavicons: [],
+      environmentHostname: null,
       relations: null,
       linkDialogOpen: false,
       diffReveal: null,
@@ -1214,6 +1382,10 @@ export const DiffViewNoDeps = Html.component({
       shiftPressedId: null,
       renaming: null,
     });
+    // A restored panel leaves focus where it is; opening it asks for focus (PanelAsk.Focus).
+    return saved === null && stored !== null
+      ? step.run(persistPanel($.props, { surfaces, activeId }))
+      : step;
   },
   update: {
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
@@ -1286,7 +1458,7 @@ export const DiffViewNoDeps = Html.component({
     },
     OpenedAddMenu: ($) => $.evolve({ addMenuOpen: true }),
     DismissedAddMenu: ($) => $.evolve({ addMenuOpen: false }),
-    ToggledMaximize: ($) => $.evolve({ maximized: (value) => !value }),
+    ToggledMaximize: ($) => $.run(toggledMaximize($.reads.rightPanelStore, $.props)),
     ChangedSheetLayout: ($, { sheet }) => $.evolve({ sheet }),
     HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
     LeftLauncherRow: ($, { index }) =>
@@ -1353,31 +1525,23 @@ export const DiffViewNoDeps = Html.component({
     DeletedSideChat: ($, { id }) => closeSurface($, id, "deleted"),
     ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
+    ChangedTabFavicon: ($, { tabId, favicon }) => {
+      const { [tabId]: _previous, ...others } = $.model.tabFavicons;
+      return $.evolve({ tabFavicons: favicon === null ? others : { ...others, [tabId]: favicon } });
+    },
+    FailedTabFavicon: ($, { src }) =>
+      $.model.failedFavicons.includes(src)
+        ? $
+        : $.evolve({ failedFavicons: [...$.model.failedFavicons, src] }),
+    ChangedEnvironmentHostname: ($, { hostname }) => $.evolve({ environmentHostname: hostname }),
     RequestedRevealFolder: ($, { path }) =>
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
-    // apps/web opens a linked pull request in the list's own tab, with a Back to the list.
-    RequestedOpenPullRequest: ($, link) => {
-      const next: Surface = {
-        ...PULL_REQUEST_SURFACE,
-        path: pullRequestPath(link),
+    // apps/web's openPullRequest: each pull request in a tab of its own, the list kept.
+    RequestedOpenPullRequest: ($, link) =>
+      openSurface($, {
+        ...pullRequestTab(link, $.model.relations?.projectId ?? null),
         ...(link.detailTab === undefined ? {} : { detailTab: link.detailTab }),
-      };
-      const withoutPullRequest = $.model.surfaces.filter(
-        (surface) => surface.id !== PULL_REQUEST_SURFACE.id,
-      );
-      const listIndex = withoutPullRequest.findIndex(
-        (surface) => surface.id === LINKED_ITEMS_SURFACE.id,
-      );
-      const surfaces =
-        listIndex === -1
-          ? [...withoutPullRequest, next]
-          : withoutPullRequest.map((surface, index) => (index === listIndex ? next : surface));
-      const activeId = next.id;
-      return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
-        persistPanel($.props, { ...$.model, surfaces, activeId }),
-        ...focusChanged($.model.activeId, activeId),
-      );
-    },
+      }),
     ChangedPullRequestTab: ($, { id, tab }) => {
       const surfaces = $.model.surfaces.map((surface) =>
         surface.id === id && surface.kind === "pull-request"
@@ -1397,18 +1561,8 @@ export const DiffViewNoDeps = Html.component({
         ...focusChanged($.model.activeId, activeId),
       );
     },
-    // apps/web's Back swaps the pull request for the list in the same tab.
-    PressedBackToLinkedItems: ($, { id }) => {
-      const hasList = $.model.surfaces.some((surface) => surface.id === LINKED_ITEMS_SURFACE.id);
-      const surfaces = $.model.surfaces.flatMap((surface) =>
-        surface.id !== id ? [surface] : hasList ? [] : [LINKED_ITEMS_SURFACE],
-      );
-      const activeId = LINKED_ITEMS_SURFACE.id;
-      return $.evolve({ surfaces, activeId }).run(
-        persistPanel($.props, { ...$.model, surfaces, activeId }),
-        ...focusChanged($.model.activeId, activeId),
-      );
-    },
+    // apps/web's Back opens the thread's list of pull requests beside the pull request.
+    PressedBackToLinkedItems: ($) => openSurface($, LINKED_ITEMS_SURFACE),
     RequestedLinkPullRequest: ($) => $.evolve({ linkDialogOpen: true }),
     ClosedLinkDialog: ($) => $.evolve({ linkDialogOpen: false }),
     RequestedLaunchThreadFromPullRequest: ($, event) =>
@@ -1423,11 +1577,18 @@ export const DiffViewNoDeps = Html.component({
       openSurface($, DIFF_SURFACE).evolve({
         diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path, scope },
       }),
-    MarkedLinkOpen: ($, { token }) => $.evolve({ linkMark: { token, shown: shownTabs($.model) } }),
+    MarkedLinkOpen: ($, { token }) =>
+      $.evolve({
+        linkMark: { token, shown: shownTabs($.model, $.reads.rightPanelStore, $.props) },
+      }),
     // apps/web: opening, closing or switching tabs while the lookup ran cancels the commit link.
     ReceivedCommitLink: ($, { sha, token }) => {
       const mark = $.model.linkMark ?? null;
-      if (mark !== null && mark.token === token && mark.shown !== shownTabs($.model)) {
+      if (
+        mark !== null &&
+        mark.token === token &&
+        mark.shown !== shownTabs($.model, $.reads.rightPanelStore, $.props)
+      ) {
         return $.evolve({ linkMark: null });
       }
       return openSurface($, DIFF_SURFACE).evolve({
@@ -1579,7 +1740,7 @@ export const DiffViewNoDeps = Html.component({
         case "rightPanel.new":
           return $.evolve({ addMenuOpen: true });
         case "rightPanel.toggleMaximized":
-          return $.evolve({ maximized: (value) => !value });
+          return $.run(toggledMaximize($.reads.rightPanelStore, $.props));
         case "rightPanel.close": {
           // apps/web closes a Shift-click selection together.
           const selected = selectedSurfaceIds($.model);
@@ -1590,7 +1751,7 @@ export const DiffViewNoDeps = Html.component({
           return $;
       }
     },
-    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth.save(width)),
+    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth($.props).save(width)),
     PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
     ReceivedPreviewToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
@@ -1756,6 +1917,16 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
+    OpenedDeviceTab: ($, { target }) => openDeviceTab($, target, false),
+    ReceivedAgentDevices: ($, { targets }) =>
+      $.combine(
+        ($) => $.run(ClearAgentDevices.make({ threadKey: panelKey($.props) })),
+        ...targets.map(
+          ({ target, automatic }) =>
+            ($: Update) =>
+              openDeviceTab($, target, automatic),
+        ),
+      ),
     ChangedDeviceDetail: ($, { id, detail }) => {
       if (($.model.deviceDetails[id] ?? null) === detail) return $;
       const { [id]: _previous, ...rest } = $.model.deviceDetails;
@@ -1764,7 +1935,13 @@ export const DiffViewNoDeps = Html.component({
     RequestedCloseDevicePanel: ($, { id }) => {
       const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
       const activeId = activeAfter(surfaces, $.model.activeId);
-      return $.evolve({ surfaces, activeId }).run(...focusChanged($.model.activeId, activeId));
+      return $.evolve({ surfaces, activeId }).run(
+        ...dismissingDevices(
+          $,
+          $.model.surfaces.filter((surface) => surface.id === id),
+        ),
+        ...focusChanged($.model.activeId, activeId),
+      );
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
     SucceededClosePreview: ($, { lastTab, remember }) => {
@@ -1798,6 +1975,20 @@ export const DiffViewNoDeps = Html.component({
         surfaceAvailability(props, model).browser,
     };
     return [
+      // The devices the agent opened for this thread, now or before the panel mounted.
+      threadId.length > 0 &&
+        Subscription.make("agent-devices", panelKey(props), (key) =>
+          Stream.unwrap(
+            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+              AtomRegistry.toStream(registry, pendingAgentDevicesAtom(key)),
+            ),
+          ).pipe(
+            Stream.filter((targets) => targets.length > 0),
+            Stream.map((targets) =>
+              DiffViewMessage.ReceivedAgentDevices({ targets: [...targets] }),
+            ),
+          ),
+        ),
       // What reopening put back into this panel, now or before it mounted.
       Subscription.make("panel-restores", restoresOwner, (key) =>
         Stream.unwrap(
@@ -1937,6 +2128,37 @@ export const DiffViewNoDeps = Html.component({
           ),
         ),
       ),
+      // apps/web's prepared connection host, which keys favicons of pages served on the LAN.
+      Subscription.make(
+        `environment-hostname:${props.environmentId}`,
+        environmentHostname(props.environmentId).pipe(
+          Stream.map((hostname) => DiffViewMessage.ChangedEnvironmentHostname({ hostname })),
+        ),
+      ),
+      // apps/web's tab strip shows the desktop's live favicon for each browser tab.
+      ...(props.onScreen === false
+        ? []
+        : shown.flatMap((surface) =>
+            surface.kind === "preview" && model.sessions[surface.path] !== undefined
+              ? [
+                  Subscription.make(`tab-favicon:${surface.path}`, threadId, () =>
+                    Stream.unwrap(
+                      Effect.map(
+                        Effect.serviceOption(DesktopPreviewHost.DesktopPreviewHost),
+                        Option.match({
+                          onNone: () => Stream.empty,
+                          onSome: (host) => host.tabFavicon(threadId, surface.path),
+                        }),
+                      ),
+                    ).pipe(
+                      Stream.map((favicon) =>
+                        DiffViewMessage.ChangedTabFavicon({ tabId: surface.path, favicon }),
+                      ),
+                    ),
+                  ),
+                ]
+              : [],
+          )),
       Subscription.make(
         "server-browser",
         Stream.unwrap(
@@ -1973,11 +2195,29 @@ export const DiffViewNoDeps = Html.component({
     ];
   },
   view: (h, stored) => {
-    const model = withDiffContext(stored, h.queries.diffContext);
+    const model = {
+      ...withDiffContext(stored, h.queries.diffContext),
+      // apps/web's store keeps it, so both apps and a reload show the panel as it was left.
+      maximized: rightPanelMaximizedIn(h.reads.rightPanelStore, panelKey(h.props)),
+    };
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
+    // apps/web's readThreadProjectRef: the thread shell's project (a draft's own), as the panel
+    // was given it, else the thread's links once read.
+    const faviconProjectId = props.projectId ?? model.relations?.projectId;
     const previewContext = {
-      ...(model.relations === null ? {} : { projectId: model.relations.projectId }),
+      ...(props.historyProjectKey === undefined
+        ? {}
+        : { historyProjectKey: props.historyProjectKey }),
+      ...(faviconProjectId === undefined
+        ? {}
+        : {
+            faviconProjectKey: scopedProjectKey({
+              environmentId: props.environmentId,
+              projectId: faviconProjectId,
+            }),
+          }),
+      environmentHostname: model.environmentHostname,
       ...(props.previewUrls === undefined ? {} : { configuredUrls: props.previewUrls }),
     };
     const m = messagesFor(h.reads.i18n.locale);
@@ -2001,6 +2241,30 @@ export const DiffViewNoDeps = Html.component({
     };
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 12 }).attr("class", "pointer-events-none size-3 shrink-0");
+    // apps/web's PreviewFavicon: the desktop's capture for the shown page, else the public
+    // provider's icon for its host, else the globe.
+    const previewFavicon = (tabId: string) => {
+      const session = model.sessions[tabId];
+      const url = !session || session.navStatus._tag === "Idle" ? null : session.navStatus.url;
+      const captured = model.tabFavicons[tabId];
+      const capturedUrl =
+        captured !== undefined && url !== null && sameOrigin(captured.pageUrl, url)
+          ? captured.dataUrl
+          : null;
+      const src = [capturedUrl, faviconUrlForOrigin(url, 32)].find(
+        (source): source is string => source !== null && !model.failedFavicons.includes(source),
+      );
+      return src === undefined
+        ? icon(Globe2)
+        : h.img
+            .key(`favicon:${src}`)
+            .attr("src", src)
+            .attr("alt", "")
+            .attr("aria-hidden", "true")
+            .attr("draggable", "false")
+            .class("pointer-events-none size-3 shrink-0 rounded-sm object-contain")
+            .on("error", DiffViewMessage.FailedTabFavicon({ src }));
+    };
     const surfaceIcon = (surface: Surface) => {
       switch (surface.kind) {
         case "diff":
@@ -2020,6 +2284,7 @@ export const DiffViewNoDeps = Html.component({
         case "issue":
           return icon(CircleDot);
         case "preview":
+          return previewFavicon(surface.path);
         case "browser-new":
           return icon(Globe2);
         case "linked-thread":
@@ -2550,11 +2815,20 @@ export const DiffViewNoDeps = Html.component({
           return deviceAvailable && props.onScreen !== false
             ? LazyDevicePanel(h, {
                 key: surface.id,
-                props: { threadId, theme: props.theme },
-                onEmit: (event) =>
-                  event._tag === "ChangedDevice"
-                    ? DiffViewMessage.ChangedDeviceDetail({ id: surface.id, detail: event.detail })
-                    : DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
+                props: { threadId, theme: props.theme, target: surface.device ?? null },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "ChangedDevice":
+                      return DiffViewMessage.ChangedDeviceDetail({
+                        id: surface.id,
+                        detail: event.detail,
+                      });
+                    case "OpenedDevice":
+                      return DiffViewMessage.OpenedDeviceTab({ target: event.target });
+                    case "RequestedClose":
+                      return DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id });
+                  }
+                },
                 fallback: () =>
                   Empty(h, {
                     size: "compact",
@@ -2634,7 +2908,7 @@ export const DiffViewNoDeps = Html.component({
           // Mounted with `h`: a component nested under an element of the keep-alive
           // helper `s` never renders.
           return h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
-            surface.path.length > 0 &&
+            linkedPullRequests(model.relations).length > 1 &&
               h.div.class("flex shrink-0 items-center px-2 pt-1").children(
                 Button(h, {
                   variant: "ghost",
@@ -2893,6 +3167,7 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(RememberClosedViews.layer),
   Component.provide(DeferClosedView.layer),
   Component.provide(ClearPanelRestores.layer),
+  Component.provide(ClearAgentDevices.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),

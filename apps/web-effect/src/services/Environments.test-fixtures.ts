@@ -1,3 +1,4 @@
+import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Effect from "effect/Effect";
@@ -15,8 +16,14 @@ import {
   sortEntries,
 } from "./Environments.ts";
 
-/** Tests: a fixed set of environments whose RPC is unavailable (area services are memory). */
-export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
+/**
+ * Tests: a fixed set of environments whose RPC is unavailable (area services are memory).
+ * `connectionStates` gives an environment its supervisor state; the others report none.
+ */
+export const makeMemory = (
+  list: ReadonlyArray<EnvironmentEntry>,
+  connectionStates: ReadonlyMap<EnvironmentId, SupervisorConnectionState> = new Map(),
+) =>
   Layer.effect(
     Environments,
     Effect.gen(function* () {
@@ -51,7 +58,10 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         ),
         rpc: () => unavailable,
         retry: Effect.fn("Environments.retry")(function* () {}),
-        connectionState: () => Stream.empty,
+        connectionState: (environmentId) => {
+          const known = connectionStates.get(environmentId);
+          return known === undefined ? Stream.empty : Stream.make(known);
+        },
         setEnabled: Effect.fn("Environments.setEnabled")(function* () {}),
         setPinned: Effect.fn("Environments.setPinned")(function* (
           environmentId: EnvironmentId,

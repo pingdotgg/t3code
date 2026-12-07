@@ -1,21 +1,39 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { storedJson } from "../../lib/storage.ts";
 
 /** Per viewer, as apps/web's worktreeRepositoryChoiceStore: what each project's new worktrees take. */
 const WorktreeChoices = Schema.Struct({
   /** Per project, the repositories last chosen for a new worktree thread. */
-  chosenByProject: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  chosenByProject: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   /** Per project, the branch its repositories start from where they have it. */
-  baseBranchByProject: Schema.Record(Schema.String, Schema.String),
+  baseBranchByProject: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 type WorktreeChoices = typeof WorktreeChoices.Type;
 
+// apps/web's key, in the `{ state, version }` file its persisted store writes, so both apps
+// remember the same choices.
+const PersistedChoices = Schema.Struct({ state: WorktreeChoices, version: Schema.Number }).pipe(
+  Schema.decodeTo(
+    Schema.toType(WorktreeChoices),
+    SchemaTransformation.transform({
+      decode: (file) => file.state,
+      encode: (state) => ({ state, version: 0 }),
+    }),
+  ),
+);
+
 export const worktreeChoicesStore = storedJson(
-  "t3code.effect.worktree-repository-choices.v1",
-  WorktreeChoices,
+  "t3code:worktree-repository-choices:v1",
+  PersistedChoices,
 );
 
 const EMPTY_CHOICES: WorktreeChoices = { chosenByProject: {}, baseBranchByProject: {} };

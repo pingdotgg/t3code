@@ -229,11 +229,14 @@ export const activeFilterCount = (search: PullRequestsSearch) =>
     search.environmentId !== undefined,
   ].filter(Boolean).length;
 
+/** apps/web's pullRequestEntryViewer: the row's machine's viewer on its host. */
 function viewerFor(
   entry: SourceControlApi.ListedPullRequest,
   viewers: Record<string, string>,
 ): string | null {
-  return viewers[entry.host]?.toLowerCase() ?? null;
+  return (
+    (viewers[`${entry.environmentId} ${entry.host}`] ?? viewers[entry.host])?.toLowerCase() ?? null
+  );
 }
 
 function matchesLocalFilters(
@@ -393,6 +396,8 @@ export interface ListData {
   readonly providers: ReadonlyArray<PullRequestProviderSummary>;
   readonly refinedProjects: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
+  readonly failed: SourceControlApi.ListReadFailure | null;
+  readonly waiting: ReadonlyArray<SourceControlApi.ListReadWaiting>;
   readonly truncated: boolean;
 }
 
@@ -403,6 +408,8 @@ export const EMPTY_LIST: ListData = {
   providers: [],
   refinedProjects: [],
   errors: [],
+  failed: null,
+  waiting: [],
   truncated: false,
 };
 
@@ -462,6 +469,8 @@ export function listDataOf(
     providers: first?.providers ?? [],
     refinedProjects: pages.flatMap((page) => page.refinedProjects ?? []),
     errors: pages.flatMap((page) => page.errors),
+    failed: pages.find((page) => page.failed !== undefined)?.failed ?? null,
+    waiting: pages.flatMap((page) => page.waiting ?? []),
     truncated: last?.truncated ?? false,
   };
 }

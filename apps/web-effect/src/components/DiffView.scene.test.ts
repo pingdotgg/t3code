@@ -6,6 +6,8 @@ import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { DiffViewEvents, DiffViewNoDeps, TrapSheetFocus, trappedFocusTarget } from "./DiffView.ts";
+import { RightPanelStore } from "./app/appCommands.ts";
+import { emptyStore } from "./app/appState.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
 
 const props = {
@@ -32,7 +34,8 @@ describe("DiffView sheet", () => {
   it.effect("carries the thread details toggle, and lets the details popover take input", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(DiffViewNoDeps, props);
-      s.given((model) => ({ ...model, sheet: true }))
+      s.shared(RightPanelStore, emptyStore("rightPanel"))
+        .given((model) => ({ ...model, sheet: true }))
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
@@ -75,7 +78,8 @@ describe("DiffView sheet", () => {
   it.effect("leaves the toggle to the chat header while the panel sits inline", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(DiffViewNoDeps, props);
-      s.keepPending("config")
+      s.shared(RightPanelStore, emptyStore("rightPanel"))
+        .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
         .expect(Locator.attr("aria-label", "Toggle thread details panel"))
@@ -98,7 +102,8 @@ describe("DiffView linked-thread tab", () => {
         title: null,
       } as const;
       const s = yield* HtmlScene.make(DiffViewNoDeps, props);
-      s.given((model) => ({ ...model, surfaces: [surface], activeId: surface.id }))
+      s.shared(RightPanelStore, emptyStore("rightPanel"))
+        .given((model) => ({ ...model, surfaces: [surface], activeId: surface.id }))
         .keepPending("config")
         .keepPending("diffContext")
         .expectMount(resizeDrag)
@@ -109,6 +114,7 @@ describe("DiffView linked-thread tab", () => {
 
       const titled = yield* HtmlScene.make(DiffViewNoDeps, props);
       titled
+        .shared(RightPanelStore, emptyStore("rightPanel"))
         .given((model) => ({
           ...model,
           surfaces: [{ ...surface, title: "Audit tests" }],
@@ -119,6 +125,63 @@ describe("DiffView linked-thread tab", () => {
         .expectMount(resizeDrag)
         .expect(HtmlLocator.role("tab", { name: "Audit tests" }))
         .toExist();
+    }),
+  );
+});
+
+describe("DiffView browser tab favicon", () => {
+  const tabId = "tab-1";
+  const surface = { id: `browser:${tabId}`, kind: "preview", path: tabId, revealLine: 0 } as const;
+  const session = {
+    threadId: props.threadId,
+    tabId,
+    navStatus: { _tag: "Success", url: "https://example.com/docs", title: "Docs" },
+    canGoBack: false,
+    canGoForward: false,
+    runtime: "server",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+  } as const;
+  const provider = "https://www.google.com/s2/favicons?domain=example.com&sz=32";
+  const captured = "data:image/png;base64,AAAA";
+  const icon = Locator.tag("img");
+  const browserTab = (pageUrl: string | null) =>
+    HtmlScene.make(DiffViewNoDeps, props).pipe(
+      Effect.map((s) =>
+        s
+          .shared(RightPanelStore, emptyStore("rightPanel"))
+          .given((model) => ({
+            ...model,
+            surfaces: [surface],
+            activeId: surface.id,
+            sessions: { [tabId]: session },
+            serverBrowser: true,
+            tabFavicons:
+              pageUrl === null ? {} : { [tabId]: { dataUrl: captured, pageUrl, capturedAt: 1 } },
+          }))
+          .keepPending("config")
+          .keepPending("diffContext")
+          .expectMount(resizeDrag),
+      ),
+    );
+
+  it.effect("shows the public provider's icon without a capture of the page's origin", () =>
+    Effect.gen(function* () {
+      (yield* browserTab(null)).expect(icon).toHaveAttribute("src", provider);
+      (yield* browserTab("https://other.test/")).expect(icon).toHaveAttribute("src", provider);
+    }),
+  );
+
+  it.effect("shows the desktop's capture first, giving way as sources fail, as apps/web", () =>
+    Effect.gen(function* () {
+      (yield* browserTab("https://example.com/"))
+        .expect(icon)
+        .toHaveAttribute("src", captured)
+        .fire(icon, "error")
+        .expect(icon)
+        .toHaveAttribute("src", provider)
+        .fire(icon, "error")
+        .expect(icon)
+        .toBeAbsent();
     }),
   );
 });

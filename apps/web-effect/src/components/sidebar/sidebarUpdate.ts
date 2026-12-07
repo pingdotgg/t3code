@@ -65,6 +65,8 @@ import {
   findMenuItem,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
+import { UpdateUiState } from "../../lib/appsWebUiState.ts";
+import { folderExpanded, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
 import {
@@ -86,8 +88,6 @@ import {
 } from "./sidebarTree.ts";
 import {
   clampWidth,
-  StoredCollapsedFolders,
-  StoredProjectScope,
   StoredSearchHistory,
   StoredSettledShelf,
   StoredSidebarWidth,
@@ -472,14 +472,20 @@ const canMarkUnread = (thread: SidebarThread) =>
 export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
   SidebarDef.update(($) => {
     const current = $.model.projectScope;
-    if (scope.length === current.length && scope.every((ref) => includesProject(current, ref))) {
+    const keys = scopeKeysOf(scope, $.props.projects);
+    if (
+      scope.length === current.length &&
+      scope.every((ref) => includesProject(current, ref)) &&
+      keys.join("\n") === $.model.projectScopeKeys.join("\n")
+    ) {
       return $.model;
     }
     return $.evolve({
       projectScope: scope,
+      projectScopeKeys: keys,
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       olderSettled: { ...EMPTY_OLDER_SETTLED, generation: $.model.olderSettled.generation + 1 },
-    }).run(StoredProjectScope.save(scope));
+    }).run(UpdateUiState.make({ change: { _tag: "SetProjectScopeKeys", keys } }));
   });
 
 /**
@@ -494,13 +500,29 @@ export const revealedSelectedThread = (ref: ScopedThreadRef) =>
       : $.combine(scopedTo([])).evolve({ selection: [] });
   });
 
-/** Opens or closes a project's folder and saves which are closed. */
-export const toggledFolder = (project: ScopedProjectRef) =>
+/** apps/web's project filter and closed folders, now that the project rows they name loaded. */
+/** The rows the filter's apps/web keys name, now that the projects they name loaded. */
+export const resolvedProjectScope = SidebarDef.update(($) => {
+  const scope = scopeRefsOf($.model.projectScopeKeys, $.props.projects);
+  const current = $.model.projectScope;
+  return scope.length === current.length && scope.every((ref) => includesProject(current, ref))
+    ? $.model
+    : $.evolve({ projectScope: scope });
+});
+
+/** Opens or closes a project's folder, under every key apps/web keeps it by. */
+export const toggledFolder = (ref: ScopedProjectRef) =>
   SidebarDef.update(($) => {
-    const folders = includesProject($.model.collapsedFolders, project)
-      ? $.model.collapsedFolders.filter((ref) => !sameProjectRef(ref, project))
-      : [...$.model.collapsedFolders, project];
-    return $.evolve({ collapsedFolders: folders }).run(StoredCollapsedFolders.save(folders));
+    const project = $.props.projects.find((candidate) => sameProjectRef(candidate.ref, ref));
+    const ids = project?.layoutKeys?.expansion ?? [];
+    if (project === undefined || ids.length === 0) return $.model;
+    const expanded = !folderExpanded($.model.projectExpandedById, project);
+    return $.evolve({
+      projectExpandedById: (byId) => ({
+        ...byId,
+        ...Object.fromEntries(ids.map((id) => [id, expanded])),
+      }),
+    }).run(UpdateUiState.make({ change: { _tag: "SetProjectExpanded", ids, expanded } }));
   });
 
 /** The projects grouped under a project row, itself included. */

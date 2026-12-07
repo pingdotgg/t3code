@@ -28,6 +28,7 @@ import {
   DataThreadHit,
   DataKeybinding,
   DataStorageReport,
+  type DataDatabaseStatus,
   type DataProjectUpdate,
   DataModelOption,
   DataProviderSetup,
@@ -49,6 +50,7 @@ export interface SettingsDataMemorySeed {
   readonly providerSetups?: ReadonlyArray<DataProviderSetup>;
   readonly threads?: ReadonlyArray<Omit<DataThreadHit, "environmentId">>;
   readonly layoutCommands?: ReadonlyArray<WorktreeLayoutCommand>;
+  readonly databaseStorage?: DataDatabaseStatus;
   readonly storageCleanupReport?: StorageCleanupReport;
 }
 
@@ -391,7 +393,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
           yield* SubscriptionRef.set(reportRef, report);
           return report;
         }),
-        databaseStorage: Stream.make(null),
+        databaseStorage: Stream.make(seed?.databaseStorage ?? null),
         reclaimDatabaseSpace: Effect.void,
         webhookDelivery: ({ deliveryId }) =>
           Effect.succeed({

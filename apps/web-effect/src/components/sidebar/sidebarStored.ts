@@ -1,9 +1,9 @@
-import { ScopedProjectRef } from "@t3tools/contracts";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { UiAtom } from "effect/ui";
 import * as Schema from "effect/Schema";
 
-import { storedAtom, storedJson } from "../../lib/storage.ts";
+import { readUiState } from "../../lib/appsWebUiState.ts";
+import { storedAtom } from "../../lib/storage.ts";
 import {
   MAIN_COLUMN_MIN_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
@@ -13,8 +13,9 @@ import {
 // The sidebar's saved layout, kept in localStorage. The sidebar reads them and writes them with
 // their `set` Commands, so neither `init` nor `update` touches storage.
 
+// apps/web's SidebarProvider key and shape, so both apps open the sidebar as wide.
 export const StoredSidebarWidth = UiAtom.share(
-  storedAtom("t3code:sidebar:width", Schema.Number, () => SIDEBAR_DEFAULT_WIDTH),
+  storedAtom("chat_thread_sidebar_width", Schema.Number, () => SIDEBAR_DEFAULT_WIDTH),
   { name: "StoredSidebarWidth", schema: Schema.Number },
 );
 
@@ -49,18 +50,19 @@ export const searchQueriesOf = (stored: SearchHistory) =>
   readSearchQueryHistory(stored.state.queries);
 
 /**
- * The project filter and the folders closed in the folder view. Seeded into the
- * Model at mount and saved on each change, like apps/web's `sidebarProjectScopeKeys` and
- * `projectExpandedById`.
+ * The project filter, the folders closed in the folder view and the manual project order, as
+ * apps/web's UI state keeps them for both apps. The filter's rows are found once the projects
+ * its keys name have loaded.
  */
-export const StoredProjectScope = storedJson(
-  "t3code:sidebar:project-scope",
-  Schema.Array(ScopedProjectRef),
-);
-export const StoredCollapsedFolders = storedJson(
-  "t3code:sidebar:collapsed-folders",
-  Schema.Array(ScopedProjectRef),
-);
+export const initialProjectLayout = () => {
+  const ui = readUiState();
+  return {
+    projectScope: [],
+    projectScopeKeys: ui.sidebarProjectScopeKeys,
+    projectExpandedById: ui.projectExpandedById,
+    projectOrder: ui.projectOrder,
+  };
+};
 
 /**
  * apps/web's `resolveThreadSidebarMinimumWidth`: never narrower than the header's title, and wider

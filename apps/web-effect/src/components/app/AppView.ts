@@ -60,7 +60,7 @@ import {
   threadContextOf,
 } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
-import { projectDisplayTitle } from "../../lib/projectGroups.ts";
+import { historyProjectKeyOf, projectDisplayTitle } from "../../lib/projectGroups.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
@@ -412,6 +412,9 @@ export function AppView(
             ? m(msg("No project"))
             : ""
           : projectDisplayTitle(project, model.projects, model.projectGrouping),
+      ...(project === null
+        ? {}
+        : { historyProjectKey: historyProjectKeyOf(project, model.projectGrouping) }),
       environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
       cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
@@ -824,6 +827,7 @@ export function AppView(
             projects: rows.projects,
             threads: rows.threads,
             archivedThreads: rows.archivedThreads,
+            projectSortOrder: model.projectSortOrder,
             olderSettled: model.olderSettled,
             olderSettledCuts: model.olderSettledCuts,
             theme: model.theme,
@@ -1070,6 +1074,13 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             return AppMessage.RequestedAddProject();
           case "RequestedNewThreadInProject":
             return AppMessage.RequestedNewThreadInProject({ project: event.project });
+          case "ChangedThread":
+            return route._tag === "Draft"
+              ? AppMessage.ChangedDraftThread({
+                  draftId: route.params.draftId,
+                  thread: event.thread,
+                })
+              : undefined;
           default:
             return undefined;
         }

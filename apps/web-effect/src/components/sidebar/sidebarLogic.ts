@@ -831,13 +831,6 @@ export function sortProjectsByActivity(
     .map(({ project }) => project);
 }
 
-export function sortProjects(projects: ReadonlyArray<SidebarProject>): SidebarProject[] {
-  return projects.toSorted(
-    (a, b) =>
-      Number(b.pinned === true) - Number(a.pinned === true) || a.title.localeCompare(b.title),
-  );
-}
-
 export function filterProjectsByQuery(
   projects: ReadonlyArray<SidebarProject>,
   query: string,

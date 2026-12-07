@@ -10,7 +10,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import type { View } from "effect/ui";
+import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -45,6 +45,8 @@ import type {
 import { RUNTIME_MODE_CONFIG } from "../../domain/composer/composerLogic.ts";
 import { ComposerMessage, type ComposerProps, type ComposerView } from "./composerState.ts";
 import { type UsageLimitsBanner, usageLimitsBannerItem } from "./ComposerUsageLimits.ts";
+import { AutoBalanceUpdateBanner } from "./AutoBalanceUpdateBanner.ts";
+import type { BannerMachine } from "../../domain/updates/versionSkew.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -53,19 +55,24 @@ export type ComposerBannerVariant = "default" | "error" | "info" | "success" | "
 /** The machine's notices come first, then what needs you; rows never trade places. */
 export type ComposerBannerGroup = "environment" | "attention";
 
-export interface ComposerBannerItem {
+export interface BannerCardItem<Msg, R = never> {
   readonly id: string;
   readonly variant: ComposerBannerVariant;
   readonly group?: ComposerBannerGroup;
-  readonly icon: View.Content<ComposerMessage>;
-  readonly title: string;
-  readonly description?: string | View.Content<ComposerMessage> | null;
+  readonly icon: View.Content<Msg>;
+  readonly title: string | View.Content<Msg, R>;
+  readonly description?: string | View.Content<Msg> | null;
   /** Makes the description a button, as apps/web's reply banner links to the quoted response. */
-  readonly descriptionPress?: ComposerMessage;
-  readonly actions?: View.Children<ComposerMessage, never>;
-  readonly dismiss?: { readonly label: string; readonly message: ComposerMessage };
+  readonly descriptionPress?: Msg;
+  readonly actions?: View.Children<Msg, never>;
+  readonly dismiss?: { readonly label: string; readonly message: Msg };
   /** apps/web's banner children: content under the row, such as the usage limits' windows. */
-  readonly body?: View.Content<ComposerMessage>;
+  readonly body?: View.Content<Msg>;
+}
+
+export interface ComposerBannerItem<R = never> extends BannerCardItem<ComposerMessage> {
+  /** A card a component draws itself, with its own state, in place of this item's fields. */
+  readonly card?: View.Content<ComposerMessage, R>;
 }
 
 const GROUPS: ReadonlyArray<ComposerBannerGroup> = ["environment", "attention"];
@@ -138,7 +145,7 @@ const CONTENT =
 const ACTIONS =
   "col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1 group-data-[composer-banner-layout=wrap-actions]/banner-row:ms-auto min-w-14 sm:min-w-12";
 
-const NoticeCard = (h: H, item: ComposerBannerItem) => {
+export const NoticeCard = <Msg, R = never>(h: Html.H<Msg>, item: BannerCardItem<Msg, R>) => {
   const hasActions = (item.actions ?? []).some(Boolean) || item.dismiss !== undefined;
   return h.div
     .attr("data-slot", "composer-banner")
@@ -206,13 +213,26 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
     );
 };
 
+/** One card's place in the stack, where consecutive cards join edge to edge. */
+export const BannerAttachment = <Msg, R = never>(
+  h: Html.H<Msg>,
+  key: string,
+  card: View.Content<Msg, R>,
+) =>
+  h.div
+    .key(key)
+    .attr("data-slot", "composer-banner-attachment")
+    .attr("data-composer-banner-stack", "true")
+    .class(ATTACHMENT, FADE_IN)
+    .children(card);
+
 /**
  * apps/web's ComposerBannerStack in its Dock: each notice is its own attached card, consecutive
  * cards join edge to edge, and the last tucks under the composer surface below it.
  */
-export const ComposerBannerStack = <R = never, P = never>(
+export const ComposerBannerStack = <R = never, RC = never, P = never>(
   h: H,
-  items: ReadonlyArray<ComposerBannerItem>,
+  items: ReadonlyArray<ComposerBannerItem<RC>>,
   /** apps/web's top drawer, such as an open question: the last card, against the composer. */
   drawer: View.Content<ComposerMessage, R> | null = null,
   /** apps/web's shoulder tab beside the cards, such as the stash badge. */
@@ -229,14 +249,7 @@ export const ComposerBannerStack = <R = never, P = never>(
     .class(DOCK)
     .children(
       h.div.class(COLUMN).children(
-        ordered.map((item) =>
-          h.div
-            .key(item.id)
-            .attr("data-slot", "composer-banner-attachment")
-            .attr("data-composer-banner-stack", "true")
-            .class(ATTACHMENT, FADE_IN)
-            .children(NoticeCard(h, item)),
-        ),
+        ordered.map((item) => BannerAttachment(h, item.id, item.card ?? NoticeCard(h, item))),
         player !== null &&
           h.div
             .key("read-aloud")
@@ -803,6 +816,10 @@ export const composerBannerItems = (
     /** A disconnect is on its way, so its action is disabled. */
     readonly disconnecting: boolean;
     readonly extensionStatuses: ReadonlyArray<string>;
+    /** apps/web's auto-balance update notice's machines; empty hides it. */
+    readonly autoBalanceUpdates: ReadonlyArray<BannerMachine>;
+    /** Its Update all still runs, so it stays to report the outcome. */
+    readonly autoBalanceUpdatesRunning: boolean;
     /** apps/web's opened usage limits panel, with the report its server config gives. */
     readonly usageLimits: UsageLimitsBanner | null;
     /** This thread's Codex `/feedback` submissions, which apps/web lists first. */
@@ -810,12 +827,13 @@ export const composerBannerItems = (
     readonly props: ComposerProps;
     readonly m: M;
   },
-): ReadonlyArray<ComposerBannerItem> => {
+): ReadonlyArray<ComposerBannerItem<Component.Requirements<typeof AutoBalanceUpdateBanner>>> => {
   const { model, m, props } = input;
-  const items: Array<ComposerBannerItem> = input.feedback.flatMap((submission) => {
-    const item = feedbackItem(h, submission, m);
-    return item === null ? [] : [item];
-  });
+  const items: Array<ComposerBannerItem<Component.Requirements<typeof AutoBalanceUpdateBanner>>> =
+    input.feedback.flatMap((submission) => {
+      const item = feedbackItem(h, submission, m);
+      return item === null ? [] : [item];
+    });
   const fallback = props.modelFallback ?? null;
   if (fallback !== null && model.dismissedFallback !== fallback.key) {
     items.push(modelFallbackItem(h, model, fallback, m));
@@ -961,6 +979,23 @@ export const composerBannerItems = (
             },
           }
         : {}),
+    });
+  }
+  // apps/web adds its auto-balance update notice last among the machine's notices.
+  if (
+    (props.autoBalanceUpdateEnvironments ?? []).length > 0 &&
+    (input.autoBalanceUpdates.length > 0 || input.autoBalanceUpdatesRunning)
+  ) {
+    items.push({
+      id: "auto-balance-server-updates",
+      variant: "default",
+      group: "environment",
+      icon: h.span,
+      title: "",
+      card: AutoBalanceUpdateBanner(h, {
+        key: "auto-balance-server-updates",
+        props: { machines: input.autoBalanceUpdates },
+      }),
     });
   }
   if (model.limitRecovery !== null) items.push(limitRecoveryItem(h, model, model.limitRecovery, m));

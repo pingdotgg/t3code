@@ -518,6 +518,8 @@ export const makeMemory = (environmentId: EnvironmentId) =>
       const now = "2026-11-27T00:00:00.000Z";
 
       return {
+        listEnvironmentIds: () => Effect.succeed([environmentId]),
+        retryPullRequestLists: Effect.void,
         listPullRequests: (input) =>
           Ref.get(prsRef).pipe(
             Effect.map((prs) => {

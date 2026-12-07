@@ -54,6 +54,13 @@ export const PendingReviewComment = Schema.Struct({
 });
 export type PendingReviewComment = typeof PendingReviewComment.Type;
 
+/** apps/web's saved PendingReviewComment: the host's draft and its id; this app adds its label. */
+export const SavedReviewComment = Schema.Struct({
+  ...PullRequestReviewCommentDraft.fields,
+  id: Schema.String,
+  label: Schema.optional(Schema.String),
+});
+
 const ThreadReplies = Schema.Struct({
   comments: Schema.Array(PullRequestThreadComment),
   nextCursor: Schema.NullOr(Schema.String),
@@ -93,6 +100,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   composerOpen: Schema.Boolean,
   composerMode: Schema.Literals(["comment", "review"]),
   commentDraft: Schema.String,
+  /** apps/web's review summary, kept apart from the comment form's text. */
+  reviewSummary: Schema.String,
   reviewVerdict: PullRequestReviewVerdict,
   pendingComments: Schema.Array(PendingReviewComment),
   editingTitle: Schema.NullOr(Schema.String),
@@ -180,8 +189,13 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   RequestedCloseComposer: {},
   SelectedComposerMode: { mode: Schema.Literals(["comment", "review"]) },
   UpdatedCommentDraft: { value: Schema.String },
-  /** The unsent comment kept for this pull request, read as the panel opens. */
-  RestoredCommentDraft: { body: Schema.NullOr(Schema.String) },
+  UpdatedReviewSummary: { value: Schema.String },
+  /** The unsent comment, review summary and line comments kept for this pull request. */
+  RestoredCommentDraft: {
+    body: Schema.NullOr(Schema.String),
+    summary: Schema.NullOr(Schema.String),
+    comments: Schema.Array(SavedReviewComment),
+  },
   SelectedReviewVerdict: { verdict: PullRequestReviewVerdict },
   PressedSubmitComment: {},
   PressedCommentAndAction: { action: Schema.Literals(["close", "reopen"]) },

@@ -2,11 +2,13 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { Command, UiAtom } from "effect/ui";
 
-import { storedAtom } from "../../lib/storage.ts";
+import { readAppsWebIndexedDbValue } from "../../lib/appsWebIndexedDb.ts";
+import { readStoredText, storedAtom } from "../../lib/storage.ts";
 
 // apps/web's browserHistoryStore: the pages a project's browser tabs visited, newest first, which
 // a blank tab offers as "Recently used". Kept in this browser's localStorage, one key per project.
@@ -25,8 +27,9 @@ const MAX_URL_LENGTH = 2048;
 /** How many recents a blank tab lists. */
 export const RECENT_URL_LIMIT = 8;
 
+const storageKey = (key: string) => `t3code.effect.browserHistory:${key}`;
 const historyAtom = Atom.family((key: string) =>
-  storedAtom(`t3code.effect.browserHistory:${key}`, BrowserHistoryEntries, () => []),
+  storedAtom(storageKey(key), BrowserHistoryEntries, () => []),
 );
 
 export const StoredBrowserHistory = UiAtom.family(historyAtom, {
@@ -41,9 +44,9 @@ export const StampVisit = Command.make(
   ({ url }) => Effect.map(Clock.currentTimeMillis, (at) => ({ url, at })),
 );
 
-/** Whose history a tab records into: its project's, else its own thread's. */
-export const browserHistoryKey = (threadId: string, projectId: string | undefined) =>
-  projectId === undefined ? `thread:${threadId}` : `project:${projectId}`;
+/** Whose history a tab records into: its project group's, as apps/web's, else its own thread's. */
+export const browserHistoryKey = (threadId: string, projectKey: string | undefined) =>
+  projectKey === undefined ? `thread:${threadId}` : `project:${projectKey}`;
 
 /** Incognito visits stay out of the persisted history, as in apps/web. */
 export const recordsHistory = (profileId: string | undefined) =>
@@ -86,3 +89,87 @@ export const removeVisit = (
 /** The entries a blank tab lists. */
 export const recentEntries = (entries: ReadonlyArray<BrowserHistoryEntry>) =>
   entries.filter((entry) => URL.canParse(entry.url)).slice(0, RECENT_URL_LIMIT);
+
+// apps/web's browserHistoryStore: one IndexedDB record (localStorage before, or where IndexedDB
+// is denied) holding each project's visits and which project each thread's tabs recorded into.
+const APPS_WEB_HISTORY_KEY = "t3code:browser-history:v1";
+const AppsWebHistory = Schema.Struct({
+  byProjectKey: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)),
+  projectKeyByThreadKey: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+type AppsWebHistory = typeof AppsWebHistory.Type;
+const decodeAppsWebHistory = Schema.decodeUnknownOption(AppsWebHistory);
+const decodeLegacyFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ state: AppsWebHistory })),
+);
+const decodeEntry = Schema.decodeUnknownOption(BrowserHistoryEntry);
+
+/**
+ * The visits apps/web recorded under the project group `projectKey` (its deriveHistoryProjectKey),
+ * or, for a thread without one, under the project apps/web registered the thread to; newest
+ * first, as this app keeps them (apps/web's migratePersistedBrowserHistoryState).
+ */
+export const appsWebHistoryFor = (
+  history: ReadonlyArray<AppsWebHistory>,
+  threadId: string,
+  projectKey: string | null = null,
+): ReadonlyArray<BrowserHistoryEntry> => {
+  const suffix = `:${threadId}`;
+  const entries = history.flatMap((file) => {
+    const key =
+      projectKey ??
+      Object.entries(file.projectKeyByThreadKey ?? {}).find(([threadKey]) =>
+        threadKey.endsWith(suffix),
+      )?.[1];
+    return key === undefined ? [] : (file.byProjectKey[key] ?? []);
+  });
+  const visits = entries.flatMap((raw) => {
+    const entry = Option.getOrNull(decodeEntry(raw));
+    const url = entry === null ? null : normalizeHistoryUrl(entry.url);
+    if (entry === null || url === null || !Number.isFinite(entry.lastVisitedAt)) return [];
+    return [{ ...entry, url }];
+  });
+  return withAppsWebHistory([], visits);
+};
+
+/**
+ * On a history's first use here, the visits apps/web recorded for the thread's project; nothing
+ * once this app has kept a history of its own under `key`.
+ */
+export const ImportAppsWebHistory = Command.make(
+  "t3/preview/ImportAppsWebHistory",
+  {
+    args: { key: Schema.String, threadId: Schema.String, projectKey: Schema.NullOr(Schema.String) },
+  },
+  ({ key, threadId, projectKey }) =>
+    readStoredText(storageKey(key)) !== null
+      ? Effect.succeed<ReadonlyArray<BrowserHistoryEntry>>([])
+      : Effect.map(
+          readAppsWebIndexedDbValue(APPS_WEB_HISTORY_KEY, "history", APPS_WEB_HISTORY_KEY),
+          (saved) =>
+            appsWebHistoryFor(
+              [
+                ...Option.toArray(decodeAppsWebHistory(saved)),
+                ...Option.toArray(decodeLegacyFile(readStoredText(APPS_WEB_HISTORY_KEY))).map(
+                  (file) => file.state,
+                ),
+              ],
+              threadId,
+              projectKey,
+            ),
+        ),
+);
+
+/** `current` with apps/web's visits joined in: one entry per page, newest first. */
+export function withAppsWebHistory(
+  current: ReadonlyArray<BrowserHistoryEntry>,
+  imported: ReadonlyArray<BrowserHistoryEntry>,
+): ReadonlyArray<BrowserHistoryEntry> {
+  const byUrl = new Map<string, BrowserHistoryEntry>();
+  for (const entry of [...current, ...imported].toSorted(
+    (a, b) => b.lastVisitedAt - a.lastVisitedAt,
+  )) {
+    if (!byUrl.has(entry.url)) byUrl.set(entry.url, entry);
+  }
+  return [...byUrl.values()].slice(0, MAX_ENTRIES);
+}

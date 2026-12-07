@@ -6,6 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { JSX_SEEDS, messagesFromJsx } from "../src/i18n/jsxSeeds.ts";
+
 type Catalog = Record<string, unknown>;
 
 const appDir = NodePath.resolve(import.meta.dirname, "..");
@@ -29,6 +31,24 @@ for (const locale of config.locales as ReadonlyArray<string>) {
     if (JSON.stringify(translated) === JSON.stringify(value)) continue;
     catalog[key] = translated;
     seeded += 1;
+  }
+  // apps/web's <T> strings with markup: web-effect's outer message and element messages.
+  for (const seed of JSX_SEEDS) {
+    const expected = [seed, ...seed.slots];
+    if (
+      expected.some((entry) => JSON.stringify(english[entry.key]) !== JSON.stringify(entry.english))
+    ) {
+      console.warn(`${seed.key}: its English no longer matches the seed table; skipped`);
+      continue;
+    }
+    const messages = messagesFromJsx(seed, web[seed.web]);
+    if (messages === null) continue;
+    for (const [key, value] of Object.entries(messages)) {
+      if (JSON.stringify(catalog[key]) !== JSON.stringify(english[key])) continue;
+      if (JSON.stringify(value) === JSON.stringify(catalog[key])) continue;
+      catalog[key] = value;
+      seeded += 1;
+    }
   }
   NodeFS.writeFileSync(file, `${JSON.stringify(catalog, null, 2)}\n`);
   console.log(`${locale}: ${seeded} translations taken from apps/web`);

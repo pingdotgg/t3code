@@ -19,7 +19,11 @@ import {
 import * as Schema from "effect/Schema";
 import { AskDraft, PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
-import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
+import {
+  CitedContextRecord,
+  ModelOptionSelection,
+  ThreadMention,
+} from "../../domain/composer/composerSchemas.ts";
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
 import { QuestionAnswers, QuestionAttachments, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
@@ -27,6 +31,7 @@ import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
+import { DeviceTabTarget } from "../device/deviceTarget.ts";
 import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
@@ -57,6 +62,8 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   ReplaceDraftWithLinkedPrompt: {},
   /** Open the terminal drawer on this terminal. */
   RevealTerminal: { terminalId: Schema.String },
+  /** A `script.<id>.run` shortcut: run the project's script, as apps/web's chat route does. */
+  RunProjectScript: { scriptId: Schema.String },
 });
 export type ThreadAsk = typeof ThreadAsk.Type;
 
@@ -109,7 +116,15 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedStopComposer: {},
   /** The composer's "Resume thread", or Enter in its empty draft. */
   RequestedResumeComposer: {},
-  SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  SelectedComposerModel: {
+    provider: ProviderInstanceId,
+    model: Schema.String,
+    options: Schema.optional(Schema.Array(ModelOptionSelection)),
+  },
+  /** The thread took the draft's model pick, which the draft then lets go of. */
+  AppliedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** The thread refused the pick; the draft keeps it for the next message to carry. */
+  FailedComposerModel: { message: Schema.NullOr(Schema.String) },
   SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
   SelectedRuntimeMode: { runtimeMode: RuntimeMode },
   PressedApprovalDecision: { requestId: RuntimeRequestId, decision: ProviderApprovalDecision },
@@ -185,6 +200,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },
   ClosedFloatingPreview: {},
+  /** The device this thread floats over its chat, as apps/web's floating devices hold it. */
+  ChangedFloatingDevice: { target: Schema.NullOr(DeviceTabTarget) },
+  ClosedFloatingDevice: {},
+  ExpandedFloatingDevice: {},
   EndedFloatingPreview: { openerTabId: Schema.NullOr(Schema.String) },
   ExpandedFloatingPreview: {},
   RequestedOpenFileInPanel: {

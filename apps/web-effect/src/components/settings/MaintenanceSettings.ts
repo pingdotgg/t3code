@@ -672,7 +672,11 @@ export const MaintenanceSettings = Html.component({
           ],
         }),
         DataStorageCleanup(h, {
-          props: { settings, environmentLabel: h.props.serverSummary?.environmentLabel ?? "" },
+          props: {
+            settings,
+            environmentLabel: h.props.serverSummary?.environmentLabel ?? "",
+            environmentId: h.props.serverSummary?.environmentId ?? null,
+          },
           onEmit: {
             RequestedSettingsChange: ({ patch }) =>
               MaintenanceSettingsMessage.RequestedSettingsChangeStorageCleanup({ patch }),

@@ -26,6 +26,10 @@ import * as Schema from "effect/Schema";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { actionFailure, actionSuccess, type ChangeRequestTerm } from "./presentation.ts";
 import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
+import {
+  GetCachedPullRequestDetail,
+  writePullRequestDetailSnapshot,
+} from "./pullRequestDetailCache.ts";
 
 /** A review thread's id on the forge; not a T3 `ThreadId`. */
 export const ReviewThreadId = PullRequestReviewThread.fields.id;
@@ -149,7 +153,13 @@ export class GetPullRequestDetail extends Query.Service<GetPullRequestDetail>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference }) => api.pullRequestDetail(toPullRequestRef(reference));
+      return ({ reference }) =>
+        api.pullRequestDetail(toPullRequestRef(reference)).pipe(
+          // apps/web's cold-start snapshot, which the next open paints from.
+          Effect.tap((detail) =>
+            Effect.sync(() => writePullRequestDetailSnapshot(reference, detail)),
+          ),
+        );
     }),
   );
 }
@@ -242,6 +252,7 @@ export class GetReviewGuidesEnabled extends Query.Service<GetReviewGuidesEnabled
 export const pullRequestDetailQueries = Layer.mergeAll(
   GetPullRequestDetail.layer,
   GetPullRequestActivity.layer,
+  GetCachedPullRequestDetail.layer,
   GetPullRequestStack.layer,
   GetPullRequestLinkedThreads.layer,
   GetReviewGuidesEnabled.layer,

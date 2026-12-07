@@ -26,6 +26,7 @@ import {
   LoadBranchChanges,
   UpdateItemSettings,
 } from "./ThreadDetailsCard.ts";
+import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import {
   ThreadDetailsIssuesExpanded,
   ThreadDetailsPullRequestsExpanded,
@@ -66,6 +67,7 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
@@ -113,7 +115,8 @@ it.effect(
         threadId: null,
         projectId: ProjectId.make("project-1"),
       });
-      s.shared(ThreadDetailsPullRequestsExpanded, false)
+      s.shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
         .shared(ThreadDetailsIssuesExpanded, false)
         .expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
@@ -148,6 +151,7 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
@@ -193,6 +197,7 @@ it.effect("keeps a thread's expanded issue list open across mounts, per thread",
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, true)
       .keepPending("vcs")
@@ -322,6 +327,7 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
 
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
@@ -359,7 +365,8 @@ it.effect(
       const revisioned = { ...props, workspaceRevision: "turn-1" };
       const load = { environmentId: props.environmentId, cwd: props.cwd, threadId: props.threadId };
       const s = yield* HtmlScene.make(ThreadDetailsCard, revisioned);
-      s.shared(ThreadDetailsPullRequestsExpanded, false)
+      s.shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
         .shared(ThreadDetailsIssuesExpanded, false)
         .expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })

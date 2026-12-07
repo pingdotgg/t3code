@@ -4,7 +4,9 @@ import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -12,7 +14,8 @@ import { AtomRegistry } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";
-import { PersistStoredValue } from "../lib/storage.ts";
+import { UpdateUiState } from "../lib/appsWebUiState.ts";
+import { groupProjects } from "../lib/projectGroups.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
@@ -113,8 +116,8 @@ const settled = (
       : row,
   );
 
-const story = () =>
-  Story.start(SidebarNoDeps, props)
+const story = (start: SidebarProps = props) =>
+  Story.start(SidebarNoDeps, start)
     .shared(I18n, { locale: "en" })
     .shared(SidebarClock, NOW)
     .shared(StoredSidebarWidth, 256)
@@ -220,8 +223,12 @@ describe("Sidebar", () => {
           Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-3" })),
         );
       }).pipe(
-        Effect.provide(Router.memory({ routes: AppRoute, url: "/workflows" })),
-        Effect.provide(AtomRegistry.layer),
+        Effect.provide(
+          Layer.mergeAll(
+            Router.memory({ routes: AppRoute, url: "/workflows" }),
+            AtomRegistry.layer,
+          ),
+        ),
       ),
   );
 
@@ -469,14 +476,14 @@ describe("Sidebar", () => {
     const outside = projects[1]!.ref;
     const s = story()
       .send(SidebarMessage.SelectedProjectFilter({ project: outside }))
-      .resolve(PersistStoredValue, Component.noop);
+      .resolve(UpdateUiState, Component.noop);
     assert.deepStrictEqual(s.model.projectScope, [outside]);
     assert.include(
       s.subscriptions,
       `revealSelectedThread:${JSON.stringify(threadKey(first!.ref))}`,
     );
     s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref })).resolve(
-      PersistStoredValue,
+      UpdateUiState,
       Component.noop,
     );
     assert.deepStrictEqual(s.model.projectScope, []);
@@ -882,4 +889,59 @@ describe("Sidebar", () => {
       { olderSettledBefore: "2026-11-20T00:00:00.000Z", environmentLabel: "Build box" },
     );
   });
+});
+
+it("folders, the filter and the manual order live in apps/web's UI state, under its keys", () => {
+  // As appShells groups them, each row carries the keys apps/web keeps its choices under.
+  const keyed = groupProjects(
+    projects,
+    [],
+    { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    null,
+  ).projects.map(sidebarProjectOf);
+  const [codething, effect, website] = keyed;
+  const groupKey = (row: (typeof keyed)[number]) => row.layoutKeys!.project;
+  const physical = (row: (typeof keyed)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
+  // As apps/web's uiStateStore saves it.
+  const values = new Map([
+    [
+      "t3code:ui-state:v1",
+      JSON.stringify({
+        projectExpandedById: { [groupKey(effect!)]: false },
+        projectOrder: [physical(website!), physical(codething!)],
+        threadLastVisitedAtById: {},
+        defaultAdvertisedEndpointKey: null,
+        sidebarProjectScopeKeys: [groupKey(codething!)],
+        sidebarProjectScopeKey: groupKey(codething!),
+        pullRequestMergeMethod: "merge",
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  const s = (() => {
+    try {
+      return story({ ...props, projects: keyed });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  })();
+  assert.deepStrictEqual(s.model.projectOrder, [physical(website!), physical(codething!)]);
+  assert.deepStrictEqual(s.model.projectExpandedById, { [groupKey(effect!)]: false });
+  // The filter's rows are found once the projects its keys name are listed.
+  const key = s.current.subscriptions().find((entry) => entry.includes("projectScope"));
+  assert.isDefined(key);
+  s.subscription(key!, SidebarMessage.ResolvedProjectScope());
+  assert.deepStrictEqual(s.model.projectScope, [codething!.ref]);
+
+  // Opening the folder saves it under every key apps/web reads for it.
+  s.send(SidebarMessage.ToggledProjectFolder({ project: effect!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectExpanded", ids: effect!.layoutKeys!.expansion, expanded: true },
+  });
+  s.resolve(UpdateUiState, Component.noop);
+  s.send(SidebarMessage.ToggledProjectInFilter({ project: website!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectScopeKeys", keys: [groupKey(codething!), groupKey(website!)] },
+  });
+  s.resolve(UpdateUiState, Component.noop);
 });

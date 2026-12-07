@@ -4,6 +4,7 @@ import {
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
   type EnvironmentId,
+  type EnvironmentContextRecord,
   type FileContextRecord,
   type ImageContextRecord,
   type KnownComposerContextRecord,
@@ -221,7 +222,9 @@ export interface PastedAttachmentImport {
 
 export interface PastedContextImport {
   readonly text: string;
-  readonly annotations: ReadonlyArray<PreviewAnnotationContextRecord | TerminalContextRecord>;
+  readonly annotations: ReadonlyArray<
+    PreviewAnnotationContextRecord | TerminalContextRecord | EnvironmentContextRecord
+  >;
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadMentions: ReadonlyArray<ThreadMention>;
   readonly attachments: ReadonlyArray<PastedAttachmentImport>;
@@ -253,7 +256,9 @@ export function importPastedContext(input: {
   let nextId = 0;
   const freshId = () => input.ids[nextId++] ?? `paste-${nextId}`;
   const rewritten = new Map<string, string>();
-  const annotations: Array<PreviewAnnotationContextRecord | TerminalContextRecord> = [];
+  const annotations: Array<
+    PreviewAnnotationContextRecord | TerminalContextRecord | EnvironmentContextRecord
+  > = [];
   const reviewComments: Array<ReviewCommentContext> = [];
   const threadMentions: Array<ThreadMention> = [];
   const attachments: Array<PastedAttachmentImport> = [];
@@ -379,6 +384,12 @@ export function importPastedContext(input: {
             : { environmentId: record.environmentId }),
         });
         rewritten.set(record.contextId, toKindScopedComposerContextId("thread", record.threadId));
+        break;
+      }
+      // A machine means the same machine from any thread, so a pasted one is kept as it was.
+      case "environment": {
+        annotations.push(record);
+        rewritten.set(record.contextId, record.contextId);
         break;
       }
       case "image":

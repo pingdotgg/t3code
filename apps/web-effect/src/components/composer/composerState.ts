@@ -273,6 +273,11 @@ export const ComposerProps = Schema.Struct({
    */
   canResume: Schema.optional(Schema.Boolean),
   /**
+   * apps/web's autoUpdateEnvironments: while load balancing picks a new thread's machine, the
+   * project's machines whose server updates the composer's notice covers.
+   */
+  autoBalanceUpdateEnvironments: Schema.optional(Schema.Array(EnvironmentId)),
+  /**
    * apps/web's modelFallbackBannerItem, for a draft started on a fallback model because the
    * default provider is out of usage. `key` names the fallback window a dismissal hides.
    */
@@ -618,6 +623,8 @@ export const ComposerModel = Schema.Struct({
   expandedSubProviders: Schema.Array(Schema.String),
   defaultRuntimeMode: RuntimeModeValue,
   optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
+  /** apps/web's stickyOptionsByModelByProvider, by `modelKey`: each model's last picked traits. */
+  stickyOptions: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
   freshSession: Schema.Boolean,
   keepFullHistory: Schema.Boolean,
@@ -1291,7 +1298,12 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   DismissedHandoff: { handoffId: Schema.String },
   /** ArrowUp went past the oldest loaded prompt; load `promptHistoryEarlier`. */
   RequestedEarlierPrompts: {},
-  SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** `options` are the traits last chosen for the model, which it starts with. */
+  SelectedModel: {
+    provider: ProviderInstanceId,
+    model: Schema.String,
+    options: Schema.optional(Schema.Array(ModelOptionSelection)),
+  },
   /** Shift-picked models to also start the prompt on, each in its own thread. */
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
   SelectedInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },

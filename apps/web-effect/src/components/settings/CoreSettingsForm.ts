@@ -34,6 +34,7 @@ import { GetSpeechCatalog } from "../../queries/settings/GetSpeechCatalog.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveVoiceEnvironments } from "../../queries/settings/LiveVoiceEnvironments.ts";
 import type { CoreVoiceEnvironment } from "../../services/SettingsCoreApi.ts";
+import { rememberEnabledGrouping } from "./projectGroupingMemory.ts";
 import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { LiveCloudAuth } from "../../queries/settings/LiveCloudAuth.ts";
 import {
@@ -869,7 +870,10 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         ReceivedServerState: ($, { state }) => $.evolve({ server: state, serverError: null }),
         FailedServerState: ($, { message }) => $.evolve({ serverError: message }),
         ChangedClientSettings: ($, { patch }) =>
-          $.evolve({ error: null }).run(UpdateClientSettings.make({ patch })),
+          $.evolve({ error: null }).run(
+            UpdateClientSettings.make({ patch }),
+            ...rememberEnabledGrouping(patch),
+          ),
         ChangedDevicePreferences: ($, { patch }) => $.run(UpdateDevicePreferences.make({ patch })),
         ChangedServerSettings: ($, { patch }) =>
           $.model.server === null

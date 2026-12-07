@@ -75,6 +75,7 @@ import {
 import { IssueDetailGhost } from "./IssueDetailGhost.ts";
 import { ThreadLinkPickerDialog } from "./ThreadLinkPicker.ts";
 import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
+import { commentDraftKey, commentDrafts } from "./issueCommentDrafts.ts";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
@@ -133,10 +134,8 @@ export type IssueDetailPanelProps = typeof IssueDetailPanelProps.Type;
 const IssueCommentDraft = Schema.Struct({ body: Schema.String, audience: IssueCommentAudience });
 type IssueCommentDraft = typeof IssueCommentDraft.Type;
 
-// apps/web's commentDrafts atom: in memory, per issue, for as long as the app runs.
-const commentDrafts = new Map<string, IssueCommentDraft>();
 const draftKeyOf = (reference: IssueRefArgs) =>
-  `${reference.environmentId}:${issueRefKey(reference)}`;
+  commentDraftKey(reference.environmentId, issueRefKey(reference));
 
 export const ReadIssueCommentDraft = Command.make(
   "ReadIssueCommentDraft",

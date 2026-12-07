@@ -11,9 +11,14 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import { storedJson } from "../../lib/storage.ts";
+import { readStoredText, storedJson } from "../../lib/storage.ts";
 import { IssueRefArgs } from "../issue/issueRef.ts";
 import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
+import {
+  APPS_WEB_CLOSED_VIEWS_KEY,
+  appsWebPersistedState,
+  closedViewsFromAppsWeb,
+} from "./appsWebPanels.ts";
 import { PanelSurface } from "./panelSurface.ts";
 
 /** Whose right panel a closed tab came from: a thread's, or a new-thread draft's. */
@@ -55,34 +60,6 @@ const CLOSED_VIEWS_LIMIT = 20;
 const isPersistent = (view: ClosedView) =>
   view._tag !== "Browser" || view.snapshot.profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
-// The saved list is read entry by entry, so one entry this version cannot read is dropped, not
-// the list, as apps/web's migrate filters its entries.
-const savedClosedViews = storedJson(
-  "t3code:web-effect:closed-views:v1",
-  Schema.Array(Schema.Unknown),
-);
-const decodeView = Schema.decodeUnknownOption(ClosedView);
-const encodeView = Schema.encodeSync(ClosedView);
-
-/** The saved entries this version can read; the rest are dropped. */
-export const closedViewsFrom = (saved: ReadonlyArray<unknown>): ReadonlyArray<ClosedView> =>
-  saved.flatMap((entry) => Option.toArray(decodeView(entry)));
-
-const readSaved = (): ReadonlyArray<ClosedView> => closedViewsFrom(savedClosedViews.readOr([]));
-
-/** apps/web's closed-view store, for this app: every right panel's closed tabs, newest first. */
-export const closedViewsAtom = Atom.make(readSaved()).pipe(Atom.keepAlive);
-
-/** Sets the list, saving what outlives the page. */
-export const writeClosedViews = (
-  registry: AtomRegistry.AtomRegistry,
-  change: (list: ReadonlyArray<ClosedView>) => ReadonlyArray<ClosedView>,
-) => {
-  const next = change(registry.get(closedViewsAtom));
-  registry.set(closedViewsAtom, next);
-  savedClosedViews.write(next.filter(isPersistent).map((view) => encodeView(view)));
-};
-
 /** The panel `owner` keeps its tabs under: its thread's key, as the right-panel store's. */
 export const ownerKey = (owner: ClosedViewOwner) =>
   scopedThreadKey({ environmentId: owner.environmentId, threadId: owner.threadId });
@@ -101,17 +78,78 @@ export const closedViewKey = (view: WithoutId<ClosedView>): string => {
   }
 };
 
+// The saved list is read entry by entry, so one entry this version cannot read is dropped, not
+// the list, as apps/web's migrate filters its entries.
+const savedClosedViews = storedJson(
+  "t3code:web-effect:closed-views:v1",
+  Schema.Array(Schema.Unknown),
+);
+const decodeView = Schema.decodeUnknownOption(ClosedView);
+const encodeView = Schema.encodeSync(ClosedView);
+
+const withId = (view: WithoutId<ClosedView>): ClosedView => {
+  const id = closedViewKey(view);
+  switch (view._tag) {
+    case "PanelTab":
+      return { ...view, id };
+    case "Browser":
+      return { ...view, id };
+    case "PullRequestTab":
+      return { ...view, id };
+    case "IssueTab":
+      return { ...view, id };
+  }
+};
+
+/** The saved entries this version can read; the rest are dropped. */
+export const closedViewsFrom = (saved: ReadonlyArray<unknown>): ReadonlyArray<ClosedView> =>
+  saved.flatMap((entry) => Option.toArray(decodeView(entry)));
+
+/**
+ * The saved list; on a first run, apps/web's closed views, saved as this app's. apps/web's own
+ * key stays as it is, for a user who goes back to apps/web.
+ */
+const readSaved = (): ReadonlyArray<ClosedView> =>
+  Option.match(savedClosedViews.read(), {
+    onSome: closedViewsFrom,
+    onNone: () => {
+      const views = rememberClosedViews(
+        [],
+        closedViewsFromAppsWeb(appsWebPersistedState(readStoredText(APPS_WEB_CLOSED_VIEWS_KEY)))
+          .map(withId)
+          .filter(isPersistent)
+          .toReversed(),
+      );
+      if (views.length > 0) savedClosedViews.write(views.map((view) => encodeView(view)));
+      return views;
+    },
+  });
+
+/** apps/web's closed-view store, for this app: every right panel's closed tabs, newest first. */
+export const closedViewsAtom = Atom.make(readSaved()).pipe(Atom.keepAlive);
+
+/** Sets the list, saving what outlives the page. */
+export const writeClosedViews = (
+  registry: AtomRegistry.AtomRegistry,
+  change: (list: ReadonlyArray<ClosedView>) => ReadonlyArray<ClosedView>,
+) => {
+  const next = change(registry.get(closedViewsAtom));
+  registry.set(closedViewsAtom, next);
+  savedClosedViews.write(next.filter(isPersistent).map((view) => encodeView(view)));
+};
+
 /** apps/web's remember: newest first, one entry per view, twenty at most. */
-export const rememberClosedViews = (
+export function rememberClosedViews(
   current: ReadonlyArray<ClosedView>,
   views: ReadonlyArray<ClosedView>,
-): ReadonlyArray<ClosedView> =>
-  views
+): ReadonlyArray<ClosedView> {
+  return views
     .reduce<ReadonlyArray<ClosedView>>(
       (list, view) => [view, ...list.filter((entry) => entry.id !== view.id)],
       current,
     )
     .slice(0, CLOSED_VIEWS_LIMIT);
+}
 
 /** apps/web's defer: a view that could not reopen yet waits behind the others. */
 export const deferClosedView = (current: ReadonlyArray<ClosedView>, view: ClosedView) => [

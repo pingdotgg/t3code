@@ -9,20 +9,34 @@ import {
   makeThreadCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentId, ServerConfig, type ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { readAppsWebIndexedDbValue } from "../../lib/appsWebIndexedDb.ts";
+
 // apps/web's connection/storage.ts cache stores, so a reload paints each environment's last
 // shell, threads, server config and refs before the network answers. Its own database: the
 // two apps must not share one, as with the catalog key.
 const DATABASE_NAME = "t3code:web-effect:connection-cache";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
+// apps/web's per-query offline cache: rows keyed `${environmentId}:v1:${key}`, in its shape and
+// bounds, read from apps/web's own database while this one has no copy.
+const QUERY_STORE_NAME = "query";
+const QUERY_UPDATED_INDEX_NAME = "environment-updated";
+const QUERY_MAX_ROWS = 256;
+const QUERY_MAX_BYTES = 32 * 1024 * 1024;
+const QUERY_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
+const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
+const QUERY_PRUNE_BATCH_ROWS = 32;
+const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
+const APPS_WEB_DATABASE_NAME = "t3code:connection-runtime";
 const STORE_NAMES = [
   SHELL_STORE_NAME,
   THREAD_STORE_NAME,
@@ -90,6 +104,11 @@ const openDatabase = Effect.callback<IDBDatabase, DatabaseError>((resume) => {
     request.addEventListener("upgradeneeded", () => {
       for (const name of STORE_NAMES) {
         if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+      }
+      if (!request.result.objectStoreNames.contains(QUERY_STORE_NAME)) {
+        request.result
+          .createObjectStore(QUERY_STORE_NAME)
+          .createIndex(QUERY_UPDATED_INDEX_NAME, ["environmentId", "updatedAt", "bytes"]);
       }
     });
     request.addEventListener("error", () =>
@@ -392,9 +411,121 @@ export const make = Effect.gen(function* () {
           withDatabase((db) =>
             removeRange(db, VCS_REFS_STORE_NAME, environmentRange(environmentId)),
           ),
+          withDatabase((db) => removeRange(db, QUERY_STORE_NAME, environmentRange(environmentId))),
         ],
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.mapError(persistenceError("clear-environment")));
     }),
   });
+});
+
+const isStoredQuery = Schema.is(
+  Schema.Struct({ environmentId: Schema.String, payload: Schema.String, updatedAt: Schema.Number }),
+);
+const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schema.Number }));
+const queryCacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}:v1:${key}`;
+const queryBatchKey = (environmentId: EnvironmentId) => `${environmentId}:batch`;
+
+/** apps/web's saveQueryOnConnection: the row, then a prune per batch of saves. */
+const saveQuery = (
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  key: string,
+  payload: string,
+  updatedAt: number,
+) =>
+  transact(database, QUERY_STORE_NAME, (store) => {
+    const bytes = new TextEncoder().encode(payload).length;
+    // An answer too large to keep must not leave its older copy to paint on the next start.
+    if (bytes > QUERY_MAX_PAYLOAD_BYTES) {
+      store.delete(queryCacheKey(environmentId, key));
+      return;
+    }
+    store.put({ environmentId, payload, updatedAt, bytes }, queryCacheKey(environmentId, key));
+    const batchKey = queryBatchKey(environmentId);
+    const batchRequest = store.get(batchKey);
+    batchRequest.addEventListener("success", () => {
+      const batch: unknown = batchRequest.result;
+      const rows = (isQueryBatch(batch) ? batch.rows : 0) + 1;
+      const written = (isQueryBatch(batch) ? batch.bytes : 0) + bytes;
+      if (
+        isQueryBatch(batch) &&
+        rows < QUERY_PRUNE_BATCH_ROWS &&
+        written < QUERY_PRUNE_BATCH_BYTES
+      ) {
+        store.put({ rows, bytes: written }, batchKey);
+        return;
+      }
+      store.put({ rows: 0, bytes: 0 }, batchKey);
+      const request = store
+        .index(QUERY_UPDATED_INDEX_NAME)
+        .openKeyCursor(IDBKeyRange.bound([environmentId], [environmentId, []]), "prev");
+      let kept = 0;
+      let totalBytes = 0;
+      request.addEventListener("success", () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        const [, rowUpdatedAt, rowBytes] = cursor.key as [string, number, number];
+        kept += 1;
+        totalBytes += rowBytes;
+        if (
+          kept > QUERY_MAX_ROWS - QUERY_PRUNE_BATCH_ROWS ||
+          totalBytes > QUERY_MAX_BYTES - QUERY_PRUNE_BATCH_BYTES ||
+          rowUpdatedAt < updatedAt - QUERY_MAX_AGE_MS
+        ) {
+          store.delete(cursor.primaryKey);
+        }
+        cursor.continue();
+      });
+    });
+  });
+
+/**
+ * client-runtime's EnvironmentQueryStore over this app's database: apps/web's per-query cache,
+ * which a machine that is not connected answers from. A row only apps/web kept is read from its
+ * database and copied here; apps/web's own is never changed.
+ */
+export const makeQueryStore = Effect.gen(function* () {
+  const { withDatabase, close } = yield* makeDatabaseHandle;
+  yield* Effect.addFinalizer(() => close);
+  const fresh = (stored: unknown, environmentId: EnvironmentId, now: number) =>
+    isStoredQuery(stored) &&
+    stored.environmentId === environmentId &&
+    stored.updatedAt >= now - QUERY_MAX_AGE_MS
+      ? Option.some(stored)
+      : Option.none();
+  const save = (environmentId: EnvironmentId, key: string, payload: string, updatedAt: number) =>
+    withDatabase((db) => saveQuery(db, environmentId, key, payload, updatedAt)).pipe(
+      Effect.catch(() => Effect.logWarning("Offline query database save failed")),
+    );
+  return {
+    load: Effect.fn("EnvironmentQueryStore.load")(
+      function* (environmentId: EnvironmentId, key: string) {
+        const now = yield* Clock.currentTimeMillis;
+        const own = fresh(
+          yield* withDatabase((db) =>
+            read(db, QUERY_STORE_NAME, queryCacheKey(environmentId, key)),
+          ),
+          environmentId,
+          now,
+        );
+        if (Option.isSome(own)) return Option.some(own.value.payload);
+        const appsWeb = fresh(
+          yield* readAppsWebIndexedDbValue(
+            APPS_WEB_DATABASE_NAME,
+            QUERY_STORE_NAME,
+            queryCacheKey(environmentId, key),
+          ),
+          environmentId,
+          now,
+        );
+        if (Option.isNone(appsWeb)) return Option.none<string>();
+        yield* save(environmentId, key, appsWeb.value.payload, appsWeb.value.updatedAt);
+        return Option.some(appsWeb.value.payload);
+      },
+      Effect.catch(() => Effect.succeedNone),
+    ),
+    save: (environmentId: EnvironmentId, key: string, payload: string) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) => save(environmentId, key, payload, now)),
+  };
 });

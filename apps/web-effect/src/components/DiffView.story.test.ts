@@ -1,14 +1,19 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
+import { RightPanelStore } from "./app/appCommands.ts";
+import { emptyStore, withRightPanelMaximized, withRightPanelOpen } from "./app/appState.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { AppRoute } from "../routes.ts";
 import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
+import { dismissedDevicesIn, withDismissedDevices } from "./device/agentOpenedDevices.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -28,8 +33,11 @@ const pendingOf = (s: {
   };
 }) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
 
-it("focuses the panel only when the user opens it, not when it mounts restored", () => {
-  const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+it("focuses the panel only when the user opens it, and a new tab once it has drawn", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext");
   // A panel restored on load or by a thread switch leaves focus in the composer.
   assert.notDeepInclude(
     pendingOf(s).map(({ name }) => name),
@@ -60,6 +68,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
     updatedAt: "2026-12-02T00:00:00.000Z",
   } as const;
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.PickedAddSurface({ kind: "browser" }));
@@ -75,6 +84,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
 
 it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in front", () => {
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.ReceivedDiffToggle({ show: true }));
@@ -92,6 +102,7 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
   const scope = "commit:0123456789abcdef0123456789abcdef01234567";
   const sha = scope.slice(7);
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.MarkedLinkOpen({ token: "t:1" }))
@@ -121,6 +132,7 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
   };
   const id = linkedTabId(target);
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
@@ -168,6 +180,7 @@ it("a linked thread's tab closes once this device connects there, and the thread
     title: "Audit tests",
   };
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
@@ -193,6 +206,7 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
   const id = linkedTabId(target);
   const open = () =>
     Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
       .keepPending("config")
       .keepPending("diffContext")
       .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
@@ -222,6 +236,7 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
 it("a side chat's Open in main view closes its tab and keeps the side chat", () => {
   const threadId = ThreadId.make("thread-side-1");
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
@@ -245,6 +260,206 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
   "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");
+
+it("a thread's first open here shows the tabs apps/web had open for it, and saves them", () => {
+  const values = new Map([
+    [
+      "t3code:right-panel-state:v2",
+      JSON.stringify({
+        state: {
+          byThreadKey: {
+            [scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })]: {
+              isOpen: true,
+              activeSurfaceId: "file:README.md",
+              surfaces: [
+                { id: "diff", kind: "diff" },
+                {
+                  id: "file:README.md",
+                  kind: "file",
+                  relativePath: "README.md",
+                  revealLine: null,
+                  revealRequestId: 3,
+                },
+              ],
+            },
+          },
+        },
+        version: 17,
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
+    assert.deepStrictEqual(
+      s.current.model.surfaces.map((surface) => surface.id),
+      ["diff", "file:README.md"],
+    );
+    assert.strictEqual(s.current.model.activeId, "file:README.md");
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: {
+        key: `t3code.effect.rightPanel.${props.threadId}`,
+        value: JSON.stringify({
+          surfaces: [
+            { id: "diff", kind: "diff", path: "", revealLine: 0 },
+            { id: "file:README.md", kind: "file", path: "README.md", revealLine: 0 },
+          ],
+          activeId: "file:README.md",
+        }),
+      },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("each thread's panel keeps its own width in apps/web's key, so both apps open it as wide", () => {
+  const key = `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
+  const values = new Map([[key, "612"]]);
+  vi.stubGlobal("window", {
+    localStorage: { getItem: (name: string) => values.get(name) ?? null },
+  });
+  try {
+    const s = Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
+    assert.strictEqual(s.current.model.width, 612);
+    s.send(DiffViewMessage.ResizedPanel({ width: 700 }));
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: { key, value: "700" },
+    });
+    s.resolve(PersistStoredValue, Component.noop);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("the panel's maximized state is apps/web's, in its right-panel store and shape", () => {
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const store = withRightPanelOpen(emptyStore("rightPanel"), key, true);
+  const maximized = withRightPanelMaximized(store, key, true);
+  // apps/web's setMaximized writes `maximized: true`, and drops the field to restore.
+  assert.include(
+    JSON.stringify(maximized),
+    JSON.stringify({ [key]: { isOpen: true, maximized: true } }),
+  );
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, maximized)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ToggledMaximize());
+  assert.deepStrictEqual(pendingOf(s).at(-1), {
+    name: RightPanelStore.set(store).name,
+    args: RightPanelStore.set(store).args,
+  });
+});
+
+it("each pull request opens in a tab of its own beside the list, as apps/web's openPullRequest", () => {
+  const link = (number: number) => ({ host: "github.com", repository: "acme/app", number });
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.PickedAddSurface({ kind: "pullRequests" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenPullRequest(link(8)))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenPullRequest(link(9)))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.id),
+    [
+      "linked-items",
+      "pull-request::github.com:acme%2Fapp:8",
+      "pull-request::github.com:acme%2Fapp:9",
+    ],
+  );
+  // Opening one again fronts its tab; Back fronts the list and keeps the pull request.
+  s.send(DiffViewMessage.RequestedOpenPullRequest(link(8))).resolve(
+    PersistStoredValue,
+    Component.noop,
+  );
+  assert.strictEqual(s.current.model.activeId, "pull-request::github.com:acme%2Fapp:8");
+  s.resolve(FocusSurface, true).send(
+    DiffViewMessage.PressedBackToLinkedItems({ id: "pull-request::github.com:acme%2Fapp:8" }),
+  );
+  assert.strictEqual(s.current.model.activeId, "linked-items");
+  assert.lengthOf(s.current.model.surfaces, 3);
+});
+
+it("a device opened from the device tab gets its own tab, as apps/web's openDevice", () => {
+  const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const empty = emptyStore("rightPanel");
+  // apps/web's userAction remembers the picking tab it replaced as a dismissed device tab.
+  const pickerGone = RightPanelStore.set(withDismissedDevices(empty, key, { add: ["device"] }));
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, empty)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(pickerGone, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(s.current.model.surfaces, [
+    { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
+  ]);
+  // Another picking tab that opens the same device gives way to the device's tab.
+  s.send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(pickerGone, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.id),
+    ["device:mac:sim-1"],
+  );
+  // Closing it keeps it dismissed in apps/web's store and shape.
+  const closed = RightPanelStore.set(
+    withDismissedDevices(empty, key, { add: ["device:mac:sim-1"] }),
+  );
+  s.send(DiffViewMessage.PressedCloseTab({ id: "device:mac:sim-1" }));
+  assert.deepInclude(pendingOf(s), { name: closed.name, args: closed.args });
+});
+
+it("a device the agent opens gets its tab unless the user closed it there, as apps/web", () => {
+  const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const opened = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
+  assert.deepStrictEqual(opened.current.model.surfaces, [
+    { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
+  ]);
+  assert.strictEqual(opened.current.model.activeId, "device:mac:sim-1");
+  // apps/web's dismissedDeviceSurfaceIds, as it saves them.
+  const dismissed = withDismissedDevices(emptyStore("rightPanel"), key, {
+    add: ["device:mac:sim-1"],
+  });
+  assert.deepStrictEqual(dismissedDevicesIn(dismissed, key), ["device:mac:sim-1"]);
+  const kept = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, dismissed)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
+  assert.deepStrictEqual(kept.current.model.surfaces, []);
+});
 
 it("a file browsed to replaces the last one's preview tab until that tab is kept", () => {
   const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
@@ -336,13 +551,14 @@ it("a pull request opened on Guide keeps the tab it was left on, as apps/web's d
         detailTab: "guide",
       }),
     );
+  const id = "pull-request::github.com:pingdotgg%2Ft3code:142";
   const tabOf = () => {
-    const surface = s.current.model.surfaces.find((entry) => entry.id === "pull-request");
+    const surface = s.current.model.surfaces.find((entry) => entry.id === id);
     return surface?.kind === "pull-request" ? surface.detailTab : undefined;
   };
   assert.strictEqual(tabOf(), "guide");
   s.resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.ChangedPullRequestTab({ id: "pull-request", tab: "summary" }));
+    .send(DiffViewMessage.ChangedPullRequestTab({ id, tab: "summary" }));
   assert.strictEqual(tabOf(), "summary");
 });

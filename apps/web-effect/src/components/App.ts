@@ -1,4 +1,6 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
+import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -158,6 +160,13 @@ import { Confirmations } from "../ui/Confirmations.ts";
 import { HoverGroup } from "../ui/HoverGroup.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
+import {
+  agentOpenedDevices,
+  dismissedDevicesIn,
+  QueueAgentDevice,
+  savedPanelTabIds,
+} from "./device/agentOpenedDevices.ts";
+import { deviceTabId } from "./device/deviceTarget.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
 export { AppMessage, AppModel, AppProps };
@@ -539,6 +548,7 @@ export const AppNoDeps = Html.component({
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
+        draftThread: null,
         theme: stored.appearance,
         palette: stored.paletteId,
         overlayOpen: false,
@@ -571,6 +581,24 @@ export const AppNoDeps = Html.component({
     update: {
       PaintedRoute: ($, { key }) =>
         key === $.model.paintedRoute ? $ : $.evolve({ paintedRoute: key }),
+      // apps/web's applyDeviceSnapshot: the agent's device opens its thread's panel on its tab,
+      // unless the panel has that tab or the user closed it there.
+      AgentOpenedDevice: ($, { thread, target }) => {
+        const key = scopedThreadKey(thread);
+        const id = deviceTabId(target);
+        if (
+          dismissedDevicesIn($.reads.rightPanelStore, key).includes(id) ||
+          savedPanelTabIds(thread.threadId).includes(id)
+        ) {
+          return $;
+        }
+        return $.run(
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+          QueueAgentDevice.make({ opened: { thread, target } }),
+        );
+      },
+      ChangedDraftThread: ($, { draftId, thread }) =>
+        $.evolve({ draftThread: thread === null ? null : { draftId, thread } }),
       ChangedRoute: ($, { route }) => {
         const redirect = redirectOf(route);
         if (redirect !== null) {
@@ -1432,8 +1460,21 @@ export const AppNoDeps = Html.component({
             return $.run(Router.Back.make({}).pipe(Command.asNoop));
           case "navigation.forward":
             return $.run(Router.Forward.make({}).pipe(Command.asNoop));
-          default:
-            return $;
+          default: {
+            const scriptId = projectScriptIdFromCommand(command);
+            const thread = activeThreadOf($.model);
+            return scriptId === null || thread === null
+              ? $
+              : $.evolve(
+                  ask(
+                    $.model,
+                    PageAsk.Thread({
+                      threadKey: scopedThreadKey(thread),
+                      ask: ThreadAsk.RunProjectScript({ scriptId }),
+                    }),
+                  ),
+                );
+          }
         }
       },
       PressedToastLink: ($, { toastId }) => $.run(OpenToastLink.make({ toastId })),
@@ -1597,8 +1638,30 @@ export const AppNoDeps = Html.component({
         : DEFAULT_RESOLVED_KEYBINDINGS;
       const panelKey = rightPanelKey(model);
       const terminalOpen = panelKey !== null && terminalOpenIn(panelStoresNow(), panelKey);
+      const shownThread = activeThreadOf(model);
+      const shownProjectId =
+        shownThread === null
+          ? undefined
+          : model.threads.find(
+              (thread) =>
+                thread.environmentId === shownThread.environmentId &&
+                thread.id === shownThread.threadId,
+            )?.projectId;
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        Subscription.make(
+          "agent-opened-devices",
+          agentOpenedDevices.pipe(Stream.map((opened) => AppMessage.AgentOpenedDevice(opened))),
+        ),
+        rememberLastUsedProject(
+          routeProjectOf(
+            model.route,
+            shownThread === null || shownProjectId === undefined
+              ? null
+              : { environmentId: shownThread.environmentId, projectId: shownProjectId },
+            Option.getOrNull(primaryEnvironmentOf(model)),
+          ),
+        ),
         Subscription.make(
           "preview-forwarded-shortcuts",
           `${keybindingsKey(keybindings)}:${terminalOpen}`,
@@ -1784,8 +1847,14 @@ export const AppNoDeps = Html.component({
         panels: panelStoresOf(h.reads),
         keybindings: keybindingsOf(h.queries.config),
       };
-      // Thread-scoped toasts show while their thread is the open one.
-      const activeThread = activeThreadOf(model);
+      // Thread-scoped toasts show while their thread is the open one; a draft's is the thread it
+      // starts as, as apps/web's useActiveThreadRefFromRoute.
+      const activeThread =
+        model.route._tag === "Draft"
+          ? model.draftThread?.draftId === model.route.params.draftId
+            ? model.draftThread.thread
+            : null
+          : activeThreadOf(model);
       const activeThreadScope = activeThread === null ? null : scopedThreadKey(activeThread);
       const animationMs = Option.match(AsyncResult.value(h.queries.clientSettings), {
         onNone: () => 0,
@@ -1883,9 +1952,9 @@ export const AppNoDeps = Html.component({
                     onPress: AppMessage.SelectedThread({ thread: ref.thread }),
                   };
             },
-            children: [
+            children: (toasts, expanded) => [
               Toast.ScopedOwner(h, {
-                props: { scope: activeThreadScope },
+                props: { scope: activeThreadScope, toasts, expanded },
                 view: () =>
                   h.div
                     .class("contents")
@@ -1905,7 +1974,12 @@ export const AppNoDeps = Html.component({
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
-    Component.provide([CreateThread.layer, ReopenClosedView.layer, OpenAskDraft.layer]),
+    Component.provide([
+      CreateThread.layer,
+      ReopenClosedView.layer,
+      QueueAgentDevice.layer,
+      OpenAskDraft.layer,
+    ]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),

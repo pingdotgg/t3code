@@ -2,6 +2,7 @@ import { EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { mergedListAnswer } from "../../services/SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import {
@@ -80,6 +81,47 @@ it.effect(
           (e) => e.number,
         ),
         [138, 142],
+      );
+    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
+
+it.effect(
+  "a row is grouped by its own machine's viewer on its host, as apps/web keys viewers",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const listed = yield* api.listPullRequests({ state: "open" });
+      const [row] = listed.entries;
+      if (row === undefined) return assert.fail("a listed row");
+      const primary = row.environmentId;
+      const box = EnvironmentId.make("build-box");
+      const plain = { ...row, viewerReviewRequested: false };
+      // The same host, signed in as someone else on each machine.
+      const merged = mergedListAnswer([
+        {
+          environmentId: primary,
+          value: { ...listed, entries: [], viewers: { [row.host]: "julius" } },
+        },
+        {
+          environmentId: box,
+          value: {
+            ...listed,
+            entries: [
+              {
+                ...plain,
+                environmentId: box,
+                author: { login: "Theo", name: null, avatarUrl: null },
+              },
+            ],
+            viewers: { [row.host]: "theo" },
+          },
+        },
+      ]);
+      const data = { ...EMPTY_LIST, entries: merged.entries, viewers: merged.viewers };
+      const groups = visibleGroups(data, search({}), listArgsOf(search({}), []), false).groups;
+      assert.deepStrictEqual(
+        groups.map((group) => [group.key, group.entries.map((entry) => entry.environmentId)]),
+        [["authored", [box]]],
       );
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );

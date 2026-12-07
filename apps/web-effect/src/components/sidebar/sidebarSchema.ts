@@ -204,7 +204,12 @@ export const SidebarModel = Schema.Struct({
   projectActive: Schema.NullOr(Schema.String),
   projectScope: Schema.Array(ScopedProjectRef),
   addProjectPath: Schema.NullOr(Schema.String),
-  collapsedFolders: Schema.Array(ScopedProjectRef),
+  /** The filter as apps/web's UI state keeps it, by group key; `projectScope` is its rows. */
+  projectScopeKeys: Schema.Array(Schema.String),
+  /** apps/web's projectExpandedById: each folder's open state, by its apps/web keys. */
+  projectExpandedById: Schema.Record(Schema.String, Schema.Boolean),
+  /** apps/web's manual project order, by its physical project keys. */
+  projectOrder: Schema.Array(Schema.String),
   /** Open folders listing every row, past the first six ("Show more"). */
   foldersShowingAll: Schema.Array(ScopedProjectRef),
   menu: Schema.NullOr(SidebarMenu),
@@ -469,6 +474,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   VisitedMainAppPage: { url: Schema.String },
   ChangedClientSettings: { settings: SidebarSettings },
+  /** The rows the filter's keys name changed, as projects loaded. */
+  ResolvedProjectScope: {},
   ChangedHiddenNavigationEntries: { entries: HiddenNavigationEntries },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },

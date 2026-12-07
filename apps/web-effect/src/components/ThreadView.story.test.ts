@@ -10,12 +10,13 @@ import {
   TurnItemId,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
+import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import { citationPath } from "../lib/markdown/citations.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
@@ -23,6 +24,7 @@ import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { T3ServerRequestError } from "../services/T3Server.ts";
 import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
+import { SaveDraftPick } from "./composer/draftPicks.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { RunThreadMenuOp } from "./thread/threadMenu.ts";
@@ -40,6 +42,8 @@ import {
   RunHandoffAction,
   RunThreadAction,
   SearchThreadFind,
+  SendMessage,
+  SetThreadModel,
   ThreadView,
   ThreadViewEvents,
   ThreadViewMessage,
@@ -1250,4 +1254,135 @@ describe("ThreadView progressive find", () => {
       s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));
     }),
   );
+
+  describe("the draft holds the composer's picks until a message carries them, as apps/web", () => {
+    const key = `${memoryEnvironmentId}\u0000${threadId}`;
+    const loaded = () =>
+      Effect.map(Story.make(ThreadView, props), (s) =>
+        s
+          .loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]])),
+      );
+
+    it.effect("a model of another provider instance waits for the next message", () =>
+      Effect.gen(function* () {
+        const s = yield* loaded();
+        const choice = { provider: ProviderInstanceId.make("codex"), model: "gpt-5" };
+        // The traits it starts with are kept with it, as apps/web's draft keeps them.
+        const pick = { ...choice, options: [{ id: "reasoningEffort", value: "low" }] };
+        s.send(ThreadViewMessage.SelectedComposerModel(pick)).expectExact(
+          SaveDraftPick.make({ key, model: pick }),
+        );
+        assert.deepStrictEqual(s.model.heldModel, pick);
+        s.resolve(SaveDraftPick, Component.noop);
+
+        // A message the composer hands over goes on the held model.
+        s.send(ThreadViewMessage.SubmittedComposerPrompt({ text: "go" })).expectExact(
+          SendMessage.make({ threadId, text: "go", ...choice }),
+        );
+        s.resolve(SendMessage, Component.noop);
+      }),
+    );
+
+    it.effect("a reloaded thread starts on the held pick with the traits picked for it", () =>
+      Effect.gen(function* () {
+        const pick = {
+          provider: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        const { storage } = memoryStorage({
+          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: pick } }),
+        });
+        vi.stubGlobal("window", { localStorage: storage });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+        const s = yield* loaded();
+        assert.deepStrictEqual(s.model.heldModel, pick);
+      }),
+    );
+
+    it.effect("a seeded pick applies only while the thread has not started, as apps/web", () =>
+      Effect.gen(function* () {
+        const seeded = { provider: ProviderInstanceId.make("codex"), model: "gpt-5", seeded: true };
+        const { storage } = memoryStorage({
+          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: seeded } }),
+        });
+        vi.stubGlobal("window", { localStorage: storage });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+        const sentTo = (rows: ReadonlyArray<readonly [string, string]>, runtimeStatus?: string) =>
+          Effect.map(Story.make(ThreadView, props), (s) => {
+            const loaded = snapshot(rows);
+            s.loaded("worktreeSetup", null)
+              .loaded("childInputs", [])
+              .keepPending("config")
+              .keepPending("settings")
+              .loaded(
+                "thread",
+                runtimeStatus === undefined
+                  ? loaded
+                  : { ...loaded, meta: { ...loaded.meta, runtimeStatus } },
+              )
+              .send(ThreadViewMessage.SubmittedComposerPrompt({ text: "go" }));
+            const args = s.pending.find((pending) => pending.command.name === "t3/SendMessage")
+              ?.command.args;
+            s.resolve(SendMessage, Component.noop);
+            return args;
+          });
+        assert.deepInclude(yield* sentTo([]), { provider: "codex", model: "gpt-5" });
+        assert.deepInclude(yield* sentTo([["m-1", "hello"]]), {
+          provider: "devReplay",
+          model: "showcase",
+        });
+        // A live session counts as started even before it holds any items.
+        assert.deepInclude(yield* sentTo([], "ready"), {
+          provider: "devReplay",
+          model: "showcase",
+        });
+      }),
+    );
+
+    it.effect("the thread's own instance takes the pick now, and the draft lets go of it", () =>
+      Effect.gen(function* () {
+        const s = yield* loaded();
+        const pick = { provider: ProviderInstanceId.make("devReplay"), model: "other" };
+        s.send(ThreadViewMessage.SelectedComposerModel(pick)).expectExact(
+          SaveDraftPick.make({ key, model: pick }),
+          SetThreadModel.make({ threadId, ...pick }),
+        );
+        s.resolve(SaveDraftPick, Component.noop)
+          .resolve(SetThreadModel, ThreadViewMessage.AppliedComposerModel(pick))
+          .expectExact(SaveDraftPick.make({ key, model: null }));
+        assert.isNull(s.model.heldModel);
+        s.resolve(SaveDraftPick, Component.noop);
+
+        // A refused pick stays in the draft, for the next message to carry.
+        s.send(ThreadViewMessage.SelectedComposerModel(pick))
+          .resolve(SaveDraftPick, Component.noop)
+          .resolve(SetThreadModel, ThreadViewMessage.FailedComposerModel({ message: "offline" }))
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "thread-model-pick",
+              variant: "error",
+              title: "Could not apply model selection",
+              description: "This model pick was not saved. offline",
+            }),
+          );
+        assert.deepStrictEqual(s.model.heldModel, pick);
+      }),
+    );
+
+    it.effect("an interaction mode stays in the draft instead of changing the thread", () =>
+      Effect.gen(function* () {
+        const s = yield* loaded();
+        s.send(
+          ThreadViewMessage.SelectedComposerInteractionMode({ interactionMode: "plan" }),
+        ).expectExact(SaveDraftPick.make({ key, interactionMode: "plan" }));
+        s.resolve(SaveDraftPick, Component.noop);
+      }),
+    );
+  });
 });

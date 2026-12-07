@@ -1,5 +1,5 @@
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -9,7 +9,7 @@ import { DraftId } from "../../routes.ts";
 
 // NewThreadView's DRAFT_SESSION_STORAGE_PREFIX and draftComposerKey; that module loads lazily,
 // so the sidebar keeps its own copy rather than pulling the page into the main chunk.
-const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
+export const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
 const DRAFT_COMPOSER_PREFIX = "draft:";
 
 /** The part of a stored draft session the sidebar reads; the rest is NewThreadView's. */
@@ -17,6 +17,7 @@ const DraftSessionHead = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: Schema.NullOr(ProjectId),
   selectedBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  threadId: Schema.optional(ThreadId),
 });
 
 export interface DraftSessionRow {
@@ -25,6 +26,9 @@ export interface DraftSessionRow {
   readonly composerKey: string;
   readonly projectKey: string | undefined;
   readonly branch: string | undefined;
+  readonly environmentId: EnvironmentId;
+  /** The thread the draft starts as, under which apps/web kept its panel and closed tabs. */
+  readonly threadId: ThreadId | undefined;
 }
 
 const storageKeys = (): ReadonlyArray<string> => {
@@ -51,6 +55,8 @@ export const listDraftSessions: Effect.Effect<ReadonlyArray<DraftSessionRow>> = 
               ? undefined
               : projectKey({ environmentId: session.environmentId, projectId: session.projectId }),
           branch: session.selectedBranch ?? undefined,
+          environmentId: session.environmentId,
+          threadId: session.threadId,
         },
       ],
     });
@@ -62,6 +68,14 @@ export const draftIdOfComposerKey = (key: string): DraftId | null =>
   key.startsWith(DRAFT_COMPOSER_PREFIX)
     ? DraftId.make(key.slice(DRAFT_COMPOSER_PREFIX.length))
     : null;
+
+/** A draft session's project, if it has one. */
+export const draftSessionProject = (draftId: DraftId) =>
+  Option.match(storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).read(), {
+    onNone: () => null,
+    onSome: ({ environmentId, projectId }) =>
+      projectId === null ? null : { environmentId, projectId },
+  });
 
 /** Forgets a discarded draft session, so it no longer opens with its pickers. */
 export const removeDraftSession = (draftId: DraftId) =>

@@ -1,7 +1,7 @@
 import type { NodeViewRendererProps } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation, EnvironmentMachineKind } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -23,6 +23,7 @@ import {
 } from "lucide";
 
 import { messagesFor } from "../../../i18n/messages.ts";
+import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../../lib/machineGlyphs.ts";
 import { citationPath } from "../../../lib/markdown/citations.ts";
 import { fileTypeIconStyle } from "../../../ui/fileTypeIcon.ts";
 
@@ -53,6 +54,11 @@ export interface PromptEditorRecord {
   readonly uploadError?: string | null | undefined;
   /** A file the saved draft named but lost its bytes: apps/web's needs-reattach chip. */
   readonly reattach?: boolean | undefined;
+  /** Shown in place of the label the reference carries, as a machine's current name. */
+  readonly label?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  /** A machine chip's kind, drawn with apps/web's EnvironmentMachineIcon glyph. */
+  readonly machine?: EnvironmentMachineKind | undefined;
   /** The accessible name of a chip whose press shows its details, as apps/web's ContextChipPopover. */
   readonly details?: string | undefined;
 }
@@ -152,6 +158,32 @@ const SKILL_ICON: IconNode = [
 
 const icon = (node: IconNode) =>
   createElement(node, { "aria-hidden": "true", width: "1em", height: "1em" });
+
+/** apps/web's EnvironmentMachineIcon: lucide glyphs, its Mac ones at 1.75 stroke, and a filled Linux. */
+const machineIcon = (kind: EnvironmentMachineKind): SVGElement => {
+  if (kind !== "linux") {
+    return createElement(MACHINE_LUCIDE_ICONS[kind], {
+      "aria-hidden": "true",
+      width: "1em",
+      height: "1em",
+      ...(kind === "mac-mini" || kind === "mac-studio" ? { "stroke-width": "1.75" } : {}),
+    });
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({
+    "aria-hidden": "true",
+    width: "1em",
+    height: "1em",
+    viewBox: "-2 -2 28 28",
+    fill: "currentColor",
+  })) {
+    svg.setAttribute(name, value);
+  }
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", LINUX_PATH);
+  svg.append(path);
+  return svg;
+};
 
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -280,8 +312,8 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
   function drawContextReference(current: ProseMirrorNode): HTMLElement {
     const kind = String(current.attrs.kind ?? "");
     const contextId = String(current.attrs.contextId ?? "");
-    const label = String(current.attrs.label ?? "");
     const record = context.state().records.find((entry) => entry.contextId === contextId);
+    const label = record?.label ?? String(current.attrs.label ?? "");
     const m = messagesFor(context.state().locale);
     const size = record?.size ?? null;
     if (record?.reattach === true && size !== null) return drawReattach(record, label, size, m);
@@ -309,7 +341,9 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
             alt: "",
             className: "size-[1em] shrink-0 self-center rounded-sm object-cover",
           })
-        : (typeGlyph ?? icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon)));
+        : record?.machine !== undefined && kind === "environment"
+          ? machineIcon(record.machine)
+          : (typeGlyph ?? icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon)));
     if (opens) {
       // apps/web's upload status suffix and failed state; it shows no progress before 150 ms, and
       // this upload reports none.
@@ -347,6 +381,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       );
       chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
     } else {
+      if (record?.ariaLabel !== undefined) chip.setAttribute("aria-label", record.ariaLabel);
       chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
     }
     // Paste and drop still add chips while dictation makes the editor read-only; a focused chip

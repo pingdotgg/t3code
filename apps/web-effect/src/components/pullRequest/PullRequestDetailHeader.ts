@@ -42,7 +42,7 @@ import {
   X,
 } from "lucide";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
-import { storedString } from "../../lib/storage.ts";
+import { readUiState, UpdateUiState } from "../../lib/appsWebUiState.ts";
 
 import * as Dialog from "../../ui/Dialog.ts";
 import {
@@ -167,17 +167,18 @@ export function allowedMergeMethods(
 }
 
 /** The merge method picked last, on any pull request (apps/web's uiState pullRequestMergeMethod). */
-export const lastMergeMethodStore = storedString(
-  "t3code.pullRequestMergeMethod",
-  PullRequestMergeMethod,
-);
+export const lastMergeMethodStore = {
+  read: () => readUiState().pullRequestMergeMethod,
+  save: (method: PullRequestMergeMethod) =>
+    UpdateUiState.make({ change: { _tag: "SetMergeMethod", method } }),
+};
 
 /** apps/web's resolvePullRequestMergeMethod: this panel's pick, the last one picked, else the first allowed. */
 export function mergeMethodOf(
   picked: PullRequestMergeMethod | null,
   allowed: ReadonlyArray<PullRequestMergeMethod>,
 ): PullRequestMergeMethod | null {
-  for (const method of [picked, lastMergeMethodStore.readOr("merge")]) {
+  for (const method of [picked, lastMergeMethodStore.read()]) {
     if (method !== null && allowed.includes(method)) return method;
   }
   return allowed[0] ?? null;

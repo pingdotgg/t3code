@@ -21,6 +21,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   PROVIDER_DISPLAY_NAMES,
+  type ServerSelfUpdateOutcome,
   type ServerConfig,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -31,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
@@ -88,6 +90,10 @@ export class UpdateFleet extends Context.Service<
     readonly runningThreads: (ids: ReadonlyArray<EnvironmentId>) => Effect.Effect<number>;
     /** One machine's server version as it changes; null while unknown. */
     readonly serverVersion: (environmentId: EnvironmentId) => Stream.Stream<string | null>;
+    /** The update outcomes the machine's server reports as it comes back; for followers. */
+    readonly updateOutcomes: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<ServerSelfUpdateOutcome>;
     /** Retries a restarting machine's connection until the update ends; for followers. */
     readonly nudgeReconnect: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /**
@@ -385,6 +391,19 @@ const make = Effect.gen(function* () {
         Stream.map((config) => config?.environment.serverVersion ?? null),
         Stream.changes,
       ),
+    // apps/web's serverEnvironment.updateOutcome: the outcome a ready server reports.
+    updateOutcomes: (environmentId) =>
+      environments
+        .rpc(environmentId)
+        .follow((client) => client[WS_METHODS.subscribeServerLifecycle]({}))
+        .pipe(
+          Stream.filterMap((event) =>
+            event.type === "ready" && event.payload.updateOutcome !== undefined
+              ? Result.succeed(event.payload.updateOutcome)
+              : Result.failVoid,
+          ),
+          Stream.catchCause(() => Stream.empty),
+        ),
     nudgeReconnect: Effect.fn("UpdateFleet.nudgeReconnect")(function* (environmentId) {
       yield* nudgeReconnectDuringUpdateRestart({
         stateChanges: environments.connectionState(environmentId),
@@ -455,6 +474,8 @@ export const layer = Layer.effect(UpdateFleet, make);
 export const layerFor = (input: {
   readonly machines: ReadonlyArray<FleetMachine>;
   readonly updateServer?: (target: ServerUpdateTarget) => Effect.Effect<ServerUpdateOutcome>;
+  readonly updateOutcomes?: Stream.Stream<ServerSelfUpdateOutcome>;
+  readonly setUpdateState?: (environmentId: EnvironmentId, state: ServerUpdateState) => void;
 }) =>
   Layer.effect(
     UpdateFleet,
@@ -501,6 +522,7 @@ export const layerFor = (input: {
                   ?.environment.serverVersion ?? null,
             ),
           ),
+        updateOutcomes: () => input.updateOutcomes ?? Stream.never,
         nudgeReconnect: Effect.fn("UpdateFleet.nudgeReconnect")(function* () {}),
         updateOutdatedServer: Effect.fn("UpdateFleet.updateOutdatedServer")(() =>
           Effect.succeed({ status: "updated" } as const),
@@ -508,7 +530,9 @@ export const layerFor = (input: {
         outdatedServerVersion: Effect.fn("UpdateFleet.outdatedServerVersion")(() =>
           Effect.succeed(null),
         ),
-        setUpdateState: Effect.fn("UpdateFleet.setUpdateState")(function* () {}),
+        setUpdateState: Effect.fn("UpdateFleet.setUpdateState")((environmentId, state) =>
+          Effect.sync(() => input.setUpdateState?.(environmentId, state)),
+        ),
       });
     }),
   );

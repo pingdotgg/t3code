@@ -1,6 +1,7 @@
 import {
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   type DesktopPreviewAnnotationTheme,
+  type DesktopPreviewFavicon,
   type DesktopPreviewAnnotationVoiceConfig,
   type DesktopPreviewAnnotationVoiceEvent,
   type DesktopPreviewAnnotationVoiceState,
@@ -182,6 +183,8 @@ interface HostedTab {
   /** The desktop floats this tab's guest in its own window; the guest keeps painting meanwhile. */
   pictureInPicture: boolean;
   hasWebContents: boolean;
+  /** apps/web's overlay favicon: the page's capture while the tab shows that page's origin. */
+  favicon: DesktopPreviewFavicon | null;
   lastSize: { readonly width: number; readonly height: number };
   crashes: ReadonlyArray<number>;
   readonly dispose: Array<() => void>;
@@ -195,6 +198,16 @@ export interface PictureInPictureState {
 }
 
 const NO_PICTURE_IN_PICTURE: PictureInPictureState = { available: false, open: false };
+
+const originOf = (url: string) => URL.parse(url)?.origin ?? null;
+
+const sameFavicon = (a: DesktopPreviewFavicon | null, b: DesktopPreviewFavicon | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.dataUrl === b.dataUrl &&
+    a.pageUrl === b.pageUrl &&
+    a.capturedAt === b.capturedAt);
 
 export const hostsNatively = (snapshot: PreviewSessionSnapshot) =>
   snapshot.runtime === "server" && snapshot.headless !== true;
@@ -261,6 +274,13 @@ export class DesktopPreviewHost extends Context.Service<
       threadId: string,
       tabId: string,
     ) => Stream.Stream<PictureInPictureState>;
+    /** The favicons the desktop captures from the tab's pages, as they arrive. */
+    readonly favicons: (threadId: string, tabId: string) => Stream.Stream<DesktopPreviewFavicon>;
+    /** The tab's favicon for its shown page, as apps/web's tab strip reads it; null with none. */
+    readonly tabFavicon: (
+      threadId: string,
+      tabId: string,
+    ) => Stream.Stream<DesktopPreviewFavicon | null>;
     /** Pops the tab's page into the desktop's separate window, or closes that window. */
     readonly setPictureInPicture: (
       threadId: string,
@@ -375,6 +395,8 @@ const disabled = DesktopPreviewHost.of({
   }),
   recording: () => Stream.make(false),
   pictureInPicture: () => Stream.make(NO_PICTURE_IN_PICTURE),
+  favicons: () => Stream.empty,
+  tabFavicon: () => Stream.make(null),
   setPictureInPicture: Effect.fn("DesktopPreviewHost.setPictureInPicture")(function* () {}),
 });
 
@@ -681,6 +703,8 @@ const make = Effect.gen(function* () {
     return recording.stopping;
   };
 
+  const faviconListeners = new Set<(tab: HostedTab, favicon: DesktopPreviewFavicon) => void>();
+  const tabFaviconListeners = new Set<() => void>();
   const pictureInPictureListeners = new Set<() => void>();
   const publishPictureInPicture = () => {
     for (const listener of pictureInPictureListeners) listener();
@@ -690,6 +714,21 @@ const make = Effect.gen(function* () {
       bridge.onStateChange((runtimeTabId, state) => {
         const tab = [...tabs.values()].find((each) => each.runtimeTabId === runtimeTabId);
         if (!tab) return;
+        const favicon = state.favicon;
+        if (favicon !== undefined) {
+          for (const listener of faviconListeners) listener(tab, favicon);
+        }
+        // apps/web's projectDesktopState keeps a capture only for the page's own origin.
+        const shown =
+          favicon !== undefined &&
+          state.navStatus.kind !== "Idle" &&
+          originOf(favicon.pageUrl) === originOf(state.navStatus.url)
+            ? favicon
+            : null;
+        if (!sameFavicon(tab.favicon, shown)) {
+          tab.favicon = shown;
+          for (const listener of tabFaviconListeners) listener();
+        }
         const hasWebContents = state.webContentsId !== null;
         if (
           tab.pictureInPicture === state.pictureInPicture &&
@@ -744,6 +783,7 @@ const make = Effect.gen(function* () {
       shown: false,
       pictureInPicture: false,
       hasWebContents: false,
+      favicon: null,
       lastSize: { width: window.innerWidth, height: window.innerHeight },
       crashes: [],
       dispose: [],
@@ -1054,6 +1094,39 @@ const make = Effect.gen(function* () {
           (listener) => Effect.sync(() => pictureInPictureListeners.delete(listener)),
         ),
       ).pipe(Stream.changesWith((a, b) => a.available === b.available && a.open === b.open)),
+    favicons: (threadId, tabId) =>
+      Stream.callback<DesktopPreviewFavicon>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const listener = (tab: HostedTab, favicon: DesktopPreviewFavicon) => {
+              if (tab.threadId === threadId && tab.tabId === tabId) {
+                Queue.offerUnsafe(queue, favicon);
+              }
+            };
+            faviconListeners.add(listener);
+            return listener;
+          }),
+          (listener) => Effect.sync(() => faviconListeners.delete(listener)),
+        ),
+      ).pipe(
+        Stream.changesWith(
+          (a, b) =>
+            a.dataUrl === b.dataUrl && a.pageUrl === b.pageUrl && a.capturedAt === b.capturedAt,
+        ),
+      ),
+    tabFavicon: (threadId, tabId) =>
+      Stream.callback<DesktopPreviewFavicon | null>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const key = keyOf(threadId, tabId);
+            const listener = () => Queue.offerUnsafe(queue, tabs.get(key)?.favicon ?? null);
+            tabFaviconListeners.add(listener);
+            listener();
+            return listener;
+          }),
+          (listener) => Effect.sync(() => tabFaviconListeners.delete(listener)),
+        ),
+      ).pipe(Stream.changesWith(sameFavicon)),
     setPictureInPicture: Effect.fn("DesktopPreviewHost.setPictureInPicture")(
       function* (threadId, tabId, open) {
         yield* hostedTab("pictureInPicture", threadId, tabId);

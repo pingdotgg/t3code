@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
+  environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -2266,6 +2267,8 @@ describe("Composer standalone command", () => {
     }).keepPending("runtimeModeLimits");
     s.send(ComposerMessage.UpdatedDraft({ value: "half a thought" }));
     s.send(ComposerMessage.SelectedModelOption({ id: "reasoningEffort", value: "high" }));
+    // The trait is remembered for the model, as apps/web's sticky options.
+    for (const pending of s.current.pending) s.keepPending(pending.command);
     // apps/web keeps the pick in the draft; the send saves it.
     s.send(ComposerMessage.PickedRuntimeMode({ runtimeMode: "auto" })).emitted(
       ComposerEvents.SelectedRuntimeMode({ runtimeMode: "auto" }),
@@ -2322,6 +2325,28 @@ describe("Composer standalone command", () => {
       nextTurn: { branch: "main" },
     });
     assert.notProperty(sendOf(started({ runtimeMode: "auto" })), "nextTurn");
+  });
+
+  it("every send starts the thread back in the default mode, each time it is in plan mode", () => {
+    const s = started({ interactionMode: "plan" });
+    const send = (text: string) => {
+      s.send(ComposerMessage.UpdatedDraft({ value: text }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.send(ComposerMessage.PressedSend({ alternate: false }));
+      const args = s.current.pending
+        .filter((pending) => pending.command.name === "t3/ComposerSendPrompt")
+        .at(-1)?.command.args;
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.emitted(ComposerEvents.SentPrompt());
+      return args !== null && typeof args === "object" && "input" in args ? args.input : undefined;
+    };
+    // apps/web's persistThreadSettingsForNextTurn sends the default mode, then the thread keeps it.
+    assert.deepInclude(send("plan it"), { nextTurn: { interactionMode: "default" } });
+    s.props((current) => ({ ...current, interactionMode: "default" }));
+    assert.notProperty(send("carry on"), "nextTurn");
+    // An agent put the thread back in plan mode: the next send resets it again.
+    s.props((current) => ({ ...current, interactionMode: "plan" }));
+    assert.deepInclude(send("and again"), { nextTurn: { interactionMode: "default" } });
   });
 
   it("sends nothing while another send is on its way or the provider is gone", () => {
@@ -2417,4 +2442,56 @@ it("deleting the last stashed prompt closes the drawer, as apps/web", () => {
   s.send(ComposerMessage.DeletedStash({ id: "b" }));
   settle();
   assert.strictEqual(s.current.model.panel, "none");
+});
+
+describe("Composer machine mentions", () => {
+  const laptop = EnvironmentId.make("env-laptop");
+  const record = environmentContextRecord(laptop, "Laptop");
+  const started = () => {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    return s.loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  };
+  const mention = (s: ReturnType<typeof started>, offered: boolean) => {
+    s.send(ComposerMessage.UpdatedDraft({ value: "work on @lap" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.loaded("environments", {
+      offered,
+      environments: [
+        { environmentId: props.environmentId, label: "Laptop server", machine: "server" },
+        { environmentId: laptop, label: "Laptop", machine: "laptop" },
+      ],
+      linked: [],
+    });
+    s.send(ComposerMessage.PickedMenuItem({ id: `environment:${laptop}` }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+
+  it("`@` names another machine, whose record the draft keeps and the message sends, as apps/web", () => {
+    const s = started();
+    mention(s, true);
+    assert.strictEqual(s.current.model.draft, `work on ${formatComposerContextReference(record)} `);
+    assert.deepStrictEqual(s.current.model.annotations, [record]);
+
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    const args = s.current.pending
+      .filter((pending) => pending.command.name === "t3/ComposerSendPrompt")
+      .at(-1)?.command.args;
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.emitted(ComposerEvents.SentPrompt());
+    assert.deepInclude(
+      args !== null && typeof args === "object" && "input" in args ? args.input : {},
+      { annotations: [record] },
+    );
+  });
+
+  it("offers no machines where the composer's environment offers no links", () => {
+    const s = started();
+    mention(s, false);
+    assert.strictEqual(s.current.model.draft, "work on @lap");
+    assert.deepStrictEqual(s.current.model.annotations, []);
+  });
 });

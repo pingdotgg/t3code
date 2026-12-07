@@ -18,7 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { storedJson } from "../../lib/storage.ts";
+import { mergePullRequestLists } from "@t3tools/client-runtime/pull-request-list-merge";
+
+import { restorePullRequestListAnswers } from "../../services/pullRequestListCache.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { PullRequestRefArgs, pullRequestRefKey, toPullRequestRef } from "./pullRequestRef.ts";
 import { ChecksFilter, DraftFilter, ReviewFilter } from "./pullRequestsRoute.ts";
@@ -56,6 +58,10 @@ const ListPage = Schema.Struct({
   providers: Schema.Array(PullRequestProviderSummary),
   refinedProjects: Schema.optional(Schema.Array(Schema.String)),
   errors: Schema.Array(Schema.String),
+  /** The first machine whose read failed while others answered. */
+  failed: Schema.optional(SourceControlApi.ListReadFailure),
+  /** Machines still connecting, whose reads wait. */
+  waiting: Schema.optional(Schema.Array(SourceControlApi.ListReadWaiting)),
   nextCursors: SourceControlApi.EnvironmentCursors,
   truncated: Schema.Boolean,
 });
@@ -68,36 +74,6 @@ const RestoredList = Schema.Struct({
 });
 export type RestoredList = typeof RestoredList.Type;
 
-/** apps/web keeps the scopes visited most recently, one first page each. */
-const RESTORED_SCOPES_KEPT = 8;
-const restoredLists = storedJson(
-  "t3.webEffect.pullRequests.lists",
-  Schema.Array(Schema.Struct({ scope: Schema.String, list: RestoredList })),
-);
-
-/** Searches and continuation pages are never kept, so only an unsearched scope has a key. */
-const restoreScope = (args: ListArgs) =>
-  args.query.length === 0 ? JSON.stringify({ ...args, serverProjects: undefined }) : null;
-
-const rememberList = Effect.fn("rememberPullRequestList")(function* (
-  args: ListArgs,
-  patch: Partial<RestoredList>,
-) {
-  const scope = restoreScope(args);
-  if (scope === null) return;
-  const kept = Option.getOrElse(yield* restoredLists.get, () => []);
-  const current = kept.find((entry) => entry.scope === scope)?.list ?? {
-    page: null,
-    partitions: null,
-  };
-  yield* restoredLists.set(
-    [
-      { scope, list: { ...current, ...patch } },
-      ...kept.filter((entry) => entry.scope !== scope),
-    ].slice(0, RESTORED_SCOPES_KEPT),
-  );
-});
-
 /** The kept first page and partitions for these filters, or null. */
 export class RestoredPullRequestList extends Query.Service<RestoredPullRequestList>()(
   "pullRequests/RestoredPullRequestList",
@@ -109,16 +85,13 @@ export class RestoredPullRequestList extends Query.Service<RestoredPullRequestLi
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ filters }) =>
-      restoredLists.get.pipe(
-        Effect.map((kept) => {
-          const scope = restoreScope(filters);
-          return (
-            Option.getOrElse(kept, () => []).find((entry) => entry.scope === scope)?.list ?? null
-          );
-        }),
-      ),
-    ),
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ filters }) =>
+        Effect.map(api.listEnvironmentIds(listInput(filters, null)), (environmentIds) =>
+          restoredList(filters, environmentIds),
+        );
+    }),
   );
 }
 
@@ -127,12 +100,13 @@ export function listFilters(args: ListArgs): PullRequestListFilters {
   // apps/web: a typed qualifier wins over the menu's value; labels from both apply.
   return boundPullRequestFilters(
     combinePullRequestFilters(
+      // apps/web's menuFilters order.
       {
-        ...(args.author.length === 0 ? {} : { author: args.author }),
-        ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
         ...(args.draft === "all" ? {} : { draft: args.draft }),
         ...(args.review === "all" ? {} : { review: args.review }),
         ...(args.checks === "all" ? {} : { checks: args.checks }),
+        ...(args.author.length === 0 ? {} : { author: args.author }),
+        ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
       },
       parsed.filters,
     ),
@@ -149,21 +123,70 @@ function listInput(
 ): Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0] {
   const text = parsePullRequestQuery(args.query).text;
   const filters = boundPullRequestFilters(listFilters(args));
+  // apps/web's field order, which names its cold-start snapshots (`listScopeKey`).
   return {
     state: args.state,
     involvement,
     limit: PAGE_SIZE,
-    ...(Object.keys(filters).length === 0 ? {} : { filters }),
     ...(args.projectId === null ? {} : { projectId: args.projectId }),
     // A chosen server narrows the list to its projects; one with none lists nothing.
     ...(args.projectId === null && args.server !== null
       ? { environmentId: args.server, projectIds: args.serverProjects.slice(0, 100) }
       : {}),
     ...(args.host === "" ? {} : { host: args.host }),
+    ...(Object.keys(filters).length === 0 ? {} : { filters }),
     ...(text.length === 0 ? {} : { query: text }),
     ...(cursors === null ? {} : { cursors }),
   };
 }
+
+/**
+ * apps/web's restoredPullRequestList for an unsearched list: the kept first page of each machine
+ * the list reads now, merged as live answers are, with its authored and review-requested
+ * partitions. A machine saved in the scope that the list no longer reads is left out.
+ */
+export const restoredList = (
+  args: ListArgs,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): RestoredList | null => {
+  if (args.query.length > 0) return null;
+  const { environmentId: _environmentId, cursors: _cursors, ...input } = listInput(args, null);
+  // apps/web's restorePullRequestList: merged as live answers are, and answers kept before the
+  // projects were reassigned between machines can overlap.
+  const restore = (involvement: PullRequestInvolvement) => {
+    const answers = restorePullRequestListAnswers({ ...input, involvement }, environmentIds);
+    const merged = mergePullRequestLists(answers);
+    if (merged === null) return null;
+    const seen = new Set<string>();
+    const entries = merged.entries.filter((entry) => {
+      const key = `${entry.host}:${entry.repository}#${entry.number}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { answers, merged, entries };
+  };
+  const main = restore(input.involvement ?? args.involvement);
+  if (main === null) return null;
+  const authored = restore("authored");
+  const reviewing = restore("reviewing");
+  return {
+    page: {
+      query: "",
+      entries: main.entries,
+      viewers: main.merged.viewers,
+      providers: main.merged.providers,
+      refinedProjects: [...main.merged.refinedProjectKeys],
+      errors: [],
+      nextCursors: {},
+      truncated: main.merged.truncated,
+    },
+    partitions:
+      args.involvement === "all" && authored !== null && reviewing !== null
+        ? { authored: authored.entries, reviewing: reviewing.entries }
+        : null,
+  };
+};
 
 export const PullRequestListTag = Query.Tag("pullRequests/list");
 
@@ -195,14 +218,11 @@ export class ListPullRequests extends Query.InfiniteService<ListPullRequests>()(
             providers: result.providers,
             refinedProjects: result.refinedProjects ?? [],
             errors: result.errors.map((e) => `${e.projectTitle}: ${e.message}`),
+            ...(result.failed === undefined ? {} : { failed: result.failed }),
+            ...(result.waiting === undefined ? {} : { waiting: result.waiting }),
             nextCursors: result.nextCursors,
             truncated: result.truncated,
           })),
-          Effect.tap((page) =>
-            cursors === null
-              ? rememberList(filters, { page: { ...page, errors: [], nextCursors: {} } })
-              : Effect.void,
-          ),
         );
       };
     }),
@@ -240,7 +260,6 @@ export class ListPullRequestPartitions extends Query.Service<ListPullRequestPart
             authored: authored.entries,
             reviewing: reviewing.entries,
           })),
-          Effect.tap((partitions) => rememberList(filters, { partitions })),
         );
     }),
   );
@@ -318,6 +337,22 @@ export const missingStats = (
  * apps/web's refreshFromHost: each environment drops its host cache first, so the list read
  * again from its first page is the hosts' current answer rather than the cached one.
  */
+/**
+ * apps/web's Retry, and its read of a machine that finished connecting: repeats only the reads
+ * that failed or waited, keeping the others' answers.
+ */
+export class RetryPullRequestList extends Command.Service<RetryPullRequestList>()(
+  "pullRequests/RetryPullRequestList",
+  { args: {}, success: Component.Noop, invalidates: () => [PullRequestListTag] },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return () => Effect.as(api.retryPullRequestLists, Component.noop);
+    }),
+  );
+}
+
 /** Reads the list again after its server refreshed the hosts' data, as apps/web's refreshTrigger. */
 export class ReloadPullRequestList extends Command.Service<ReloadPullRequestList>()(
   "pullRequests/ReloadPullRequestList",

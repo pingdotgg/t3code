@@ -201,8 +201,47 @@ class RefreshFiles extends Command.Service<RefreshFiles>()("t3/files/RefreshFile
   static readonly layer = this.toLayer(() => Effect.void);
 }
 
-const storedExpanded = (cwd: string) =>
-  storedJson(`t3code.effect.fileTree.expanded.${cwd}`, Schema.Array(Schema.String));
+// apps/web's fileTreeExpansion key and shape: each workspace's open folders, the latest workspace
+// first, capped so worktrees that come and go don't grow storage.
+const expandedRoots = storedJson(
+  "t3code.fileTreeExpandedDirectories",
+  Schema.Array(Schema.Struct({ root: Schema.String, paths: Schema.Array(Schema.String) })),
+);
+const MAX_STORED_ROOTS = 20;
+const MAX_STORED_PATHS_PER_ROOT = 100;
+const expansionRoot = (props: Pick<FileBrowserProps, "environmentId" | "cwd">) =>
+  `${props.environmentId}:${props.cwd}`;
+
+/** apps/web's nearestToRoot: every restored folder is listed on open, so the shallowest stay. */
+const nearestToRoot = (paths: ReadonlyArray<string>) =>
+  paths.length <= MAX_STORED_PATHS_PER_ROOT
+    ? paths
+    : paths
+        .toSorted((left, right) => left.split("/").length - right.split("/").length)
+        .slice(0, MAX_STORED_PATHS_PER_ROOT);
+
+// apps/web's tree names a folder with a trailing slash; this tree names it without.
+const readExpanded = (props: Pick<FileBrowserProps, "environmentId" | "cwd">) =>
+  nearestToRoot(
+    expandedRoots.readOr([]).find((entry) => entry.root === expansionRoot(props))?.paths ?? [],
+  ).map((path) => path.replace(/\/$/, ""));
+
+/** apps/web's writeExpandedDirectories. */
+export const SaveExpanded = Command.make(
+  "t3/files/SaveExpanded",
+  { args: { root: Schema.String, paths: Schema.Array(Schema.String) } },
+  ({ root, paths }) =>
+    Effect.sync(() => {
+      const others = expandedRoots.readOr([]).filter((entry) => entry.root !== root);
+      const next = paths.length > 0 ? [{ root, paths: nearestToRoot(paths) }, ...others] : others;
+      expandedRoots.write(next.slice(0, MAX_STORED_ROOTS));
+      return Component.noop;
+    }),
+);
+const saveExpanded = (
+  props: Pick<FileBrowserProps, "environmentId" | "cwd">,
+  paths: ReadonlyArray<string>,
+) => SaveExpanded.make({ root: expansionRoot(props), paths: paths.map((path) => `${path}/`) });
 
 /**
  * Where the tree was scrolled when one of its rows opened a file. apps/web keeps one tree for the
@@ -525,11 +564,7 @@ export const FileBrowserNoDeps = Html.component({
         Option.getOrNull,
       );
     return $.set({
-      expanded: Object.fromEntries(
-        storedExpanded($.props.cwd)
-          .readOr([])
-          .map((path) => [path, true]),
-      ),
+      expanded: Object.fromEntries(readExpanded($.props).map((path) => [path, true])),
       search: "",
       menu: null,
       openWithOpen: false,
@@ -562,7 +597,7 @@ export const FileBrowserNoDeps = Html.component({
       };
       const openedMore = expandedList(expanded).some((path) => $.model.expanded[path] !== true);
       const closed = $.evolve({ expanded, opening: opened.opening }).run(
-        ...(openedMore ? [storedExpanded($.props.cwd).save(expandedList(expanded))] : []),
+        ...(openedMore ? [saveExpanded($.props, expandedList(expanded))] : []),
       );
       const pending = $.model.revealPending;
       // The revealed file's row exists once its folder has loaded; scroll to it then.
@@ -653,18 +688,18 @@ export const FileBrowserNoDeps = Html.component({
         };
         return selected
           .evolve({ expanded, search: "" })
-          .run(storedExpanded($.props.cwd).save(expandedList(expanded)));
+          .run(saveExpanded($.props, expandedList(expanded)));
       }
       const changes = folderToggled($.model, path, $.model.expanded[path] !== true);
       return selected
         .evolve({ ...changes, focusedPath: path })
-        .run(storedExpanded($.props.cwd).save(expandedList(changes.expanded)));
+        .run(saveExpanded($.props, expandedList(changes.expanded)));
     },
     ToggledAllFolders: ($) => {
       const data = treeData($.queries);
       if ($.model.expandAll || allFoldersExpanded($.model, data)) {
         return $.evolve({ expanded: {}, opening: {}, expandAll: false }).run(
-          storedExpanded($.props.cwd).save([]),
+          saveExpanded($.props, []),
         );
       }
       const expanded = {
@@ -672,7 +707,7 @@ export const FileBrowserNoDeps = Html.component({
         ...Object.fromEntries(expandableFolders(data).map((path) => [path, true])),
       };
       return $.evolve({ expanded, expandAll: true }).run(
-        storedExpanded($.props.cwd).save(expandedList(expanded)),
+        saveExpanded($.props, expandedList(expanded)),
       );
     },
     // The search replaces the rows the restored offset was for.
@@ -795,9 +830,7 @@ export const FileBrowserNoDeps = Html.component({
       };
       const toggle = (path: string, open: boolean) => {
         const changes = folderToggled($.model, path, open);
-        return $.evolve(changes).run(
-          storedExpanded($.props.cwd).save(expandedList(changes.expanded)),
-        );
+        return $.evolve(changes).run(saveExpanded($.props, expandedList(changes.expanded)));
       };
       switch (key) {
         case "ArrowDown":

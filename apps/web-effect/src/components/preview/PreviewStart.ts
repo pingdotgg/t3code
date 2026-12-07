@@ -17,14 +17,18 @@ import { ArrowLeft, ArrowRight, RefreshCw } from "lucide";
 
 import { Button, LucideIcon, type LucideIconNode, Spinner, Toast } from "../../ui/index.ts";
 import {
+  BrowserHistoryEntry,
   browserHistoryKey,
+  ImportAppsWebHistory,
   recentEntries,
   recordsHistory,
   recordVisit,
   removeVisit,
   StampVisit,
   StoredBrowserHistory,
+  withAppsWebHistory,
 } from "./browserHistory.ts";
+import { BrowserFavicons, faviconFor } from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
 import { resolveAddressBar } from "./previewUrl.ts";
@@ -33,8 +37,12 @@ export const PreviewStartProps = Schema.Struct({
   threadId: ThreadId,
   /** The browser profile the new tab opens in; empty for the default. */
   profileId: Schema.String,
-  /** The thread's project, whose browser history this page offers; the thread's own without. */
-  projectId: Schema.optional(Schema.String),
+  /** apps/web's history project key: the project group whose browser history this tab uses. */
+  historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's project (`env:projectId`), under which captured favicons are kept. */
+  faviconProjectKey: Schema.optional(Schema.String),
+  /** The host this device reaches the thread's environment at; null while not connected. */
+  environmentHostname: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project scripts' `previewUrl`s, whose live servers this page lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -49,6 +57,8 @@ export const PreviewStartModel = Schema.Struct({
 export type PreviewStartModel = typeof PreviewStartModel.Type;
 
 export const PreviewStartMessage = UiSchema.TaggedEnum({
+  /** The visits apps/web recorded for this history, on its first use here. */
+  ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedServer: { url: Schema.String },
@@ -97,9 +107,10 @@ export const PreviewStartNoDeps = Html.component({
   events: PreviewStartEvents,
   reads: {
     i18n: I18n,
+    favicons: BrowserFavicons,
     history: {
       owner: StoredBrowserHistory,
-      select: (_model, props) => browserHistoryKey(props.threadId, props.projectId),
+      select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
     },
   },
   queries: {
@@ -107,8 +118,28 @@ export const PreviewStartNoDeps = Html.component({
   },
   restore: false,
 }).make({
-  init: () => ({ url: "", servers: [], opening: false, error: null }),
+  init: ($) =>
+    $.set({ url: "", servers: [], opening: false, error: null }).run(
+      ImportAppsWebHistory.make({
+        key: browserHistoryKey($.props.threadId, $.props.historyProjectKey),
+        threadId: $.props.threadId,
+        projectKey: $.props.historyProjectKey ?? null,
+      }).pipe(
+        Command.map((entries) =>
+          entries.length === 0
+            ? Component.noop
+            : PreviewStartMessage.ImportedAppsWebHistory({ entries }),
+        ),
+      ),
+    ),
   update: {
+    ImportedAppsWebHistory: ($, { entries }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
+          withAppsWebHistory($.reads.history, entries),
+        ),
+      ),
     UpdatedUrl: ($, { value }) => $.evolve({ url: value, error: null }),
     SubmittedUrl: ($) => {
       const result = resolveAddressBar(
@@ -144,14 +175,14 @@ export const PreviewStartNoDeps = Html.component({
     PressedRemoveRecent: ($, { url }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           removeVisit($.reads.history, url),
         ),
       ),
     StampedVisit: ($, { url, at }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           recordVisit($.reads.history, url, at),
         ),
       ),
@@ -237,6 +268,14 @@ export const PreviewStartNoDeps = Html.component({
         onRemoveRecent: (url) => PreviewStartMessage.PressedRemoveRecent({ url }),
         now: Date.now(),
         m,
+        faviconFor: (url) =>
+          faviconFor(
+            h.reads.favicons,
+            h.props.threadId,
+            h.props.faviconProjectKey ?? null,
+            url,
+            h.props.environmentHostname ?? null,
+          ),
       }),
     );
   },

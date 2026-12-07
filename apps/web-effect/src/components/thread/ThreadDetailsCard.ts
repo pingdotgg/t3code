@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -95,7 +96,7 @@ import {
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
-import { storedDiffSelection } from "../panel/diffSelection.ts";
+import { readDiffSelection } from "../panel/diffSelection.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
@@ -363,8 +364,11 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
       return ({ environmentId, cwd, threadId, fresh }) =>
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
-          const selection =
-            threadId === null ? Option.none() : yield* storedDiffSelection(threadId).get;
+          const selection = Option.fromNullishOr(
+            threadId === null
+              ? null
+              : readDiffSelection(threadId, { environmentId, threadId }).selection,
+          );
           const client = yield* Stream.runHead(settings.clientSettings);
           const input = {
             environmentId,
@@ -799,8 +803,12 @@ const shownOf = (
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
 });
 
-/** apps/web `primaryProjectScript`: the first script that runs neither on worktree creation nor on settle. */
-const primaryScript = (scripts: ReadonlyArray<ProjectScript>) =>
+/**
+ * apps/web ProjectScriptsControl's primary script: the one the project ran last, else
+ * `primaryProjectScript`, the first that runs neither on worktree creation nor on settle.
+ */
+const primaryScript = (scripts: ReadonlyArray<ProjectScript>, preferredId?: string) =>
+  (preferredId === undefined ? undefined : scripts.find((script) => script.id === preferredId)) ??
   scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle) ??
   scripts.find((script) => !script.runOnSettle) ??
   null;
@@ -837,6 +845,7 @@ export const ThreadDetailsCard = Html.component({
   events: ThreadDetailsCardEvents,
   reads: {
     i18n: I18n,
+    lastInvokedScripts: StoredLastInvokedScripts,
     pullRequestsExpanded: {
       owner: ThreadDetailsPullRequestsExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "pullRequests"),
@@ -1058,10 +1067,19 @@ export const ThreadDetailsCard = Html.component({
           shownOf($.model, $.queries, $.reads, $.props.environmentId),
           $.props,
         ).find((entry) => entry.id === id);
+        if (script === undefined) return $.evolve({ menu: null });
+        const projectId = valueOf($.queries.relations)?.projectId ?? $.props.projectId;
         const step = $.evolve({ menu: null });
-        return script === undefined
-          ? step
-          : step.emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
+        return (
+          projectId === undefined || $.reads.lastInvokedScripts[projectId] === script.id
+            ? step
+            : step.run(
+                StoredLastInvokedScripts.set({
+                  ...$.reads.lastInvokedScripts,
+                  [projectId]: script.id,
+                }),
+              )
+        ).emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
       },
       PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
       ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
@@ -1450,7 +1468,16 @@ export const ThreadDetailsCard = Html.component({
             environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
         ],
         openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
-        scripts: [visible.scripts && scriptsRow(h, m, model, scripts)],
+        scripts: [
+          visible.scripts &&
+            scriptsRow(
+              h,
+              m,
+              model,
+              scripts,
+              h.reads.lastInvokedScripts[model.relations?.projectId ?? props.projectId ?? ""],
+            ),
+        ],
         branch: [
           isRepo &&
             visible.branch &&
@@ -2164,8 +2191,14 @@ function editorRow(h: H, m: M, model: Shown) {
 }
 
 /** apps/web ProjectScriptsControl in the panel: run the primary script, the rest in its menu. */
-function scriptsRow(h: H, m: M, model: Shown, scripts: ReadonlyArray<ProjectScript>) {
-  const primary = primaryScript(scripts);
+function scriptsRow(
+  h: H,
+  m: M,
+  model: Shown,
+  scripts: ReadonlyArray<ProjectScript>,
+  preferredId: string | undefined,
+) {
+  const primary = primaryScript(scripts, preferredId);
   if (primary === null && scripts.length === 0) {
     const label = m(msg("Add project script"));
     return Tooltip.Trigger(h, {

@@ -24,6 +24,9 @@ import { loadLocale } from "./i18n/messages.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
+import { Toast } from "./ui/index.ts";
+import * as DeviceApi from "./services/DeviceApi.ts";
+import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import {
   MountPromptEditor,
@@ -94,6 +97,63 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
     yield* play.expect(HtmlLocator.role("textbox", { name: "Message" })).toExist();
     assert.match(router.location().url, /^\/draft\//);
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+// apps/web's useActiveThreadRefFromRoute: on a draft page, the thread the draft starts as.
+it.effect(
+  "scoped toasts show on a draft's thread and hide on leaving it, showing again on coming back, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Message" })).toExist();
+      assert.match(router.location().url, /^\/draft\//);
+      const scopes = play.root
+        .log()
+        .flatMap((entry) =>
+          (entry._tag === "Mounted" || entry._tag === "PropsChanged") &&
+          entry.path.endsWith("/ScopedToasts[]")
+            ? [{ instance: entry.instance, props: entry.props }]
+            : [],
+        );
+      const last = scopes.at(-1);
+      assert.isDefined(last);
+      const scope =
+        typeof last?.props === "object" && last.props !== null && "scope" in last.props
+          ? last.props.scope
+          : undefined;
+      // The draft's thread on the primary machine, as its terminal drawer scopes its toasts.
+      assert.isString(scope);
+      assert.match(String(scope), /^local:/);
+      const owner = play.root.instance(last?.instance ?? -1);
+      assert.isDefined(owner);
+      yield* owner!.dispatch(
+        Toast.addScoped(String(scope), { id: "draft-terminal", title: "Terminal failed to start" }),
+      );
+      const title = Locator.attr("data-slot", "toast-title");
+      yield* play.expect(title).toExist();
+      assert.strictEqual(Locator.textOf(play.root.get(title)), "Terminal failed to start");
+      const ending = Locator.attr("data-ending-style", "");
+      yield* play.expect(ending).toBeAbsent();
+
+      // Leaving the draft hides it, as apps/web's.
+      const shown = Locator.and(Locator.attr("data-slot", "toast"), Locator.not(ending));
+      yield* play.click(Locator.text("Try Effect UI"));
+      yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+      yield* play.expect(shown).toBeAbsent();
+
+      // A thread's toast hides while another page shows and shows again on coming back.
+      yield* owner!.dispatch(
+        Toast.addScoped("local:thread-1", { id: "thread-push", title: "Pushed to origin" }),
+      );
+      yield* play.expect(shown).toHaveText(/Pushed to origin/);
+      yield* router.back;
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Message" })).toExist();
+      yield* play.expect(shown).toBeAbsent();
+      yield* router.forward;
+      yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+      yield* play.expect(shown).toHaveText(/Pushed to origin/);
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect("closing Settings steps back to the page it opened over, adding no Back stop", () => {
@@ -841,4 +901,64 @@ it.effect("a right panel opened again does not reopen a file tab its ask opened 
     yield* play.expect(HtmlLocator.role("complementary", { name: "Workspace panel" })).toExist();
     yield* play.expect(readme).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+// apps/web's applyDeviceSnapshot with Auto-show floating preview off: the agent's device opens
+// its thread's panel on a tab of its own.
+it.effect("a device the agent opens gets its own tab in its thread's panel, as apps/web", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ browserAutoShowFloatingPreview: false });
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toBeAbsent();
+
+    const devices = yield* DeviceApi.DeviceApi;
+    yield* devices.open({
+      threadId: ThreadId.make("thread-1"),
+      hostId: "local",
+      deviceId: "ios-17-pro",
+      platform: "ios",
+    });
+    yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/local/thread-1" }, DeviceApiFixtures.makeMemory()),
+    ),
+  ),
+);
+
+// apps/web's applyDeviceSnapshot with Auto-show floating preview on (the default): the agent's
+// device floats over its chat until the user moves it into the panel or its session ends.
+it.effect("a device the agent opens floats over its thread's chat, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    const floating = HtmlLocator.role("region", { name: "Floating device preview" });
+    const tab = HtmlLocator.role("tab", { name: "iPhone 17 Pro" });
+    const devices = yield* DeviceApi.DeviceApi;
+    const session = {
+      threadId: ThreadId.make("thread-1"),
+      hostId: "local",
+      deviceId: "ios-17-pro",
+    } as const;
+    yield* devices.open({ ...session, platform: "ios" });
+    yield* play.expect(floating).toExist();
+    yield* play.expect(tab).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Open preview in right panel" }));
+    yield* play.expect(floating).toBeAbsent();
+    yield* play.expect(tab).toExist();
+
+    // A float whose session ends closes.
+    yield* devices.close({ ...session, shutdown: false });
+    yield* devices.open({ ...session, platform: "ios" });
+    yield* play.expect(floating).toExist();
+    yield* devices.close({ ...session, shutdown: false });
+    yield* play.expect(floating).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/local/thread-1" }, DeviceApiFixtures.makeMemory()),
+    ),
+  ),
 );

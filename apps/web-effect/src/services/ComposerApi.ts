@@ -87,6 +87,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
+  type DraftContext,
   StashEntry,
   StoredDraft,
   type StoredDraftFile,
@@ -113,6 +114,13 @@ import {
 } from "../domain/composer/composerLogic.ts";
 import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
 import { storedJson, storedString } from "../lib/storage.ts";
+import {
+  draftStorageKey,
+  importAppsWebComposerDrafts,
+  importAppsWebPromptStash,
+  MAX_STASH_ENTRIES,
+  PROMPT_STASH_STORAGE_KEY,
+} from "../components/composer/appsWebDraftImport.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts";
@@ -339,6 +347,7 @@ export class ComposerApi extends Context.Service<
       readonly attachments: ReadonlyArray<UploadedAttachment>;
       readonly previews?: Readonly<Record<string, string>> | undefined;
       readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
+      readonly context?: DraftContext | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /**
@@ -553,17 +562,18 @@ const previousWorktreeOf = (
   return latest?.seed ?? null;
 };
 
-const MAX_STASH_ENTRIES = 100;
 const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 
-const stashStore = storedJson("t3code.effect.prompt-stash.v1", Schema.Array(StashEntry));
+const stashStore = storedJson(PROMPT_STASH_STORAGE_KEY, Schema.Array(StashEntry));
 // One codec for every draft key, so each read and write reuses its compiled parser.
 const DraftJson = Schema.fromJsonString(StoredDraft);
-const draftStore = (key: string) => storedString(`t3code.effect.draft.${key}`, DraftJson);
+const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);
 
 /** The saved draft under `key`, read synchronously: a composer seeds its first frame with it. */
-export const readStoredDraft = (key: string): StoredDraft | null =>
-  Option.getOrNull(draftStore(key).read());
+export const readStoredDraft = (key: string): StoredDraft | null => {
+  importAppsWebComposerDrafts();
+  return Option.getOrNull(draftStore(key).read());
+};
 
 const isRuntimeMode = (mode: string): mode is RuntimeModeValue => KNOWN_RUNTIME_MODES.has(mode);
 
@@ -1011,6 +1021,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
   readonly attachments: ReadonlyArray<UploadedAttachment>;
   readonly previews?: Readonly<Record<string, string>> | undefined;
   readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
+  readonly context?: DraftContext | undefined;
 }) {
   const id = yield* nextId("stash");
   const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -1021,6 +1032,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
     attachments: [...input.attachments],
     ...(input.previews === undefined ? {} : { previews: { ...input.previews } }),
     ...(input.files === undefined ? {} : { files: [...input.files] }),
+    ...(input.context === undefined ? {} : { context: input.context }),
   };
 });
 
@@ -1097,7 +1109,10 @@ const make = Effect.gen(function* () {
     Stream.map(catalogFromConfig),
   );
 
-  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => stashStore.readOr([]));
+  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => {
+    importAppsWebPromptStash();
+    return stashStore.readOr([]);
+  });
   const writeStash = (entries: ReadonlyArray<StashEntry>) =>
     stashStore.set(entries).pipe(Effect.as(entries));
 
@@ -2104,7 +2119,7 @@ const make = Effect.gen(function* () {
     retryConnection: (environmentId) => environments.retry(environmentId),
     disconnect: (environmentId) => environments.setEnabled(environmentId, false),
     voice,
-    loadDraft: (key) => draftStore(key).get,
+    loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
     persistDraft,
     listStash: readStash,

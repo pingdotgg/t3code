@@ -2,6 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import {
   databaseReclaimMinutes,
+  EnvironmentId,
   shouldRecommendDatabaseCompaction,
   StorageCleanupReport,
   type StorageCleanupReportEntry,
@@ -11,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import { storedJson } from "../../lib/storage.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { formatBytes } from "./DataFormat.ts";
 import {
@@ -32,14 +34,23 @@ type RetentionKey = typeof RetentionKey.Type;
 export const DataStorageCleanupProps = Schema.Struct({
   settings: SettingsDataApi.DataServerSettings,
   environmentLabel: Schema.String,
+  /** The environment the database notice is about; null before the server is known. */
+  environmentId: Schema.NullOr(EnvironmentId),
 });
+
+// apps/web's DatabaseStorageNotice key: the environments whose reclaim notice was dismissed.
+const dismissedDatabases = storedJson(
+  "database-storage-notice-dismissed",
+  Schema.Array(Schema.String),
+);
 
 export const DataStorageCleanupModel = Schema.Struct({
   report: SettingsDataApi.DataStorageReport,
   reportLoaded: Schema.Boolean,
   reportError: Schema.NullOr(Schema.String),
   database: SettingsDataApi.DataDatabaseStatus,
-  databaseDismissed: Schema.Boolean,
+  /** Environments whose database notice was dismissed on this device. */
+  dismissedDatabases: Schema.Array(Schema.String),
   running: Schema.Boolean,
   reclaiming: Schema.Boolean,
   lastRunOpen: Schema.Boolean,
@@ -233,7 +244,7 @@ export const DataStorageCleanup = Html.component({
       reportLoaded: false,
       reportError: null,
       database: null,
-      databaseDismissed: false,
+      dismissedDatabases: dismissedDatabases.readOr([]),
       running: false,
       reclaiming: false,
       lastRunOpen: false,
@@ -321,7 +332,14 @@ export const DataStorageCleanup = Html.component({
       },
       FailedReclaimDatabaseSpace: ($, { message }) =>
         $.evolve({ reclaiming: false, error: messagesFor($.reads.i18n.locale)(message) }),
-      PressedDismissDatabase: ($) => $.evolve({ databaseDismissed: true }),
+      PressedDismissDatabase: ($) => {
+        const environmentId = $.props.environmentId;
+        if (environmentId === null || $.model.dismissedDatabases.includes(environmentId)) {
+          return $.evolve({});
+        }
+        const next = [...$.model.dismissedDatabases, environmentId];
+        return $.evolve({ dismissedDatabases: next }).run(dismissedDatabases.save(next));
+      },
     },
     subscriptions: () => [
       Subscription.make(
@@ -361,7 +379,9 @@ export const DataStorageCleanup = Html.component({
       const database = model.database;
       const showDatabase =
         database !== null &&
-        !model.databaseDismissed &&
+        !(
+          h.props.environmentId !== null && model.dismissedDatabases.includes(h.props.environmentId)
+        ) &&
         shouldRecommendDatabaseCompaction(database);
       const retention = (key: RetentionKey, title: string, description: string) =>
         Settings.Row(h, {

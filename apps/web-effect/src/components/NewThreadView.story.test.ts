@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -15,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { type Steps, Story } from "effect/ui/testing";
+import { vi } from "vite-plus/test";
 
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
 import { I18n } from "../i18n/I18n.ts";
@@ -253,6 +255,29 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a draft holding plan mode still starts its thread in the default mode, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(NewThreadViewNoDeps, props);
+        s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+          .shared(SidebarClock, AFTER_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
+          .send(NewThreadMessage.SelectedComposerInteractionMode({ interactionMode: "plan" }))
+          .send(submitted)
+          .expectExact(LaunchThreads);
+        assert.deepStrictEqual(
+          launchedInputs(s).map((input) => input.interactionMode),
+          ["default"],
+        );
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+  );
+
   it.effect("a draft whose thread id is taken starts a fresh thread (#49292)", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, props);
@@ -463,6 +488,52 @@ describe("NewThreadView", () => {
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in app"]);
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
+  );
+
+  it.effect(
+    "with no last used project, starts in the first of apps/web's manual project order",
+    () =>
+      Effect.gen(function* () {
+        const second = project("second", "/workspace/second");
+        // apps/web's UI state, the only storage here; the store reads it when the draft opens.
+        const saved = new Map([
+          [
+            "t3code:ui-state:v1",
+            JSON.stringify({ projectOrder: [derivePhysicalProjectKey(second)] }),
+          ],
+        ]);
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.stubGlobal("window", {
+              localStorage: {
+                get length() {
+                  return saved.size;
+                },
+                key: (index: number) => [...saved.keys()][index] ?? null,
+                getItem: (key: string) => saved.get(key) ?? null,
+                setItem: (key: string, value: string) => void saved.set(key, value),
+                removeItem: (key: string) => void saved.delete(key),
+              },
+            }),
+          ),
+          () => Effect.sync(() => vi.unstubAllGlobals()),
+        );
+        const s = yield* Story.make(NewThreadViewNoDeps, {
+          ...props,
+          projects: [project("app", "/workspace/app"), second],
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+          .shared(SidebarClock, AFTER_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
+          .send(submitted)
+          .expectExact(LaunchThreads);
+        assert.deepStrictEqual(launched(s), ["codex/gpt-5 in second"]);
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }).pipe(Effect.scoped),
   );
 
   it.effect("asks for a project when the draft's project is no longer listed", () =>

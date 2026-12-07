@@ -1789,7 +1789,7 @@ export const AccessSettings = Html.component({
       sharing: null,
       shareEndpoint: null,
       reveal: null,
-      defaultEndpointKey: defaultEndpointKey.readOr(null),
+      defaultEndpointKey: defaultEndpointKey.read(),
       revoking: null,
       pendingConnectRevoke: null,
       error: null,

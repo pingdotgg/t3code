@@ -9,6 +9,7 @@ import { Atom } from "effect/reactivity";
 import { Command, Component, UiAtom } from "effect/ui";
 
 import { storedAtom } from "../../lib/storage.ts";
+import { reviewCommentsStorageKey } from "./appsWebDraftImport.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
@@ -17,7 +18,7 @@ const ReviewComments = Schema.Array(ReviewCommentContext);
 // apps/web's composer draft `reviewComments`, kept per draft key next to the draft text that cites
 // them, so they outlive a panel remount and a reload.
 const reviewCommentsAtom = Atom.family((key: string) =>
-  storedAtom(`t3code.effect.reviewComments:${key}`, ReviewComments, () => []),
+  storedAtom(reviewCommentsStorageKey(key), ReviewComments, () => []),
 );
 
 /**

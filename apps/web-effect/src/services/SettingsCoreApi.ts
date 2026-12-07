@@ -68,11 +68,14 @@ import {
 } from "../domain/settings/CoreSettingsDomain.ts";
 import { SecretSource, secretSourcesOf } from "../domain/settings/AgentsModel.ts";
 import { isFontFamilyAvailable, isMonospaceFamily } from "../domain/settings/CoreAppearance.ts";
+import { adoptDefaults } from "../domain/settings/defaultTheme.ts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
+  canonicalThemeId,
   DEFAULT_CORE_THEME_STATE,
   ENVIRONMENT_THEMES_STORAGE_KEY,
   findTheme,
+  legacyThemeAppearance,
   parseStoredThemes,
   resolveCoreTheme,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
@@ -677,14 +680,17 @@ export const readResolvedTheme = () =>
       window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
 
-function readThemeState(): CoreThemeState {
+/** apps/web's stored theme library as it reads it, legacy theme ids included. */
+export function readThemeState(): CoreThemeState {
   const stored = storedThemePreference.readOr("");
-  const preference = stored.length > 0 ? stored : DEFAULT_CORE_THEME_STATE.preference;
+  const preference =
+    stored.length > 0 ? canonicalThemeId(stored) : DEFAULT_CORE_THEME_STATE.preference;
   const halvesRaw = readUnknown(storedThemeHalves);
-  const halves = {
-    light: isRecord(halvesRaw) && typeof halvesRaw.light === "string" ? halvesRaw.light : null,
-    dark: isRecord(halvesRaw) && typeof halvesRaw.dark === "string" ? halvesRaw.dark : null,
+  const half = (appearance: "light" | "dark") => {
+    const id = isRecord(halvesRaw) ? halvesRaw[appearance] : null;
+    return typeof id === "string" ? canonicalThemeId(id) : null;
   };
+  const halves = { light: half("light"), dark: half("dark") };
   const customThemes = parseStoredThemes(readUnknown(storedCustomThemes));
   const storedMode = storedAppearanceMode.readOr("");
   const followSystem = storedThemeFollowSystem.readOr("");
@@ -697,14 +703,23 @@ function readThemeState(): CoreThemeState {
     customThemes,
     environmentThemes,
   };
+  // apps/web's readAppearanceModePreference: the saved mode, else the older follow-system flag
+  // (following by default when the theme is "system"), else the theme's own appearance. A theme
+  // it can't resolve yet counts as "system" there.
+  const theme =
+    preference === "light" || preference === "dark" || findTheme(base, preference) !== null
+      ? preference
+      : "system";
+  const followsSystem =
+    followSystem === "true" ? true : followSystem === "false" ? false : theme === "system";
   const appearanceMode: CoreAppearanceMode =
     storedMode === "system" || storedMode === "light" || storedMode === "dark"
       ? storedMode
-      : followSystem === "true" || preference === "system"
+      : followsSystem
         ? "system"
-        : preference === "light" || preference === "dark"
-          ? preference
-          : (findTheme(base, preference)?.appearance ?? "system");
+        : theme === "light" || theme === "dark"
+          ? theme
+          : (legacyThemeAppearance(stored) ?? findTheme(base, theme)?.appearance ?? "light");
   return { ...base, appearanceMode };
 }
 
@@ -867,17 +882,36 @@ export const savedLanguage: Effect.Effect<string> = loadClientSettings.pipe(
   Effect.map((settings) => settings.language),
 );
 
+/**
+ * Saved settings this build can't read, as a newer apps/web may write. apps/web never replaces
+ * them with defaults, so neither does this app: changes then last for the session only.
+ */
+const unreadableStoredClientSettings = (): boolean => {
+  try {
+    return (
+      window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY) !== null &&
+      Option.isNone(storedClientSettings.read())
+    );
+  } catch {
+    return false;
+  }
+};
+
 const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
   const bridge = desktopBridge;
   return bridge === undefined
-    ? storedClientSettings.set(settings)
+    ? Effect.suspend(() =>
+        unreadableStoredClientSettings()
+          ? Effect.logWarning("Kept saved client settings this version can't read.")
+          : storedClientSettings.set(settings),
+      )
     : Effect.tryPromise({
         try: () => bridge.setClientSettings(settings),
         catch: (cause) => new DesktopBridgeError({ operation: "setClientSettings", cause }),
       }).pipe(Effect.ignore({ log: "Warn" }));
 };
 
-const makeDeviceStores = Effect.gen(function* () {
+export const makeDeviceStores = Effect.gen(function* () {
   const client = yield* SubscriptionRef.make(yield* loadClientSettings);
   const device = yield* SubscriptionRef.make(readDevicePreferences());
   const theme = yield* SubscriptionRef.make(readThemeState());
@@ -958,11 +992,66 @@ const followEnvironmentThemes = Effect.fn("SettingsCoreApi.followEnvironmentThem
   );
 });
 
+const readAppliedGeneration = (key: string): string | null => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const writeAppliedGeneration = (key: string, generation: string) => {
+  try {
+    window.localStorage.setItem(key, generation);
+  } catch {
+    // Storage refused; the generation stays unrecorded.
+  }
+};
+
+/**
+ * apps/web's startDefaultThemeAdoption: the primary environment's default theme and mode apply
+ * once per time they are set, re-checked as published and installed themes change so a theme that
+ * resolves late still applies.
+ */
+export const followDefaultTheme = Effect.fn("SettingsCoreApi.followDefaultTheme")(function* (
+  theme: SubscriptionRef.SubscriptionRef<CoreThemeState>,
+  update: (patch: CoreThemeStatePatch) => Effect.Effect<void>,
+) {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const defaults = serverConfig.config.pipe(
+    ServerConfig.selectConfig(["settings", "environment"], (config) => ({
+      environmentId: config.environment.environmentId,
+      settings: config.settings,
+    })),
+  );
+  yield* Stream.zipLatest(defaults, SubscriptionRef.changes(theme)).pipe(
+    Stream.runForEach(([{ environmentId, settings }, state]) =>
+      Effect.gen(function* () {
+        const adoption = adoptDefaults(state, settings, environmentId, readAppliedGeneration);
+        if (adoption.applied.length === 0) return;
+        // apps/web's setTheme saves the current mode first, so a new theme can't infer another.
+        if (adoption.patch.preference !== undefined) {
+          yield* storedAppearanceMode.set(state.appearanceMode);
+        }
+        // Recorded before the change lands, so the theme change it causes finds it applied. Storage
+        // that refuses the record only means the default applies again, as in apps/web.
+        yield* Effect.sync(() => {
+          for (const { key, generation } of adoption.applied)
+            writeAppliedGeneration(key, generation);
+        });
+        yield* update(adoption.patch);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+});
+
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, ...stores } = yield* makeDeviceStores;
   yield* followEnvironmentThemes(themeRef);
+  yield* followDefaultTheme(themeRef, stores.updateThemeState);
 
   const serverState = server.serverState.pipe(
     Stream.mapError((cause) => new SettingsServerStateError({ cause })),

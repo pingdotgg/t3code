@@ -88,14 +88,25 @@ import { CopyText } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
 import { ServerBrowserCommand, ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
 import {
+  BrowserHistoryEntry,
   browserHistoryKey,
+  ImportAppsWebHistory,
   recentEntries,
   recordsHistory,
   recordVisit,
   removeVisit,
   StampVisit,
   StoredBrowserHistory,
+  withAppsWebHistory,
 } from "./browserHistory.ts";
+import {
+  BrowserFavicons,
+  CapturedFavicon,
+  faviconFor,
+  recordFavicon,
+  saveFavicons,
+  StampFavicon,
+} from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable.ts";
@@ -119,8 +130,12 @@ export const PreviewSurfaceProps = Schema.Struct({
   snapshot: PreviewSessionSnapshot,
   /** The user's keymap, which the preview's own shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
-  /** The thread's project, whose browser history a blank tab offers; the thread's own without. */
-  projectId: Schema.optional(Schema.String),
+  /** apps/web's history project key: the project group whose browser history this tab uses. */
+  historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's project (`env:projectId`), under which captured favicons are kept. */
+  faviconProjectKey: Schema.optional(Schema.String),
+  /** The host this device reaches the thread's environment at; null while not connected. */
+  environmentHostname: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -297,6 +312,11 @@ export const PreviewSurfaceModel = Schema.Struct({
 export type PreviewSurfaceModel = typeof PreviewSurfaceModel.Type;
 
 export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
+  /** The desktop captured the page's favicon. */
+  CapturedFavicon: { favicon: CapturedFavicon },
+  StampedFavicon: { favicon: CapturedFavicon, now: Schema.Number },
+  /** The visits apps/web recorded for this history, on its first use here. */
+  ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedUrlKey: { key: Schema.String },
@@ -457,9 +477,10 @@ export const PreviewSurfaceNoDeps = Html.component({
   events: PreviewSurfaceEvents,
   reads: {
     i18n: I18n,
+    favicons: BrowserFavicons,
     history: {
       owner: StoredBrowserHistory,
-      select: (_model, props) => browserHistoryKey(props.threadId, props.projectId),
+      select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
     },
   },
   queries: {
@@ -467,32 +488,76 @@ export const PreviewSurfaceNoDeps = Html.component({
   },
   restore: false,
 }).make({
-  init: () => ({
-    urlDraft: null,
-    errorDetails: false,
-    command: null,
-    commandSeq: 0,
-    control: null,
-    hostSetup: null,
-    refused: false,
-    attempt: 0,
-    deviceToolbarOpen: false,
-    moreMenuOpen: false,
-    appearanceMenuOpen: false,
-    promptText: "",
-    notice: null,
-    download: null,
-    error: null,
-    servers: [],
-    desktopHosted: null,
-    find: null,
-    tooltip: null,
-    picking: false,
-    pickOutcome: null,
-    recording: false,
-    capture: null,
-  }),
+  init: ($) =>
+    $.set({
+      urlDraft: null,
+      errorDetails: false,
+      command: null,
+      commandSeq: 0,
+      control: null,
+      hostSetup: null,
+      refused: false,
+      attempt: 0,
+      deviceToolbarOpen: false,
+      moreMenuOpen: false,
+      appearanceMenuOpen: false,
+      promptText: "",
+      notice: null,
+      download: null,
+      error: null,
+      servers: [],
+      desktopHosted: null,
+      find: null,
+      tooltip: null,
+      picking: false,
+      pickOutcome: null,
+      recording: false,
+      capture: null,
+    }).run(
+      ImportAppsWebHistory.make({
+        key: browserHistoryKey($.props.threadId, $.props.historyProjectKey),
+        threadId: $.props.threadId,
+        projectKey: $.props.historyProjectKey ?? null,
+      }).pipe(
+        Command.map((entries) =>
+          entries.length === 0
+            ? Component.noop
+            : PreviewSurfaceMessage.ImportedAppsWebHistory({ entries }),
+        ),
+      ),
+    ),
   update: {
+    CapturedFavicon: ($, { favicon }) =>
+      $.run(
+        StampFavicon.make({ favicon }).pipe(
+          Command.map((stamped) => PreviewSurfaceMessage.StampedFavicon(stamped)),
+        ),
+      ),
+    // apps/web's usePreviewBridge: each capture is kept for the thread's project.
+    StampedFavicon: ($, { favicon, now }) => {
+      const before = $.reads.favicons;
+      const after = recordFavicon(
+        before,
+        $.props.threadId,
+        $.props.faviconProjectKey ?? null,
+        favicon,
+        now,
+        $.props.environmentHostname ?? null,
+      );
+      return after === before
+        ? $
+        : $.run(
+            BrowserFavicons.set(after),
+            ...(after.byKey === before.byKey ? [] : [saveFavicons(after)]),
+          );
+    },
+    ImportedAppsWebHistory: ($, { entries }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
+          withAppsWebHistory($.reads.history, entries),
+        ),
+      ),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     UpdatedUrl: ($, { value }) => $.evolve({ urlDraft: value }),
@@ -539,14 +604,14 @@ export const PreviewSurfaceNoDeps = Html.component({
     StampedVisit: ($, { url, at }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           recordVisit($.reads.history, url, at),
         ),
       ),
     PressedRemoveRecent: ($, { url }) =>
       $.run(
         StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.projectId),
+          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
           removeVisit($.reads.history, url),
         ),
       ),
@@ -844,6 +909,16 @@ export const PreviewSurfaceNoDeps = Html.component({
     DismissedCapture: ($) => $.evolve({ capture: null, pickOutcome: null }),
   },
   subscriptions: ({ props, model }) => [
+    // apps/web's usePreviewBridge records each capture for the thread's project.
+    Subscription.make("favicons", [props.threadId, props.snapshot.tabId], ([threadId, tabId]) =>
+      Stream.unwrap(
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          host
+            .favicons(threadId, tabId)
+            .pipe(Stream.map((favicon) => PreviewSurfaceMessage.CapturedFavicon({ favicon }))),
+        ),
+      ),
+    ),
     // A focused page swallows its own keys, so the desktop forwards these shortcuts as menu actions.
     Subscription.make("preview-menu-actions", props.snapshot.tabId, () =>
       Stream.unwrap(
@@ -1379,6 +1454,14 @@ export const PreviewSurfaceNoDeps = Html.component({
                       PreviewSurfaceMessage.PressedRemoveRecent({ url: next }),
                     now: Date.now(),
                     m,
+                    faviconFor: (url) =>
+                      faviconFor(
+                        h.reads.favicons,
+                        props.threadId,
+                        props.faviconProjectKey ?? null,
+                        url,
+                        props.environmentHostname ?? null,
+                      ),
                   }),
                 )
               : null,

@@ -30,7 +30,7 @@ export interface PermissionEnvironments {
 }
 
 // apps/web's key, so a dismissal reads the same in both apps on one origin.
-const dismissal = (environmentId: EnvironmentId) =>
+export const dismissal = (environmentId: EnvironmentId) =>
   storedJson(`t3code:permission-update:v1:${environmentId}`, Schema.Boolean);
 
 /**

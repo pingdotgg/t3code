@@ -63,6 +63,23 @@ const writeRaw = (key: string, value: string | null, area: Area = "local"): bool
   }
 };
 
+/** A key's raw text in localStorage, or null; for reading another app's saved state. */
+export const readStoredText = (key: string): string | null => readRaw(key);
+
+/** Every key localStorage holds now; none where it is unavailable. */
+export const storedKeys = (): ReadonlyArray<string> => {
+  try {
+    const storage = browserStorage("local");
+    if (storage === null) return [];
+    return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
+  } catch {
+    return [];
+  }
+};
+
+/** Writes a key's raw text, or removes it for null; answers whether storage took it. */
+export const writeStoredText = (key: string, value: string | null): boolean => writeRaw(key, value);
+
 export const PersistStoredValue = Command.make(
   "PersistStoredValue",
   {

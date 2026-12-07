@@ -115,7 +115,7 @@ import { ResizeHandle } from "./resize.ts";
 import { DiffFileHeaderSkeleton, DiffPanelLoadingState } from "./diffSkeletons.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
-import { storedDiffSelection } from "./diffSelection.ts";
+import { readDiffSelection, RUN_SCOPE_PREFIX, storedDiffSelection } from "./diffSelection.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 import {
   closedTooltip,
@@ -211,6 +211,8 @@ export const DiffPanelModel = Schema.Struct({
   commitMenuOpen: Schema.Boolean,
   /** Every checkpointed turn, newest first, as apps/web's Turn submenu. */
   turns: Schema.Array(CheckpointTurn),
+  /** A saved turn by its run, as apps/web keeps it, until the turns load and place it. */
+  pendingRun: Schema.NullOr(Schema.String),
   timestampFormat: Schema.String,
   preferences: DiffPreferences,
   /** The client's stacked/split setting, which the layout toggle writes. */
@@ -1076,6 +1078,7 @@ const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collaps
 const restorableScope = (props: DiffPanelProps, scope: string) => {
   // The checkpointed turns arrive after the panel opens, so any saved turn is kept.
   if (scope.startsWith("turn:")) return Number(scope.slice(5)) >= 1;
+  if (scope.startsWith(RUN_SCOPE_PREFIX)) return true;
   if (scope.startsWith("tool-call:")) return toolCallOf(props, scope) !== null;
   return scope === "branch" || scope === "unstaged" || scope.startsWith("commit:");
 };
@@ -1165,6 +1168,23 @@ const anchorJump = (model: Pick<DiffPanelModel, "anchors" | "jump">, scope: stri
  * apps/web's turn-only mode: a plain folder holding tracked repositories has no branch or working
  * tree of its own, so every way into the panel lands on its latest turn.
  */
+/**
+ * apps/web's reconcileTurnSelection: once the turns load, a turn kept by its run is shown, or the
+ * latest turn when its run is gone.
+ */
+const placePendingRun = (model: DiffPanelModel): DiffPanelModel => {
+  if (model.pendingRun === null || model.turns.length === 0) return model;
+  const turn = model.turns.find((entry) => entry.runId === model.pendingRun) ?? model.turns[0]!;
+  const scope = `turn:${turn.count}`;
+  return {
+    ...model,
+    scope,
+    pendingRun: null,
+    patchLimit: INITIAL_PATCH_COUNT,
+    jump: anchorJump(model, scope),
+  };
+};
+
 const withTurnOnlyScope = (
   $: { readonly props: DiffPanelProps; readonly queries: DiffResults },
   model: DiffPanelModel,
@@ -1366,12 +1386,22 @@ export const DiffPanelNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const selection = Option.getOrNull(storedSelection($.props).read());
-    const scope =
+    const { selection, fromAppsWeb } = readDiffSelection(
+      threadKey($.props),
+      $.props.threadId.length === 0
+        ? null
+        : { environmentId: $.props.environmentId, threadId: $.props.threadId },
+    );
+    const restored =
       selection && restorableScope($.props, selection.scope) ? selection.scope : "branch";
+    // A turn kept by its run waits on the branch until the turns load and place it.
+    const pendingRun = restored.startsWith(RUN_SCOPE_PREFIX)
+      ? restored.slice(RUN_SCOPE_PREFIX.length)
+      : null;
+    const scope = pendingRun === null ? restored : "branch";
     const view = viewStates.get(threadKey($.props));
     const anchors = view?.anchors ?? {};
-    return $.set({
+    const step = $.set({
       diffRevision: $.props.workspaceRevision ?? null,
       scope,
       scopeMenuOpen: false,
@@ -1400,7 +1430,9 @@ export const DiffPanelNoDeps = Html.component({
       baseOverride: selection?.baseRef ?? "",
       basePickerOpen: false,
       refQuery: "",
-      repository: scope.startsWith("turn:") ? (selection?.repository ?? "") : "",
+      repository:
+        scope.startsWith("turn:") || pendingRun !== null ? (selection?.repository ?? "") : "",
+      pendingRun,
       repositoryMenuOpen: false,
       gitRepositoryPath: selection?.gitRepository ?? null,
       gitRepositoryMenuOpen: false,
@@ -1411,6 +1443,9 @@ export const DiffPanelNoDeps = Html.component({
       requestedPath: null,
       revealPending: false,
     });
+    return fromAppsWeb && selection !== null
+      ? step.run(storedSelection($.props).save(selection))
+      : step;
   },
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
@@ -1430,7 +1465,20 @@ export const DiffPanelNoDeps = Html.component({
         : step.run(RefreshCommits.make(commitsArgs($.props, $.model, gitCwd)));
     },
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
-    ObservedTurns: ($, { turns }) => $.evolve(withTurnOnlyScope($, { ...$.model, turns })),
+    ObservedTurns: ($, { turns }) => {
+      const placed = placePendingRun({ ...$.model, turns });
+      const step = $.evolve(withTurnOnlyScope($, placed));
+      return placed.pendingRun === $.model.pendingRun
+        ? step
+        : step.run(
+            persistSelection($.props, {
+              scope: placed.scope,
+              baseOverride: placed.baseOverride,
+              repository: placed.repository,
+              gitRepositoryPath: placed.gitRepositoryPath,
+            }),
+          );
+    },
     ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
     // apps/web's canRefreshGitDiff: a commit never changes, a turn's diff is its checkpoint's.
     ChangedWorkspaceRevision: ($, { revision }) => {

@@ -17,6 +17,11 @@ import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
+import {
+  DismissedUpdateFailures,
+  NoticeUpdatesRunning,
+  StoredVersionMismatchDismissals,
+} from "../domain/updates/versionSkew.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -50,6 +55,9 @@ const restingScene = () => {
     .shared(DraftUploads, {})
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
+    .shared(DismissedUpdateFailures, [])
+    .shared(StoredVersionMismatchDismissals, { keys: [] })
+    .shared(NoticeUpdatesRunning, false)
     .keepPending("settings")
     .keepPending("catalog")
     .keepPending("notices")
@@ -109,6 +117,9 @@ it("the open stash gives focus back to its opener once Escape closes it", () => 
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
     .shared(PendingFileDrops, [])
+    .shared(DismissedUpdateFailures, [])
+    .shared(StoredVersionMismatchDismissals, { keys: [] })
+    .shared(NoticeUpdatesRunning, false)
     .keepPending("settings")
     .keepPending("catalog")
     .keepPending("notices")

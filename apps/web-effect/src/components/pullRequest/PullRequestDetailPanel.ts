@@ -8,8 +8,15 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import { type DetailTab, pullRequestRefKey } from "./pullRequestRef.ts";
+import {
+  pendingCommentsOf,
+  pullRequestReviewKey,
+  ReadPullRequestReviewDraft,
+  SavePendingReviewComments,
+  SavePullRequestCommentDraft,
+  SavePullRequestReviewSummary,
+} from "./pullRequestReviewDrafts.ts";
+import type { DetailTab } from "./pullRequestRef.ts";
 import {
   addSelectionToAgentHandoff,
   askAboutGuideStopHandoff,
@@ -66,8 +73,10 @@ import {
   PullRequestDetailPanelMessage,
   PullRequestDetailPanelModel,
   PullRequestDetailPanelProps,
+  type PendingReviewComment,
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
+import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import {
   CheckOutPullRequest,
   CheckPullRequestHead,
@@ -98,34 +107,10 @@ import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/m
 
 const Msg = PullRequestDetailPanelMessage;
 
-// apps/web's commentBodies: each pull request's unsent comment outlives its form, which unmounts
-// when the user leaves the pull request.
-const commentBodies = new Map<string, string>();
-
-export const ReadPullRequestCommentDraft = Command.make(
-  "ReadPullRequestCommentDraft",
-  { args: { key: Schema.String } },
-  ({ key }): Effect.Effect<string | null> => Effect.sync(() => commentBodies.get(key) ?? null),
-);
-
-/** Keeps `body`; with `submitted`, drops the kept body only while it is still what was posted. */
-export const SavePullRequestCommentDraft = Command.make(
-  "SavePullRequestCommentDraft",
-  {
-    args: {
-      key: Schema.String,
-      body: Schema.String,
-      submitted: Schema.optional(Schema.String),
-    },
-  },
-  ({ key, body, submitted }) =>
-    Effect.sync(() => {
-      if (submitted !== undefined && commentBodies.get(key) !== submitted) return Component.noop;
-      if (body.length === 0) commentBodies.delete(key);
-      else commentBodies.set(key, body);
-      return Component.noop;
-    }),
-);
+const savePending = (
+  reference: PullRequestDetailPanelProps["reference"],
+  comments: ReadonlyArray<PendingReviewComment>,
+) => SavePendingReviewComments.make({ key: pullRequestReviewKey(reference), comments });
 
 /** The pull request's project, in the environment that listed it. */
 const projectOf = (
@@ -196,11 +181,19 @@ interface DetailResults {
   readonly stack: Result<typeof GetPullRequestStack>;
   readonly linked: Result<typeof GetPullRequestLinkedThreads>;
   readonly guides: Result<typeof GetReviewGuidesEnabled>;
+  readonly cached: Result<typeof GetCachedPullRequestDetail>;
 }
 
-/** The detail, with the activity once it arrives; a failed activity read says why. */
+/**
+ * The detail, with the activity once it arrives; a failed activity read says why. While the host's
+ * read is on its way, apps/web's saved snapshot stands in.
+ */
 const readOf = (queries: DetailResults) => {
-  const detail = Option.getOrNull(AsyncResult.value(queries.detail));
+  const detail =
+    Option.getOrNull(AsyncResult.value(queries.detail)) ??
+    (AsyncResult.isFailure(queries.detail)
+      ? null
+      : Option.getOrNull(AsyncResult.value(queries.cached)));
   if (detail === null) return null;
   return {
     detail,
@@ -220,10 +213,11 @@ function loadedOf(queries: DetailResults): PullRequestLoaded | null {
   const read = readOf(queries);
   if (read === null) return null;
   const { stack, linked, guides } = queries;
+  // A snapshot paints at once, as apps/web's does; the host's read waits for the rest.
+  const fromSnapshot = !AsyncResult.isSuccess(queries.detail);
   if (
-    AsyncResult.isInitial(stack) ||
-    AsyncResult.isInitial(linked) ||
-    AsyncResult.isInitial(guides)
+    !fromSnapshot &&
+    (AsyncResult.isInitial(stack) || AsyncResult.isInitial(linked) || AsyncResult.isInitial(guides))
   )
     return null;
   return {
@@ -288,6 +282,12 @@ export const PullRequestDetailPanel = Html.component({
       query: GetReviewGuidesEnabled,
       args: ({ props }) => projectOf(props.reference, props.reference),
     },
+    // apps/web's cold-start snapshot, shown until the host answers.
+    cached: {
+      query: GetCachedPullRequestDetail,
+      args: ({ props }) => ({ reference: props.reference }),
+      restore: false,
+    },
     // apps/web's mounted tabs: every tab but Guide shows it, so a panel opened on Guide reads it
     // only once another tab opens, or once Guide turns out to be off and Summary stands in.
     activity: {
@@ -327,6 +327,7 @@ export const PullRequestDetailPanel = Html.component({
         composerOpen: false,
         composerMode: "comment",
         commentDraft: "",
+        reviewSummary: "",
         reviewVerdict: "comment",
         pendingComments: [],
         editingTitle: null,
@@ -354,8 +355,10 @@ export const PullRequestDetailPanel = Html.component({
         labelCandidates: null,
         reviewerCandidates: null,
       }).run(
-        ReadPullRequestCommentDraft.make({ key: pullRequestRefKey($.props.reference) }).pipe(
-          Command.map((body) => Msg.RestoredCommentDraft({ body })),
+        ReadPullRequestReviewDraft.make({ key: pullRequestReviewKey($.props.reference) }).pipe(
+          Command.map(({ body, summary, comments }) =>
+            Msg.RestoredCommentDraft({ body, summary, comments }),
+          ),
         ),
       ),
     subscriptions: ({ props, queries, model }) => [
@@ -482,13 +485,12 @@ export const PullRequestDetailPanel = Html.component({
           ),
           writeError: null,
           reactionPickerFor: null,
-          ...(write._tag === "Comment" ||
-          write._tag === "CommentThenAction" ||
-          write._tag === "Review"
+          ...(write._tag === "Comment" || write._tag === "CommentThenAction"
             ? { commentDraft: "" }
             : {}),
           ...(write._tag === "Review"
             ? {
+                reviewSummary: "",
                 reviewVerdict: "comment" as const,
                 pendingComments: [],
                 composerMode: "comment" as const,
@@ -505,17 +507,23 @@ export const PullRequestDetailPanel = Html.component({
           replies: {},
         });
         if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
-        if (
-          write._tag === "Comment" ||
-          write._tag === "CommentThenAction" ||
-          write._tag === "Review"
-        ) {
+        if (write._tag === "Comment" || write._tag === "CommentThenAction") {
           return step.run(
             SavePullRequestCommentDraft.make({
-              key: pullRequestRefKey($.props.reference),
+              key: pullRequestReviewKey($.props.reference),
               body: "",
               submitted: write.body,
             }),
+          );
+        }
+        if (write._tag === "Review") {
+          return step.run(
+            SavePullRequestReviewSummary.make({
+              key: pullRequestReviewKey($.props.reference),
+              body: "",
+              submitted: write.body,
+            }),
+            savePending($.props.reference, []),
           );
         }
         return write._tag === "Labels" || write._tag === "Reviewers"
@@ -999,12 +1007,25 @@ export const PullRequestDetailPanel = Html.component({
       UpdatedCommentDraft: ($, { value }) =>
         $.evolve({ commentDraft: value }).run(
           SavePullRequestCommentDraft.make({
-            key: pullRequestRefKey($.props.reference),
+            key: pullRequestReviewKey($.props.reference),
             body: value,
           }),
         ),
-      RestoredCommentDraft: ($, { body }) =>
-        body === null || $.model.commentDraft !== "" ? $ : $.evolve({ commentDraft: body }),
+      UpdatedReviewSummary: ($, { value }) =>
+        $.evolve({ reviewSummary: value }).run(
+          SavePullRequestReviewSummary.make({
+            key: pullRequestReviewKey($.props.reference),
+            body: value,
+          }),
+        ),
+      RestoredCommentDraft: ($, { body, summary, comments }) =>
+        $.evolve({
+          ...(body === null || $.model.commentDraft !== "" ? {} : { commentDraft: body }),
+          ...(summary === null || $.model.reviewSummary !== "" ? {} : { reviewSummary: summary }),
+          ...(comments.length === 0 || $.model.pendingComments.length > 0
+            ? {}
+            : { pendingComments: pendingCommentsOf(comments, messagesFor($.reads.i18n.locale)) }),
+        }),
       SelectedReviewVerdict: ($, { verdict }) => $.evolve({ reviewVerdict: verdict }),
       PressedSubmitComment: ($) => {
         if ($.model.commentDraft.trim().length === 0 || $.model.pending !== null) return $;
@@ -1030,7 +1051,7 @@ export const PullRequestDetailPanel = Html.component({
       PressedSubmitReview: ($) => {
         const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
-        const empty = $.model.commentDraft.trim().length === 0;
+        const empty = $.model.reviewSummary.trim().length === 0;
         const needsBody =
           $.model.reviewVerdict === "request-changes" ||
           ($.model.reviewVerdict === "comment" && $.model.pendingComments.length === 0);
@@ -1040,7 +1061,7 @@ export const PullRequestDetailPanel = Html.component({
             reference: $.props.reference,
             write: PullRequestWrite.Review({
               verdict: $.model.reviewVerdict,
-              body: $.model.commentDraft,
+              body: $.model.reviewSummary,
               expectedHeadSha: detail.headSha ?? null,
               comments: $.model.pendingComments.map((comment) => comment.draft),
             }),
@@ -1191,17 +1212,22 @@ export const PullRequestDetailPanel = Html.component({
           unseenHeadSha: null,
           replies: {},
         }).run(reload($.props.reference, false)),
-      AddedPendingComment: ($, { comment }) =>
-        $.evolve({
-          pendingComments: (list) => [...list, comment],
+      AddedPendingComment: ($, { comment }) => {
+        const pendingComments = [...$.model.pendingComments, comment];
+        return $.evolve({
+          pendingComments,
           composerMode: "review",
           notice: messagesFor($.reads.i18n.locale)(
-            msg`Added to your review (${{ count: $.model.pendingComments.length + 1 }} pending)`,
+            msg`Added to your review (${{ count: pendingComments.length }} pending)`,
           ),
-        }),
-      RemovedPendingComment: ($, { id }) =>
-        $.evolve({ pendingComments: (list) => list.filter((comment) => comment.id !== id) }),
-      PressedDiscardPending: ($) => $.evolve({ pendingComments: [] }),
+        }).run(savePending($.props.reference, pendingComments));
+      },
+      RemovedPendingComment: ($, { id }) => {
+        const pendingComments = $.model.pendingComments.filter((comment) => comment.id !== id);
+        return $.evolve({ pendingComments }).run(savePending($.props.reference, pendingComments));
+      },
+      PressedDiscardPending: ($) =>
+        $.evolve({ pendingComments: [] }).run(savePending($.props.reference, [])),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);

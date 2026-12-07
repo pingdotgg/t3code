@@ -10,7 +10,7 @@ import { storedJson } from "../../lib/storage.ts";
  * apps/web composerDraftStore's runtimeMode: a thread composer's permission pick, by draft key,
  * kept until the next send saves it to the thread.
  */
-const RuntimeModePicks = storedJson(
+export const RuntimeModePicks = storedJson(
   "t3code.effect.composer.runtimeModes",
   Schema.Record(Schema.String, RuntimeModeValue),
 );

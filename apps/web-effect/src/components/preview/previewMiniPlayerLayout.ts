@@ -24,6 +24,45 @@ export const PREVIEW_MINI_PLAYER_EDGE_GAP = 12;
 const PREVIEW_MINI_PLAYER_DEFAULT_BOX = { width: 320, height: 320 } as const;
 export const PREVIEW_MINI_PLAYER_MIN_SIZE = { width: 240, height: 150 } as const;
 
+/** The frame's corner radius, as the player's `rounded-xl`. */
+const PREVIEW_MINI_PLAYER_CORNER_RADIUS = 12;
+
+/** A device screen's size and turn, as the device stream reports it. */
+interface DeviceScreenSize {
+  readonly width: number;
+  readonly height: number;
+  readonly orientation: string;
+}
+
+/** A device's screen shape, or a phone's typical one before the stream reports it. */
+export function resolveDeviceMiniPlayerSourceSize(
+  platform: "ios" | "android",
+  screen: DeviceScreenSize | null,
+): PreviewMiniPlayerSize {
+  if (!screen) {
+    const width = 1_000;
+    return { width, height: width / (platform === "ios" ? 9 / 19.5 : 9 / 20) };
+  }
+  const landscape =
+    screen.orientation === "landscape_left" || screen.orientation === "landscape_right";
+  const long = Math.max(screen.width, screen.height);
+  const short = Math.min(screen.width, screen.height);
+  return landscape ? { width: long, height: short } : { width: short, height: long };
+}
+
+/** Android frames include black corner wedges; clip at a matching radius. iOS streams rectangles and
+ * retains the frame radius. */
+export function resolveDeviceMiniPlayerCornerRadius(
+  platform: "ios" | "android",
+  player: PreviewMiniPlayerSize,
+): number {
+  if (platform !== "android") return PREVIEW_MINI_PLAYER_CORNER_RADIUS;
+  return Math.max(
+    PREVIEW_MINI_PLAYER_CORNER_RADIUS,
+    Math.round(Math.min(player.width, player.height) * 0.14),
+  );
+}
+
 export interface PreviewMiniPlayerFrame extends PreviewMiniPlayerPosition, PreviewMiniPlayerSize {}
 
 interface HorizontalSpan {

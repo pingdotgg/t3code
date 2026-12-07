@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -7,6 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { Component } from "effect/ui";
+import { PersistStoredValue } from "../../lib/storage.ts";
+import { vi } from "vite-plus/test";
 
 import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
@@ -306,4 +310,111 @@ it("a commit opened from a link is the tab's remembered selection, as apps/web s
       },
     },
   );
+});
+
+it("a thread's first Diff here opens on the selection apps/web kept for it", () => {
+  const threadKey = scopedThreadKey({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  // As apps/web's diffPanelStore saves it (version 2).
+  const values = new Map([
+    [
+      "t3code:diff-panel-state:v1",
+      JSON.stringify({
+        state: {
+          byThreadKey: { [threadKey]: { kind: "unstaged" } },
+          branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = start(props);
+    s.keepPending("gitDiff");
+    assert.strictEqual(s.model.scope, "unstaged");
+    assert.strictEqual(s.model.baseOverride, "origin/release");
+    assert.deepInclude(
+      s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+      {
+        name: "PersistStoredValue",
+        args: {
+          key: `t3code.effect.diffPanel.selection.${props.threadId}`,
+          value: JSON.stringify({
+            scope: "unstaged",
+            baseRef: "origin/release",
+            gitRepository: null,
+          }),
+        },
+      },
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a turn apps/web kept by its run shows once the turns load, else the latest turn", () => {
+  const threadKey = scopedThreadKey({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  const values = new Map([
+    [
+      "t3code:diff-panel-state:v1",
+      JSON.stringify({
+        state: {
+          byThreadKey: {
+            [threadKey]: { kind: "turn", turnId: "run-2", filePath: null, revealRequestId: 0 },
+          },
+          branchBaseRefByThreadKey: {},
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      }),
+    ],
+  ]);
+  const turns = [
+    { count: 3, completedAt: "2026-12-01T03:00:00.000Z", runId: "run-3" },
+    { count: 2, completedAt: "2026-12-01T02:00:00.000Z", runId: "run-2" },
+  ];
+  const opened = (kept: ReadonlyArray<(typeof turns)[number]>) => {
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (key: string) => values.get(key) ?? null },
+    });
+    try {
+      const s = start(props);
+      s.keepPending("gitDiff");
+      assert.strictEqual(s.model.pendingRun, "run-2");
+      // Saved as this app's on the first open; the turn is placed when the turns load.
+      s.resolve(PersistStoredValue, Component.noop).send(
+        DiffPanelMessage.ObservedTurns({ turns: kept }),
+      );
+      return s;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  const shown = opened(turns);
+  assert.strictEqual(shown.model.scope, "turn:2");
+  assert.isNull(shown.model.pendingRun);
+  assert.deepInclude(
+    shown.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+    {
+      name: "PersistStoredValue",
+      args: {
+        key: `t3code.effect.diffPanel.selection.${props.threadId}`,
+        value: JSON.stringify({
+          scope: "turn:2",
+          baseRef: "",
+          repository: "",
+          gitRepository: null,
+        }),
+      },
+    },
+  );
+  // apps/web's reconcileTurnSelection: a run no longer checkpointed gives way to the latest.
+  assert.strictEqual(opened([turns[0]!]).model.scope, "turn:3");
 });

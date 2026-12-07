@@ -82,6 +82,7 @@ import { HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { failureReason } from "../lib/failureReason.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { rememberPullRequestListAnswer } from "./pullRequestListCache.ts";
 
 const OPERATION_LABELS = {
   listPullRequests: "Pull requests failed",
@@ -218,7 +219,30 @@ export type PullRequestListAnswer = Omit<PullRequestListResult, "entries" | "nex
   readonly nextCursors: EnvironmentCursors;
   /** `projectRefKey`s of the projects a host answered for, under the host it resolved them to. */
   readonly refinedProjects?: ReadonlyArray<string>;
+  /** The first machine whose read failed (apps/web's list error). */
+  readonly failed?: ListReadFailure | undefined;
+  /** Machines still connecting, whose reads wait (apps/web's pending list). */
+  readonly waiting?: ReadonlyArray<ListReadWaiting> | undefined;
 };
+
+/** A machine whose read waits for it to connect, with the connection state it waited in. */
+export const ListReadWaiting = Schema.Struct({
+  environmentId: EnvironmentId,
+  phase: Schema.String,
+  attempt: Schema.Number,
+});
+export type ListReadWaiting = typeof ListReadWaiting.Type;
+
+/**
+ * A machine's failed list read: what it said, or, for one that is not connected, why not
+ * (client-runtime's query failure for its supervisor phase).
+ */
+export const ListReadFailure = Schema.Struct({
+  environmentId: EnvironmentId,
+  message: Schema.NullOr(Schema.String),
+  phase: Schema.NullOr(Schema.Literals(["offline", "blocked", "available"])),
+});
+export type ListReadFailure = typeof ListReadFailure.Type;
 
 /** A project's failed issue read, with its repository when the environment's shell knows it. */
 export type ListedIssueError = IssueListResult["errors"][number] & {
@@ -260,6 +284,15 @@ export class SourceControlApi extends Context.Service<
   SourceControlApi,
   {
     readonly listPullRequests: Op<ListInput<PullRequestListInput>, PullRequestListAnswer>;
+    /** apps/web's Retry: the next read of each list repeats only the reads that failed or waited. */
+    readonly retryPullRequestLists: Effect.Effect<void>;
+    /**
+     * The machines a list with this input reads now, in the order their answers merge: each
+     * project's one machine, as apps/web assigns them.
+     */
+    readonly listEnvironmentIds: (
+      input: ListInput<PullRequestListInput>,
+    ) => Effect.Effect<ReadonlyArray<EnvironmentId>>;
     readonly pullRequestListStats: Op<
       { readonly refs: ReadonlyArray<InEnvironment<PullRequestRef>> },
       PullRequestStatsAnswer
@@ -409,6 +442,8 @@ const make = Effect.gen(function* () {
   });
 
   return {
+    listEnvironmentIds: () => Effect.map(rpc.environmentId, (environmentId) => [environmentId]),
+    retryPullRequestLists: Effect.void,
     listPullRequests: Effect.fnUntraced(function* ({
       environmentId: _environmentId,
       cursors,
@@ -416,10 +451,13 @@ const make = Effect.gen(function* () {
     }: ListInput<PullRequestListInput>) {
       const list = yield* own;
       const ownCursors = list.cursors(cursors);
+      const sent = { ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) };
       const result = yield* run("listPullRequests", (c, i: PullRequestListInput) =>
         c[WS_METHODS.pullRequestsList](i),
-      )({ ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) });
+      )(sent);
       const environmentId = yield* rpc.environmentId;
+      // apps/web's cold-start snapshot, which both apps show before the hosts answer again.
+      yield* Effect.sync(() => rememberPullRequestListAnswer(environmentId, sent, result));
       return {
         ...result,
         entries: list.tag(result.entries),

@@ -137,6 +137,7 @@ import {
   missingStats,
   RefreshPullRequests,
   ReloadPullRequestList,
+  RetryPullRequestList,
   RestoredPullRequestList,
   type ListPage,
   type Partitions,
@@ -170,6 +171,7 @@ import {
 } from "./pullRequest/pullRequestsRoute.ts";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
+import * as Environments from "../services/Environments.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import { storedJson } from "../lib/storage.ts";
 
@@ -283,6 +285,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ReceivedFindRequest: { seq: Schema.Number },
   CompletedWaitBeforeSearch: { query: Schema.String },
   PressedRefresh: {},
+  PressedRetryList: {},
   ReceivedRefreshSignal: {},
   PressedLoadMore: {},
   SelectedPullRequest: { reference: PullRequestRefArgs },
@@ -717,6 +720,25 @@ const heldPages = (
     ),
   );
 
+/** The machines the held list's reads waited on, in the connection state they waited in. */
+const waitedMachines = (
+  list: AsyncResult.AsyncResult<HeldList, SourceControlApi.SourceControlError>,
+): ReadonlyArray<SourceControlApi.ListReadWaiting> =>
+  Option.match(AsyncResult.value(list), {
+    onNone: () => [],
+    onSome: ({ pages }) => pages.flatMap((page) => page.waiting ?? []),
+  });
+
+/** Whether a waited machine's connection has moved on since its read waited. */
+const waitedMachinesMoved = (
+  waited: ReadonlyArray<SourceControlApi.ListReadWaiting>,
+  entries: ReadonlyArray<Environments.EnvironmentEntry>,
+): boolean =>
+  waited.some(({ environmentId, phase, attempt }) => {
+    const now = entries.find((env) => env.environmentId === environmentId);
+    return now !== undefined && (now.phase !== phase || (now.attempt ?? 0) !== attempt);
+  });
+
 /** apps/web reads the partitions only for an unsearched "everyone" list. */
 const partitionsWanted = (search: PullRequestsSearch) =>
   search.involvement === "all" && (search.q ?? "").trim().length === 0;
@@ -1066,6 +1088,7 @@ export const PullRequestsView = Html.component({
       PointedAtRow: ($, { reference }) => $.run(PrefetchPullRequest.make({ reference })),
       LeftRow: ($) => $.run(PrefetchPullRequest.make({ reference: null })),
       ReceivedRefreshSignal: ($) => $.run(ReloadPullRequestList.make({})),
+      PressedRetryList: ($) => $.run(RetryPullRequestList.make({})),
       PressedRefresh: ($) =>
         $.run(
           RefreshPullRequests.make({
@@ -1349,7 +1372,27 @@ export const PullRequestsView = Html.component({
       RequestedCheckoutFromDetail: ($, input) =>
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
     },
-    subscriptions: ({ props, model }) => [
+    subscriptions: ({ props, model, queries }) => [
+      // apps/web's read of a connecting machine runs again once its connection moves on.
+      waitedMachines(queries.list).length > 0 &&
+        Subscription.make(
+          "pr-list-waiting",
+          waitedMachines(queries.list).map(
+            ({ environmentId, phase, attempt }) => `${environmentId} ${phase} ${attempt}`,
+          ),
+          () =>
+            Stream.unwrap(
+              Effect.map(Environments.Environments, (environments) =>
+                environments.entries.pipe(
+                  Stream.filter((entries) =>
+                    waitedMachinesMoved(waitedMachines(queries.list), entries),
+                  ),
+                  Stream.take(1),
+                  Stream.as(PullRequestsMessage.PressedRetryList()),
+                ),
+              ),
+            ),
+        ),
       // apps/web re-reads each environment's list when its server refreshed pull request data.
       ...(props.environments ?? []).map(({ environmentId }) =>
         Subscription.make(
@@ -1418,8 +1461,12 @@ export const PullRequestsView = Html.component({
         answered,
         baselineRows(h.queries.baseline),
       );
-      const loading = AsyncResult.isWaiting(listResult) || AsyncResult.isInitial(listResult);
-      const listError = AsyncResult.isFailure(listResult)
+      // apps/web's isPending: a read still waiting on a connecting machine keeps the list loading.
+      const loading =
+        AsyncResult.isWaiting(listResult) ||
+        AsyncResult.isInitial(listResult) ||
+        data.waiting.length > 0;
+      const queryError = AsyncResult.isFailure(listResult)
         ? Option.match(AsyncResult.error(listResult), {
             onNone: () => null,
             onSome: SourceControlApi.describeSourceControlError,
@@ -1467,6 +1514,17 @@ export const PullRequestsView = Html.component({
       // A list across environments names the one each row came from.
       const environmentLabelOf = (entry: SourceControlApi.ListedPullRequest) =>
         environmentLabels.get(entry.environmentId) ?? primaryLabel;
+      // apps/web's listError: the first machine whose read failed, named by its label.
+      const failedRead = (failed: SourceControlApi.ListReadFailure) =>
+        `${environmentLabels.get(failed.environmentId) || m(msg("Environment"))}: ${
+          failed.message ??
+          (failed.phase === "offline"
+            ? m(msg`Environment ${{ environmentId: failed.environmentId }} is offline.`)
+            : failed.phase === "blocked"
+              ? m(msg`Environment ${{ environmentId: failed.environmentId }} is blocked.`)
+              : m(msg`Environment ${{ environmentId: failed.environmentId }} is not connected.`))
+        }`;
+      const listError = queryError ?? (data.failed === null ? null : failedRead(data.failed));
       const filtered = filterCount > 0 || (search.q ?? "").length > 0;
       const all = m(msg({ context: "pull request filter" })`All`);
       const facets = collectFacets(
@@ -2047,7 +2105,21 @@ export const PullRequestsView = Html.component({
               caption: m(msg("Loading pull requests…")),
             })
           : ordered.length === 0
-            ? emptyState()
+            ? listError !== null
+              ? Empty(h, {
+                  icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
+                  title: m(msg("Could not load pull requests")),
+                  description: listError,
+                  children: [
+                    Button(h, {
+                      size: "sm",
+                      variant: "outline",
+                      disabled: loading,
+                      onPress: PullRequestsMessage.PressedRetryList(),
+                    }).children(LucideIcon(h, RefreshCw, { size: 14 }), m(msg("Retry"))),
+                  ],
+                })
+              : emptyState()
             : [
                 VirtualList.Root(h, {
                   key: "rows",
@@ -2092,7 +2164,7 @@ export const PullRequestsView = Html.component({
                         Button(h, {
                           size: "xs",
                           variant: "outline",
-                          onPress: PullRequestsMessage.PressedRefresh(),
+                          onPress: PullRequestsMessage.PressedRetryList(),
                         }).children(m(msg("Retry"))),
                       )
                   : null,
@@ -2314,9 +2386,6 @@ export const PullRequestsView = Html.component({
                       model.notice
                         ? Alert(h, { variant: "success", size: "sm" }).children(model.notice)
                         : null,
-                      listError !== null && ordered.length === 0
-                        ? Alert(h, { variant: "error", size: "sm" }).children(listError)
-                        : null,
                       unconfigured.map((provider) =>
                         Alert(h, { variant: "warning", size: "sm" })
                           .key(`unconfigured:${provider.host}`)
@@ -2430,6 +2499,7 @@ export const PullRequestsView = Html.component({
     Component.provide([ShowNativeMenu.layer, RememberClosedViews.layer]),
     Component.provide(RefreshPullRequests.layer),
     Component.provide(ReloadPullRequestList.layer),
+    Component.provide(RetryPullRequestList.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(PrefetchPullRequest.layer),
     Component.provide(RunQuickAction.layer),

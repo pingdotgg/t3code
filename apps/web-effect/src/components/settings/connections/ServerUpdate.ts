@@ -200,6 +200,11 @@ export const ServerUpdateActionProps = Schema.Struct({
   appearance: Schema.Literals(["button", "icon"]),
   /** The button's text when it is not a retry; "Update" when absent. */
   updateLabel: Schema.optionalKey(Schema.String),
+  /**
+   * The name the action's confirmation and toasts use; "{label} server" when absent. apps/web's
+   * update notices pass the machine's own label.
+   */
+  serverLabel: Schema.optionalKey(Schema.String),
   /** `progress` draws apps/web's ServerUpdateProgress line instead of the action. */
   part: Schema.optionalKey(Schema.Literals(["action", "progress"])),
 });
@@ -240,7 +245,7 @@ const updateCommand = (
 ) =>
   UpdateServer.make({
     environmentId: props.environmentId,
-    serverLabel: serverLabelOf(props.label, messagesFor(locale)),
+    serverLabel: props.serverLabel ?? serverLabelOf(props.label, messagesFor(locale)),
     selfUpdate: view.selfUpdate,
     desktopAppUpdate: view.desktopAppUpdate,
     targetVersion,
@@ -290,7 +295,7 @@ export const ServerUpdateAction = Html.component({
         const done = $.evolve({ pending: false });
         if (outcome._tag === "Skipped") return done;
         const m = messagesFor($.reads.i18n.locale);
-        const serverLabel = serverLabelOf($.props.label, m);
+        const serverLabel = $.props.serverLabel ?? serverLabelOf($.props.label, m);
         const view = Option.getOrNull(AsyncResult.value($.queries.update));
         return done.send(
           Toast.Owner,
@@ -327,7 +332,7 @@ export const ServerUpdateAction = Html.component({
         const view = Option.getOrNull(AsyncResult.value($.queries.update));
         const installs =
           view?.installation?.kind === "npm-global" || view?.installation?.kind === "t3-launcher";
-        const serverLabel = serverLabelOf($.props.label, m);
+        const serverLabel = $.props.serverLabel ?? serverLabelOf($.props.label, m);
         return $.send(
           Toast.Owner,
           Toast.add(
@@ -364,7 +369,7 @@ export const ServerUpdateAction = Html.component({
       if (view === null || target === null || !view.connected || view.state._tag === "Running") {
         return nothing;
       }
-      const serverLabel = serverLabelOf(h.props.label, m);
+      const serverLabel = h.props.serverLabel ?? serverLabelOf(h.props.label, m);
       const denial = managedUpdatesDenial(view.managedPolicy ?? undefined, m);
       if (denial !== undefined) {
         return h.span.class("text-xs text-muted-foreground").children(denial);

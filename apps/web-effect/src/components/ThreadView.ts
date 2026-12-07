@@ -12,6 +12,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { StoredLastInvokedScripts } from "./thread/lastInvokedScripts.ts";
 import { readableReplies } from "./thread/ReadAloud.ts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
@@ -41,7 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -108,9 +109,21 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import {
+  isResumeCompactionDismissed,
+  resumeCompactionDismissal,
+} from "./composer/noticeDismissals.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
+import { DeviceMiniPlayer } from "./preview/DeviceMiniPlayer.ts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  CloseFloatingDevice,
+  ExpandFloatingDevice,
+  floatingDevicesAtom,
+} from "./device/agentOpenedDevices.ts";
+import { DeviceTabTarget } from "./device/deviceTarget.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import {
@@ -202,7 +215,9 @@ import {
   isFileAttachment,
   isImageAttachment,
 } from "../domain/thread/timeline.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
+import { DraftModelPick, draftPickOf, SaveDraftPick } from "./composer/draftPicks.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -316,10 +331,26 @@ function HeldMessage(h: Html.H<ThreadViewMessage>, entry: PendingQueuedSend) {
     );
 }
 
+const threadKeyOf = (props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) => scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
+/** Closes the thread's floating device, when it floats one. */
+const closingFloatingDevice = (
+  props: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  model: { readonly floatingDevice: DeviceTabTarget | null },
+) =>
+  model.floatingDevice === null
+    ? []
+    : [CloseFloatingDevice.make({ threadKey: threadKeyOf(props) })];
+
 export const ThreadViewProps = Schema.Struct({
   threadId: ThreadId,
   fallbackThread: Schema.optional(Schema.NullOr(ThreadItem)),
   projectTitle: Schema.String,
+  /** apps/web's history project key: the project group the browser tabs' history is kept by. */
+  historyProjectKey: Schema.optional(Schema.String),
   /** The project's icon override; without one the header shows its icon file or a monogram. */
   projectIcon: ProjectItem.fields.icon,
   /** The project's chosen icon file, relative to `cwd`. */
@@ -397,6 +428,8 @@ export const ThreadViewModel = Schema.Struct({
   /** The last linked prompt given to the composer, for its "Replace draft" toast action. */
   linkedPrompt: Schema.NullOr(Schema.String),
   floatingPreviewTabId: Schema.NullOr(Schema.String),
+  /** A device the agent opened, floating over the chat in place of a browser. */
+  floatingDevice: Schema.NullOr(DeviceTabTarget),
   /** The project's own icon file for the header, from the shared favicon atoms. */
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
@@ -482,6 +515,11 @@ export const ThreadViewModel = Schema.Struct({
   revealedBranchMismatch: Schema.NullOr(Schema.String),
   /** apps/web's branch restore confirmation, asked when the checkout has uncommitted changes. */
   confirmingBranchRestore: ConfirmDialog.State(Schema.String),
+  /**
+   * apps/web's draft model pick: shown and sent in place of the thread's model until the thread
+   * takes it. A pick of another provider instance waits for the next message.
+   */
+  heldModel: Schema.NullOr(DraftModelPick),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -593,7 +631,7 @@ export class RenameThread extends Command.Service<RenameThread>()("t3/RenameThre
 
 export class SetThreadModel extends Command.Service<SetThreadModel>()("t3/SetThreadModel", {
   args: { threadId: ThreadId, provider: ProviderInstanceId, model: Schema.String },
-  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  success: ThreadViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -601,34 +639,13 @@ export class SetThreadModel extends Command.Service<SetThreadModel>()("t3/SetThr
       return (args) =>
         server.setModelSelection(args).pipe(
           Effect.match({
-            onSuccess: () => Component.noop,
+            onSuccess: () =>
+              ThreadViewMessage.AppliedComposerModel({
+                provider: args.provider,
+                model: args.model,
+              }),
             onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
-          }),
-        );
-    }),
-  );
-}
-
-export class SetThreadInteractionMode extends Command.Service<SetThreadInteractionMode>()(
-  "t3/SetThreadInteractionMode",
-  {
-    args: {
-      threadId: ThreadId,
-      interactionMode: Schema.Literals(["default", "plan"]),
-    },
-    success: Schema.Union([ThreadViewMessage, Component.Noop]),
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      return (args) =>
-        server.setInteractionMode(args).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+              ThreadViewMessage.FailedComposerModel({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
     }),
@@ -1488,6 +1505,34 @@ const sendTarget = (snapshot: ThreadSnapshot | null) => ({
   model: snapshot?.detail.model ?? "showcase",
 });
 
+/**
+ * apps/web's threadHasStarted: the thread has run, holds items, or has a live session. Before its
+ * snapshot arrives the shell row says, and with neither it counts as not started, as apps/web's does.
+ */
+const threadStarted = (snapshot: ThreadSnapshot | null, fallback: ThreadItem | null | undefined) =>
+  snapshot !== null
+    ? snapshot.rows.length > 0 || snapshot.meta.runtimeStatus !== null
+    : fallback != null &&
+      (fallback.latestRunRequestedAt != null || fallback.latestMessagePreview !== null);
+
+/**
+ * The held pick the composer shows and sends: the user's own, or a seeded one only while the
+ * thread has not started (apps/web's draftModelSelectionApplies).
+ */
+const appliedHeldModel = (
+  held: DraftModelPick | null,
+  snapshot: ThreadSnapshot | null,
+  fallback: ThreadItem | null | undefined,
+) => (held?.seeded === true && threadStarted(snapshot, fallback) ? null : held);
+
+/** Where a send goes: the draft's held model, else the thread's. */
+const heldOrThreadModel = (held: DraftModelPick | null, snapshot: ThreadSnapshot | null) =>
+  held === null ? sendTarget(snapshot) : { provider: held.provider, model: held.model };
+
+/** The draft's key for the thread, as its composer keeps the draft under. */
+const draftKeyOf = (props: Pick<ThreadViewProps, "environmentId" | "threadId">) =>
+  threadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
 const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   rowId: null,
   nonce: nonce + 1,
@@ -1712,6 +1757,7 @@ const ThreadViewBase = Html.component({
   events: ThreadViewEvents,
   reads: {
     i18n: I18n,
+    lastInvokedScripts: StoredLastInvokedScripts,
     dismissedBranchMismatches: DismissedBranchMismatches,
     dismissedThreadHandoffs: DismissedThreadHandoffs,
     pendingQueued: {
@@ -1828,6 +1874,7 @@ const ThreadViewBase = Html.component({
         composerRequest: null,
         linkedPrompt: null,
         floatingPreviewTabId: null,
+        floatingDevice: null,
         faviconUrl: null,
         parentTitle: null,
         statusRead: null,
@@ -1851,6 +1898,7 @@ const ThreadViewBase = Html.component({
         confirmingBranchRestore: null,
         workspaceCheck: null,
         workspaceCheckNonce: 0,
+        heldModel: draftPickOf(draftKeyOf($.props)).model ?? null,
       });
       return step;
     },
@@ -2043,6 +2091,23 @@ const ThreadViewBase = Html.component({
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
+          // apps/web's runProjectScript from a shortcut, which the scripts row then leads with.
+          RunProjectScript: ({ scriptId }) => {
+            const script = ($.props.scripts ?? []).find((entry) => entry.id === scriptId);
+            const projectId = $.props.fallbackThread?.projectId;
+            if (script === undefined) return $;
+            const step = $.evolve({ actionError: null })
+              .emit(ThreadViewEvents.RequestedOpenTerminal())
+              .run(RunProjectScript.make({ threadId: $.props.threadId, command: script.command }));
+            return projectId === undefined || $.reads.lastInvokedScripts[projectId] === script.id
+              ? step
+              : step.run(
+                  StoredLastInvokedScripts.set({
+                    ...$.reads.lastInvokedScripts,
+                    [projectId]: script.id,
+                  }),
+                );
+          },
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
       RevealedCitation: ($, { nonce }) =>
@@ -2395,7 +2460,14 @@ const ThreadViewBase = Html.component({
           SendMessage.make({
             threadId: $.props.threadId,
             text,
-            ...sendTarget(snapshotOf($.queries.thread)),
+            ...heldOrThreadModel(
+              appliedHeldModel(
+                $.model.heldModel,
+                snapshotOf($.queries.thread),
+                $.props.fallbackThread,
+              ),
+              snapshotOf($.queries.thread),
+            ),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
@@ -2420,14 +2492,42 @@ const ThreadViewBase = Html.component({
           }),
         );
       },
-      SelectedComposerModel: ($, { provider, model }) =>
-        $.evolve({ actionError: null }).run(
-          SetThreadModel.make({ threadId: $.props.threadId, provider, model }),
-        ),
+      // apps/web's onProviderModelSelect: the pick goes into the draft, and the thread takes it
+      // now only on its own provider instance, since another one replaces the live session.
+      SelectedComposerModel: ($, { provider, model, options }) => {
+        const pick = { provider, model, ...(options === undefined ? {} : { options }) };
+        const step = $.evolve({ actionError: null, heldModel: pick }).run(
+          SaveDraftPick.make({ key: draftKeyOf($.props), model: pick }),
+        );
+        const threadProvider =
+          snapshotOf($.queries.thread)?.detail.provider ?? $.props.fallbackThread?.provider;
+        return provider === threadProvider
+          ? step.run(SetThreadModel.make({ threadId: $.props.threadId, provider, model }))
+          : step;
+      },
+      AppliedComposerModel: ($, { provider, model }) =>
+        $.model.heldModel?.provider !== provider || $.model.heldModel.model !== model
+          ? $
+          : $.evolve({ heldModel: null }).run(
+              SaveDraftPick.make({ key: draftKeyOf($.props), model: null }),
+            ),
+      FailedComposerModel: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-model-pick",
+            variant: "error",
+            title: m(msg("Could not apply model selection")),
+            description: m(
+              msg`This model pick was not saved. ${{ detail: message ?? m(msg("Try again.")) }}`,
+            ),
+          }),
+        );
+      },
+      // apps/web keeps the interaction mode in the draft; a send still starts in the default mode.
       SelectedComposerInteractionMode: ($, { interactionMode }) =>
-        $.evolve({ actionError: null }).run(
-          SetThreadInteractionMode.make({ threadId: $.props.threadId, interactionMode }),
-        ),
+        $.run(SaveDraftPick.make({ key: draftKeyOf($.props), interactionMode })),
       SelectedRuntimeMode: ($, { runtimeMode }) =>
         $.evolve({ actionError: null }).run(
           SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }),
@@ -2894,8 +2994,28 @@ const ThreadViewBase = Html.component({
         $.props.diffPanelOpen
           ? $.emit(ThreadViewEvents.RequestedToggleDiffPanel())
           : askPanel($, PanelAsk.Focus(), false),
+      // One player floats per thread, as apps/web's: a browser takes a device's place.
       RequestedFloatPreview: ($, { tabId }) =>
-        $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+        $.evolve({ floatingPreviewTabId: tabId })
+          .run(...closingFloatingDevice($.props, $.model))
+          .emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      ChangedFloatingDevice: ($, { target }) =>
+        target === null
+          ? $.evolve({ floatingDevice: null })
+          : $.evolve({ floatingDevice: target, floatingPreviewTabId: null }),
+      ClosedFloatingDevice: ($) =>
+        $.evolve({ floatingDevice: null }).run(...closingFloatingDevice($.props, $.model)),
+      // apps/web's openInPanel: the float closes and the device opens as the user's own tab.
+      ExpandedFloatingDevice: ($) => {
+        const target = $.model.floatingDevice;
+        if (target === null) return $;
+        const step = $.evolve({ floatingDevice: null }).run(
+          ExpandFloatingDevice.make({ threadKey: threadKeyOf($.props), target }),
+        );
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
       // A closed popup's opener, still open, floats in its place, as in apps/web.
       EndedFloatingPreview: ($, { openerTabId }) => $.evolve({ floatingPreviewTabId: openerTabId }),
@@ -2913,6 +3033,27 @@ const ThreadViewBase = Html.component({
       const snapshot = snapshotOf(queries.thread);
       const keybindings = keybindingsOf(queries.config);
       return [
+        Subscription.make("floating-device", threadKeyOf(props), (key) =>
+          Stream.unwrap(
+            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+              AtomRegistry.toStream(registry, floatingDevicesAtom),
+            ),
+          ).pipe(
+            Stream.map((floating) => floating[key] ?? null),
+            Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
+            Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
+          ),
+        ),
+        // apps/web keeps a thread's "never" answer for every thread on the provider.
+        snapshot?.meta.resumeCompactionDismissed === true &&
+          Subscription.make(
+            "resume-compaction-dismissed",
+            `${props.environmentId}:${snapshot.detail.provider}`,
+            () =>
+              Stream.fromEffect(
+                resumeCompactionDismissal(props.environmentId, snapshot.detail.provider).set(true),
+              ).pipe(Stream.drain),
+          ),
         Subscription.make("workspace-access", props.environmentId, (environmentId) =>
           workspaceMoveAccess(environmentId).pipe(
             Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
@@ -3061,6 +3202,7 @@ const ThreadViewBase = Html.component({
         (): TimestampFormat => "locale",
       );
       const detail = snapshot?.detail ?? null;
+      const heldModel = appliedHeldModel(model.heldModel, snapshot, h.props.fallbackThread);
       const composerTitle = detail?.title ?? h.props.fallbackThread?.title ?? "";
       const meta = snapshot?.meta ?? null;
       const isRunning = detail !== null && isThreadActiveStatus(detail.status);
@@ -3082,6 +3224,7 @@ const ThreadViewBase = Html.component({
         !isRunning &&
         !hasPendingApproval &&
         !(meta?.queueHeld ?? false) &&
+        meta?.resumeCompactionDismissed !== true &&
         shouldOfferResumeCompaction({
           provider: context.driver,
           usedTokens: context.usedTokens,
@@ -3090,7 +3233,9 @@ const ThreadViewBase = Html.component({
             ? {}
             : { promptCacheTtlMs: context.promptCacheTtlMs }),
           now: new Date(model.nowMs).toISOString(),
-        })
+        }) &&
+        // apps/web's resumeCompactionPermanentlyDismissed: answered "never" on this provider.
+        !isResumeCompactionDismissed(h.props.environmentId, detail?.provider ?? "claudeAgent")
           ? context.usedTokens
           : null;
       const find = findBarState(model, snapshot, m);
@@ -3699,17 +3844,30 @@ const ThreadViewBase = Html.component({
                             isSending: h.isRunning(SendMessage),
                             runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
                             provider:
+                              heldModel?.provider ??
                               detail?.provider ??
                               h.props.fallbackThread?.provider ??
                               FALLBACK_PROVIDER,
-                            model: detail?.model ?? h.props.fallbackThread?.model ?? "showcase",
+                            model:
+                              heldModel?.model ??
+                              detail?.model ??
+                              h.props.fallbackThread?.model ??
+                              "showcase",
                             interactionMode:
                               detail?.interactionMode ??
                               h.props.fallbackThread?.interactionMode ??
                               "default",
                             modelOptions: h.props.modelOptions,
                             lockedProviderInstance: meta?.lockedProvider ?? null,
-                            modelSelectionOptions: detail?.modelOptions ?? [],
+                            // A held pick has the traits picked with it; without them, another
+                            // model starts without the thread's.
+                            modelSelectionOptions:
+                              heldModel?.options ??
+                              (heldModel === null ||
+                              (heldModel.provider === detail?.provider &&
+                                heldModel.model === detail.model)
+                                ? (detail?.modelOptions ?? [])
+                                : []),
                             sendsDirectly: true,
                             // A queued message can still be edited; sending, steering or resuming waits.
                             ...(missingWorkspace !== null && model.editingQueuedRunId === null
@@ -3842,6 +4000,9 @@ const ThreadViewBase = Html.component({
                                 return ThreadViewMessage.SelectedComposerModel({
                                   provider: event.provider,
                                   model: event.model,
+                                  ...(event.options === undefined
+                                    ? {}
+                                    : { options: event.options }),
                                 });
                               case "SelectedInteractionMode":
                                 return ThreadViewMessage.SelectedComposerInteractionMode({
@@ -3887,6 +4048,16 @@ const ThreadViewBase = Html.component({
                           return ThreadViewMessage.ExpandedFloatingPreview();
                       }
                     },
+                  }),
+                model.floatingDevice !== null &&
+                  !hidden &&
+                  DeviceMiniPlayer(h, {
+                    key: `${model.floatingDevice.hostId}\u0000${model.floatingDevice.deviceId}`,
+                    props: { threadId: h.props.threadId, target: model.floatingDevice },
+                    onEmit: (event) =>
+                      event._tag === "RequestedClose"
+                        ? ThreadViewMessage.ClosedFloatingDevice()
+                        : ThreadViewMessage.ExpandedFloatingDevice(),
                   }),
               ),
             (h.props.terminalOpen || h.props.terminalMounted === true) &&
@@ -3935,6 +4106,10 @@ const ThreadViewBase = Html.component({
                   workspaceRevision: snapshot?.meta.workspaceRevision ?? null,
                   editor: model.editor,
                   projectName: h.props.projectTitle,
+                  // apps/web's readThreadProjectRef: the thread shell's project, known at once.
+                  ...(h.props.fallbackThread?.projectId === undefined
+                    ? {}
+                    : { projectId: h.props.fallbackThread.projectId }),
                   request: model.panelRequest,
                   terminalOpen: h.props.terminalOpen,
                   detailsOpen: detailsPopover,
@@ -3942,6 +4117,9 @@ const ThreadViewBase = Html.component({
                   previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                     script.previewUrl === undefined ? [] : [script.previewUrl],
                   ),
+                  ...(h.props.historyProjectKey === undefined
+                    ? {}
+                    : { historyProjectKey: h.props.historyProjectKey }),
                   besideComposer: true,
                   ...(meta?.startsSideChats === true
                     ? {
@@ -4009,6 +4187,7 @@ const ThreadViewBase = Html.component({
     },
   })
   .pipe(
+    Component.provide([CloseFloatingDevice.layer, ExpandFloatingDevice.layer]),
     Component.provide(SendMessage.layer),
     Component.provide(StopThread.layer),
     Component.provide(RunProjectScript.layer),
@@ -4020,7 +4199,6 @@ const ThreadViewBase = Html.component({
     ]),
     Component.provide(RenameThread.layer),
     Component.provide(SetThreadModel.layer),
-    Component.provide(SetThreadInteractionMode.layer),
     Component.provide(SetThreadRuntimeMode.layer),
     Component.provide(RespondApproval.layer),
     Component.provide(RespondUserInput.layer),

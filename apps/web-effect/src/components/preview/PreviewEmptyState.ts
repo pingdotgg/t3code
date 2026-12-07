@@ -35,6 +35,7 @@ const recentRow = <Msg>(
     readonly onRemove: (url: string) => Msg;
     readonly now: number;
     readonly m: M;
+    readonly faviconFor: (url: string) => string | null;
   },
 ) => {
   const parsed = new URL(entry.url);
@@ -53,7 +54,7 @@ const recentRow = <Msg>(
           "flex w-full cursor-pointer items-center gap-3 px-3 py-3 pr-10 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )
         .children(
-          browserMockup(h),
+          pageIcon(h, options.faviconFor(entry.url)),
           h.div
             .class("flex min-w-0 flex-1 flex-col")
             .children(
@@ -78,7 +79,11 @@ const recentRow = <Msg>(
 const serverRow = <Msg>(
   h: Html.H<Msg>,
   server: DiscoveredLocalServer,
-  options: { readonly onOpen: (url: string) => Msg; readonly m: M },
+  options: {
+    readonly onOpen: (url: string) => Msg;
+    readonly m: M;
+    readonly faviconFor: (url: string) => string | null;
+  },
 ) =>
   PlainButton(h, { onPress: options.onOpen(server.url) })
     .key(serverLabel(server))
@@ -88,7 +93,7 @@ const serverRow = <Msg>(
       "group flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     )
     .children(
-      browserMockup(h),
+      pageIcon(h, options.faviconFor(server.url)),
       h.div
         .class("flex min-w-0 flex-1 flex-col")
         .children(
@@ -115,8 +120,11 @@ export const PreviewEmptyState = <Msg>(
     readonly onRemoveRecent: (url: string) => Msg;
     readonly now: number;
     readonly m: M;
+    /** apps/web's PreviewFaviconIcon: the favicon a desktop preview captured for the page. */
+    readonly faviconFor?: ((url: string) => string | null) | undefined;
   },
 ) => {
+  const faviconFor = options.faviconFor ?? (() => null);
   const { m, servers, recents } = options;
   if (servers.length === 0 && recents.length === 0) {
     return Empty(h, {
@@ -146,6 +154,7 @@ export const PreviewEmptyState = <Msg>(
                     onRemove: options.onRemoveRecent,
                     now: options.now,
                     m,
+                    faviconFor,
                   }),
                 ),
               ),
@@ -157,7 +166,9 @@ export const PreviewEmptyState = <Msg>(
               .children(
                 sectionHeading(h, RadioTower, m(msg("Local servers"))),
                 discoveryList(h).children(
-                  servers.map((server) => serverRow(h, server, { onOpen: options.onOpen, m })),
+                  servers.map((server) =>
+                    serverRow(h, server, { onOpen: options.onOpen, m, faviconFor }),
+                  ),
                 ),
                 h.p
                   .class("px-1 text-xs text-muted-foreground")
@@ -167,6 +178,17 @@ export const PreviewEmptyState = <Msg>(
       ),
     );
 };
+
+/** apps/web's PreviewFaviconIcon: the captured favicon, else the BrowserMockup stand-in. */
+const pageIcon = <Msg>(h: Html.H<Msg>, source: string | null) =>
+  source === null
+    ? browserMockup(h)
+    : h.img
+        .attr("src", source)
+        .attr("alt", "")
+        .attr("aria-hidden", "true")
+        .attr("draggable", "false")
+        .class("size-7 shrink-0 rounded object-contain");
 
 /** apps/web's BrowserMockup, the favicon stand-in for a page that has none yet. */
 const browserMockup = <Msg>(h: Html.H<Msg>) =>

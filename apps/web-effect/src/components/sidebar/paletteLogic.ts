@@ -23,6 +23,7 @@ import { projectGroupMembers } from "../../lib/projectGroups.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import {
   type AddProjectRemoteSource,
@@ -49,7 +50,7 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig, SidebarProjectSortOrder } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   FilesystemBrowseEntry,
@@ -76,7 +77,7 @@ import {
   isSnoozedNow,
   isUnreadThread,
   resolveThreadStatus,
-  sortProjects,
+  sortProjectsByActivity,
   type SidebarProject,
   type SidebarThread,
   threadActivityTimestamp,
@@ -89,6 +90,7 @@ import {
   type SidebarMenuIcon,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
+import { inProjectOrder } from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
 import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
@@ -446,6 +448,10 @@ export interface PaletteInput {
   readonly primaryEnvironmentId?: EnvironmentId | null | undefined;
   readonly projects: ReadonlyArray<SidebarProject>;
   readonly threads: ReadonlyArray<SidebarThread>;
+  /** apps/web's `sidebarProjectSortOrder`, which the project rows follow as the sidebar's. */
+  readonly projectSortOrder?: SidebarProjectSortOrder | undefined;
+  /** apps/web's manual project order, from its UI state. */
+  readonly projectOrder?: ReadonlyArray<string> | undefined;
   readonly archivedThreads: ReadonlyArray<SidebarThread>;
   readonly theme: "dark" | "light";
   readonly query: string;
@@ -588,11 +594,30 @@ function currentProject(input: PaletteContext): SidebarProject | undefined {
   return findProject(input, findThread(input, input.activeThread)?.groupProject);
 }
 
-function activeProject(input: PaletteContext): SidebarProject | undefined {
-  return (
-    currentProject(input) ??
-    sortProjects(input.projects).find((project) => project.archived !== true)
+/**
+ * apps/web's useSortedProjectGroups then pickableProjectGroups: the sidebar's project order
+ * (activity, or Manual's saved order), archived projects left out, pinned ones first.
+ */
+const pickerProjects = (input: PaletteContext): ReadonlyArray<SidebarProject> => {
+  const sortOrder = input.projectSortOrder ?? "updated_at";
+  const sorted = sortProjectsByActivity(
+    sortOrder === "manual"
+      ? inProjectOrder(input.projects, input.projectOrder ?? [])
+      : input.projects,
+    input.threads,
+    sortOrder,
   );
+  return pickableProjectGroups(
+    sorted.map((project) => ({
+      project,
+      pinned: project.pinned === true,
+      archived: project.archived === true,
+    })),
+  ).map(({ project }) => project);
+};
+
+function activeProject(input: PaletteContext): SidebarProject | undefined {
+  return currentProject(input) ?? pickerProjects(input)[0];
 }
 
 /** The environment's own "No project" home, which the picker offers as its own row. */
@@ -603,8 +628,8 @@ const isScratch = (input: PaletteContext, project: SidebarProject) =>
   );
 
 function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyArray<PaletteItem> {
-  return sortProjects(input.projects)
-    .filter((project) => project.archived !== true && !isScratch(input, project))
+  return pickerProjects(input)
+    .filter((project) => !isScratch(input, project))
     .map((project) => ({
       id: `${idPrefix}:${projectKey(project.ref)}`,
       label: project.title,

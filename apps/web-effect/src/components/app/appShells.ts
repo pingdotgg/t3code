@@ -10,7 +10,7 @@ import type { Component } from "effect/ui";
 
 import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
 import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   extractModelOptions,
   extractServerSummary,
@@ -48,6 +48,8 @@ export interface Shells {
 /** The client settings App reads, from the `clientSettings` query; defaults until it loads. */
 export interface AppSettings {
   readonly projectGrouping: ProjectGroupingSettings;
+  /** The `sidebarProjectSortOrder` client setting, which the palette's project rows follow. */
+  readonly projectSortOrder: ClientSettings["sidebarProjectSortOrder"];
   /** The `inAppNotificationsEnabled` client setting, as apps/web's coordinator reads it. */
   readonly inAppNotifications: boolean;
   /** The `notificationMode` client setting: sounds and browser notifications. */
@@ -58,6 +60,7 @@ export interface AppSettings {
 
 const DEFAULT_SETTINGS: AppSettings = {
   projectGrouping: DEFAULT_PROJECT_GROUPING,
+  projectSortOrder: DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder,
   inAppNotifications: false,
   notificationMode: "off",
   screenReaderWindowTitle: false,
@@ -76,6 +79,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
       sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
       sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
     },
+    projectSortOrder: settings.sidebarProjectSortOrder,
     inAppNotifications: settings.inAppNotificationsEnabled,
     notificationMode: settings.notificationMode,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,

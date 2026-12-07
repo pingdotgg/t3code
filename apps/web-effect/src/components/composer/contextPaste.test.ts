@@ -11,6 +11,7 @@ import {
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
+  environmentContextRecord,
   formatComposerContextReference,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -123,6 +124,22 @@ it("pasted records join the draft under chips of their own, and their files are 
     collectComposerContextReferences(imported.text).map((reference) => reference.contextId),
     [chip, terminal.contextId],
   );
+});
+
+it("a pasted machine mention keeps its chip and record, as apps/web", () => {
+  const machine = environmentContextRecord(elsewhere, "Laptop");
+  const imported = importPastedContext({
+    paste: {
+      text: `run on ${formatComposerContextReference(machine)}`,
+      context: { version: 1, source: { environmentId: here }, records: [machine] },
+    },
+    environmentId: here,
+    linked: new Set(),
+    existing: new Map(),
+    ids: ["fresh-1"],
+  });
+  assert.deepStrictEqual(imported.annotations, [machine]);
+  assert.strictEqual(imported.text, `run on ${formatComposerContextReference(machine)}`);
 });
 
 it("a record the draft already holds keeps its chip; a different one by the same id gets a fresh one", () => {

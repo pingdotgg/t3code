@@ -5,6 +5,7 @@ import {
   type AuthAccessSnapshot,
   AuthAccessWriteScope,
   type AuthClientMetadata,
+  type EnvironmentId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -71,8 +72,24 @@ const ConnectDeviceNoticesModel = Schema.Struct({
   rendered: Schema.Record(Schema.String, Schema.String),
 });
 
+// apps/web's watermarks, by environment id, so a device it already announced isn't announced again.
 const SeenThrough = Schema.Record(Schema.String, Schema.Number);
-const seenStore = storedJson("t3code:web-effect:connect-devices-seen-through", SeenThrough);
+const seenStore = storedJson("t3code:connect-devices-seen-through", SeenThrough);
+
+/**
+ * Moves the environment's watermark up to its newest device approval and returns the one before,
+ * null when this client had never looked.
+ */
+export const advanceSeenThrough = Effect.fn("advanceSeenThrough")(function* (
+  environmentId: EnvironmentId,
+  approvedAtMs: ReadonlyArray<number>,
+) {
+  const seen: Readonly<Record<string, number>> = Option.getOrElse(yield* seenStore.get, () => ({}));
+  const seenThrough = seen[environmentId];
+  const newest = Math.max(seenThrough ?? 0, ...approvedAtMs);
+  if (seenThrough !== newest) yield* seenStore.set({ ...seen, [environmentId]: newest });
+  return seenThrough ?? null;
+});
 
 function describeClient(client: AuthClientMetadata | undefined): string | null {
   const bits = [client?.label, client?.os, client?.browser, client?.ipAddress].filter(
@@ -157,17 +174,14 @@ const accessChanges = Stream.unwrap(
           }
           // Devices approved by hand are already known, so only hosts that skip approval announce;
           // the watermark moves on as soon as they are announced.
-          const seen: Readonly<Record<string, number>> = Option.getOrElse(
-            yield* seenStore.get,
-            () => ({}),
+          const seenThrough = yield* advanceSeenThrough(
+            primaryId,
+            access.devices.map((device) => device.approvedAtMs),
           );
-          const seenThrough = seen["primary"];
-          const newest = Math.max(seenThrough ?? 0, ...access.devices.map((d) => d.approvedAtMs));
-          if (seenThrough !== newest) yield* seenStore.set({ ...seen, primary: newest });
           return ConnectDeviceNoticesMessage.ReceivedAccess({
             access,
             now,
-            seenThrough: seenThrough ?? null,
+            seenThrough,
           });
         }),
       ),

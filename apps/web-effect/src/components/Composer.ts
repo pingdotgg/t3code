@@ -2,6 +2,8 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
+import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
 import {
   shortcutValuesKey,
   ThreadShortcutContext,
@@ -54,10 +56,12 @@ import {
   formatComposerContextReference,
   replaceComposerContextReferences,
   replaceComposerContextReferencesWithCaret,
+  environmentContextRecord,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { matchComposerEnvironmentItems } from "@t3tools/client-runtime/composerThreadItems";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -142,6 +146,7 @@ import type { QueuedAttachmentUploadStates } from "@t3tools/client-runtime/state
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import * as SnapShots from "../services/desktop/SnapShots.ts";
+import { soundCaptures } from "./desktop/snapshot/snapShotSound.ts";
 import { type PreviewFileDelivery, PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
@@ -181,11 +186,19 @@ import {
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
+import { LiveUpdateMachines, visibleUpdateMachines } from "./composer/AutoBalanceUpdateBanner.ts";
+import {
+  DismissedUpdateFailures,
+  NoticeUpdatesRunning,
+  StoredVersionMismatchDismissals,
+} from "../domain/updates/versionSkew.ts";
 import { ReadAloudBar } from "./thread/ReadAloud.ts";
 import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
+import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
+import { SaveDraftPickOptions } from "./composer/draftPicks.ts";
 import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
@@ -245,15 +258,16 @@ import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   type ComposerCatalog,
   type ComposerCatalogProvider,
+  type CitedContextRecord,
   type ComposerEnvironmentNotices,
   DEFAULT_COMPOSER_SETTINGS,
+  DraftContext,
   type PullRequestMention,
   RuntimeModeValue,
   SendPromptInput,
   StoredDraft,
   type StoredDraftFile,
   type ThreadMention,
-  type CitedContextRecord,
 } from "../domain/composer/composerSchemas.ts";
 import {
   classifyComposerAttachmentFile,
@@ -307,6 +321,10 @@ import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { GetProviderRuntimeModeLimits } from "../queries/GetProviderRuntimeModeLimits.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
+import {
+  LiveMentionableEnvironments,
+  type MentionableEnvironments,
+} from "./composer/environmentMentions.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
 import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
@@ -781,16 +799,16 @@ class ReadDraftImage extends Command.Service<ReadDraftImage>()("t3/ComposerReadD
 }
 
 class SaveStash extends Command.Service<SaveStash>()("t3/ComposerSaveStash", {
-  args: { draft: StoredDraft },
+  args: { draft: StoredDraft, context: Schema.optional(DraftContext) },
   success: ComposerMessage,
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ draft }) =>
+      return ({ draft, context }) =>
         api
-          .saveStash(draft)
+          .saveStash(context === undefined ? draft : { ...draft, context })
           .pipe(Effect.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })));
     }),
   );
@@ -1740,6 +1758,36 @@ type MentionablePullRequests = AsyncResult.AsyncResult<
   SourceControlApi.SourceControlError
 >;
 
+/** What the `@` and `#` menus read beyond the draft: the project's pull requests, the machines. */
+interface MenuQueries {
+  readonly pullRequests: MentionablePullRequests;
+  readonly environments: AsyncResult.AsyncResult<MentionableEnvironments, unknown>;
+}
+
+/**
+ * apps/web's `@` machine rows: only where the composer's environment offers links, and not in an
+ * answer to an agent's question, which carries thread links, not machines.
+ */
+const environmentMatches = (
+  model: ComposerView,
+  props: ComposerProps,
+  environments: MenuQueries["environments"],
+  query: string,
+  resolve: Messages,
+) => {
+  const found = Option.getOrNull(AsyncResult.value(environments));
+  if (found === null || !found.offered || openQuestion(model, props) !== null) return [];
+  return matchComposerEnvironmentItems(
+    {
+      environments: found.environments,
+      linkedEnvironments: new Map(found.linked.map((entry) => [entry.environmentId, entry.label])),
+      environmentId: props.environmentId,
+      query,
+    },
+    resolve,
+  );
+};
+
 const PULL_REQUEST_RESULT_LIMIT = 12;
 
 /** apps/web's `#` matches: digits filter the project's list, newest first and exact number on top. */
@@ -1803,7 +1851,7 @@ const menuSource = (
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
-  pullRequests: MentionablePullRequests,
+  { pullRequests, environments }: MenuQueries,
   resolve: Messages = mFallback,
 ) {
   const source = menuSource(model, props);
@@ -1826,6 +1874,10 @@ function menuStateOf(
             projectResults:
               trigger.kind === "path" && model.threadQuery === trigger.query
                 ? model.projectResults
+                : [],
+            environmentResults:
+              trigger.kind === "path"
+                ? environmentMatches(model, props, environments, trigger.query, resolve)
                 : [],
             pullRequestResults:
               trigger.kind === "pull-request"
@@ -2134,6 +2186,33 @@ const WaitBeforeAdvance = Command.make(
     ),
 );
 
+/**
+ * apps/web's EnvironmentContextChip: the name this client knows the machine by, and whether the
+ * machine is one of this client's.
+ */
+const environmentChipRecords = (
+  annotations: ReadonlyArray<CitedContextRecord>,
+  known: MentionableEnvironments | null,
+  m: Messages,
+) =>
+  annotations.flatMap((record) => {
+    if (record.kind !== "environment") return [];
+    const environment = known?.environments.find(
+      (entry) => entry.environmentId === record.environmentId,
+    );
+    const label = environment?.label.trim() || record.label;
+    return [
+      {
+        contextId: record.contextId,
+        title: environment ? m(msg("T3 Code environment")) : m(msg("Machine not in this app")),
+        previewUrl: null,
+        label,
+        ariaLabel: m(msg`Machine, ${{ label }}`),
+        // apps/web's resolveEnvironmentMachineKind: a machine this client has no config for is a server.
+        machine: environment?.machine ?? ("server" as const),
+      },
+    ];
+  });
 /** apps/web's highlighted stash entry: the one the user moved to, or else the first. */
 const highlightedStash = (model: Pick<ComposerModel, "stash" | "stashHighlight">) =>
   model.stash.find((entry) => entry.id === model.stashHighlight) ?? model.stash[0];
@@ -2187,6 +2266,7 @@ const promptEditorArgs = (
   attributes: Record<string, string>,
   reviewComments: ReadonlyArray<ReviewCommentContext>,
   m: Messages,
+  environments: MentionableEnvironments | null = null,
 ) => ({
   draftKey: storageKeyOf(props),
   value: model.draft,
@@ -2216,6 +2296,8 @@ const promptEditorArgs = (
       })),
     ),
   records: [
+    // Listed first, so a machine's chip finds its own details.
+    ...environmentChipRecords(model.annotations, environments, m),
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
     ...reviewComments.map((comment) => {
@@ -3853,6 +3935,7 @@ const snapShotMessages = Stream.unwrap(
         mode === "off"
           ? Stream.empty
           : snapShots.arrivals.pipe(
+              soundCaptures,
               Stream.filter(
                 (arrival) =>
                   arrival._tag !== "Started" ||
@@ -3979,6 +4062,9 @@ const ComposerDef = Html.component({
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
     dismissedPromptSuggestions: DismissedPromptSuggestions,
+    dismissedUpdateFailures: DismissedUpdateFailures,
+    versionMismatchDismissals: StoredVersionMismatchDismissals,
+    noticeUpdatesRunning: NoticeUpdatesRunning,
     // A draft without a thread has no feedback; "" is that empty member.
     feedback: {
       owner: CodexFeedbackSubmissions,
@@ -4011,6 +4097,13 @@ const ComposerDef = Html.component({
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web's autoUpdateEnvironments: only while load balancing picks a draft's machine.
+    updateMachines: {
+      query: LiveUpdateMachines,
+      args: ({ props }) =>
+        (props.autoBalanceUpdateEnvironments ?? []).length > 0 ? {} : undefined,
+      restore: false,
+    },
     catalog: {
       query: LiveComposerCatalog,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -4028,6 +4121,16 @@ const ComposerDef = Html.component({
       query: LiveServerConfig,
       args: ({ model, props }) =>
         model.usageLimits !== null || model.draft.trimStart().startsWith("/")
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+    // apps/web's `@` machine rows and chips, read only while a mention or a machine chip needs them.
+    environments: {
+      query: LiveMentionableEnvironments,
+      args: ({ model, props }) =>
+        activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
+          ?.kind === "path" || model.annotations.some((record) => record.kind === "environment")
           ? { environmentId: props.environmentId }
           : undefined,
       restore: false,
@@ -5671,12 +5774,8 @@ const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
 
 const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.uploading === 0;
 
-const applyMenuItem = (
-  $: ComposerStep,
-  item: ComposerMenuItem,
-  pullRequests: MentionablePullRequests,
-) => {
-  const { trigger } = menuStateOf(viewOf($), $.props, pullRequests);
+const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQueries) => {
+  const { trigger } = menuStateOf(viewOf($), $.props, queries);
   const source = menuSource($.model, $.props);
   if (!trigger || source === null) return $.model;
   const answer = source.question;
@@ -5708,6 +5807,16 @@ const applyMenuItem = (
       const mention = { threadId: item.threadId, title: item.label };
       return replace(threadReference($.props.environmentId, mention)).evolve({
         threadMentions: withMention(mention),
+      });
+    }
+    // apps/web: one record per machine, which the message sends so the agent can link or work there.
+    case "environment": {
+      const record = environmentContextRecord(item.environmentId, item.label);
+      return replace(`${formatComposerContextReference(record)} `).evolve({
+        annotations: (list) => [
+          ...list.filter((entry) => entry.contextId !== record.contextId),
+          record,
+        ],
       });
     }
     case "provider-command":
@@ -6762,8 +6871,15 @@ const toggleModelPicker = ($: ComposerStep) =>
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
+  // apps/web's rememberedOptions: a picked model starts with the traits last chosen for it.
+  const key = modelKey(provider, model);
+  const remembered = $.model.stickyOptions[key];
+  const options = $.model.optionsByModel[key] ?? remembered ?? [];
   // apps/web focuses the composer after a pick, which opens a resting one.
   const step = $.evolve({
+    ...(remembered === undefined || $.model.optionsByModel[key] !== undefined
+      ? {}
+      : { optionsByModel: { ...$.model.optionsByModel, [key]: remembered } }),
     panel: "none",
     modelQuery: "",
     modelIndex: -1,
@@ -6771,17 +6887,35 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
   }).run(focusPrompt());
   return provider === $.props.provider && model === $.props.model
     ? step
-    : step
-        .run(StickyModel.save({ provider, model }))
-        .emit(ComposerEvents.SelectedModel({ provider, model }));
+    : step.run(StickyModel.save({ provider, model })).emit(
+        ComposerEvents.SelectedModel({
+          provider,
+          model,
+          ...(options.length > 0 ? { options: [...options] } : {}),
+        }),
+      );
 };
 
 const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
   const key = modelKey($.props.provider, $.props.model);
-  const current = optionsFor($.model, $.props);
-  return $.evolve({
-    optionsByModel: (map) => ({ ...map, [key]: withSelection(current, id, value) }),
-  });
+  const next = withSelection(optionsFor($.model, $.props), id, value);
+  // apps/web's persistSticky: the model's traits are remembered for its next pick.
+  const sticky = withStickyOptions($.model.stickyOptions, key, next);
+  const step = $.evolve({
+    optionsByModel: (map) => ({ ...map, [key]: next }),
+    stickyOptions: sticky,
+  }).run(StickyModelOptions.save(sticky));
+  // apps/web keeps a draft's picked traits with its model pick, so a reload starts with them.
+  const draftKey = $.props.threadId === undefined ? null : storageKeyOf($.props);
+  return draftKey === null
+    ? step
+    : step.run(
+        SaveDraftPickOptions.make({
+          key: draftKey,
+          choice: { provider: $.props.provider, model: $.props.model },
+          options: next,
+        }),
+      );
 };
 
 const stashDraft = ($: ComposerStep) => {
@@ -6795,8 +6929,13 @@ const stashDraft = ($: ComposerStep) => {
   const files = draftFiles($.model, text);
   const stashed = new Set(files.map((file) => file.id));
   const draft = storedDraft(text, $.model.attachments, $.model.previews, $.model.imageBytes, files);
+  // apps/web's stash entry keeps the context its chips cite, and the composer starts over.
+  const context = draftContextOf($.model);
   return writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
     .evolve({
+      annotations: [],
+      threadMentions: [],
+      replyTo: null,
       stashPulse: (pulse) => pulse + 1,
       attachments: [],
       previews: {},
@@ -6806,8 +6945,19 @@ const stashDraft = ($: ComposerStep) => {
       reattach: [],
       pending: (list) => list.filter((entry) => !stashed.has(entry.id)),
     })
-    .run(SaveStash.make({ draft }));
+    .run(SaveStash.make(context === null ? { draft } : { draft, context }));
 };
+
+const draftContextOf = (
+  model: Pick<ComposerModel, "annotations" | "threadMentions" | "replyTo">,
+): DraftContext | null =>
+  model.annotations.length === 0 && model.threadMentions.length === 0 && model.replyTo === null
+    ? null
+    : {
+        annotations: model.annotations,
+        threadMentions: model.threadMentions,
+        replyTo: model.replyTo,
+      };
 
 const startVoice = ($: ComposerStep) =>
   $.evolve({
@@ -7038,6 +7188,9 @@ export const ComposerNoDeps = ComposerDef.make({
     const key = storageKeyOf($.props);
     // The saved draft is there from the first frame, so a long one never grows the composer late.
     const saved = key === null ? null : ComposerApi.readStoredDraft(key);
+    const stickyOptions = StickyModelOptions.readOr({});
+    // apps/web's draft keeps the context its chips stand for across a reload.
+    const savedContext = key === null ? null : readDraftContext(key);
     return $.set({
       draft: saved?.text ?? "",
       cursor: saved === null ? null : saved.text.length,
@@ -7068,8 +7221,8 @@ export const ComposerNoDeps = ComposerDef.make({
       threadQuery: null,
       threadResults: [],
       projectResults: [],
-      threadMentions: [],
-      annotations: [],
+      threadMentions: savedContext?.threadMentions ?? [],
+      annotations: savedContext?.annotations ?? [],
       retainedReviewComments: [],
       sendAfterUpload: false,
       previewFilesPending: false,
@@ -7089,7 +7242,9 @@ export const ComposerNoDeps = ComposerDef.make({
       expandedLegacy: [],
       expandedSubProviders: [],
       defaultRuntimeMode: "full-access",
-      optionsByModel: {},
+      // A new draft starts on the sticky model with its remembered traits, as apps/web's does.
+      optionsByModel: $.props.threadId === undefined ? stickyOptions : {},
+      stickyOptions,
       runtimeModeOverride:
         key === null || $.props.threadId === undefined ? null : runtimeModePickOf(key),
       freshSession: false,
@@ -7121,9 +7276,9 @@ export const ComposerNoDeps = ComposerDef.make({
       stopPhase: null,
       alternateHeld: false,
       questionDraft: null,
-      replyTo: null,
+      replyTo: savedContext?.replyTo ?? null,
       voiceTarget: "prompt",
-      dismissedFallback: null,
+      dismissedFallback: Option.getOrNull(fallbackNoticeDismissal($.props.environmentId).read()),
       scannedWorkspaces: [],
       permissionsOverflow: false,
       permissionsCompact: false,
@@ -7522,13 +7677,13 @@ export const ComposerNoDeps = ComposerDef.make({
     MovedMenuHighlight: ($, { delta }) =>
       $.evolve({ menuIndex: (i) => i + delta, menuHovered: false }),
     PickedMenuItem: ($, { id }) => {
-      const item = menuStateOf(viewOf($), $.props, $.queries.pullRequests).items.find(
+      const item = menuStateOf(viewOf($), $.props, $.queries).items.find(
         (entry) => entry.id === id,
       );
-      return item ? applyMenuItem($, item, $.queries.pullRequests) : $.model;
+      return item ? applyMenuItem($, item, $.queries) : $.model;
     },
     DismissedMenu: ($) => {
-      const { trigger } = menuStateOf(viewOf($), $.props, $.queries.pullRequests);
+      const { trigger } = menuStateOf(viewOf($), $.props, $.queries);
       return trigger ? $.evolve({ dismissedTrigger: triggerKey(trigger) }) : $.model;
     },
     PressedModelSearchEscape: ($) =>
@@ -8432,7 +8587,10 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : pickModel($, fallback.defaultProvider, fallback.defaultModel);
     },
-    DismissedModelFallback: ($, { key }) => $.evolve({ dismissedFallback: key }),
+    DismissedModelFallback: ($, { key }) =>
+      $.evolve({ dismissedFallback: key }).run(
+        fallbackNoticeDismissal($.props.environmentId).save(key),
+      ),
     OpenedUsageLimits: ($, { nowMs, canRedeem }) =>
       $.evolve({
         usageLimits: {
@@ -8578,6 +8736,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (!entry) return $.model;
       const commands: Array<DraftCommand> = [];
       if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
+        const context = draftContextOf($.model);
         commands.push(
           SaveStash.make({
             draft: storedDraft(
@@ -8587,6 +8746,7 @@ export const ComposerNoDeps = ComposerDef.make({
               $.model.imageBytes,
               draftFiles($.model, $.model.draft),
             ),
+            ...(context === null ? {} : { context }),
           }),
         );
       }
@@ -8604,6 +8764,9 @@ export const ComposerNoDeps = ComposerDef.make({
               previews,
               imageBytes,
               reattach: files,
+              annotations: entry.context?.annotations ?? [],
+              threadMentions: entry.context?.threadMentions ?? [],
+              replyTo: entry.context?.replyTo ?? null,
               screenshots: {},
               imageKeys: {},
               panel: "none",
@@ -9181,6 +9344,11 @@ export const ComposerNoDeps = ComposerDef.make({
   subscriptions: ({ props, model: stored, queries }) => {
     const model = withData(stored, queries);
     return [
+      persistDraftContext(model.replacing === null ? storageKeyOf(props) : null, {
+        annotations: model.annotations,
+        threadMentions: model.threadMentions,
+        replyTo: model.replyTo,
+      }),
       // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
       // is hidden first, which saves what is left.
       model.unsavedEdits > 0 &&
@@ -9596,7 +9764,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const model = withData(stored, h.queries);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const menu = menuStateOf(model, props, h.queries.pullRequests, m);
+    const menu = menuStateOf(model, props, h.queries, m);
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
@@ -9778,6 +9946,15 @@ export const ComposerNoDeps = ComposerDef.make({
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
                 extensionStatuses: props.extensionStatuses ?? [],
+                autoBalanceUpdatesRunning: h.reads.noticeUpdatesRunning,
+                autoBalanceUpdates: visibleUpdateMachines(
+                  Option.getOrElse(AsyncResult.value(h.queries.updateMachines), () => []),
+                  props.autoBalanceUpdateEnvironments ?? [],
+                  {
+                    failures: h.reads.dismissedUpdateFailures,
+                    mismatches: h.reads.versionMismatchDismissals,
+                  },
+                ),
                 usageLimits: usageLimitsBanner(
                   model,
                   props,
@@ -9884,6 +10061,7 @@ export const ComposerNoDeps = ComposerDef.make({
                               },
                               h.reads.reviewComments,
                               m,
+                              Option.getOrNull(AsyncResult.value(h.queries.environments)),
                             ),
                             // Each question's answer is its own text, with its own undo.
                             ...(question === null
@@ -10051,6 +10229,7 @@ export const ComposerNoDeps = ComposerDef.make({
 export const Composer = ComposerNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
+      LiveUpdateMachines.layer,
       SearchFiles.layer,
       SearchThreads.layer,
       ListMentionablePullRequests.layer,
@@ -10102,6 +10281,7 @@ export const Composer = ComposerNoDeps.pipe(
       LiveComposerCatalog.layer,
       GetProviderRuntimeModeLimits.layer,
       LiveComposerNotices.layer,
+      LiveMentionableEnvironments.layer,
       LiveServerConfig.layer,
       ReadUsageLimitsClock.layer,
       RedeemResetCredit.layer,

@@ -1,6 +1,4 @@
 import {
-  ConnectionCatalogDocument,
-  EMPTY_CONNECTION_CATALOG_DOCUMENT,
   PlatformConnectionSource,
   Persistence,
   ClientCapabilities,
@@ -13,6 +11,7 @@ import {
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
   setRoutesInCatalog,
+  ThreadTriageOutboxStore,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
@@ -20,10 +19,8 @@ import {
   ConnectionTransientError,
   Connectivity,
   CredentialStore,
-  makePullRequestRoutingPermissions,
   mapRemoteEnvironmentError,
   PullRequestRoutingPermissions,
-  StoredPullRequestRoutingPermission,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
   ProfileStore,
@@ -41,10 +38,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
@@ -53,120 +47,24 @@ import { msg } from "gt-i18n";
 import { loadOrCreateProofKey } from "../../cloud/dpop.ts";
 import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { clearComposerDraftsEnvironment } from "../../components/composer/environmentDrafts.ts";
+import { clearIssueCommentDraftsEnvironment } from "../../components/issue/issueCommentDrafts.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
+import { makeCatalog, platformCatalogBackend } from "./catalog.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
 import * as DesktopConnection from "./desktop.ts";
-
-// Its own key: apps/web keeps its catalog in IndexedDB, and the two apps must not share one. In
-// Electron both keep it in the desktop's secure store, as only one of them runs in a profile.
-const CATALOG_KEY = "t3code:web-effect:connection-catalog";
-const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
-const decodeCatalog = Schema.decodeUnknownEffect(CatalogJson);
-const encodeCatalog = Schema.encodeEffect(CatalogJson);
-
-// Its own key, as the catalog's: which machines may read each other's pull requests.
-const PULL_REQUEST_ROUTING_KEY = "t3code:web-effect:pull-request-routing";
-const PullRequestRoutingJson = Schema.fromJsonString(
-  Schema.Array(StoredPullRequestRoutingPermission),
-);
-const decodePullRequestRouting = Schema.decodeUnknownEffect(PullRequestRoutingJson);
-const encodePullRequestRouting = Schema.encodeEffect(PullRequestRoutingJson);
-
-const storageError = (cause: unknown) =>
-  new ConnectionTransientError({
-    reason: "remote-unavailable",
-    detail: `Could not use saved connections: ${String(cause)}`,
-  });
-
-interface CatalogBackend {
-  readonly read: Effect.Effect<string | null, ConnectionTransientError>;
-  readonly write: (
-    raw: string,
-    sshTunnelClaim?: string,
-  ) => Effect.Effect<void, ConnectionTransientError>;
-}
-
-const browserCatalogBackend: CatalogBackend = {
-  read: Effect.try({
-    try: () => window.localStorage.getItem(CATALOG_KEY),
-    catch: storageError,
-  }),
-  write: (raw) =>
-    Effect.try({
-      try: () => window.localStorage.setItem(CATALOG_KEY, raw),
-      catch: storageError,
-    }),
-};
-
-// The desktop keeps saved connections (and their credentials) encrypted, and settles an SSH add's
-// tunnel claim with the save that records it.
-const desktopCatalogBackend = (bridge: NonNullable<typeof desktopBridge>): CatalogBackend => ({
-  read: Effect.tryPromise({ try: () => bridge.getConnectionCatalog(), catch: storageError }),
-  write: (raw, sshTunnelClaim) =>
-    Effect.tryPromise({
-      try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
-      catch: storageError,
-    }).pipe(
-      Effect.flatMap((stored) =>
-        stored
-          ? Effect.void
-          : Effect.fail(
-              storageError(msg("Desktop secure storage is unavailable in this system context.")),
-            ),
-      ),
-    ),
-});
-
-/** The connection catalog, cached in memory and written behind a lock. */
-const makeCatalog = Effect.gen(function* () {
-  const backend =
-    desktopBridge === undefined ? browserCatalogBackend : desktopCatalogBackend(desktopBridge);
-  const state = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
-  const lock = yield* Semaphore.make(1);
-  // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
-  // here starts from their changes and does not undo them, such as a removal record.
-  const load = Effect.fnUntraced(function* (stored: boolean) {
-    const cached = yield* Ref.get(state);
-    if (!stored && Option.isSome(cached)) return cached.value;
-    const raw = yield* backend.read.pipe(Effect.orElseSucceed(() => null));
-    const catalog =
-      raw === null || raw.trim() === ""
-        ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("Discarding a corrupt connection catalog.", { error }),
-            ),
-            Effect.orElseSucceed(() => EMPTY_CONNECTION_CATALOG_DOCUMENT),
-          );
-    yield* Ref.set(state, Option.some(catalog));
-    return catalog;
-  });
-  const read = lock.withPermits(1)(load(false));
-  const readStored = lock.withPermits(1)(load(true));
-  const update = (
-    transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument,
-    sshTunnelClaim?: string,
-  ) =>
-    lock.withPermits(1)(
-      Effect.gen(function* () {
-        const next = transform(yield* load(true));
-        const raw = yield* encodeCatalog(next).pipe(Effect.mapError(storageError));
-        yield* backend.write(raw, sshTunnelClaim);
-        yield* Ref.set(state, Option.some(next));
-      }),
-    );
-  return { read, readStored, update };
-});
+import { makeBrowserPullRequestRoutingPermissions } from "./pullRequestRouting.ts";
+import { browserThreadTriageOutboxStore } from "./threadTriageOutbox.ts";
 
 const persistenceError =
   (operation: Persistence.ConnectionPersistenceError["operation"]) => (cause: unknown) =>
     new Persistence.ConnectionPersistenceError({ operation, message: String(cause) });
 
-const layerStorage = Layer.effectContext(
+export const layerStorage = Layer.effectContext(
   Effect.gen(function* () {
-    const catalog = yield* makeCatalog;
+    const catalog = yield* makeCatalog(platformCatalogBackend());
     const targets = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
         Effect.map((document) => document.targets),
@@ -298,27 +196,7 @@ const layerStorage = Layer.effectContext(
         })),
     });
     const cache = yield* EnvironmentCacheStore.make;
-    const pullRequestRouting = yield* makePullRequestRoutingPermissions({
-      read: Effect.try({
-        try: () => window.localStorage.getItem(PULL_REQUEST_ROUTING_KEY),
-        catch: storageError,
-      }).pipe(
-        Effect.flatMap((raw) =>
-          raw === null ? Effect.succeed([]) : decodePullRequestRouting(raw),
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<StoredPullRequestRoutingPermission> => []),
-      ),
-      write: (permissions) =>
-        encodePullRequestRouting(permissions).pipe(
-          Effect.mapError(storageError),
-          Effect.flatMap((raw) =>
-            Effect.try({
-              try: () => window.localStorage.setItem(PULL_REQUEST_ROUTING_KEY, raw),
-              catch: storageError,
-            }),
-          ),
-        ),
-    });
+    const pullRequestRouting = makeBrowserPullRequestRoutingPermissions();
     return Context.make(Persistence.ConnectionTargetStore, targets).pipe(
       Context.add(PullRequestRoutingPermissions, pullRequestRouting),
       Context.add(Persistence.ConnectionRegistrationStore, registrations),
@@ -326,6 +204,19 @@ const layerStorage = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentials),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, tokens),
       Context.add(Persistence.EnvironmentCacheStore, cache),
+      Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
+      // Removing an environment drops the changes still queued for it, as apps/web.
+      Context.add(Persistence.EnvironmentOwnedDataCleanup, {
+        clear: (environmentId) =>
+          Effect.sync(() => {
+            clearComposerDraftsEnvironment(environmentId);
+            clearIssueCommentDraftsEnvironment(environmentId);
+          }).pipe(
+            Effect.andThen(
+              Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+            ),
+          ),
+      }),
     );
   }),
 );
@@ -376,7 +267,7 @@ const sshNeedsDesktop = msg("SSH environments are only available in the desktop 
 const ANALYTICS_DEVICE_ID_KEY = "t3code:analytics-device-id";
 
 // apps/web's id, kept as long as this profile's site data; blocked storage only drops it.
-const analyticsDevice = {
+export const analyticsDevice = {
   id: Effect.sync(
     Option.liftThrowable(() => {
       const existing = window.localStorage.getItem(ANALYTICS_DEVICE_ID_KEY);

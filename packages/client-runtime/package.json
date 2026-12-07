@@ -784,6 +784,10 @@
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
     },
+    "./pull-request-list-merge": {
+      "types": "./src/pullRequestListMerge.ts",
+      "default": "./src/pullRequestListMerge.ts"
+    },
     "./model-traits": {
       "types": "./src/modelTraits.ts",
       "default": "./src/modelTraits.ts"

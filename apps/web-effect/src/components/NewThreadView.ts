@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   AuthFilesystemReadScope,
@@ -85,7 +86,13 @@ import {
   ProviderModelOption,
   UploadedAttachment,
 } from "../model.ts";
-import { DEFAULT_PROJECT_GROUPING, projectDisplayTitle } from "../lib/projectGroups.ts";
+import {
+  DEFAULT_PROJECT_GROUPING,
+  firstInProjectOrder,
+  historyProjectKeyOf,
+  projectDisplayTitle,
+} from "../lib/projectGroups.ts";
+import { readUiState } from "../lib/appsWebUiState.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
@@ -259,6 +266,15 @@ export const NewThreadProps = Schema.Struct({
 export type NewThreadProps = typeof NewThreadProps.Type;
 
 export { DRAFT_SESSION_STORAGE_PREFIX, draftComposerKey } from "./newThread/draftSession.ts";
+
+/**
+ * A draft's terminal drawer, as apps/web's on a draft: the thread the draft starts as on its
+ * machine, so the drawer apps/web kept for it carries over and its toasts show on the draft page.
+ */
+export const draftTerminalProps = (environmentId: EnvironmentId, threadId: ThreadId) => ({
+  threadId,
+  environmentId,
+});
 const Picker = Schema.Literals([
   "none",
   "environment",
@@ -477,6 +493,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   MintedDraft: { draftId: DraftId },
   MintedDraftThread: { threadId: ThreadId },
+  ReportedThread: { thread: Schema.NullOr(ScopedThreadRef) },
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
@@ -526,6 +543,8 @@ export const NewThreadEvents = UiSchema.TaggedEnum({
   RequestedAddProject: {},
   /** The header's project crumb: a fresh draft in that project, as apps/web's. */
   RequestedNewThreadInProject: { project: ScopedProjectRef },
+  /** The thread the draft starts as, which App scopes the page's toasts to, as apps/web's. */
+  ChangedThread: { thread: Schema.NullOr(ScopedThreadRef) },
 });
 export type NewThreadEvents = typeof NewThreadEvents.Type;
 
@@ -1053,6 +1072,10 @@ const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: Environm
   if (picked !== undefined) return picked;
   // Waiting for the scratch project: no other project stands in for it.
   if (model.scratch || model.selectedProjectId !== null) return undefined;
+  const candidates = projectsIn(props, model.selectedEnvironmentId);
+  const lastUsed =
+    lastUsedProjectOf(candidates) ?? firstInProjectOrder(candidates, readUiState().projectOrder);
+  if (lastUsed !== undefined) return lastUsed;
   return pickableProjects(projectsIn(props, model.selectedEnvironmentId), {
     scratchRootFor: () => facts.scratchRoot,
     preferred: null,
@@ -1649,6 +1672,27 @@ const automaticEnvironmentOf = (
   model.worktreePath === null;
 
 /**
+ * apps/web's autoUpdateEnvironments: while load balancing picks the machine, the composer's update
+ * notice covers the project's machines.
+ */
+export const draftAutoUpdateEnvironments = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+) => {
+  const facts = environmentFactsOf(queries);
+  return automaticEnvironmentOf(model, props, facts, loadBalancingOf(queries))
+    ? {
+        autoBalanceUpdateEnvironments: projectEnvironments(
+          props,
+          projectOf(model, props, facts),
+          false,
+        ).map((env) => env.environmentId),
+      }
+    : {};
+};
+
+/**
  * apps/web's load-balancing candidates: the project's machines with a non-zero weight, which
  * `CheckMachines` narrows to those that run the draft's provider. Null without a model.
  */
@@ -2037,7 +2081,8 @@ const launchStep = (
   const base = {
     projectId: project.id,
     runtimeMode: runtimeModeOf(model, facts, project),
-    interactionMode: model.interactionMode,
+    // apps/web starts every thread in the default mode; the draft's mode only carries over.
+    interactionMode: "default" as const,
     workspace,
     text,
     attachments,
@@ -2161,7 +2206,18 @@ export const NewThreadViewNoDeps = Html.component({
   init: ($) => {
     const draftId = $.props.draftId ?? null;
     const stored = draftId === null ? Option.none() : draftSessionStore(draftId).read();
-    const initial = $.props.initialProject;
+    // apps/web's defaultProjectRef: a draft opened without a project starts in the last used one,
+    // else the first in apps/web's manual project order.
+    const lastUsed =
+      $.props.initialProject === undefined && $.props.startWithoutProject !== true
+        ? (lastUsedProjectOf($.props.projects) ??
+          firstInProjectOrder($.props.projects, readUiState().projectOrder))
+        : undefined;
+    const initial =
+      $.props.initialProject ??
+      (lastUsed === undefined
+        ? undefined
+        : { environmentId: lastUsed.environmentId, projectId: lastUsed.id });
     const environmentId = initial?.environmentId ?? $.props.primaryEnvironmentId;
     const scratch = $.props.startWithoutProject === true;
     const project =
@@ -2721,6 +2777,7 @@ export const NewThreadViewNoDeps = Html.component({
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
     MintedDraftThread: ($, { threadId }) => $.evolve({ draftThreadId: threadId }),
+    ReportedThread: ($, { thread }) => $.emit(NewThreadEvents.ChangedThread({ thread })),
     ReceivedOperateAccess: ($, { environmentId, granted }) =>
       $.evolve({ operateGranted: { environmentId, granted } }),
     PressedToggleTerminal: ($) => {
@@ -2916,9 +2973,16 @@ export const NewThreadViewNoDeps = Html.component({
       automaticEnvironmentOf(model, props, facts, balancing) &&
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
+    const thread =
+      model.draftThreadId === null
+        ? null
+        : { environmentId: model.selectedEnvironmentId, threadId: model.draftThreadId };
     const selectedRefLookup = selectedRefLookupOf(model, project, queries);
     const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
     return [
+      Subscription.make("thread", thread === null ? "" : scopedThreadKey(thread), () =>
+        Stream.succeed(NewThreadMessage.ReportedThread({ thread })),
+      ),
       Subscription.make("operate-access", model.selectedEnvironmentId, (environmentId) =>
         Stream.fromEffect(
           Environments.sessionGrantsScopeOnceConnected(
@@ -3087,6 +3151,7 @@ export const NewThreadViewNoDeps = Html.component({
     ];
   },
   view: (h, model) => {
+    const draftThreadId = model.draftThreadId;
     const m = messagesFor(h.reads.i18n.locale);
     const facts = environmentFactsOf(h.queries);
     const keybindings = keybindingsOf(h.queries.config);
@@ -4630,6 +4695,7 @@ export const NewThreadViewNoDeps = Html.component({
                             ),
                           }),
                       modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
+                      ...draftAutoUpdateEnvironments(model, h.props, h.queries),
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
                         ? copyingFiles
@@ -4812,11 +4878,11 @@ export const NewThreadViewNoDeps = Html.component({
         // apps/web's ChatTerminalDrawers on a draft: the draft's thread, in its project folder.
         terminalOpen &&
           project !== undefined &&
-          model.draftThreadId !== null &&
+          draftThreadId !== null &&
           TerminalDrawer(h, {
-            key: `term:${model.draftThreadId}`,
+            key: `term:${draftThreadId}`,
             props: {
-              threadId: model.draftThreadId,
+              ...draftTerminalProps(model.selectedEnvironmentId, draftThreadId),
               cwd: project.workspaceRoot,
               ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
               keybindings,
@@ -4844,6 +4910,14 @@ export const NewThreadViewNoDeps = Html.component({
             draft: true,
             turnCount: 0,
             projectName: project.title,
+            // apps/web's readThreadProjectRef falls back to the draft's project.
+            projectId: project.id,
+            historyProjectKey: historyProjectKeyOf(
+              project,
+              clientSettings === null
+                ? DEFAULT_PROJECT_GROUPING
+                : selectProjectGroupingSettings(clientSettings),
+            ),
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
