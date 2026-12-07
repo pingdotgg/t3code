@@ -6868,6 +6868,11 @@ body {
   visibility: hidden;
 }
 
+/* Touch-only devices have no Tab key, so let the suggestion button wrap instead of hiding. */
+.composer-prompt-body[data-composer-suffix-wrap] [data-composer-placeholder-suffix] {
+  width: auto;
+}
+
 .composer-tiptap p {
   margin: 0;
 }
