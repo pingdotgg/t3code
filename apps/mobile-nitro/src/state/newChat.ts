@@ -253,7 +253,9 @@ export async function startNewChat(input: {
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
+    ...(workspaceMode === "worktree" && draft.pullRequestReference
+      ? { pullRequestReference: draft.pullRequestReference }
+      : {}),
     attachments: input.attachments,
     title,
     modelSelection,
