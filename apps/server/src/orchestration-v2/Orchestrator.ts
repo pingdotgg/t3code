@@ -8632,7 +8632,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = queueTailModelSelection(projection);
+      const tail = queueTailModelSelection(projection);
+      // A queued run can name an instance removed from settings since; it fails when it starts.
+      modelSelection = (yield* providerAdapters.list()).includes(tail.instanceId)
+        ? tail
+        : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
