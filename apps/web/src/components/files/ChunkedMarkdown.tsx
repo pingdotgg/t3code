@@ -7,10 +7,18 @@ import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
-import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { FileMarkdownPreview, markdownFileBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import {
+  type MarkdownFileLinkMeta,
+  normalizeMarkdownLinkHrefKey,
+  resolveInlineCodeFileLinkMeta,
+  resolveMarkdownFileLinkMeta,
+} from "~/markdown-links";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
@@ -34,11 +42,61 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
 
+interface FindTextOptions {
+  readonly math: boolean;
+  readonly cwd: string;
+  readonly baseDir: string;
+  readonly extensions?: MarkdownExtensions | undefined;
+}
+
+function hastText(node: Nodes): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element" && node.type !== "root") return "";
+  return node.children.map(hastText).join("");
+}
+
 /**
  * The text ChatMarkdown shows for `markdown`, one line per block, as find reads it from the DOM.
- * Chips and labels that components add are missing; a mounted piece's own count corrects that.
+ * File links read as their chips; other chips and labels that components add are missing, and a
+ * mounted piece's own count corrects that.
  */
-function renderedMarkdownText(markdown: string, math: boolean, extensions = NO_EXTENSIONS): string {
+function renderedMarkdownText(markdown: string, options: FindTextOptions): string {
+  const { math, cwd, baseDir, extensions = NO_EXTENSIONS } = options;
+  const tree = wordsHast(markdown, {
+    math,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions,
+  });
+  const fileLinks = new Map<Nodes, { meta: MarkdownFileLinkMeta; labelled: boolean }>();
+  const collect = (node: Nodes) => {
+    if (node.type !== "element" && node.type !== "root") return;
+    if (node.type === "element" && node.tagName === "a") {
+      const href = node.properties.href;
+      const key = typeof href === "string" ? normalizeMarkdownLinkHrefKey(href) : "";
+      const meta = key ? resolveMarkdownFileLinkMeta(key, cwd, baseDir) : null;
+      if (meta) {
+        fileLinks.set(node, { meta, labelled: isMarkdownFileLinkLabel(hastText(node), key) });
+        return;
+      }
+    }
+    if (
+      node.type === "element" &&
+      node.tagName === "code" &&
+      node.properties.dataInlineCode !== undefined
+    ) {
+      const meta = resolveInlineCodeFileLinkMeta(hastText(node), cwd, baseDir);
+      if (meta) fileLinks.set(node, { meta, labelled: true });
+      return;
+    }
+    for (const child of node.children) collect(child);
+  };
+  collect(tree);
+  const parentSuffixByPath = buildFileLinkParentSuffixByPath(
+    [...fileLinks.values()].map(({ meta }) => meta.filePath),
+  );
+
   const blocks: string[] = [];
   let text = "";
   const flush = () => {
@@ -51,6 +109,24 @@ function renderedMarkdownText(markdown: string, math: boolean, extensions = NO_E
       return;
     }
     if (node.type !== "element" && node.type !== "root") return;
+    const fileLink = fileLinks.get(node);
+    if (fileLink) {
+      const { meta, labelled } = fileLink;
+      if (!labelled) {
+        for (const child of node.children) visit(child, inPre);
+        text += " ";
+      }
+      text += fileLinkLabel(
+        {
+          path: meta.filePath,
+          ...(meta.line !== undefined ? { line: meta.line } : {}),
+          ...(meta.column !== undefined ? { column: meta.column } : {}),
+          ...(meta.endLine !== undefined ? { endLine: meta.endLine } : {}),
+        },
+        parentSuffixByPath,
+      );
+      return;
+    }
     const tag = node.type === "element" ? node.tagName : "";
     if (tag === "svg") return;
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
@@ -58,10 +134,7 @@ function renderedMarkdownText(markdown: string, math: boolean, extensions = NO_E
     for (const child of node.children) visit(child, inPre || tag === "pre");
     if (block) flush();
   };
-  visit(
-    wordsHast(markdown, { math, breaks: false, escapeHtml: false, insights: false, extensions }),
-    false,
-  );
+  visit(tree, false);
   flush();
   return blocks.join("\n");
 }
@@ -148,6 +221,11 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
+  const findTextOptions = {
+    math,
+    cwd: props.cwd,
+    baseDir: markdownFileBaseDir(props.cwd, props.relativePath),
+  };
   // Mirrors what renderItem shows for the piece.
   const findText = (row: number) => {
     const item = items[row];
@@ -156,7 +234,10 @@ export function ChunkedMarkdown(props: {
     let text = findTextByPiece.get(piece);
     if (text !== undefined) return text;
     if (item.kind === "footnotes") {
-      text = renderedMarkdownText(item.section.text, math, CHUNK_FOOTNOTES_ONLY);
+      text = renderedMarkdownText(item.section.text, {
+        ...findTextOptions,
+        extensions: CHUNK_FOOTNOTES_ONLY,
+      });
     } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
       text = item.chunk.text;
     } else {
@@ -166,15 +247,15 @@ export function ChunkedMarkdown(props: {
         props.definitions,
         props.footnotes,
       );
-      text = renderedMarkdownText(
-        maskMarkdownFrontmatter(prepared.text),
-        math,
-        prepared.footnotesMode === "omit-seeded"
-          ? CHUNK_FOOTNOTES_OMIT_SEEDED
-          : prepared.footnotesMode === "omit"
-            ? CHUNK_FOOTNOTES_OMIT
-            : undefined,
-      );
+      text = renderedMarkdownText(maskMarkdownFrontmatter(prepared.text), {
+        ...findTextOptions,
+        extensions:
+          prepared.footnotesMode === "omit-seeded"
+            ? CHUNK_FOOTNOTES_OMIT_SEEDED
+            : prepared.footnotesMode === "omit"
+              ? CHUNK_FOOTNOTES_OMIT
+              : undefined,
+      });
     }
     findTextByPiece.set(piece, text);
     return text;
