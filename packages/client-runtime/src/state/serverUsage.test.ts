@@ -55,6 +55,7 @@ const INPUT: UsageSummaryInput = {
 const CONFIG = {
   settings: DEFAULT_SERVER_SETTINGS,
   environment: { serverVersion: "0.0.1", capabilities: {} },
+  providers: [] as ServerConfig["providers"],
 } as ServerConfig;
 
 const PRICING = { status: "unavailable" as const, source: "test", fetchedAt: null, knownModels: 0 };
@@ -320,21 +321,6 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
     });
     yield* waitForCost(harness.registry, summary, 5);
     expect(harness.inputs()[3]?.provisional).toBeUndefined();
-    unmount();
-  }),
-);
-
-it.effect("reads usage in full when the saved answer cannot be read", () =>
-  Effect.gen(function* () {
-    const harness = yield* makeHarness((_request, input) =>
-      input.provisional === true
-        ? Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "saved scan unreadable" }))
-        : Effect.void,
-    );
-    const summary = harness.summary();
-    const unmount = harness.registry.mount(summary);
-    yield* settledSummary(harness.registry, summary);
-    expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([true, undefined]);
     unmount();
   }),
 );

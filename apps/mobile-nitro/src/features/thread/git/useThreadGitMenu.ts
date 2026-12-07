@@ -71,14 +71,15 @@ export function compactBranchLabel(value: string, maxLength = 24): string {
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 
-function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
+export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));
   if (!status.isRepo) return resolve(msg("Not a repo"));
   const parts: string[] = [];
   if (status.hasWorkingTreeChanges) {
+    const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
     parts.push(
       resolve(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} changed`, other: part`${{ count: status.workingTree.files.length }} changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} changed`, other: part`${{ count: fileCount }} changed` })}`,
       ),
     );
   } else if (status.aheadCount === 0 && status.behindCount === 0) {
@@ -109,10 +110,11 @@ function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver)
 export function statusSummary(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Loading branch status\u2026"));
   if (!status.isRepo) return resolve(msg("Not a git repository"));
+  const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
   const parts = [
     status.hasWorkingTreeChanges
       ? resolve(
-          msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+          msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
         )
       : resolve(msg({ context: "git working tree has no changes" })`Clean`),
   ];
@@ -138,7 +140,7 @@ export function statusSummary(status: VcsStatusResult | null, resolve: MessageRe
   return parts.join(" · ");
 }
 
-function quickActionIcon(kind: string, action: string | undefined): string {
+export function quickActionIcon(kind: string, action: string | undefined): string {
   if (kind === "run_pull") return "arrow.down.circle";
   if (kind === "run_action" && action === "commit") return "checkmark.circle";
   if (kind === "run_action" && (action === "push" || action === "commit_push"))

@@ -33,6 +33,12 @@ private constructor(
       host.anchorsToEnd = value
     }
 
+  override var contentRise: Double
+    get() = host.contentRise.toDouble()
+    set(value) {
+      host.contentRise = value.toFloat()
+    }
+
   init {
     nativeState.bind(this)
   }
@@ -62,6 +68,13 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       field = value
       boundList?.anchorsToEnd = value
       if (!value) setScrollToEndVisible(false)
+      applyInsetsToChildren()
+    }
+
+  var contentRise: Float = 0f
+    set(value) {
+      if (field == value) return
+      field = value
       applyInsetsToChildren()
     }
 
@@ -188,6 +201,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     val overlayHeight = computeComposerOverlayHeightPx()
     val translation = -imeBottomPx.toFloat()
 
+    var coveredPx = 0
     for (i in 0 until childCount) {
       val child = getChildAt(i)
       if (child === scrollToEndButton) continue
@@ -195,6 +209,17 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
       if (height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()) {
         child.translationY = translation
+        coveredPx = max(coveredPx, height - child.top + imeBottomPx)
+      }
+    }
+    // Content placed part-way down keeps that place in the space the composer and keyboard leave.
+    val rise = -coveredPx * contentRise
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
+      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
+      if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
+        child.translationY = rise
       }
     }
 

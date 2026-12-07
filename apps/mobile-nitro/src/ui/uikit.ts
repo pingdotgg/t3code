@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -167,18 +167,36 @@ export function pickDate(input: {
   );
 }
 
-/** See T3UIKit.showToast. */
+let toastToken = 0;
+
+/** See T3UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
-}): void {
+}): () => void {
   native ??= new T3UIKit();
-  native.showToast(input.message, input.actionTitle, input.onAction, input.onDismiss);
+  const token = ++toastToken;
+  native.showToast(
+    input.message,
+    input.actionTitle,
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onAction();
+    },
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onDismiss();
+    },
+  );
+  return () => {
+    if (toastToken === token) hideToast();
+  };
 }
 
 export function hideToast(): void {
+  toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
 }
@@ -208,7 +226,7 @@ export function setComposeTabHidden(hidden: boolean): void {
   native.setComposeTabHidden(hidden);
 }
 
-/** Android-only: switches bottom navigation style and syncs native chrome palette. */
+/** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
   native ??= new T3UIKit();
   native.setAndroidNavigationStyle(style);
@@ -244,7 +262,7 @@ export function confirmAction(input: {
 
 /** Puts `text` on the clipboard with apps/mobile's success haptic. */
 export function copyText(text: string): void {
-  t3Platform().copyText(text);
+  copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

@@ -72,7 +72,7 @@ import {
   microphoneEntryKey,
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
-import { deviceMicrophoneOrder, isLocalAppleSpeechAvailable } from "../voice/voiceSession.ts";
+import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
 import { ActionRow, ChoiceRow, ConfirmRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
@@ -389,7 +389,7 @@ export function VoiceScreen() {
         (entry) => entry.entry.target.environmentId === grant.destination.environmentId,
       )
     : undefined;
-  const localSpeechAvailable = isLocalAppleSpeechAvailable();
+  const localSpeechAvailable = useLocalSpeechAvailable();
   const entries = deviceMicrophoneOrder(preferences.microphones);
 
   const moveMicrophone = (key: string, steps: number) => {

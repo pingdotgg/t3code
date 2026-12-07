@@ -332,7 +332,7 @@ async function* readChunks(
 }
 
 // Match ASCII markers as raw bytes: UTF-8 cannot false-match them mid-sequence, and no line string is allocated.
-export function transcriptLineGate(markers: readonly [string, ...string[]]) {
+function transcriptLineGate(markers: readonly [string, ...string[]]) {
   const needles = markers.map((marker) => Buffer.from(marker));
   return (line: Buffer) => needles.some((needle) => line.includes(needle));
 }

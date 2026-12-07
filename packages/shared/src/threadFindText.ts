@@ -30,6 +30,9 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import type { Nodes } from "mdast";
+import { defaultHandlers } from "mdast-util-to-hast";
+import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -58,17 +61,47 @@ const assistantProcessor = assistantTextProcessor();
 const assistantBreaksProcessor = assistantTextProcessor(true);
 const insightProcessor = assistantTextProcessor(false, true);
 const insightBreaksProcessor = assistantTextProcessor(true, true);
+// Tight <li> unwraps child paragraphs; over-indented <li> skips breakLines in wordsHast.ts.
+const listItemHtml = new WeakSet<object>();
+const recoveredListItems = new WeakSet<object>();
+const recoveredMdastHtml = new WeakSet<object>();
+const recoveredParagraphHtml = new WeakSet<object>();
+const markRecoveredHtml = (node: Nodes): void => {
+  if (node.type === "html") recoveredMdastHtml.add(node);
+  else if ("children" in node) node.children.forEach(markRecoveredHtml);
+};
 const userProcessor = unified()
   .use(remarkParse)
   .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
   .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true });
+  .use(remarkRehype, {
+    allowDangerousHtml: true,
+    handlers: {
+      listItem(state, node, parent) {
+        const blocks = recoveredListItemBlocks.get(node);
+        if (blocks) {
+          for (const child of node.children)
+            if (blocks.has(child) && child.type === "paragraph") markRecoveredHtml(child);
+        }
+        const out = defaultHandlers.listItem(state, node, parent);
+        if (blocks && out) recoveredListItems.add(out);
+        return out;
+      },
+      html(state, node, parent) {
+        const out = defaultHandlers.html(state, node);
+        if (out && parent?.type === "listItem") listItemHtml.add(out);
+        if (out && recoveredMdastHtml.has(node)) recoveredParagraphHtml.add(out);
+        return out;
+      },
+    },
+  });
 
 interface TextTree {
   readonly type: string;
   readonly tagName?: string;
   readonly value?: string;
   readonly properties?: ChatMarkdownImageProperties & {
+    readonly id?: unknown;
     readonly href?: unknown;
     readonly dataInlineCode?: unknown;
   };
@@ -116,13 +149,30 @@ function markdownThreadFindText(
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
   const segments: string[] = [];
   let text = "";
+  let trimFloor = 0;
   const flush = () => {
     if (text.trim()) segments.push(text);
     text = "";
+    trimFloor = 0;
   };
+  const breakLine = (next = "") => {
+    let end = text.length;
+    while (end > trimFloor && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+    text = text.slice(0, end);
+    flush();
+    text = ` ${next}`;
+  };
+  const isInline = (n?: TextTree): n is TextTree =>
+    Boolean(n && !THREAD_FIND_BLOCK_TAGS.has(n.tagName ?? ""));
   const labelText = (node: TextTree): string =>
     node.value ?? (node.children ?? []).map(labelText).join("");
-  const visit = (node: TextTree, inPre = false, inlineSkills = false, inAnchor = false) => {
+  const visit = (
+    node: TextTree,
+    inPre = false,
+    inlineSkills = false,
+    inAnchor = false,
+    rawBreak: "p" | "li" | false = false,
+  ) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
       flush();
@@ -191,14 +241,41 @@ function markdownThreadFindText(
         }
         value = rendered + value.slice(cursor);
       }
-      text += inPre ? value : value.replace(/\r\n|\r|\n/g, " ");
+      const mode = rawBreak || (recoveredParagraphHtml.has(node) ? "p" : false);
+      if (mode && node.type === "raw") {
+        const [first, ...rest] = value.split(/\r\n|\r|\n/);
+        text += first!;
+        for (const line of rest) breakLine(mode === "p" ? line.replace(/^[ \t]+/, "") : line);
+      } else text += inPre ? value : value.replace(/\r\n|\r|\n/g, " ");
     }
     const renderSkills =
       node.tagName === "code" || node.tagName === "a"
         ? false
-        : inlineSkills || node.tagName === "p" || node.tagName === "li";
-    for (const child of node.children ?? [])
-      visit(child, inPre || node.tagName === "pre", renderSkills, inAnchor || node.tagName === "a");
+        : inlineSkills ||
+          node.tagName === "p" ||
+          node.tagName === "li" ||
+          node.tagName === "th" ||
+          node.tagName === "td";
+    // Footnote and recovered over-indented <li> nodes skip direct-child breakLines in wordsHast.ts.
+    const isLi =
+      userMessage &&
+      node.tagName === "li" &&
+      !recoveredListItems.has(node) &&
+      !String(node.properties?.id ?? "").startsWith("user-content-fn-");
+    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    node.children?.forEach((child, i, children) => {
+      const [prev, next] = [children[i - 1], children[i + 1]];
+      if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))
+        if (listItemHtml.has(prev) || listItemHtml.has(next)) return breakLine();
+      visit(
+        child,
+        inPre || node.tagName === "pre",
+        renderSkills,
+        inAnchor || node.tagName === "a",
+        isLi ? (listItemHtml.has(child) ? "li" : "p") : childBreak,
+      );
+      if (child.type === "element") trimFloor = text.length;
+    });
     if (block) flush();
   };
   visit(tree);

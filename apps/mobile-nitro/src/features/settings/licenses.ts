@@ -89,9 +89,9 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Effectful Technologies, Inc."),
   },
   {
-    key: "clerk-ios@1.7.4",
+    key: "clerk-ios@1.8.0",
     name: "clerk-ios",
-    version: "1.7.4",
+    version: "1.8.0",
     license: "MIT",
     source: "https://github.com/clerk/clerk-ios",
     noticeText: mitNotice("Copyright (c) Clerk, Inc."),

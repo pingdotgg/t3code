@@ -151,6 +151,7 @@ vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
   steadyNavigationThreadShellsAtom: "thread-shells",
   steadyShellsHoldingAtom: "steady-shells-holding",
+  showLatestThreadRows: () => {},
   threadEnvironment: {
     pendingSyncAtom: () => "pending-sync",
     ...Object.fromEntries(

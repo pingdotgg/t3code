@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
@@ -1216,7 +1217,7 @@ export function createThreadOutboxDelivery(): {
         titleText: queuedMessage.text,
         ...serializeComposerMessageForServer(
           restoreAttachmentOnlyBootstrapPrompt(
-            queuedMessage.text.trim(),
+            trimMessageText(queuedMessage.text),
             prepared.attachments.length > 0,
           ),
           uploadedComposerContext(

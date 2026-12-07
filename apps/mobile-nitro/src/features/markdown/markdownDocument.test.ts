@@ -122,6 +122,26 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewritten).toContain("`![Ignored](/Users/julius/c.png)`");
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
   });
+
+  it("keeps fenced images literal after a fence line with trailing text", () => {
+    for (const fence of ["~~~", "```"]) {
+      const markdown = [fence, `${fence}not-a-close`, "![code](./code.png)", fence].join("\n");
+      expect(markdownParts(markdown)).toEqual([{ kind: "markdown", line: 0, text: markdown }]);
+      expect(extractInlineMarkdownImageUrls(markdown)).toEqual([]);
+      expect(
+        rewriteInlineMarkdownImageUrls(markdown, new Map([["./code.png", "https://signed"]])),
+      ).toBe(markdown);
+    }
+  });
+
+  it("still opens a fence with an info string and closes it with trailing spaces", () => {
+    const markdown = ["~~~md", "![code](./code.png)", "~~~ \t", "![shot](./shot.png)"].join("\n");
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: "~~~md\n![code](./code.png)\n~~~ \t" },
+      { kind: "image", line: 3, image: { alt: "shot", url: "./shot.png" } },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png"]);
+  });
 });
 
 describe("markdownLinksJson", () => {

@@ -17,6 +17,7 @@ export const haloSkippedUpstreamTests = [
   "src/lib/mobileTheme.test.ts",
   "src/state/threadOutboxDelivery.test.ts",
   "src/state/use-composer-drafts.test.ts",
+  "src/widgets/SubscriptionUsageCoordinator.test.tsx",
 ];
 
 export const haloReactTests = [
@@ -32,4 +33,5 @@ export const haloReactTests = [
   "src/features/threads/use-interrupted-composer-focus.test.tsx",
   "src/features/voice-input/useVoiceInputController.halo.test.tsx",
   "src/lib/filePreview.halo.test.ts",
+  "src/widgets/SubscriptionUsageCoordinator.halo.test.tsx",
 ];

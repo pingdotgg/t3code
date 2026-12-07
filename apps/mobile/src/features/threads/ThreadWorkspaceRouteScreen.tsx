@@ -71,7 +71,11 @@ export function ThreadWorkspaceRouteScreen({
     threadId,
     enabled: browserEnabled,
   });
-  const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
+  const devicePreviewCount = useThreadDevicePreviewCount({
+    environmentId,
+    threadId,
+    enabled: selectedEnvironmentRuntime?.serverConfig?.settings.enableDeviceSupport === true,
+  });
   const subtitle = [
     selectedThreadProject?.title,
     selectedEnvironmentConnection?.environmentLabel,

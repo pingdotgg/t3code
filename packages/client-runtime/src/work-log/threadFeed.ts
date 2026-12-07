@@ -50,6 +50,7 @@ import type {
   OrchestrationV2CreationSource,
   OrchestrationV2ExecutionNode,
   OrchestrationMessageContext,
+  OrchestrationV2GetTurnItemInput,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
@@ -775,18 +776,20 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
       return item.prompt ?? null;
     case "user_input_request":
       return item.questions.map((question) => question.question).join(" · ") || null;
-    case "checkpoint":
-      return item.files.length === 1
+    case "checkpoint": {
+      const count = item.filesTotal?.count ?? item.files.length;
+      return item.files.length === 1 && count === 1
         ? (item.files[0]?.path ?? null)
         : resolve(
             msg`${plural(
-              { count: item.files.length },
+              { count },
               {
-                one: part`${{ count: item.files.length }} changed file`,
-                other: part`${{ count: item.files.length }} changed files`,
+                one: part`${{ count }} changed file`,
+                other: part`${{ count }} changed files`,
               },
             )}`,
           );
+    }
     case "run_interrupt_request":
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
@@ -917,6 +920,172 @@ export function formatItemFullDetail(
     null,
     2,
   );
+}
+
+export function formatItemCopyText(
+  row: OrchestrationV2ProjectedTurnItem,
+  item: OrchestrationV2TurnItem,
+  resolve: M = mFallback,
+  options?: { readonly isRead?: boolean },
+): string {
+  if (item.type === "proposed_plan") {
+    return `${item.markdown.trimEnd()}\n`;
+  }
+  const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
+  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const fullDetail =
+    item.type === "dynamic_tool" && options?.isRead
+      ? collectToolFilePaths(item).join("\n") || null
+      : item.type === "notification"
+        ? item.detail?.trim() || null
+        : formatItemFullDetail(row, item);
+  return [summary, detail, fullDetail]
+    .filter(
+      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
+    )
+    .join("\n");
+}
+
+const COPY_DETAIL_FETCH_TIMEOUT_MS = 3_000;
+
+export type WorkRowTurnItemFetcher = (
+  request: OrchestrationV2GetTurnItemInput,
+  signal: AbortSignal,
+) => Promise<OrchestrationV2TurnItem | null>;
+
+export async function resolveWorkRowCopyText(input: {
+  readonly row: ThreadFeedActivity;
+  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly isRead: boolean;
+  readonly resolve?: M;
+  readonly fetchTurnItem: WorkRowTurnItemFetcher;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}): Promise<string | null> {
+  const resolve = input.resolve ?? mFallback;
+  if (input.fetchedItem !== null) {
+    return formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+      isRead: input.isRead,
+    });
+  }
+  if (!input.row.fetchesDetail) {
+    return input.row.getCopyText();
+  }
+  if (input.signal?.aborted) {
+    return null;
+  }
+  const fetchController = new AbortController();
+  const abortFetch = () => fetchController.abort();
+  input.signal?.addEventListener("abort", abortFetch, { once: true });
+  const timeoutMs = input.timeoutMs ?? COPY_DETAIL_FETCH_TIMEOUT_MS;
+  // @effect-diagnostics-next-line globalTimers:off - Plain promise timeout for UI clipboard fetch, outside an Effect runtime.
+  const timer = timeoutMs > 0 ? setTimeout(() => fetchController.abort(), timeoutMs) : undefined;
+  try {
+    const item = await input.fetchTurnItem(
+      {
+        threadId: input.row.projectedItem.sourceThreadId,
+        itemId: input.row.projectedItem.sourceItemId,
+        revision: turnItemDetailRevision(input.row.projectedItem.item),
+      },
+      fetchController.signal,
+    );
+    if (input.signal?.aborted) {
+      return null;
+    }
+    return item !== null
+      ? formatItemCopyText(input.row.projectedItem, item, resolve, { isRead: input.isRead })
+      : input.row.getCopyText();
+  } catch {
+    return input.signal?.aborted ? null : input.row.getCopyText();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    input.signal?.removeEventListener("abort", abortFetch);
+  }
+}
+
+export interface WorkRowCopyRequest {
+  readonly row: ThreadFeedActivity;
+  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly isRead: boolean;
+  readonly fetchTurnItem: WorkRowTurnItemFetcher;
+}
+
+export interface WorkRowCopyCoordinator {
+  copy(
+    input: WorkRowCopyRequest & {
+      readonly resolve?: M;
+      readonly onCopy: (rowId: string, value: string) => void;
+      readonly timeoutMs?: number;
+    },
+  ): Promise<void>;
+  cancel(): void;
+}
+
+export interface WorkRowCopyCoordinatorOptions {
+  readonly onCopyStart?: () => void;
+}
+
+export function createWorkRowCopyCoordinator(
+  options?: WorkRowCopyCoordinatorOptions,
+): WorkRowCopyCoordinator {
+  let generation = 0;
+  let activeController: AbortController | null = null;
+
+  const cancel = () => {
+    generation += 1;
+    activeController?.abort();
+    activeController = null;
+  };
+
+  const copy: WorkRowCopyCoordinator["copy"] = (input) => {
+    options?.onCopyStart?.();
+    generation += 1;
+    const requestGeneration = generation;
+    activeController?.abort();
+    activeController = null;
+
+    const resolve = input.resolve ?? mFallback;
+    if (input.fetchedItem !== null) {
+      input.onCopy(
+        input.row.id,
+        formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+          isRead: input.isRead,
+        }),
+      );
+      return Promise.resolve();
+    }
+    if (!input.row.fetchesDetail) {
+      input.onCopy(input.row.id, input.row.getCopyText());
+      return Promise.resolve();
+    }
+
+    const controller = new AbortController();
+    activeController = controller;
+    return resolveWorkRowCopyText({
+      row: input.row,
+      fetchedItem: null,
+      isRead: input.isRead,
+      resolve,
+      signal: controller.signal,
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      fetchTurnItem: input.fetchTurnItem,
+    })
+      .then((text) => {
+        if (activeController === controller) {
+          activeController = null;
+        }
+        if (text !== null && requestGeneration === generation && !controller.signal.aborted) {
+          input.onCopy(input.row.id, text);
+        }
+      })
+      .finally(() => {
+        if (activeController === controller) {
+          activeController = null;
+        }
+      });
+  };
+
+  return { copy, cancel };
 }
 
 function toFeedActivity(
@@ -1253,15 +1422,17 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
 
 function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
   if (entry.type === "message" && entry.message.role === "assistant") {
+    const assistantItem =
+      entry.message.projectedItem?.item.type === "assistant_message"
+        ? entry.message.projectedItem.item
+        : undefined;
     return [
       {
         kind: "assistant",
         id: entry.id,
         text: entry.message.text,
-        phase:
-          entry.message.projectedItem?.item.type === "assistant_message"
-            ? entry.message.projectedItem.item.phase
-            : undefined,
+        phase: assistantItem?.phase,
+        delivery: assistantItem?.delivery,
       },
     ];
   }
@@ -1407,7 +1578,14 @@ function deriveThreadFeedRunFolds(
     ) {
       continue;
     }
-    const terminalAssistantId = group.entries.findLast((entry) => entry.type === "message")?.id;
+    const terminalAssistantId = group.entries.findLast(
+      (entry) =>
+        entry.type === "message" &&
+        !(
+          entry.message.projectedItem?.item.type === "assistant_message" &&
+          entry.message.projectedItem.item.delivery === "async"
+        ),
+    )?.id;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(
       (entry) => entry.type === "activity-group" && isContextCompactionActivityGroup(entry),
@@ -1699,7 +1877,9 @@ function activityGroupForVisibility(
   const activities = entry.activities.filter((activity) =>
     visibility === "zen"
       ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility),
+      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
+        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
+        activity.projectedItem.item.deferredWork?.deferredTurn === true,
   );
   const group =
     activities.length === 0
@@ -1758,10 +1938,15 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-      if (awaitingReply) {
-        candidate = reply.id;
-        awaitingReply = false;
+      const isAsync =
+        reply.projectedItem?.item.type === "assistant_message" &&
+        reply.projectedItem.item.delivery === "async";
+      if (!isAsync) {
+        lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
+        if (awaitingReply) {
+          candidate = reply.id;
+          awaitingReply = false;
+        }
       }
     }
   }
@@ -2034,31 +2219,49 @@ export function deriveThreadFeedPresentation(
       continue;
     }
     if (!collapsedEntryIds.has(entry.id)) {
+      let visibleEntry: typeof entry | null = entry;
       if (
-        entry.type === "activity-group" &&
-        entry.runId !== null &&
-        failedRunIds.has(entry.runId)
+        visibleEntry.type === "activity-group" &&
+        toolCallVisibility !== "showAll" &&
+        toolCallVisibility !== "zen"
       ) {
-        let rows = failedActivityGroupsCache.get(entry);
+        const activities = visibleEntry.activities.filter(
+          (activity) =>
+            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),
+        );
+        visibleEntry =
+          activities.length === 0
+            ? null
+            : activities.length === visibleEntry.activities.length
+              ? visibleEntry
+              : { ...visibleEntry, activities };
+      }
+      if (visibleEntry === null) continue;
+      if (
+        visibleEntry.type === "activity-group" &&
+        visibleEntry.runId !== null &&
+        failedRunIds.has(visibleEntry.runId)
+      ) {
+        let rows = failedActivityGroupsCache.get(visibleEntry);
         if (!rows) {
           rows =
-            entry.activities.length === 1
-              ? [entry]
-              : entry.activities.map((activity) => ({
+            visibleEntry.activities.length === 1
+              ? [visibleEntry]
+              : visibleEntry.activities.map((activity) => ({
                   type: "activity-group" as const,
                   id: activity.id,
                   createdAt: activity.createdAt,
                   runId: activity.runId,
                   activities: [activity],
                 }));
-          failedActivityGroupsCache.set(entry, rows);
+          failedActivityGroupsCache.set(visibleEntry, rows);
         }
         result.push(...rows);
         continue;
       }
       appendPresentedFeedEntry(
         result,
-        entry,
+        visibleEntry,
         expandedWorkGroupIds,
         activeRunId,
         isWorking,

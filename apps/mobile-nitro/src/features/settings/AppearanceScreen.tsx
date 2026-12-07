@@ -235,15 +235,14 @@ function Orb(props: {
   return (
     <Pressable
       onPress={props.onPress}
-      layout={{
-        width: 66,
-        height: 66,
-        alignItems: "center",
-        justifyContent: "center",
-        borderWidth: 3,
-      }}
-      style={{ borderColor: props.selected ? theme.primary : "transparent", cornerRadius: 33 }}
+      layout={{ width: 66, height: 66, alignItems: "center", justifyContent: "center" }}
     >
+      {/* The ring is its own view: rounding the Pressable would clip the badge at its corner. */}
+      <View
+        isUserInteractionEnabled={false}
+        layout={{ position: "absolute", top: 0, left: 0, width: 66, height: 66, borderWidth: 3 }}
+        style={{ borderColor: props.selected ? theme.primary : "transparent", cornerRadius: 33 }}
+      />
       <View
         layout={{ width: 56, height: 56, borderWidth: 1 }}
         style={{
@@ -267,8 +266,8 @@ function Orb(props: {
         <View
           layout={{
             position: "absolute",
-            right: -2,
-            bottom: -2,
+            right: 0,
+            bottom: 0,
             width: 20,
             height: 20,
             alignItems: "center",
