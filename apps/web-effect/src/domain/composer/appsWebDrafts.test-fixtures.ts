@@ -112,6 +112,15 @@ export const appsWebComposerDrafts = {
         runtimeMode: "approval-required",
         interactionMode: "plan",
       },
+      // A pick apps/web seeded from the sticky model, not one the user made.
+      [`${environmentId}:thread-2`]: {
+        prompt: "",
+        attachments: [],
+        modelSelectionByProvider: {
+          claudeAgent: { instanceId: "claudeAgent", model: "claude-opus-4-6" },
+        },
+        activeProvider: "claudeAgent",
+      },
       "draft-1": {
         prompt: "a new thread",
         attachments: [],

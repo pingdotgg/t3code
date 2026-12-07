@@ -444,12 +444,13 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
     if (ref !== null) {
       const mode = decodeRuntimeMode(draft.runtimeMode);
       if (Option.isSome(mode)) runtimeModes[composerKey] = mode.value;
-      // A started thread shows the draft's model only once the user picked it (apps/web's
-      // draftModelSelectionApplies).
+      // A seeded pick is kept marked as one: whether it applies depends on whether the thread
+      // has started, which only the thread view knows (apps/web's draftModelSelectionApplies).
+      const picked = pickOf(draft.activeProvider, draft.modelSelectionByProvider);
       const model =
-        draft.modelSelectionExplicit === true
-          ? pickOf(draft.activeProvider, draft.modelSelectionByProvider)
-          : null;
+        picked === null || draft.modelSelectionExplicit === true
+          ? picked
+          : { ...picked, seeded: true };
       const interactionMode = Option.getOrNull(decodeInteractionMode(draft.interactionMode));
       if (model !== null || interactionMode !== null) {
         picks[composerKey] = {

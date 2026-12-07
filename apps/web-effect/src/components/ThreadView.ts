@@ -1400,6 +1400,26 @@ const sendTarget = (snapshot: ThreadSnapshot | null) => ({
   model: snapshot?.detail.model ?? "showcase",
 });
 
+/**
+ * apps/web's threadHasStarted: the thread has run or holds items. Before its snapshot arrives the
+ * shell row says, and with neither it counts as not started, as apps/web's does.
+ */
+const threadStarted = (snapshot: ThreadSnapshot | null, fallback: ThreadItem | null | undefined) =>
+  snapshot !== null
+    ? snapshot.rows.length > 0
+    : fallback != null &&
+      (fallback.latestRunRequestedAt != null || fallback.latestMessagePreview !== null);
+
+/**
+ * The held pick the composer shows and sends: the user's own, or a seeded one only while the
+ * thread has not started (apps/web's draftModelSelectionApplies).
+ */
+const appliedHeldModel = (
+  held: DraftModelPick | null,
+  snapshot: ThreadSnapshot | null,
+  fallback: ThreadItem | null | undefined,
+) => (held?.seeded === true && threadStarted(snapshot, fallback) ? null : held);
+
 /** Where a send goes: the draft's held model, else the thread's. */
 const heldOrThreadModel = (held: DraftModelPick | null, snapshot: ThreadSnapshot | null) =>
   held === null ? sendTarget(snapshot) : { provider: held.provider, model: held.model };
@@ -2323,7 +2343,14 @@ const ThreadViewBase = Html.component({
           SendMessage.make({
             threadId: $.props.threadId,
             text,
-            ...heldOrThreadModel($.model.heldModel, snapshotOf($.queries.thread)),
+            ...heldOrThreadModel(
+              appliedHeldModel(
+                $.model.heldModel,
+                snapshotOf($.queries.thread),
+                $.props.fallbackThread,
+              ),
+              snapshotOf($.queries.thread),
+            ),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
@@ -2983,6 +3010,7 @@ const ThreadViewBase = Html.component({
         (): TimestampFormat => "locale",
       );
       const detail = snapshot?.detail ?? null;
+      const heldModel = appliedHeldModel(model.heldModel, snapshot, h.props.fallbackThread);
       const composerTitle = detail?.title ?? h.props.fallbackThread?.title ?? "";
       const meta = snapshot?.meta ?? null;
       const isRunning = detail !== null && isThreadActiveStatus(detail.status);
@@ -3587,12 +3615,12 @@ const ThreadViewBase = Html.component({
                             isSending: h.isRunning(SendMessage),
                             runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
                             provider:
-                              model.heldModel?.provider ??
+                              heldModel?.provider ??
                               detail?.provider ??
                               h.props.fallbackThread?.provider ??
                               FALLBACK_PROVIDER,
                             model:
-                              model.heldModel?.model ??
+                              heldModel?.model ??
                               detail?.model ??
                               h.props.fallbackThread?.model ??
                               "showcase",
@@ -3605,10 +3633,10 @@ const ThreadViewBase = Html.component({
                             // A held pick has the traits picked with it; without them, another
                             // model starts without the thread's.
                             modelSelectionOptions:
-                              model.heldModel?.options ??
-                              (model.heldModel === null ||
-                              (model.heldModel.provider === detail?.provider &&
-                                model.heldModel.model === detail.model)
+                              heldModel?.options ??
+                              (heldModel === null ||
+                              (heldModel.provider === detail?.provider &&
+                                heldModel.model === detail.model)
                                 ? (detail?.modelOptions ?? [])
                                 : []),
                             sendsDirectly: true,

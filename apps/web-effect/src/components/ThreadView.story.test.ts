@@ -1245,6 +1245,35 @@ describe("ThreadView progressive find", () => {
       }),
     );
 
+    it.effect("a seeded pick applies only while the thread has not started, as apps/web", () =>
+      Effect.gen(function* () {
+        const seeded = { provider: ProviderInstanceId.make("codex"), model: "gpt-5", seeded: true };
+        const { storage } = memoryStorage({
+          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: seeded } }),
+        });
+        vi.stubGlobal("window", { localStorage: storage });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+        const sentTo = (rows: ReadonlyArray<readonly [string, string]>) =>
+          Effect.map(Story.make(ThreadView, props), (s) => {
+            s.loaded("worktreeSetup", null)
+              .loaded("childInputs", [])
+              .keepPending("config")
+              .keepPending("settings")
+              .loaded("thread", snapshot(rows))
+              .send(ThreadViewMessage.SubmittedComposerPrompt({ text: "go" }));
+            const args = s.pending.find((pending) => pending.command.name === "t3/SendMessage")
+              ?.command.args;
+            s.resolve(SendMessage, Component.noop);
+            return args;
+          });
+        assert.deepInclude(yield* sentTo([]), { provider: "codex", model: "gpt-5" });
+        assert.deepInclude(yield* sentTo([["m-1", "hello"]]), {
+          provider: "devReplay",
+          model: "showcase",
+        });
+      }),
+    );
+
     it.effect("the thread's own instance takes the pick now, and the draft lets go of it", () =>
       Effect.gen(function* () {
         const s = yield* loaded();

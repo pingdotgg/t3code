@@ -116,6 +116,14 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
       },
       interactionMode: "plan",
     },
+    // Seeded, so it applies only if the thread turns out not to have started.
+    [`${environmentId}\u0000thread-2`]: {
+      model: {
+        provider: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-4-6",
+        seeded: true,
+      },
+    },
   });
   assert.deepStrictEqual(imported.stickyModel, {
     provider: ProviderInstanceId.make("codex"),

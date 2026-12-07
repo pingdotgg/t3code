@@ -18,6 +18,11 @@ import { storedJson } from "../../lib/storage.ts";
 export const DraftModelPick = Schema.Struct({
   ...ModelChoice.fields,
   options: Schema.optionalKey(Schema.Array(ModelOptionSelection)),
+  /**
+   * A pick apps/web seeded (sticky model, project default, prompt link) rather than the user
+   * made: it applies only to a thread that has not started (apps/web's draftModelSelectionApplies).
+   */
+  seeded: Schema.optionalKey(Schema.Boolean),
 });
 export type DraftModelPick = typeof DraftModelPick.Type;
 
