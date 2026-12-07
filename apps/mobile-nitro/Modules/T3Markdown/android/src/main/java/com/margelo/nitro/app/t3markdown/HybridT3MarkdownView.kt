@@ -566,6 +566,8 @@ private constructor(
 
     private val HEADING_RE = Regex("^(#{1,6})\\s+(.+?)\\s*#*$")
     private val HR_RE = Regex("^(\\s*[-*_]\\s*){3,}$")
+    // CommonMark: a backtick fence's info string may not contain a backtick, so "```ls``` ..." is a code span.
+    private val FENCE_OPEN_RE = Regex("^(`{3,}(?![^`]*`)|~{3,})")
     private val UL_RE = Regex("^(\\s*)[-*+]\\s+(.*)$")
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
@@ -672,8 +674,7 @@ private constructor(
     }
 
     private fun startsBlock(trimmed: String): Boolean =
-      trimmed.startsWith("```") ||
-        trimmed.startsWith("~~~") ||
+      FENCE_OPEN_RE.containsMatchIn(trimmed) ||
         trimmed.startsWith(">") ||
         HEADING_RE.matches(trimmed) ||
         HR_RE.matches(trimmed)
@@ -712,7 +713,7 @@ private constructor(
         }
 
         // Fenced code block
-        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+        if (FENCE_OPEN_RE.containsMatchIn(trimmed)) {
           val fenceChar = trimmed[0]
           val fenceLength = trimmed.takeWhile { it == fenceChar }.length
           val fenceIndent = line.length - line.trimStart().length
