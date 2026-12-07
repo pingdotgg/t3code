@@ -138,9 +138,11 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
   /// time takes milliseconds, which a row would otherwise spend inside its bind.
   @MainActor
   static func preload(_ symbols: [SymbolPreload]) {
-    let displayScale = UITraitCollection.current.displayScale
-    let scale = displayScale > 0 ? displayScale : 3.0
-    var pending: [SymbolRasterKey] = []
+    // The scale rows draw at: `UITraitCollection.current` is undefined outside a UIKit callback.
+    let screenScale = UIApplication.shared.connectedScenes
+      .compactMap { ($0 as? UIWindowScene)?.screen.scale }.first
+    guard let scale = screenScale, scale > 0 else { return }
+    var pending: [SymbolRasterKey: Double] = [:]
     for symbol in symbols {
       guard !symbol.name.isEmpty, symbol.size > 0, !symbol.color.isEmpty else { continue }
       let key = SymbolRasterKey(
@@ -150,12 +152,11 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
         scale: Int(scale.rounded()),
         dark: false
       )
-      if rasterCache[key] == nil { pending.append(key) }
+      if rasterCache[key] == nil { pending[key] = symbol.size }
     }
     guard !pending.isEmpty else { return }
     DispatchQueue.global(qos: .userInitiated).async {
-      for key in pending {
-        let size = Double(key.sizeHalfPt) / 2
+      for (key, size) in pending {
         guard let tint = cssColor(key.colorKey),
           let image = rasterize(name: key.name, size: size, tint: tint, scale: scale)
         else { continue }
