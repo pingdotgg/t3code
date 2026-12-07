@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -94,6 +94,67 @@ describe("PreviewPanelShell resize", () => {
       });
       await screen.rerender(panel(false));
       expect(content.getBoundingClientRect().width).toBe(439);
+    } finally {
+      styles.remove();
+      localStorage.removeItem(storageKey);
+    }
+  });
+});
+
+describe("PreviewPanelShell animation", () => {
+  it("takes its final width at once and slides without resizing what sits beside it", async () => {
+    const storageKey = "test:preview-panel-slide-width";
+    const styles = document.createElement("style");
+    styles.textContent = stylesheet;
+    document.head.append(styles);
+    const row = (open: boolean) => (
+      <div
+        data-panel-animations="true"
+        style={
+          { display: "flex", width: 1000, "--panel-animation-duration": "200ms" } as CSSProperties
+        }
+      >
+        <div data-testid="beside" style={{ flex: 1 }} />
+        <PreviewPanelShell
+          mode="inline"
+          defaultWidth={400}
+          widthStorageKey={storageKey}
+          open={open}
+        >
+          <div role="region" aria-label="Panel content" />
+        </PreviewPanelShell>
+      </div>
+    );
+    try {
+      using _width = stubGlobal("innerWidth", 1000);
+      await using screen = await render(row(false));
+      const beside = screen.getByTestId("beside").element();
+      const content = screen.getByRole("region", { name: "Panel content" }).element();
+      const host = content.closest("[data-preview-panel-mode]")!;
+      const slide = host.querySelector("[data-preview-panel-slide]")!;
+      const running = (element: Element) =>
+        element
+          .getAnimations()
+          .flatMap((animation) =>
+            animation instanceof CSSTransition ? [animation.transitionProperty] : [],
+          );
+      expect(beside.getBoundingClientRect().width).toBe(1000);
+
+      await screen.rerender(row(true));
+      expect(running(host)).toEqual([]);
+      expect(running(slide)).toEqual(["translate"]);
+      expect(beside.getBoundingClientRect().width).toBe(600);
+      const pinnedLeft = content.getBoundingClientRect().left;
+      expect(slide.getBoundingClientRect().left).toBeGreaterThan(pinnedLeft);
+      // A close from the first frame of an open has nowhere to travel.
+      for (const animation of host.getAnimations({ subtree: true })) animation.finish();
+      expect(slide.getBoundingClientRect().left).toBe(pinnedLeft - 1);
+
+      await screen.rerender(row(false));
+      expect(running(host)).toEqual([]);
+      expect(running(slide)).toEqual(["translate"]);
+      expect(beside.getBoundingClientRect().width).toBe(1000);
+      expect(content.getBoundingClientRect().left).toBe(pinnedLeft);
     } finally {
       styles.remove();
       localStorage.removeItem(storageKey);

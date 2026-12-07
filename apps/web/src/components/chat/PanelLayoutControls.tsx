@@ -238,7 +238,7 @@ export function WorkspaceTitlebarControls(props: {
     previous.current = { rightPanelOpen, maximized };
     if (!wasOpen || rightPanelOpen || wasMaximized) return;
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
-    const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
+    const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-slide]");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
     if (!toggle || !panel || !timing) return;
     // The header's toggle was just removed, so slide this one in from where it sat.

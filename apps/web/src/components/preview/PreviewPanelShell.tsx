@@ -6,7 +6,6 @@ import {
   type ReactNode,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import {
   type PreviewPanelInlineSize,
@@ -78,6 +77,9 @@ function holdsPanelFocus(host: HTMLElement, pressedToggle: HTMLElement | null) {
   );
 }
 
+const SLIDE_TRANSITION_CLASS =
+  "[[data-panel-animations=true]_&]:transition-[translate] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out";
+
 function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
@@ -88,35 +90,13 @@ function PreviewPanelShellFrame(
   const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
   const open = props.open ?? true;
   const maximized = props.maximized ?? false;
+  const slides = collapsible && !maximized;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const returnedFocus = useRef(false);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
   const pressedToggle = useRef<HTMLElement | null>(null);
   const { width, handlers, observeRow } = props.inlineSize;
-  // Width animates only for an open or close. Any other width change disables
-  // the transition in the same commit that changes the width, so the browser
-  // never starts one; the next open or close re-enables it in its own commit,
-  // so nothing waits for a paint.
-  const [widthTransition, setWidthTransition] = useState(() => ({
-    open,
-    width,
-    maximized,
-    enabled: true,
-  }));
-  if (
-    widthTransition.open !== open ||
-    widthTransition.width !== width ||
-    widthTransition.maximized !== maximized
-  ) {
-    setWidthTransition({
-      open,
-      width,
-      maximized,
-      enabled: widthTransition.open !== open,
-    });
-  }
-  const suppressWidthTransition = collapsible && !widthTransition.enabled;
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
     const stopObservingRow = observeRow(host);
@@ -193,11 +173,8 @@ function PreviewPanelShellFrame(
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
               "flex-1"
-            : "shrink-0 border-l border-border"
+            : cn("shrink-0", !collapsible && "border-l border-border")
           : "w-full",
-        collapsible &&
-          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        collapsible && open && "[[data-panel-animations=true]_&]:starting:w-0!",
         collapsible && !open && "pointer-events-none",
       )}
       style={
@@ -209,7 +186,6 @@ function PreviewPanelShellFrame(
                 : collapsible && !open
                   ? "0px"
                   : `var(${RESIZABLE_WIDTH_PROPERTY})`,
-              transitionDuration: suppressWidthTransition ? "0ms" : undefined,
             } as CSSProperties)
           : undefined
       }
@@ -217,28 +193,45 @@ function PreviewPanelShellFrame(
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
       {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
-      {/* Content stays pinned to the right edge, so closing uncovers the chat
-          instead of sliding the tab bar under the title bar controls. The width
-          is passed through explicitly because the property does not inherit. */}
+      {/* The host takes its final width in the commit that opens or closes it, so the chat
+          beside it lays out once. The reveal is two translates that cancel: the edge moves and
+          the content stays pinned, so the tab bar never slides under the title bar controls. */}
       <div
         className={cn(
           "h-full min-h-0 w-full",
           collapsible && "overflow-clip",
-          collapsible && !maximized && "flex justify-end [--resizable-width:inherit]",
+          slides && "[--resizable-width:inherit]",
+          // A closing panel has no width left, so it leaves over the chat it uncovers.
+          slides && !open && "absolute inset-y-0 right-0 z-40 w-(--resizable-width)",
         )}
       >
         <div
           className={cn(
-            "flex h-full min-h-0 min-w-0 flex-col",
-            collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
+            "h-full min-h-0 w-full",
+            slides &&
+              "flex justify-end overflow-clip border-l border-border bg-background [--resizable-width:inherit]",
+            slides && SLIDE_TRANSITION_CLASS,
+            slides &&
+              open &&
+              "[[data-panel-animations=true]_&]:starting:translate-x-(--resizable-width)",
+            slides && !open && "translate-x-(--resizable-width)",
           )}
-          style={
-            collapsible && !maximized
-              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
-              : undefined
-          }
+          data-preview-panel-slide={slides ? "" : undefined}
         >
-          {props.children}
+          <div
+            className={cn(
+              "flex h-full min-h-0 min-w-0 flex-col",
+              slides && "shrink-0 [--resizable-width:inherit]",
+              slides && SLIDE_TRANSITION_CLASS,
+              slides &&
+                open &&
+                "[[data-panel-animations=true]_&]:starting:-translate-x-(--resizable-width)",
+              slides && !open && "-translate-x-(--resizable-width)",
+            )}
+            style={slides ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` } : undefined}
+          >
+            {props.children}
+          </div>
         </div>
       </div>
     </div>
