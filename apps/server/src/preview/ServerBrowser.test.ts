@@ -2504,11 +2504,32 @@ it.effect(
         finish.resolve({ result: { value: "finished" } });
         expect(yield* Fiber.join(running)).toBe("finished");
         yield* Fiber.join(takeover);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
+        const observed = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const observedRef = /\[ref=([^\]]+)\]/.exec(String(observed.accessibilityTree))![1]!;
         yield* viewer.input({ type: "releaseControl" });
-        const stale = yield* broker
-          .invoke<void>({ scope, tabId, operation: "click", input: { locator: `aria-ref=${ref}` } })
-          .pipe(Effect.flip);
-        expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
+        for (const staleRef of [ref, observedRef]) {
+          const stale = yield* broker
+            .invoke<void>({
+              scope,
+              tabId,
+              operation: "click",
+              input: { locator: `aria-ref=${staleRef}` },
+            })
+            .pipe(Effect.flip);
+          expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
+        }
         expect(contexts[0]!.page.locator).not.toHaveBeenCalled();
         expect(
           yield* broker.invoke({
@@ -4102,7 +4123,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a popup opens in its opener's appearance", () =>
+it.effect("a popup opens in its opener's appearance and names its opener", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const browser = yield* ServerBrowser.ServerBrowser;
@@ -4119,6 +4140,7 @@ it.effect("a popup opens in its opener's appearance", () =>
       let event = yield* PubSub.take(events);
       while (event.type !== "opened") event = yield* PubSub.take(events);
       expect(event.snapshot.colorScheme).toBe("dark");
+      expect(event.snapshot.openerTabId).toBe(opened.tabId);
     }),
   ).pipe(Effect.provide(layer)),
 );

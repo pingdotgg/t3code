@@ -97,6 +97,7 @@ import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
+  scheduledRunTaskId,
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
@@ -1621,11 +1622,24 @@ function conversationProviderThread(
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
 ): OrchestrationV2ProviderThread | undefined {
+  const freshScheduleIds = new Set(
+    projection.runs
+      .filter(
+        (run) =>
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run) &&
+          isScheduledFreshRun(run, projection.turnItems),
+      )
+      .map((run) => scheduledRunTaskId(run, projection.turnItems)),
+  );
+  // A fresh-session schedule that launched the thread sent its first run without freshContext.
   const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
     projection.runs.some(
       (run) =>
         run.ordinal === providerThread.firstRunOrdinal &&
-        isScheduledFreshRun(run, projection.turnItems),
+        (isScheduledFreshRun(run, projection.turnItems) ||
+          (run.ordinal === 1 &&
+            freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
     );
   const active = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
@@ -8388,11 +8402,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    // Steer mailbox deliveries, delegated task questions, and command notices
-    // into an active goal under the thread lock: queued behind a long turn or a
-    // goal run, they are never seen. Never interrupt/restart a turn for one.
+    // Deliver background results to a running goal under the thread lock so it
+    // can act on them before it ends. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
-    const commandNotice = noticeKind === "command" && command.creationSource === "server";
+    const goalNotice =
+      command.creationSource === "server" &&
+      (noticeKind === "command" ||
+        (command.notification?.source.kind === "monitor" &&
+          command.notification.source.pullRequest !== undefined));
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -8404,7 +8421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || commandNotice)
+        : noticeKind === "delegated_task" || goalNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -8420,7 +8437,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
-        (!commandNotice || providerThread.goal?.status === "active") &&
+        (!goalNotice || providerThread.goal?.status === "active") &&
         (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
       ) {
         const session = yield* providerSessions
@@ -12589,6 +12606,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
+      if (
+        runtimeRequest.responseCapability.type === "live" &&
+        approvalTurnItem?.type === "user_input_request" &&
+        answers !== undefined
+      ) {
+        const questionIds = new Set(approvalTurnItem.questions.map((question) => question.id));
+        const unknownKey = Object.keys(answers).find((key) => !questionIds.has(key));
+        if (unknownKey !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `No question has the id "${unknownKey}". Key each answer by a question id.`,
+          });
+        }
+      }
       const resolvedNodeStatus =
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)

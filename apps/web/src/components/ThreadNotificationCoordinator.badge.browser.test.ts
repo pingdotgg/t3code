@@ -417,3 +417,22 @@ it("closes a completion notification once the thread is read on another client",
   expect(notification.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });
+
+it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
+  await using app = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  app.start();
+  const waiting = (pendingRequestId: string) =>
+    shell({ hasPendingApprovals: true, pendingRequestId });
+  state.shells.set("one", waiting("request-1"));
+  state.shells.set("one", waiting("request-2"));
+  const [first, second] = TestNotification.sent;
+  expect(second!.tag).not.toBe(first!.tag);
+  expect(first!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  second!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+});
