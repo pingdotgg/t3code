@@ -153,6 +153,21 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
+/** The fresh thread this one handed its work off to. */
+export const OrchestrationV2HandoffLink = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: Schema.String,
+});
+export type OrchestrationV2HandoffLink = typeof OrchestrationV2HandoffLink.Type;
+
+/** The thread this one was handed off from: a fresh thread started from a handoff file written there. */
+export const OrchestrationV2HandedOffFrom = Schema.Struct({
+  ...OrchestrationV2HandoffLink.fields,
+  file: Schema.String,
+});
+export type OrchestrationV2HandedOffFrom = typeof OrchestrationV2HandedOffFrom.Type;
+
 /**
  * The thread in a linked environment whose agent sent this message here, and its title
  * then, for a client that cannot reach that environment. `senderThreadId` names only a
@@ -562,6 +577,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
+  handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   lineage: OrchestrationV2AppThreadLineage,
@@ -2580,6 +2597,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
+  handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   latestRunId: Schema.NullOr(RunId),
@@ -3505,6 +3524,8 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    /** Only the server sets this, for a fresh thread started from another thread's handoff file. */
+    handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
     importedNativeThread: Schema.optional(
@@ -4143,6 +4164,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.link-origin.adopt"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  /** Records on a thread the fresh thread it handed its work off to; only the server sends it. */
+  Schema.Struct({
+    type: Schema.Literal("thread.handed-off.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    handedOffTo: OrchestrationV2HandoffLink,
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it
