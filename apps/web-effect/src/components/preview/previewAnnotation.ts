@@ -12,6 +12,7 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -82,11 +83,16 @@ const annotationLabel = (annotation: PreviewAnnotationPayload) => {
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end).trimEnd()}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    let units = 0;
+    for (const character of characters) {
+      if (units + character.length >= PREVIEW_LABEL_MAX_CHARS) break;
+      units += character.length;
+      end += 1;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   return annotation.pageTitle?.trim() || mFallback(msg("Preview annotation"));
 };

@@ -105,4 +105,16 @@ describe("previewAnnotationContextRecord", () => {
     assert.strictEqual(record.elementIds?.length, 50);
     assert.strictEqual(record.elementIds?.[49], "el_49");
   });
+
+  it.each([
+    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
+    ["combining marks", "e\u0301\u0302"],
+  ])("drops %s that would cross the label limit whole, as apps/web (#50592)", (_name, cluster) => {
+    const prefix = "a".repeat(45);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${prefix}${cluster} and make the button bigger`,
+    });
+    assert.strictEqual(record.label, `${prefix}…`);
+  });
 });
