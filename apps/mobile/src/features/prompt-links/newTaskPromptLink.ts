@@ -33,6 +33,7 @@ import {
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
+import { currentFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -377,7 +378,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
 
 function resolveLink(linkSearch: string) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const parsed = parseNewThreadLink(linkSearch, m, { locale: currentFormattingLocale() });
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
     return;

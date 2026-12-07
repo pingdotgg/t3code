@@ -7,9 +7,12 @@ const fixture = vi.hoisted(() => ({
   applied: [] as { draftKey: string; text: string }[],
   root: undefined as NavigationState | undefined,
   detailOpens: 0,
+  alerts: [] as string[],
 }));
 
-vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: (_title: string, message: string) => fixture.alerts.push(message),
+}));
 vi.mock("./prompt-link-actions", () => ({
   applyLinkedPromptToThreadDraft: async (draftKey: string, prompt: { text: string }) => {
     fixture.applied.push({ draftKey, text: prompt.text });
@@ -48,6 +51,7 @@ const { fixtureDetailSource, fixtureShell } = (await import("../../state/threads
   fixtureDetailSource: Atom.Writable<AsyncResult.AsyncResult<{ data: Option.Option<object> }>>;
 };
 const { resolvePendingThreadPromptLink, takeThreadPromptLink } = await import("./threadPromptLink");
+const { setDisplayedFormattingLocale } = await import("../../i18n/formattingLocale");
 
 function setup() {
   fixture.applied.length = 0;
@@ -89,5 +93,13 @@ describe("takeThreadPromptLink", () => {
     expect(fixture.applied).toEqual([{ draftKey: expect.any(String), text: "Fix the bug" }]);
     appAtomRegistry.set(fixtureShell, { id: "thread-1", title: "renamed" });
     expect(fixture.applied).toHaveLength(1);
+  });
+
+  it("formats the too-long error's limit in the displayed language", () => {
+    setup();
+    setDisplayedFormattingLocale("de-DE");
+    takeThreadPromptLink(linkedState("x".repeat(8001)));
+    setDisplayedFormattingLocale("en-US");
+    expect(fixture.alerts.at(-1)).toContain("8.000");
   });
 });
