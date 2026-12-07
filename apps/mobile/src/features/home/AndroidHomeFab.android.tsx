@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps } from "react";
+import { use, useCallback, useRef, useState, type ComponentProps } from "react";
 import {
   useWindowDimensions,
   View,
@@ -12,7 +12,7 @@ import {
   type AndroidHomeFabLayout as SharedAndroidHomeFabLayout,
 } from "./AndroidHomeFab.shared";
 import { useWorkspaceState } from "../../state/workspace";
-import { FabScrollContext, FabTopContext } from "./FabScrollContext";
+import { FabScrollContext, FabSuppressionContext, FabTopContext } from "./FabScrollContext";
 import { updateFabScroll } from "./fab-scroll";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import {
@@ -62,8 +62,25 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     scrollState.current = next;
   };
 
+  const parentAcquireSuppression = use(FabSuppressionContext);
+  const [suppressedCount, setSuppressedCount] = useState(0);
+  const acquireSuppression = useCallback(() => {
+    let released = false;
+    setSuppressedCount((count) => count + 1);
+    return () => {
+      if (released) return;
+      released = true;
+      setSuppressedCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const suppressionContext = props.disabled ? parentAcquireSuppression : acquireSuppression;
+
   const active = !props.disabled;
-  const fabActive = active && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
+  const fabActive =
+    active &&
+    suppressedCount === 0 &&
+    (!props.sidebar || floatingTabsEnabled) &&
+    state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
@@ -91,7 +108,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>
           <FabTopContext value={fabTop}>
-            <SafeAreaInsetsContext value={contentInsets}>{props.children}</SafeAreaInsetsContext>
+            <FabSuppressionContext value={suppressionContext}>
+              <SafeAreaInsetsContext value={contentInsets}>{props.children}</SafeAreaInsetsContext>
+            </FabSuppressionContext>
           </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
