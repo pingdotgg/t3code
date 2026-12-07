@@ -1219,6 +1219,9 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let hidden = rail || Self.pushed || sidebarHidden
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
+        NotificationCenter.default.post(
+          name: Notification.Name("T3DiagLine"),
+          object: "composeTab setTabBarHidden(\(!rail)) inWin=\(controller.view.window != nil) top=\(Int(controller.selectedViewController?.viewIfLoaded?.safeAreaInsets.top ?? -1))")
         controller.setTabBarHidden(!rail, animated: false)
       }
     } else {
@@ -1315,6 +1318,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
       controller: controller, title: title, systemImage: systemImage,
       selectedSystemImages: selectedSystemImages, onPress: onPress)
     current = bar
+    NotificationCenter.default.post(
+      name: Notification.Name("T3DiagLine"), object: "composeTab install attemptsLeft=\(attempts)")
     controller.view.addSubview(bar)
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
