@@ -704,3 +704,172 @@ it.effect("task_status from another thread names the thread that owns the task",
     }),
   ),
 );
+
+// A parent and its delegate hit the same usage limit and resume in one sweep. The parent's
+// resume has to tell it which of its tasks are still open, or it reads the old failure and
+// starts a duplicate. The parent's id sorts before the child's, as the sweep orders them.
+it.effect("a parent resumed with its delegate after a usage limit is told the task is open", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
+    const turns: Array<StartedTurn> = [];
+    const adapter = makeAdapter(cwd, turns, () => Effect.void);
+    const sweeps = new Map<string, Effect.Effect<void>>();
+    const layerTest = makeLayer(adapter, sweeps);
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const sweep = Effect.andThen(
+        Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
+        worker.drain(),
+      );
+      const parentThreadId = ThreadId.make("thread:a-limit-parent");
+      const turnRunning = () =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-limit-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:limit-parent"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-limit-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:start-limit-parent"),
+        text: "Delegate a fix",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const childRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-limit-fix"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Fix the bug",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const childThreadId = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
+        .childThreadId!;
+      assert.isTrue(parentThreadId < childThreadId);
+
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      // Ends every running turn of the thread on the shared usage limit.
+      const hitLimit = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          for (const providerTurn of projection.providerTurns) {
+            if (providerTurn.status !== "running") continue;
+            const started = turns.find(
+              (entry) => entry.turn.attemptId === providerTurn.runAttemptId,
+            )!;
+            yield* Effect.forEach(
+              [
+                {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: { ...providerTurn, status: "failed", completedAt: now },
+                },
+                {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: providerTurn.providerThreadId,
+                  providerTurnId: providerTurn.id,
+                  runOrdinal: started.turn.runOrdinal,
+                  failureItemOrdinal: 1,
+                  status: "failed",
+                  failure: {
+                    class: "usage_limit",
+                    message: "Claude API rate limit reached. Try again later.",
+                    code: null,
+                    retryable: null,
+                    resetAt,
+                  },
+                  threadDisposition: "reusable",
+                },
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+              (event) => Queue.offer(started.events, event),
+              { discard: true },
+            );
+          }
+          yield* worker.drain();
+        });
+      yield* hitLimit(childThreadId);
+      yield* hitLimit(parentThreadId);
+      // The child's failure wake can start a parent turn, which meets the same limit.
+      yield* hitLimit(parentThreadId);
+
+      yield* sweep;
+      yield* TestClock.adjust("1 minute");
+      // The scheduler sweeps every few seconds; the second pass dispatches the resumes.
+      yield* sweep;
+      yield* sweep;
+
+      const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+      const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+      const childResumed = childAfter.messages.some(
+        (message) => message.role === "user" && message.text === "Continue where you left off.",
+      );
+      assert.isTrue(childResumed, "the child resumes at the reset");
+      const resume = parentAfter.messages.findLast(
+        (message) =>
+          message.role === "user" && message.text.startsWith("Continue where you left off."),
+      );
+      assert.isDefined(resume, "the parent resumes at the reset");
+
+      const parentScope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:limit-parent"),
+        requestNamespace: "provider-session:limit-parent",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:limit-parent",
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const named = parentAfter.subagents.filter((task) => resume!.text.includes(task.id));
+      assert.isNotEmpty(
+        named,
+        `the parent's resume names none of its delegated tasks: ${JSON.stringify(resume!.text)}`,
+      );
+      for (const task of named) {
+        const status = yield* service.taskStatus(parentScope, task.id);
+        assert.equal(status.status, "running", `task_status on the named task ${task.id}`);
+      }
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
