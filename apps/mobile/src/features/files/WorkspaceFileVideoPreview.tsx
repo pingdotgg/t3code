@@ -10,7 +10,7 @@ export function WorkspaceFileVideoPreview(props: {
   readonly thumbnailKey: string;
   readonly uri: string | null;
   readonly source: MediaVideoPreviewSource | null;
-  readonly resolvePlaybackUri: () => Promise<string | null>;
+  readonly resolvePlaybackUri: (signal: AbortSignal) => Promise<string | null>;
 }) {
   const uri = props.uri;
   const barOverlap = useBarOverlap();

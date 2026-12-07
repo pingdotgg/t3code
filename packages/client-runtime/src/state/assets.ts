@@ -25,7 +25,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
-import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
+import { createEnvironmentCommand, createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -316,6 +316,13 @@ export function createAssetEnvironmentAtoms<R, E>(
   });
 
   return {
+    // A revision check after a download must start after its last byte; a query can join a
+    // request that was already in flight. Use the same host resolution and mint limiter.
+    issueUrl: createEnvironmentCommand(runtime, {
+      label: "assets.issueUrl",
+      execute: (input: AssetCreateUrlInput, registry) =>
+        execute(input).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry)),
+    }),
     createUrl,
     createUrls: (target: {
       readonly environmentId: EnvironmentId;

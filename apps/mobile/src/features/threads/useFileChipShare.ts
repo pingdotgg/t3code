@@ -1,6 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -16,9 +15,8 @@ import {
   downloadAttachmentForPreview,
 } from "../../lib/attachmentDownload";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
-import { assetEnvironment } from "../../state/assets";
+import { resolveHostMediaDownload } from "../../state/hostMediaDownload";
 import { usePreparedConnection } from "../../state/session";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { fileChipShareSource, type FileChipTarget } from "./fileChipMenu";
 
 export function useFileChipShare(
@@ -30,10 +28,6 @@ export function useFileChipShare(
   const gt = useGT();
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = Option.isSome(connection) ? connection.value.httpBaseUrl : null;
-  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    refresh: true,
-    reportFailure: false,
-  });
   const requestRef = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
@@ -47,20 +41,19 @@ export function useFileChipShare(
     requestRef.current = request;
     void (async () => {
       if (httpBaseUrl === null) throw new Error(gt`Reconnect to the environment and try again.`);
-      const result = await createUrl(
-        { environmentId, input: { resource: source.resource } },
-        { signal: request.signal },
+      const resolved = await resolveHostMediaDownload(
+        environmentId,
+        source.resource,
+        source,
+        request.signal,
       );
       if (request.signal.aborted) return;
-      const url =
-        result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
-      if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
+      if (!resolved) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
+      const input = { url: resolved.uri, attachment: source, signal: request.signal };
       if (mode === "save-to-library") {
-        const file = await downloadAttachmentForPreview({
-          url,
-          attachment: source,
-          signal: request.signal,
-        });
+        const file = await (resolved.download
+          ? resolved.download()
+          : downloadAttachmentForPreview(input));
         if (!file) return;
         const saved = request.signal.aborted
           ? null
@@ -78,12 +71,7 @@ export function useFileChipShare(
         }
         return;
       }
-      await downloadAndShareAttachment({
-        url,
-        attachment: source,
-        signal: request.signal,
-        sourceIdentifier,
-      });
+      await downloadAndShareAttachment({ ...input, sourceIdentifier }, resolved.download);
     })()
       .catch((error: unknown) => {
         if (!request.signal.aborted) {

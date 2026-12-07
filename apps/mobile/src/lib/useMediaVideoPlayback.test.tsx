@@ -98,6 +98,7 @@ vi.mock("../state/mediaActions", () => ({
 vi.mock("../state/assets", () => ({
   useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
   useRefreshAssetUrl: () => mocks.refresh,
+  refreshAssetUrlState: async () => ({ url: await mocks.refresh() }),
 }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("./videoThumbnails", () => ({

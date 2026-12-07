@@ -9,7 +9,11 @@ import {
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
 } from "@t3tools/client-runtime/state/assets";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
 import { m } from "../i18n/messages";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
@@ -140,6 +144,27 @@ export async function refreshAssetUrl(
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
+}
+
+/** Start a new authorization, including when another reader is already minting a URL. */
+export async function refreshAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+) {
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    assetEnvironment.issueUrl,
+    { environmentId, input: { resource } },
+    { reportFailure: false, ...(signal ? { signal } : {}) },
+  );
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return state._tag === "Success" ? state : null;
 }
 
 export interface AuthorizedAssetUrl {

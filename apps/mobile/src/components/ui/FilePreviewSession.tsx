@@ -16,6 +16,7 @@ import {
 } from "../../lib/attachmentDownload";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { m } from "../../i18n/messages";
+import { refreshMediaPreviewUri } from "../../state/hostMediaDownload";
 import { refreshAssetUrl } from "../../state/assets";
 import {
   filePreviewGallery,
@@ -80,7 +81,12 @@ async function resolvePreviewUri(
     });
   }
   // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
-  const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
+  const media = item.actionsSource;
+  const url = await (
+    item.kind === "image" && media?.mimeType === "image/gif"
+      ? refreshMediaPreviewUri(item.environmentId, item.resource, media, signal)
+      : refreshAssetUrl(item.environmentId, item.resource, signal)
+  )
     .then((value) => {
       if (!value) throw new Error(m(msg("Reconnect to this environment and try again.")));
       return value;

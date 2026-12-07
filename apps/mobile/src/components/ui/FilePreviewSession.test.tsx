@@ -24,6 +24,9 @@ const harness = vi.hoisted(() => ({
 
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
+  refreshAssetUrlState: async (environmentId: string, resource: { url: string }) => ({
+    url: await harness.refreshAssetUrl(environmentId, resource),
+  }),
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));

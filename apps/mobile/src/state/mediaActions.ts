@@ -21,7 +21,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
-import { useRefreshAssetUrl } from "./assets";
+import { resolveHostMediaDownload } from "./hostMediaDownload";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession } from "./session";
@@ -61,7 +61,9 @@ export function useMediaActions(
   const hostEnvironmentId =
     source &&
     "resource" in source &&
-    (source.resource._tag === "workspace-file" || source.resource._tag === "media-file")
+    (source.resource._tag === "workspace-file" ||
+      source.resource._tag === "media-file" ||
+      source.resource._tag === "draft-workspace-file")
       ? source.environmentId
       : null;
   const fileSession = useEnvironmentQuery(
@@ -70,10 +72,6 @@ export function useMediaActions(
   const canReadMedia =
     hostEnvironmentId === null ||
     (fileSession.error === null && fileSession.data !== null && allowsHostMedia(fileSession.data));
-  const refresh = useRefreshAssetUrl(
-    source && "environmentId" in source ? source.environmentId : null,
-    source && "resource" in source ? source.resource : null,
-  );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -125,13 +123,18 @@ export function useMediaActions(
       });
   };
 
-  const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
-    const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : await refresh();
+  const resolveFile = async (source: MediaActionsSource, signal: AbortSignal) => {
+    const resolved =
+      "resource" in source
+        ? await resolveHostMediaDownload(source.environmentId, source.resource, source, signal)
+        : "uri" in source
+          ? { uri: normalizeNativeMarkdownUrl(source.uri), download: undefined }
+          : null;
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
-    if (uri === null) {
+    if (!resolved) {
       throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
     }
-    return uri;
+    return resolved;
   };
 
   const share = () =>
@@ -144,15 +147,16 @@ export function useMediaActions(
         if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
         return;
       }
-      const uri = await hostUri(source, signal);
-      if (uri === null) return;
+      const file = await resolveFile(source, signal);
+      if (file === null) return;
+      const { uri } = file;
       const input = {
         attachment: { name: source.name, mimeType: source.mimeType },
         signal,
         sourceIdentifier: source.sourceIdentifier,
       };
       if (/^(file|content):/i.test(uri)) await shareLocalAttachment({ ...input, uri });
-      else await downloadAndShareAttachment({ ...input, url: uri });
+      else await downloadAndShareAttachment({ ...input, url: uri }, file.download);
     });
 
   const localMediaFile = async (
@@ -161,8 +165,10 @@ export function useMediaActions(
     allowInlineImage = false,
   ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
-    const uri = await hostUri(source, signal);
-    if (uri === null) return null;
+    const file = await resolveFile(source, signal);
+    if (file === null) return null;
+    const { uri } = file;
+    if (file.download) return file.download();
     if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
     return downloadAttachmentForPreview({
       url: uri,

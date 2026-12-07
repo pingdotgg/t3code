@@ -38,7 +38,12 @@ function ResolvedWorkspaceFileImagePreview(props: {
           onPress={() =>
             setPreview({
               kind: "image",
-              uri: props.uri,
+              ...(props.actionsSource?.mimeType === "image/gif" && "resource" in props.actionsSource
+                ? {
+                    environmentId: props.actionsSource.environmentId,
+                    resource: props.actionsSource.resource,
+                  }
+                : { uri: props.uri }),
               name: props.accessibilityLabel,
               sourceIdentifier,
               actionsSource: props.actionsSource,

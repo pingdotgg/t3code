@@ -19,7 +19,7 @@ import { createAudioPlaybackSession } from "../lib/audioSession";
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
-  readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly resolvePlaybackUri?: (signal: AbortSignal) => Promise<string | null>;
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
@@ -71,7 +71,7 @@ function LoadedMediaVideo(props: {
   const { status } = useEvent(player, "statusChange", { status: player.status });
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
-    const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
+    const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri(signal) : props.uri;
     if (signal.aborted) return;
     if (uri === null) throw new Error("Video unavailable");
     playback.pause();
@@ -138,7 +138,7 @@ function LoadedMediaVideo(props: {
 
 interface MediaVideoPlayerProps {
   readonly uri: string | null;
-  readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly resolvePlaybackUri?: (signal: AbortSignal) => Promise<string | null>;
   readonly name: string;
   readonly thumbnailKey: string;
   readonly thumbnailVisible?: boolean;
