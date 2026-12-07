@@ -150,6 +150,20 @@ describe("attachment preview classification", () => {
       truncated: false,
     });
   });
+  it("does not show a CP949/EUC-KR file as GB18030 Chinese mojibake", () => {
+    // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949
+    const cp949 = new Uint8Array([
+      0xb9, 0xe8, 0xc1, 0xa4, 0xb9, 0xf8, 0xc8, 0xa3, 0x2c, 0xb0, 0xc7, 0xc1, 0xb6, 0x20, 0x31,
+      0xc1, 0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35,
+      0x2e, 0x36, 0x36, 0x34, 0x38, 0x0a,
+    ]);
+    // Decoding it as Korean or rejecting it as non-UTF-8 are both fine; Chinese characters are not.
+    let shown = "";
+    try {
+      shown = decodeFilePreviewText(cp949).text;
+    } catch {}
+    expect(shown).not.toMatch(/硅沥锅龋|扒炼|粮/);
+  });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
