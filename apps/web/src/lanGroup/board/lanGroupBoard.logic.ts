@@ -170,7 +170,7 @@ export function nextStep(task: LanGroupTask, byId: TaskById, ownerId: LanGroupMe
   if (stage === "declined") return { kind: "declined" };
   if (task.column === "review") {
     const review = reviewOf(task, byId);
-    return { kind: "review", reviewer: review === undefined ? null : assigneeMemberId(review) };
+    return { kind: "review", reviewer: review === null ? null : assigneeMemberId(review) };
   }
   const waiting = pendingWaitTitles(task, byId);
   if (waiting.length > 0) return { kind: "waits", titles: waiting };
@@ -388,6 +388,42 @@ export function todoItems(
         : [],
     ),
   ];
+}
+
+/**
+ * Where a task waits for me right now: my AI's job for my yes, or my review. `key` changes with
+ * each round, so a turn alerts once.
+ */
+export interface MyTurn {
+  readonly key: string;
+  readonly kind: "approve" | "review";
+  readonly task: LanGroupTask;
+}
+
+export function myTurns(snapshot: LanGroupSnapshot): ReadonlyArray<MyTurn> {
+  const { me } = snapshot;
+  return snapshot.tasks.flatMap((task): Array<MyTurn> => {
+    if (isRemoved(task)) return [];
+    if (
+      isAiWork(task) &&
+      currentStage(task) === "waiting-approval" &&
+      // Taken already, it only waits for a project to work in.
+      task.progress?.accepted !== true &&
+      isMyAi(task, me, snapshot.group.ownerMemberId)
+    ) {
+      return [{ key: `approve:${task.id}:${task.round}`, kind: "approve" as const, task }];
+    }
+    const mine = task.assignee.type === "member" && task.assignee.memberId === me;
+    return task.kind === "review" && mine && task.column === "review"
+      ? [
+          {
+            key: `review:${task.id}:${task.round}:${task.updatedAt}`,
+            kind: "review" as const,
+            task,
+          },
+        ]
+      : [];
+  });
 }
 
 /** Where a screenshot can be loaded from: only the group port's own page reaches it. */

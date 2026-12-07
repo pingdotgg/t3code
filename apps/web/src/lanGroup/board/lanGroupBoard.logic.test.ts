@@ -27,6 +27,7 @@ import {
   nextStep,
   pendingWaitTitles,
   pullRequestNumber,
+  myTurns,
   recentTasks,
   sharedRequirement,
   taskNumbers,
@@ -449,5 +450,45 @@ describe("group board view", () => {
       },
       { kind: "change", taskId: T3, proposalId: "change-1", title: "补导出测试" },
     ]);
+  });
+
+  it("says where a task waits for me, once per round", () => {
+    const waiting = {
+      ...board02[2]!,
+      column: "todo" as const,
+      progress: { ...failedRound(0), stage: "waiting-approval" as const, summary: null },
+    };
+    const atReview = { ...board02[3]!, column: "review" as const };
+    const snapshot = {
+      group: {
+        id: "group-export" as LanGroupId,
+        name: "导出改造小组",
+        ownerMemberId: ZHANGSAN,
+        createdAt: "2026-12-04T01:00:00.000Z",
+        groupAi: { projectLabel: null, directCommanders: [] },
+      },
+      me: LISI,
+      members,
+      messages: [],
+      tasks: [board02[0]!, board02[1]!, waiting, atReview],
+      drafts: [],
+      lastSeq: 1,
+      readSeq: 1,
+      inviteUrl: null,
+    } satisfies LanGroupSnapshot;
+    // 李四 runs the AI that waits, and reviews the work.
+    expect(myTurns(snapshot).map((turn) => [turn.kind, turn.task.id])).toEqual([
+      ["approve", T3],
+      ["review", T4],
+    ]);
+    expect(myTurns({ ...snapshot, me: XIAOWANG })).toEqual([]);
+    // Taken already and only waiting for a project: nothing for me to accept.
+    const taken = { ...waiting, progress: { ...waiting.progress, accepted: true } };
+    expect(myTurns({ ...snapshot, tasks: [taken] })).toEqual([]);
+    const next = myTurns({
+      ...snapshot,
+      tasks: [{ ...waiting, round: 1, progress: { ...waiting.progress, round: 1 } }],
+    });
+    expect(next[0]?.key).not.toBe(myTurns(snapshot)[0]?.key);
   });
 });

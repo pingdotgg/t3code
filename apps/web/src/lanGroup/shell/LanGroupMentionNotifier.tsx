@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent } from "react";
 import { getClientSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import { hasNotificationSound, playNotificationSound } from "../../threadNotifications";
+import { type MyTurn, myTurns } from "../board/lanGroupBoard.logic";
 import { mentionsMember } from "../client/reduce";
 import { watchLanGroup } from "./groupStreams";
 import { LanGroupToastViewport, lanGroupToastManager } from "./LanGroupMessageToasts";
@@ -133,6 +134,52 @@ function alertMessage(
   );
 }
 
+/** It became my turn on a task (my AI waits for my yes, or my review is ready): one alert. */
+function alertTurn(
+  groupId: LanGroupId,
+  snapshot: LanGroupSnapshot,
+  turn: MyTurn,
+  open: (groupId: LanGroupId) => void,
+) {
+  if (!firstAlert(`${groupId}:${turn.key}`)) return;
+  const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+  const plan = planMessageAlert({
+    mode,
+    inAppEnabled: inAppNotificationsEnabled,
+    focused: document.visibilityState === "visible" && document.hasFocus(),
+    viewingThisGroup: isViewingGroup(groupId),
+    desktopPermitted: typeof Notification !== "undefined" && Notification.permission === "granted",
+  });
+  if (!plan.sound && plan.show === null) return;
+  if (plan.sound) {
+    void playNotificationSound("input", () =>
+      hasNotificationSound(getClientSettings().notificationMode),
+    );
+  }
+  const title = turn.task.title;
+  const body =
+    turn.kind === "approve"
+      ? m(msg("Accept “{title}” for your AI", { title }))
+      : m(msg("Review “{title}”", { title }));
+  const card = snapshot.messages.find(
+    (message) => message.card?.type === "task-progress" && message.card.taskId === turn.task.id,
+  );
+  const show = () => {
+    if (card !== undefined) requestMessageFocus(groupId, card.id);
+    open(groupId);
+  };
+  if (plan.show === "toast") {
+    lanGroupToastManager.add({
+      id: `turn:${groupId}:${turn.key}`,
+      title: snapshot.group.name,
+      description: body,
+      data: { mention: true, groupName: snapshot.group.name, onOpen: show },
+    });
+  } else if (plan.show === "desktop") {
+    showDesktop(snapshot.group.name, body, `lan-group-turn:${turn.key}`, show);
+  }
+}
+
 function GroupMessageWatcher({
   groupId,
   onOpen,
@@ -144,14 +191,25 @@ function GroupMessageWatcher({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the group's shared stream open to raise message alerts while the app runs
   useEffect(() => {
     let liveSince: number | null = null;
+    // My turns as last seen; null until the first view, whose turns are not news.
+    let turns: ReadonlySet<string> | null = null;
     return watchLanGroup(groupId, {
       onView: (view, item, previous) => {
         const now = Date.now();
         liveSince = nextLiveSince(liveSince, view, item, now);
+        const catchingUp = isCatchingUp(liveSince, now);
         const message = item === null ? null : newMessageFromOther(previous, item);
-        if (message !== null && view.snapshot !== null && !isCatchingUp(liveSince, now)) {
+        if (message !== null && view.snapshot !== null && !catchingUp) {
           alertMessage(groupId, view.snapshot, message, open);
         }
+        if (view.snapshot === null) return;
+        const current = myTurns(view.snapshot);
+        if (turns !== null && !catchingUp) {
+          for (const turn of current) {
+            if (!turns.has(turn.key)) alertTurn(groupId, view.snapshot, turn, open);
+          }
+        }
+        turns = new Set(current.map((turn) => turn.key));
       },
     });
   }, [groupId]);
@@ -161,7 +219,8 @@ function GroupMessageWatcher({
 /**
  * New messages from others: nothing for the group on screen, else a bottom-right toast or a
  * desktop notification as the notification settings allow; one per @ of me, one per run of other
- * messages. Caught-up messages after a reconnect only count as unread.
+ * messages, one when a task becomes mine to accept or review. Caught-up messages after a
+ * reconnect only count as unread.
  */
 export function LanGroupMentionNotifier({
   groupIds,
