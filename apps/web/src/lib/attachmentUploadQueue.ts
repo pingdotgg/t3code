@@ -470,9 +470,9 @@ export function startAttachmentUpload(input: {
     release: uploads.hold(job),
     stopWatchingConnection,
   });
-  // A finished upload lets go of its image; a failed one stays held for its retry.
+  // A finished or missing-marked upload lets go of its image; a failed one stays held for its retry.
   uploads.current(jobKey(job))?.addObserver((exit) => {
-    if (exit._tag !== "Success" || !ownsImage()) return;
+    if (!ownsImage() || (exit._tag !== "Success" && readAttachmentUpload(input.image.id))) return;
     const held = heldUploads.get(input.image.id)!;
     heldUploads.delete(input.image.id);
     held.stopWatchingConnection();

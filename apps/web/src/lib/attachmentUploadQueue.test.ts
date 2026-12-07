@@ -392,6 +392,10 @@ describe("attachmentUploadQueue", () => {
       expect(marker?.uploadedAttachmentId).toBeUndefined();
       expect(marker?.uploadEnvironmentId).toBeUndefined();
       expect(marker && composerFileNeedsReattach(marker)).toBe(true);
+      // A re-pick replaces the marker under a new id, so nothing would release a hold left here.
+      expect(
+        appAtomRegistry.getNodes().get(connectionStates(firstEnvironment))?.listeners.size ?? 0,
+      ).toBe(0);
 
       const replacementBytes = new File([new Uint8Array([1, 2, 3])], file.name, {
         type: file.mimeType,
