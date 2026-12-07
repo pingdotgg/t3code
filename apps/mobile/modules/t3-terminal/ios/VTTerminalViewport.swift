@@ -305,18 +305,18 @@ final class VTTerminalViewport: UIView {
     guard let terminal else { return nil }
     var everything = GhosttySelection()
     guard ghostty_terminal_select_all(terminal, &everything) == GHOSTTY_SUCCESS else { return nil }
-    var formatter: GhosttyFormatter?
-    guard ghostty_formatter_terminal_new(nil, &formatter, terminal) == GHOSTTY_SUCCESS, let formatter else {
+    var created: GhosttyFormatter?
+    guard ghostty_formatter_terminal_new(nil, &created, terminal) == GHOSTTY_SUCCESS, let formatter = created else {
       return nil
     }
     defer { ghostty_formatter_free(formatter) }
     var unwrap = true
-    var bytes: UnsafeMutablePointer<UInt8>?
+    var allocated: UnsafeMutablePointer<UInt8>?
     var length = 0
     guard ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &everything) == GHOSTTY_SUCCESS,
       ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) == GHOSTTY_SUCCESS,
-      ghostty_formatter_format_alloc(formatter, nil, &bytes, &length) == GHOSTTY_SUCCESS,
-      let bytes
+      ghostty_formatter_format_alloc(formatter, nil, &allocated, &length) == GHOSTTY_SUCCESS,
+      let bytes = allocated
     else { return nil }
     defer { ghostty_free(nil, bytes, length) }
     return String(bytes: UnsafeBufferPointer(start: bytes, count: length), encoding: .utf8)
