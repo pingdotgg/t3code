@@ -7,8 +7,9 @@ import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
-  antigravityToolOutlivesPrompt,
+  antigravityToolPersistsPastTurn,
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
@@ -557,15 +558,17 @@ describe("Antigravity tool results", () => {
   );
 
   it.each([
-    { name: "a command", update: commandStarted.update, outlives: true },
+    { name: "a command", update: commandStarted.update, outlives: true, persists: false },
     {
-      name: "a daemon",
+      name: "a daemon command",
       update: { ...commandStarted.update, rawInput: { CommandLine: "serve", IsDaemon: true } },
       outlives: false,
+      persists: false,
     },
-    // agy 1.5.13 keeps this call in progress until the wake fires.
+    // agy keeps native `schedule` calls in progress until the wake fires or is cancelled;
+    // they persist as detached background work rather than holding the turn in running.
     {
-      name: "a scheduled wake",
+      name: "a one-shot scheduled timer",
       update: {
         sessionUpdate: "tool_call",
         toolCallId: "call_4902666363527503248",
@@ -574,7 +577,48 @@ describe("Antigravity tool results", () => {
         title: "Run schedule",
         rawInput: { DurationSeconds: 30, Prompt: "Reply only with the word DONE." },
       },
-      outlives: true,
+      outlives: false,
+      persists: true,
+    },
+    {
+      name: "a non-daemon scheduled cron",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_cron_finite",
+        status: "in_progress",
+        kind: "other",
+        title: "Running schedule",
+        rawInput: { CronExpression: "*/5 * * * *", Prompt: "Check status." },
+      },
+      outlives: false,
+      persists: true,
+    },
+    {
+      name: "a daemon scheduled cron",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_cron_daemon",
+        status: "in_progress",
+        kind: "other",
+        title: "Run schedule",
+        rawInput: { CronExpression: "15 9,21 * * *", IsDaemon: true, Prompt: "Check status." },
+      },
+      outlives: false,
+      persists: false,
+    },
+    {
+      name: "an MCP tool titled Run schedule",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_mcp_schedule",
+        status: "in_progress",
+        kind: "other",
+        title: "Run schedule",
+        rawInput: { DurationSeconds: 30 },
+        _meta: { is_mcp_tool_call: true },
+      },
+      outlives: false,
+      persists: false,
     },
     {
       name: "another native tool",
@@ -587,17 +631,22 @@ describe("Antigravity tool results", () => {
         rawInput: { DirectoryPath: "/workspace" },
       },
       outlives: false,
+      persists: false,
     },
   ] satisfies ReadonlyArray<{
     name: string;
     update: EffectAcpSchema.SessionNotification["update"];
     outlives: boolean;
-  }>)("knows whether $name outlives the prompt", ({ update, outlives }) => {
-    const event = parseToolUpdate({ sessionId: "session-1", update });
-    expect(antigravityToolOutlivesPrompt(normalizeAntigravityToolCall(event.toolCall))).toBe(
-      outlives,
-    );
-  });
+    persists: boolean;
+  }>)(
+    "classifies $name for prompt hold and post-turn persistence",
+    ({ update, outlives, persists }) => {
+      const event = parseToolUpdate({ sessionId: "session-1", update });
+      const normalized = normalizeAntigravityToolCall(event.toolCall);
+      expect(antigravityCommandOutlivesPrompt(normalized)).toBe(outlives);
+      expect(antigravityToolPersistsPastTurn(normalized)).toBe(persists);
+    },
+  );
 
   it("removes inline images while preserving valid tool content and the local image path", () => {
     const inlineImage = "inline-image-bytes".repeat(50_000);

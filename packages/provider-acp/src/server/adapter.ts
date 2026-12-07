@@ -772,9 +772,21 @@ export interface AcpAdapterV2Flavor {
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
   /**
+   * A tool whose background work stays active after the prompt settles without holding the turn
+   * in `running` (for example Antigravity's native `schedule` timers). On completed settlement
+   * the tool row stays open and detached so later updates project back to its original run and
+   * `hasPendingBackgroundWork` keeps the session alive until it ends or Stop retires it.
+   */
+  readonly toolPersistsPastTurn?: (toolCall: AcpToolCallState) => boolean;
+  /**
+   * Background work tracked by `hasPendingBackgroundWork` lives inside the agent process and
+   * ends if the session is released while idle.
+   */
+  readonly backgroundTasksEndWithProcess?: true;
+  /**
    * Finalize a settled turn held only by running commands once the session has been silent for
    * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
-   * Other holds (questions, schedules, subagents) keep the turn open as before.
+   * Other holds (questions, subagents) keep the turn open as before.
    */
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
@@ -3387,6 +3399,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const active = yield* Ref.get(activeTurn);
           return active?.finalized === false ? active : undefined;
         });
+        const persistedPastTurnToolCallIds = (context: ActiveAcpTurn): ReadonlyArray<string> => {
+          const ids = new Set<string>();
+          for (const toolCallId of context.unawaitedToolCallIds) {
+            if (context.tools.has(toolCallId)) ids.add(toolCallId);
+          }
+          if (flavor.toolPersistsPastTurn !== undefined) {
+            for (const [toolCallId, tool] of context.tools) {
+              const status = toolStatus(tool.status);
+              if (
+                (status === "pending" || status === "running") &&
+                flavor.toolPersistsPastTurn(tool)
+              ) {
+                ids.add(toolCallId);
+              }
+            }
+          }
+          return [...ids];
+        };
         const detachBackgroundCommands = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           yield* Ref.update(detachedBackgroundCommands, (current) => {
             const next = new Map(current);
@@ -3402,11 +3432,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             return next;
           });
-          if (context.unawaitedToolCallIds.size > 0) {
+          const persistedToolIds = persistedPastTurnToolCallIds(context);
+          if (persistedToolIds.length > 0) {
             yield* Ref.update(detachedUnawaitedTools, (current) => {
               const next = new Map(current);
-              for (const toolCallId of context.unawaitedToolCallIds) {
-                if (context.tools.has(toolCallId)) next.set(toolCallId, context);
+              for (const toolCallId of persistedToolIds) {
+                next.set(toolCallId, context);
               }
               const ended = [...next].filter(([toolCallId, turn]) => {
                 const tool = turn.tools.get(toolCallId);
@@ -3611,7 +3642,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const active = yield* Ref.get(activeTurn);
           const owners = new Map(yield* Ref.getAndSet(detachedUnawaitedTools, new Map()));
           if (active !== null) {
-            for (const toolCallId of active.unawaitedToolCallIds) owners.set(toolCallId, active);
+            for (const toolCallId of persistedPastTurnToolCallIds(active)) {
+              owners.set(toolCallId, active);
+            }
           }
           for (const [taskId, owner] of yield* Ref.getAndSet(
             detachedBackgroundCommands,
@@ -7212,11 +7245,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (active?.finalized === false && active.tools.has(update.toolCallId)) return false;
           if (yield* Ref.get(stoppedRunQuarantine)) return false;
           if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return false;
+          const activeTool =
+            active?.finalized === true && active.finalizedStatus === "completed"
+              ? active.tools.get(update.toolCallId)
+              : undefined;
           const owner =
-            (active?.finalized === true &&
-            active.finalizedStatus === "completed" &&
-            active.unawaitedToolCallIds.has(update.toolCallId) &&
-            active.tools.has(update.toolCallId)
+            (activeTool !== undefined &&
+            (active!.unawaitedToolCallIds.has(update.toolCallId) ||
+              flavor.toolPersistsPastTurn?.(activeTool) === true)
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
           if (owner === undefined) return false;
@@ -10428,7 +10464,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           options?: { readonly unstartedOnly?: boolean },
         ) {
           for (const tool of context.tools.values()) {
-            if (status === "completed" && context.unawaitedToolCallIds.has(tool.toolCallId)) {
+            if (
+              status === "completed" &&
+              (context.unawaitedToolCallIds.has(tool.toolCallId) ||
+                flavor.toolPersistsPastTurn?.(tool) === true)
+            ) {
               continue;
             }
             if (!acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }))
@@ -10726,11 +10766,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
           }
-          yield* Ref.set(activeTurn, null);
-          yield* reportRuntimeGone;
           if (settledStatus === "completed" && !directStopQuarantine) {
             yield* detachBackgroundCommands(context);
           }
+          yield* Ref.set(activeTurn, null);
+          yield* reportRuntimeGone;
           steerInjections.clear();
           if (
             postSettleContinuationEnabled &&
@@ -11843,9 +11883,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
+                  yield* schedulePostSettleHoldExpiry(context);
                   if (hasDeferredBackgroundWork(context)) {
                     yield* rearmDeferredFinalize(context);
                   } else {
+                    // A detached tool completion projected directly onto its original run instead
+                    // of entering wakeBuffer; wait for the agent's follow-up reply until usage.
+                    if (flavor.replyEndsWithUsageUpdate === true) context.replyOpen = true;
                     yield* scheduleDeferredFinalize(context);
                   }
                 } else {
@@ -12327,12 +12371,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if ((yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
+          for (const [toolCallId, owner] of yield* Ref.get(detachedUnawaitedTools)) {
+            const tool = owner.tools.get(toolCallId);
+            const status = tool === undefined ? undefined : toolStatus(tool.status);
+            if (status === "pending" || status === "running") return true;
+          }
           const active = yield* Ref.get(activeTurn);
-          if (
-            active !== null &&
-            [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
-          ) {
-            return true;
+          if (active !== null) {
+            if ([...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)) {
+              return true;
+            }
+            for (const toolCallId of persistedPastTurnToolCallIds(active)) {
+              const tool = active.tools.get(toolCallId);
+              const status = tool === undefined ? undefined : toolStatus(tool.status);
+              if (status === "pending" || status === "running") return true;
+            }
           }
           const carryover = yield* Ref.get(carryoverSubagents);
           if (carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)) {
@@ -12361,6 +12414,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }),
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
+            : {}),
+          ...(flavor.backgroundTasksEndWithProcess === true
+            ? { backgroundTasksEndWithProcess: true as const }
             : {}),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.

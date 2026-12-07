@@ -2576,6 +2576,276 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #41467 agy leaves native `schedule` in_progress until it fires; settle the turn
+  // immediately as pending background work so queued turns run and the session stays pinned.
+  it.effect(
+    "settles a turn with a native schedule timer as pending background work and wakes when it fires",
+    () =>
+      Effect.gen(function* () {
+        const schedule = {
+          toolCallId: "call_schedule_timer",
+          kind: "other",
+          title: "Run schedule",
+          rawInput: { DurationSeconds: 30, Prompt: "Check status." },
+        } as const;
+        const { session, usage, offers, send, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [{ sessionUpdate: "tool_call", ...schedule, status: "in_progress" }],
+            onSteerPrompt: ({ send: sendUpdate }) =>
+              Effect.gen(function* () {
+                yield* sendUpdate({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Handled follow-up while timer ticks." },
+                });
+                yield* sendUpdate({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+        assert.isTrue(session.backgroundTasksEndWithProcess);
+
+        yield* startTurn(1, false);
+        const turn1 = yield* throughTerminal;
+        const turn1Terminal = turn1.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        const originalSchedule = turn1.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === schedule.toolCallId,
+        );
+        assert.isTrue(
+          originalSchedule?.type === "turn_item.updated" &&
+            originalSchedule.turnItem.status === "running",
+          "the non-daemon schedule row stays running after its turn settles",
+        );
+        assert.isTrue(
+          yield* session.hasPendingBackgroundWork!,
+          "the active schedule pins the session against idle release",
+        );
+
+        // A queued or follow-up user turn runs immediately without being starved or steered.
+        yield* startTurn(2, false);
+        const turn2 = yield* throughTerminal;
+        const turn2Terminal = turn2.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "completed");
+        assert.include(JSON.stringify(turn2), "Handled follow-up while timer ticks.");
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        // When the timer fires while idle, its original row completes and wakes a continuation run.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...schedule,
+          status: "completed",
+          rawOutput: { output: "Timer fired." },
+        });
+        const completedSchedule = (yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === schedule.toolCallId &&
+            event.turnItem.status === "completed",
+        )).at(-1);
+        assert.equal(
+          completedSchedule?.type === "turn_item.updated" && completedSchedule.turnItem.id,
+          originalSchedule?.type === "turn_item.updated" && originalSchedule.turnItem.id,
+          "timer completion updates the original run's schedule row",
+        );
+        assert.lengthOf(offers, 1);
+
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(3, true);
+        // The continuation wake had its tool completion projected directly rather than buffered;
+        // it must still wait past the 3 s debounce for the agent's reply.
+        yield* TestClock.adjust("10 seconds");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Timer follow-up done." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn3 = yield* throughTerminal;
+        const turn3Terminal = turn3.at(-1);
+        assert.equal(turn3Terminal?.type === "turn.terminal" && turn3Terminal.status, "completed");
+        assert.include(JSON.stringify(turn3), "Timer follow-up done.");
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        assert.lengthOf(offers, 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { reason: "cancelled during a later turn", expectedStatus: "completed" },
+    { reason: "stopped while idle", expectedStatus: "interrupted" },
+    { reason: "process exit", expectedStatus: "failed" },
+  ] as const)(
+    "ends a persisted schedule row and clears pending work on $reason",
+    ({ reason, expectedStatus }) =>
+      Effect.gen(function* () {
+        const schedule = {
+          toolCallId: "call_schedule_cleanup",
+          kind: "other",
+          title: "Run schedule",
+          rawInput: { CronExpression: "*/5 * * * *", Prompt: "Check status." },
+        } as const;
+        const {
+          session,
+          providerThread,
+          usage,
+          offers,
+          send,
+          startTurn,
+          until,
+          throughTerminal,
+          runtimeDies,
+        } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...schedule, status: "in_progress" }],
+          onSteerPrompt: ({ send: sendUpdate }) =>
+            Effect.gen(function* () {
+              yield* sendUpdate({
+                sessionUpdate: "tool_call_update",
+                ...schedule,
+                status: "completed",
+                rawOutput: { output: "Cancelled schedule." },
+              });
+              yield* sendUpdate({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Cancelled the recurring schedule." },
+              });
+              yield* sendUpdate({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1, false);
+        const turn1 = yield* throughTerminal;
+        const turn1Terminal = turn1.at(-1);
+        if (turn1Terminal?.type !== "turn.terminal") throw new Error("Missing turn 1 terminal");
+        const originalSchedule = turn1.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === schedule.toolCallId,
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        if (reason === "cancelled during a later turn") {
+          // A recurring cron wake fires while the schedule row stays open and keeps pinning the session.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Cron tick 1 ok." },
+          });
+          yield* send(usage);
+          assert.lengthOf(offers, 1);
+          yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+          yield* startTurn(2, true);
+          yield* TestClock.adjust("3 seconds");
+          const cronTurn = yield* throughTerminal;
+          const cronTerminal = cronTurn.at(-1);
+          assert.equal(cronTerminal?.type === "turn.terminal" && cronTerminal.status, "completed");
+          assert.include(JSON.stringify(cronTurn), "Cron tick 1 ok.");
+          assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+          yield* startTurn(3, false);
+          const turn3 = yield* throughTerminal;
+          const ended = turn3.findLast(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === schedule.toolCallId &&
+              event.turnItem.status === expectedStatus,
+          );
+          assert.equal(
+            ended?.type === "turn_item.updated" && ended.turnItem.id,
+            originalSchedule?.type === "turn_item.updated" && originalSchedule.turnItem.id,
+            "mid-turn cancellation must project back to turn 1's schedule row",
+          );
+          assert.equal(
+            ended?.type === "turn_item.updated" && ended.turnItem.runId,
+            RunId.make("run-antigravity-wake-1"),
+          );
+          assert.lengthOf(
+            offers,
+            1,
+            "mid-turn cancellation must not offer a spurious continuation",
+          );
+        } else {
+          if (reason === "stopped while idle") {
+            yield* session.interruptTurn({
+              providerThread,
+              providerTurnId: turn1Terminal.providerTurnId,
+              requestRuntimeRestart: true,
+            });
+          } else {
+            yield* runtimeDies;
+          }
+          const ended = (yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === schedule.toolCallId &&
+              event.turnItem.status === expectedStatus,
+          )).at(-1);
+          assert.equal(
+            ended?.type === "turn_item.updated" && ended.turnItem.id,
+            originalSchedule?.type === "turn_item.updated" && originalSchedule.turnItem.id,
+          );
+          assert.lengthOf(offers, 0);
+        }
+
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Standing daemon crons (`IsDaemon: true`) mirror daemon commands: settle completed immediately
+  // without pinning the thread in Waiting, while still handling wakes while the session stays open.
+  it.effect(
+    "settles a daemon schedule without pinning the thread in Waiting and still accepts wakes",
+    () =>
+      Effect.gen(function* () {
+        const daemonSchedule = {
+          toolCallId: "call_schedule_daemon",
+          kind: "other",
+          title: "Run schedule",
+          rawInput: {
+            CronExpression: "15 9,21 * * *",
+            IsDaemon: true,
+            Prompt: "Check scheduled task.",
+          },
+        } as const;
+        const { session, usage, offers, send, startTurn, throughTerminal } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...daemonSchedule, status: "in_progress" },
+            ],
+          });
+
+        yield* startTurn(1, false);
+        const turn1 = yield* throughTerminal;
+        const turn1Terminal = turn1.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        const scheduleItem = turn1.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === daemonSchedule.toolCallId,
+        );
+        assert.equal(
+          scheduleItem?.type === "turn_item.updated" && scheduleItem.turnItem.status,
+          "completed",
+          "a standing daemon schedule must not remain running and hold the thread in Waiting",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Scheduled daemon check passed." },
+        });
+        yield* send(usage);
+        assert.lengthOf(offers, 1);
+
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        yield* TestClock.adjust("3 seconds");
+        const turn2 = yield* throughTerminal;
+        const turn2Terminal = turn2.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "completed");
+        assert.include(JSON.stringify(turn2), "Scheduled daemon check passed.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy 1.5.11 reads a prompt sent mid-turn as a steer: it answers the running prompt end_turn
   // and goes on under the new one. session/cancel would end its running commands and subagents.
   it.effect("steers a running prompt with the next one and leaves its work running", () =>
