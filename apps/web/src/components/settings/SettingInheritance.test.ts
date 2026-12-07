@@ -77,3 +77,23 @@ describe("settingInheritanceLayers agent feedback", () => {
     ]);
   });
 });
+
+describe("settingInheritanceLayers cleanup model", () => {
+  it("names the text generation model as the cleanup model default", () => {
+    const settings = DEFAULT_SERVER_SETTINGS;
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId: null,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "speechPostProcessingModelSelection",
+    );
+    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+      ["environment", "Inherits", false],
+      ["built-in", "Text generation model", true],
+    ]);
+  });
+});
