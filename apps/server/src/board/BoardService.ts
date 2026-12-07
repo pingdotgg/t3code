@@ -22,10 +22,12 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FiberMap from "effect/FiberMap";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -168,7 +170,8 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const changes = yield* PubSub.sliding<void>(1);
     const runMoveEffects = yield* BoardMoveEffects.make;
-    const scheduledMoves = yield* FiberMap.make<string>();
+    const effectRuns = yield* FiberSet.make();
+    const cardLocks = new Map<string, Semaphore.Semaphore>();
     const publish = PubSub.publish(changes, undefined);
 
     const newId = () => random.uuidV4();
@@ -476,8 +479,17 @@ export const layer = Layer.effect(
         yield* runEffectsNow(cardId, moveId, actor, { fromColumnId });
       },
       Effect.catch((cause) => Effect.logWarning("Could not claim a board move", { cause })),
-      Effect.uninterruptible,
     );
+
+    // One effects run per card at a time, never cut short; a run still waiting can be dropped.
+    const exclusively = (cardId: string, effects: Effect.Effect<void>) => {
+      const lock = cardLocks.get(cardId) ?? Semaphore.makeUnsafe(1);
+      cardLocks.set(cardId, lock);
+      return lock.withPermits(1)(Effect.uninterruptible(effects));
+    };
+
+    const runInBackground = (cardId: string, effects: Effect.Effect<void>) =>
+      FiberSet.run(effectRuns, exclusively(cardId, effects));
 
     const scheduleEffects = (
       cardId: string,
@@ -486,10 +498,11 @@ export const layer = Layer.effect(
       actor: BoardMoveEffects.BoardMoveActor,
       fromColumnId: string,
     ) =>
-      FiberMap.run(
-        scheduledMoves,
-        cardId,
-        Effect.sleep(delay).pipe(Effect.andThen(claimAndRun(cardId, moveId, actor, fromColumnId))),
+      FiberSet.run(
+        effectRuns,
+        Effect.sleep(delay).pipe(
+          Effect.andThen(exclusively(cardId, claimAndRun(cardId, moveId, actor, fromColumnId))),
+        ),
       );
 
     const moveCard: BoardService["Service"]["moveCard"] = (input, actor) =>
@@ -535,10 +548,10 @@ export const layer = Layer.effect(
               Effect.as({ moveId }),
             );
           }
-          return FiberMap.remove(scheduledMoves, input.id).pipe(
-            Effect.andThen(runEffectsNow(input.id, moveId, actor, { fromColumnId })),
-            Effect.as({ moveId: null }),
-          );
+          return runInBackground(
+            input.id,
+            runEffectsNow(input.id, moveId, actor, { fromColumnId }),
+          ).pipe(Effect.flatMap(Fiber.join), Effect.as({ moveId: null }));
         }),
       );
 
@@ -565,7 +578,7 @@ export const layer = Layer.effect(
           restored.splice(Math.min(card.pending_from_position, restored.length), 0, input.id);
           yield* placeCards(card.pending_from_column_id, restored);
         }),
-      ).pipe(Effect.andThen(FiberMap.remove(scheduledMoves, input.id)));
+      );
 
     const retryCard: BoardService["Service"]["retryCard"] = (input) =>
       write(input.projectId, (boardId) =>
@@ -577,11 +590,14 @@ export const layer = Layer.effect(
           `),
         ),
       ).pipe(
-        Effect.andThen(FiberMap.remove(scheduledMoves, input.id)),
         Effect.andThen(newId()),
         Effect.flatMap((id) =>
-          runEffectsNow(input.id, BoardMoveId.make(`move:${id}`), UI_ACTOR, "retry"),
+          runInBackground(
+            input.id,
+            runEffectsNow(input.id, BoardMoveId.make(`move:${id}`), UI_ACTOR, "retry"),
+          ),
         ),
+        Effect.asVoid,
       );
 
     const pendingMoves = yield* sql<{

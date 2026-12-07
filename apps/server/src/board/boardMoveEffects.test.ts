@@ -14,7 +14,9 @@ import {
   ProviderInstanceId,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -53,6 +55,10 @@ const makeFakes = Effect.gen(function* () {
   const shells = yield* Ref.make<ReadonlyMap<string, Partial<OrchestrationV2ThreadShell>>>(
     new Map(),
   );
+  const launchGate = yield* Ref.make<
+    | { readonly started: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+    | undefined
+  >(undefined);
   const layer = Layer.mergeAll(
     NodeCrypto.layer,
     SqlitePersistence.layerMemory,
@@ -73,6 +79,14 @@ const makeFakes = Effect.gen(function* () {
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       launch: (input) =>
         Ref.update(launches, (all) => [...all, input]).pipe(
+          Effect.andThen(Ref.get(launchGate)),
+          Effect.flatMap((gate) =>
+            gate === undefined
+              ? Effect.void
+              : Deferred.succeed(gate.started, undefined).pipe(
+                  Effect.andThen(Deferred.await(gate.release)),
+                ),
+          ),
           Effect.as({ threadId: input.threadId! } as ThreadLaunch.ThreadLaunchResult),
         ),
       resolveClientWorkspaceStrategy: (input) => Effect.succeed(input.workspaceStrategy),
@@ -122,7 +136,7 @@ const makeFakes = Effect.gen(function* () {
         } as unknown as VcsListRefsResult),
     }),
   );
-  return { launches, sends, links, stateSets, trackerFails, shells, layer };
+  return { launches, sends, links, stateSets, trackerFails, shells, launchGate, layer };
 });
 type Fakes = Effect.Success<typeof makeFakes>;
 
@@ -181,6 +195,16 @@ const moveTo = (board: BoardService.BoardService["Service"], name: string, undoa
       },
       actor,
     );
+  });
+
+// A move without an undo window returns after every earlier effects run of the card.
+const afterEffects = (board: BoardService.BoardService["Service"]) => moveTo(board, "Todo");
+
+const gateLaunches = (fakes: Fakes) =>
+  Effect.gen(function* () {
+    const gate = { started: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() };
+    yield* Ref.set(fakes.launchGate, gate);
+    return gate;
   });
 
 it.effect("undoable move launches once after 5 seconds", () =>
@@ -333,9 +357,10 @@ it.effect("setState failure sets lastError, still launches, and its retry launch
       );
       yield* Ref.set(fakes.trackerFails, false);
       yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      assert.isNull((yield* board.get(projectId)).cards[0]!.lastError);
+      yield* afterEffects(board);
       assert.equal(yield* Ref.get(fakes.stateSets), 2);
       assert.equal((yield* Ref.get(fakes.launches)).length, 1);
-      assert.isNull((yield* board.get(projectId)).cards[0]!.lastError);
     }),
   ),
 );
@@ -346,6 +371,7 @@ it.effect("retry during the undo window launches once in total", () =>
       const added = yield* board.addCard(issue);
       yield* moveTo(board, "In progress", true);
       yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      yield* boardWhere((current) => current.cards[0]!.sessions.length === 1);
       yield* TestClock.adjust("10 seconds");
       assert.equal((yield* Ref.get(fakes.launches)).length, 1);
       assert.isNull((yield* board.get(projectId)).cards[0]!.pendingMove);
@@ -452,10 +478,44 @@ it.effect("retryCard reruns effects with a new commandId", () =>
       yield* Ref.set(fakes.shells, new Map());
       const card = (yield* board.get(projectId)).cards[0]!;
       yield* board.retryCard({ projectId, id: card.id });
+      yield* boardWhere((current) => current.cards[0]!.sessions.length === 2);
       const launches = yield* Ref.get(fakes.launches);
       assert.equal(launches.length, 2);
       assert.notEqual(launches[1]!.commandId, first!.commandId);
       assert.isNull((yield* board.get(projectId)).cards[0]!.lastError);
+    }),
+  ),
+);
+
+it.effect("retry returns before its effects finish", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const initial = yield* board.get(projectId);
+      const added = yield* board.addCard({
+        ...issue,
+        columnId: columnNamed(initial, "In progress").id,
+      });
+      const gate = yield* gateLaunches(fakes);
+      yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      assert.equal((yield* board.get(projectId)).cards[0]!.sessions.length, 0);
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* boardWhere((current) => current.cards[0]!.sessions.length === 1);
+    }),
+  ),
+);
+
+it.effect("effects runs of one card never overlap", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const added = yield* board.addCard(issue);
+      const gate = yield* gateLaunches(fakes);
+      const firstMove = yield* moveTo(board, "In progress").pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
+      yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* Fiber.join(firstMove);
+      yield* afterEffects(board);
+      assert.equal((yield* Ref.get(fakes.launches)).length, 1);
     }),
   ),
 );

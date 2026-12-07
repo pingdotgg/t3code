@@ -90,7 +90,12 @@ const make = Effect.gen(function* () {
             },
             { createdBy: "agent", creationSource: "mcp" },
           );
-          return { ok: true as const };
+          const moved = (yield* boards.get(input.projectId)).cards.find(
+            (candidate) => candidate.id === card.id,
+          );
+          return (
+            moved ?? (yield* new BoardError({ message: "The card was not found after moving." }))
+          );
         }),
       { refused: "move board cards" },
     ),

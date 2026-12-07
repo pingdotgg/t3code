@@ -74,7 +74,7 @@ const BoardAddCardTool = Tool.make("board_add_card", {
 
 const BoardMoveCardTool = Tool.make("board_move_card", {
   description:
-    "Move a card to the end of a column. A column with an instruction starts an agent session on the issue, and a column with a tracker state updates the issue.",
+    "Move a card to the end of a column. A column with an instruction starts an agent session on the issue, and a column with a tracker state updates the issue. Returns the card after that work; lastError says what failed.",
   parameters: Schema.Struct({
     projectId,
     card: TrimmedNonEmptyString.annotate({
@@ -82,7 +82,7 @@ const BoardMoveCardTool = Tool.make("board_move_card", {
     }),
     column: TrimmedNonEmptyString.annotate({ description: "Target column name." }),
   }),
-  success: Schema.Struct({ ok: Schema.Literal(true) }),
+  success: BoardCard,
   failure: BoardToolError,
   dependencies,
 })

@@ -162,11 +162,12 @@ describe("board toolkit handlers", () => {
   it.effect("board_move_card resolves column by name and moves without undo window", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness;
-      yield* harness.call("board_move_card", {
+      const moved = yield* harness.call("board_move_card", {
         projectId: PROJECT_ID,
         card: "#1",
         column: "in progress",
       });
+      expect(moved).toMatchObject({ id: "card:1", lastError: null });
       expect(yield* Ref.get(harness.moves)).toEqual([
         {
           input: {
