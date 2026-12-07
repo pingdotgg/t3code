@@ -19,6 +19,23 @@ export function issueStatus(state: IssueState): {
   return { label: state.name, icon: "checkmark.circle", tone: "merged" } as const;
 }
 
+/** Changes whenever the split inspector's issue details would draw something else. */
+export function issueInspectorRevision(
+  detail: Pick<
+    IssueDetail,
+    "displayKey" | "title" | "state" | "closedAt" | "labels" | "assignees" | "linkedPullRequests"
+  >,
+  access: { labels: boolean; assignees: boolean; states: ReadonlyArray<IssueState> } | null,
+  busy: boolean,
+) {
+  return JSON.stringify([
+    [detail.displayKey, detail.title, detail.state, detail.closedAt],
+    [detail.labels, detail.assignees, detail.linkedPullRequests],
+    access && [access.labels, access.assignees, access.states],
+    busy,
+  ]);
+}
+
 export type IssueTimelineEntry =
   | { readonly kind: "comment"; readonly comment: IssueComment }
   | { readonly kind: "event"; readonly event: IssueEvent; readonly sentence: string };

@@ -56,7 +56,7 @@ import {
   useIssueAccess,
   useIssueConnected,
 } from "./issueAccess.ts";
-import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { issueInspectorRevision, issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -964,7 +964,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       ? null
       : {
           active: "details",
-          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}`,
+          revision: issueInspectorRevision(detail, access, busy === "state"),
           panes: [
             {
               key: "details",
