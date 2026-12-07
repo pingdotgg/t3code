@@ -1004,6 +1004,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     AndroidHitchMonitor.clear()
   }
 
+  override fun preloadSymbols(symbols: Array<SymbolPreload>) {}
+
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.async {
       val png = withContext(Dispatchers.Default) {
