@@ -121,6 +121,7 @@ const makeHarness = Effect.gen(function* () {
   const sendGate = yield* Deferred.make<void>();
   const launchGate = yield* Deferred.make<void>();
   const idleChecks = yield* Queue.unbounded<ThreadId>();
+  const deletes = yield* Queue.unbounded<ThreadId>();
   const providerEnabled = yield* Ref.make(true);
   const compactions =
     yield* Queue.unbounded<Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>>();
@@ -373,6 +374,7 @@ const makeHarness = Effect.gen(function* () {
             return yield* Effect.fail(new Error("compact boom") as never);
           }
           commands.push(command);
+          if (command.type === "thread.delete") yield* Queue.offer(deletes, command.threadId);
           if (command.type === "message.dispatch") {
             trace.push(`compact:${command.threadId}`);
             yield* Queue.offer(compactions, command);
@@ -506,6 +508,7 @@ const makeHarness = Effect.gen(function* () {
     interrupted,
     providerEnabled,
     commands,
+    deletes,
     compactions,
     compactionState,
     trace,
@@ -967,7 +970,7 @@ it.effect(
     ),
 );
 
-it.effect("deleting the parent thread cancels the run", () =>
+it.effect("deleting the parent thread cancels the run and deletes its steps", () =>
   withService(
     Effect.fn(function* (harness, service) {
       const { run } = yield* service.start(startInput("cmd-10"));
@@ -985,6 +988,7 @@ it.effect("deleting the parent thread cancels the run", () =>
       );
       assert.strictEqual(cancelled.steps[0]?.status, "cancelled");
       assert.strictEqual(yield* Deferred.await(harness.interrupted), first.threadId);
+      assert.strictEqual(yield* Queue.take(harness.deletes), first.threadId);
     }),
   ),
 );

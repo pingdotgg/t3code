@@ -425,3 +425,28 @@ it.effect(
       assert.isUndefined(yield* store.getRunContext(runId));
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("lists a run's undeleted step threads, earlier attempts included", () =>
+  Effect.gen(function* () {
+    const store = yield* PipelineStore.PipelineStore;
+    const sql = yield* SqlClient.SqlClient;
+    const runId = PipelineRunId.make("pipeline-run:steps");
+    const insert = (id: string, pipeline: object, deletedAt: string | null = null) =>
+      sql`INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, deleted_at, payload_json
+        ) VALUES (${id}, 'project-1', ${id}, 'codex', 'full-access', 'default',
+          ${`2026-10-28T10:00:0${id.length % 10}.000Z`}, '2026-10-28T10:00:00.000Z', ${deletedAt},
+          ${JSON.stringify({ pipeline })})`;
+    yield* insert("parent", { runId, stepId: null });
+    yield* insert("plan-1", { runId, stepId: "plan" });
+    yield* insert("plan-02", { runId, stepId: "plan" });
+    yield* insert("gone", { runId, stepId: "plan" }, "2026-10-28T11:00:00.000Z");
+    yield* insert("other", { runId: "pipeline-run:other", stepId: "plan" });
+
+    assert.deepStrictEqual((yield* store.listStepThreadIds(runId)).map(String), [
+      "plan-1",
+      "plan-02",
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);

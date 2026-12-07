@@ -2085,6 +2085,24 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
     run: PipelineRun,
   ) {
     yield* cancelRun(run.id, "The pipeline's parent thread was deleted.");
+    // The steps are the run's chats too, so they go with their parent.
+    const stepThreadIds = new Set([
+      ...run.steps.flatMap((step) => (step.childThreadId === null ? [] : [step.childThreadId])),
+      ...(yield* store.listStepThreadIds(run.id)),
+    ]);
+    yield* Effect.forEach(
+      stepThreadIds,
+      (threadId) =>
+        bestEffort(
+          "Could not delete a deleted pipeline's step thread",
+          threads.dispatch({
+            type: "thread.delete",
+            commandId: commandIdFor(run.id, "delete-step", threadId),
+            threadId,
+          }),
+        ),
+      { discard: true },
+    );
     // The run's files live in its parent's folder and go with it, like a thread's own files.
     // Ids from elsewhere passed through the claim unchanged; another thread owns those.
     const ownSegment = toSafeThreadAttachmentSegment(run.parentThreadId);
