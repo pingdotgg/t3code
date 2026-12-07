@@ -143,9 +143,9 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 }
 ```
 
-- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the default `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
-- `shell`: `"plana"` (the default) shows Plana's property navigation; `"default"` shows the T3 Code thread sidebar.
+- `shell`: `"plana"` shows Plana's property navigation; `"default"` (used when `shell` is left out) shows the T3 Code thread sidebar. A new policy drafted on the admin page starts with `"plana"` selected.
 - `theme`: A color theme every web and desktop client can use, in the same format as an exported theme file plus an `id`. With `"locked": false` it is applied once as a default; with `"locked": true` users cannot pick another theme until the lock is removed.
 
 ```json

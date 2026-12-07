@@ -156,6 +156,7 @@ export const serverConfigOptions = {
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
+  managedPolicyUpdates: true,
 } as const;
 
 // Background-work leases ride on the environment connections, like apps/mobile's.

@@ -18,7 +18,10 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import {
+  SETTINGS_DETAIL_PAGE_PARENTS,
+  SettingsSidebarNav,
+} from "../components/settings/SettingsSidebarNav";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -167,7 +170,7 @@ function SettingsContentLayout() {
   const blocked =
     allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
-    !settingsSectionVisible(navPathname);
+    !settingsSectionVisible(SETTINGS_DETAIL_PAGE_PARENTS[navPathname] ?? navPathname);
   const target = blocked
     ? firstOpenableSettingsSection(allowedSections, hasSecretProvidersEnvironment)
     : null;
