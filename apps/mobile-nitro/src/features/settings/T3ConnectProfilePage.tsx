@@ -161,7 +161,12 @@ function HostRequestRows() {
         return (
           <ClerkCell key={request.requestId}>
             <View layout={{ flex: 1, gap: 4 }}>
-              <Text fontSize={16} color={theme.clerkForeground} numberOfLines={1}>
+              <Text
+                fontSize={16}
+                color={theme.clerkForeground}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
                 {hostName}
               </Text>
               {muted(
@@ -447,7 +452,7 @@ function ClerkRow(props: {
   return (
     <ClerkCell>
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} color={theme.clerkForeground} numberOfLines={1}>
+        <Text fontSize={16} color={theme.clerkForeground} numberOfLines={1} iosRenderer="core-text">
           {props.title}
         </Text>
         <Text fontSize={14} color={theme.clerkForegroundMuted} numberOfLines={2}>
