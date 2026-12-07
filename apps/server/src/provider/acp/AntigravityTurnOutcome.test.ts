@@ -7683,6 +7683,231 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "confirmed-absent C must exclude X's older 502 even when alignment fails on D after maybeRejected B",
       );
+
+      // P2 #1: Self-target C's own watcher must preserve proven predecessor boundaries when earlier
+      // prompts arrive after baseline capture, on failed alignment, aligned-before-flush, and clean
+      // chains — while keeping ownership/completion unresolved and never clamping A's upper bound.
+      const selfFloorSessionId = "session-self-target-predecessor-floor";
+      const selfFloorDbPath = path.join(conversations, `${selfFloorSessionId}.db`);
+      const resetSelfFloorSteps = (rows: ReadonlyArray<readonly [number, number, Buffer]>) => {
+        const database = new NodeSqlite.DatabaseSync(selfFloorDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB NOT NULL); DELETE FROM steps;",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          rows.forEach(([type, status, payload], idx) => {
+            insert.run(idx, type, status, payload);
+          });
+        } finally {
+          database.close();
+        }
+      };
+      resetSelfFloorSteps([]);
+      const selfFloorEntryX = {
+        needle: "self-floor-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const selfFloorEntryA = {
+        needle: "self-floor-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const selfFloorEntryB = {
+        needle: "self-floor-b",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const selfFloorEntryC = {
+        needle: "self-floor-c-expected",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const selfFloorChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [selfFloorEntryX, selfFloorEntryA, selfFloorEntryB, selfFloorEntryC],
+      };
+      const selfFloorBaseX = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        selfFloorSessionId,
+      );
+      const selfFloorCheckC = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        selfFloorSessionId,
+        selfFloorBaseX,
+        { priorPromptCount: 3, promptCountBaseline: selfFloorBaseX },
+      );
+      selfFloorCheckC.attachPromptSequence!({
+        chain: selfFloorChain,
+        targetEntry: selfFloorEntryC,
+        targetIndex: 3,
+      });
+      // Subcase 1a: Alignment fails on unrecognized C after maybeRejected B.
+      resetSelfFloorSteps([
+        [USER_INPUT, 3, Buffer.from("self-floor-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("self-floor-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("unrecognized-c-payload")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* selfFloorCheckC.ownUserInputIndex!(),
+        "self-target C must keep ownUserInputIndex undefined when alignment fails after maybeRejected B",
+      );
+      assert.equal(
+        yield* selfFloorCheckC.errorExclusionIndex!(),
+        2,
+        "self-target C must retain proven predecessor floor A (idx 2) on failed alignment",
+      );
+      assert.isUndefined(
+        yield* selfFloorCheckC(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "self-target C must exclude X's 502 and stay unresolved instead of completing on failed alignment",
+      );
+
+      // Subcase 1b: Aligned match before C flushes after maybeRejected B.
+      resetSelfFloorSteps([
+        [USER_INPUT, 3, Buffer.from("self-floor-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("self-floor-a")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* selfFloorCheckC.ownUserInputIndex!(),
+        "self-target C must keep ownUserInputIndex undefined before C flushes",
+      );
+      assert.equal(
+        yield* selfFloorCheckC.errorExclusionIndex!(),
+        2,
+        "self-target C must retain aligned predecessor floor A (idx 2) before C flushes",
+      );
+      assert.isUndefined(
+        yield* selfFloorCheckC(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "self-target C must exclude X's 502 before C flushes when aligned after maybeRejected B",
+      );
+
+      // Subcase 1c: Clean chain before C flushes — C excludes X's 502 and does not clamp A's upper bound.
+      resetSelfFloorSteps([]);
+      const cleanFloorBaseX = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        selfFloorSessionId,
+      );
+      const cleanFloorEntryX = {
+        needle: "clean-floor-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFloorEntryA = {
+        needle: "clean-floor-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFloorEntryC = {
+        needle: "clean-floor-c",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFloorChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [cleanFloorEntryX, cleanFloorEntryA, cleanFloorEntryC],
+      };
+      const cleanFloorCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        selfFloorSessionId,
+        cleanFloorBaseX,
+        { priorPromptCount: 1, promptCountBaseline: cleanFloorBaseX },
+      );
+      cleanFloorCheckA.attachPromptSequence!({
+        chain: cleanFloorChain,
+        targetEntry: cleanFloorEntryA,
+        targetIndex: 1,
+      });
+      const cleanFloorCheckC = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        selfFloorSessionId,
+        cleanFloorBaseX,
+        { priorPromptCount: 2, promptCountBaseline: cleanFloorBaseX },
+      );
+      cleanFloorCheckC.attachPromptSequence!({
+        chain: cleanFloorChain,
+        targetEntry: cleanFloorEntryC,
+        targetIndex: 2,
+      });
+      resetSelfFloorSteps([
+        [USER_INPUT, 3, Buffer.from("clean-floor-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("clean-floor-a")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* cleanFloorCheckC.ownUserInputIndex!(),
+        "clean-chain self-target C must keep ownUserInputIndex undefined before C flushes",
+      );
+      assert.equal(
+        yield* cleanFloorCheckC.errorExclusionIndex!(),
+        2,
+        "clean-chain self-target C must retain positional predecessor floor A (idx 2) before C flushes",
+      );
+      assert.isUndefined(
+        yield* cleanFloorCheckC(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "clean-chain self-target C must exclude X's 502 before C flushes",
+      );
+      const cleanUpper503 = errorPayload(
+        "Error 503, Message: Service Unavailable, Status: 503 Service Unavailable, Details: []",
+      );
+      resetSelfFloorSteps([
+        [USER_INPUT, 3, Buffer.from("clean-floor-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("clean-floor-a")],
+        [ERROR_MESSAGE, 3, cleanUpper503],
+      ]);
+      const cleanUpperOutcomeA = failureOf(
+        yield* cleanFloorCheckA(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            stopBeforeUserInputAfter: () => cleanFloorCheckC,
+          },
+        ),
+      );
+      assert.equal(
+        cleanUpperOutcomeA?.failure.code,
+        "503 Service Unavailable",
+        "C's predecessor floor (idx 2) must not clamp A's upper bound and hide A's own 503 at idx 3",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

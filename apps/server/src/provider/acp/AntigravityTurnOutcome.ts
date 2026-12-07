@@ -1599,6 +1599,7 @@ const resolvePromptSequenceUserInputIndex = (
       readonly provenOwnIndex: number | undefined;
       readonly completionIndex: number | undefined;
       readonly errorExclusionIndex: number | undefined;
+      readonly upperBoundCandidateIndex?: number | undefined;
     }
   | undefined => {
   const { chain } = sequence;
@@ -1618,18 +1619,19 @@ const resolvePromptSequenceUserInputIndex = (
   const pinnedSelfFloorIdx = currentPinnedSelfFloorIdx();
   const resolveKnownEntry = (entry: PromptSequenceEntry, isFallbackSteerTarget: boolean) => {
     if (entry.confirmedAbsent) {
-      // Retained absent fallback entries stay on the clean/aligned path so we compute their
+      // Retained absent entries stay on the clean/aligned path so we compute their
       // proven predecessor boundary before returning (while keeping own/completion undefined).
-      if (isFallbackSteerTarget && chain.entries.includes(entry)) {
+      if (chain.entries.includes(entry)) {
         return undefined;
       }
       return {
         index: undefined,
         provenOwnIndex: undefined,
         completionIndex: undefined,
-        errorExclusionIndex: isFallbackSteerTarget
-          ? maxDefined(filterUpper(pinnedSelfFloorIdx), filterUpper(entry.resolvedPredecessorIndex))
-          : undefined,
+        errorExclusionIndex: maxDefined(
+          isFallbackSteerTarget ? filterUpper(pinnedSelfFloorIdx) : undefined,
+          filterUpper(entry.resolvedPredecessorIndex),
+        ),
       };
     }
     if (entry.resolvedRowIndex !== undefined) {
@@ -1639,24 +1641,27 @@ const resolvePromptSequenceUserInputIndex = (
         provenOwnIndex: pinned,
         completionIndex: pinned,
         errorExclusionIndex: pinned,
+        upperBoundCandidateIndex: pinned,
       };
     }
     if (entry.resolvedBounds !== undefined) {
       const boundsIndex = filterUpper(entry.resolvedBounds.index);
       const boundsCompletionIndex = filterUpper(entry.resolvedBounds.completionIndex);
+      const boundsCandidateIdx = filterUpper(
+        entry.resolvedBounds.upperBoundCandidateIndex ?? entry.resolvedBounds.errorExclusionIndex,
+      );
       return {
         index: boundsIndex,
         provenOwnIndex: boundsCompletionIndex,
         completionIndex: boundsCompletionIndex,
         errorExclusionIndex:
           filterUpper(entry.resolvedBounds.errorExclusionIndex) ??
-          (isFallbackSteerTarget
-            ? maxDefined(
-                filterUpper(pinnedSelfFloorIdx),
-                filterUpper(entry.resolvedPredecessorIndex),
-                chain.entries.includes(entry) ? currentCompactedAnchorFloor() : undefined,
-              )
-            : undefined),
+          maxDefined(
+            isFallbackSteerTarget ? filterUpper(pinnedSelfFloorIdx) : undefined,
+            filterUpper(entry.resolvedPredecessorIndex),
+            chain.entries.includes(entry) ? currentCompactedAnchorFloor() : undefined,
+          ),
+        upperBoundCandidateIndex: boundsCandidateIdx,
       };
     }
     return undefined;
@@ -1710,6 +1715,7 @@ const resolvePromptSequenceUserInputIndex = (
         baseline.completionUserInputOffset === 0;
       const hasUnsafeSequenceState =
         chain.baseIndex > 0 ||
+        activeTargetEntry.maybeRejected ||
         chain.entries.some(
           (entry) =>
             entry.confirmedAbsent ||
@@ -1721,9 +1727,11 @@ const resolvePromptSequenceUserInputIndex = (
           index: undefined,
           provenOwnIndex: undefined,
           completionIndex: undefined,
-          errorExclusionIndex: isFallbackSteerTarget
-            ? maxDefined(filterUpper(pinnedSelfFloorIdx), currentCompactedAnchorFloor())
-            : undefined,
+          errorExclusionIndex: maxDefined(
+            isFallbackSteerTarget ? filterUpper(pinnedSelfFloorIdx) : undefined,
+            filterUpper(activeTargetEntry.resolvedPredecessorIndex),
+            isFallbackSteerTarget ? currentCompactedAnchorFloor() : undefined,
+          ),
         };
       }
       return undefined;
@@ -1788,33 +1796,24 @@ const resolvePromptSequenceUserInputIndex = (
           index: undefined,
           provenOwnIndex: undefined,
           completionIndex: undefined,
-          errorExclusionIndex: preCompactIsStrictlyAfterSelf
-            ? maxDefined(
-                filterUpper(currentPinnedSelfFloorIdx()),
-                filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
-              )
-            : undefined,
+          errorExclusionIndex: maxDefined(
+            preCompactIsStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+            filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
+          ),
         };
       }
       let activeBeforeAbsent = 0;
       for (let i = 0; i < postCompactAbsentTarget; i += 1) {
         if (!chain.entries[i]!.confirmedAbsent) activeBeforeAbsent += 1;
       }
-      const absentPredecessorFloor = preCompactIsStrictlyAfterSelf
-        ? maxDefined(
-            hasChainAnchor && activeBeforeAbsent > 0
-              ? selectLastWithinLimit(
-                  database,
-                  postCompactAnchor,
-                  activeBeforeAbsent,
-                  exclusiveUpper,
-                )
-              : undefined,
-            currentCompactedAnchorFloor(),
-            filterUpper(currentPinnedSelfFloorIdx()),
-            filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
-          )
-        : undefined;
+      const absentPredecessorFloor = maxDefined(
+        hasChainAnchor && activeBeforeAbsent > 0
+          ? selectLastWithinLimit(database, postCompactAnchor, activeBeforeAbsent, exclusiveUpper)
+          : undefined,
+        currentCompactedAnchorFloor(),
+        preCompactIsStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+        filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
+      );
       return {
         index: undefined,
         provenOwnIndex: undefined,
@@ -1854,13 +1853,14 @@ const resolvePromptSequenceUserInputIndex = (
         ? postCompactTarget > cleanSelfLocal
         : sequence.targetIndex < chain.baseIndex);
     const cleanPredecessorFloor =
-      baseIdx === undefined && cleanIsStrictlyAfterSelf
+      baseIdx === undefined
         ? maxDefined(
             activeOffset > 0
               ? selectLastWithinLimit(database, postCompactAnchor, activeOffset, exclusiveUpper)
               : undefined,
             currentCompactedAnchorFloor(),
-            filterUpper(currentPinnedSelfFloorIdx()),
+            cleanIsStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+            filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
           )
         : undefined;
     return {
@@ -1868,6 +1868,7 @@ const resolvePromptSequenceUserInputIndex = (
       provenOwnIndex: baseIdx,
       completionIndex: baseIdx,
       errorExclusionIndex: baseIdx ?? cleanPredecessorFloor,
+      upperBoundCandidateIndex: baseIdx,
     };
   }
   const selfLocal =
@@ -1891,26 +1892,26 @@ const resolvePromptSequenceUserInputIndex = (
         if (!entry.confirmedAbsent) provenActivePrefix += 1;
       }
       if (provenActivePrefix > 0) {
-        provenPredecessorFloor = maxDefined(
-          selectLastWithinLimit(database, fallbackAnchor, provenActivePrefix, exclusiveUpper),
-          currentCompactedAnchorFloor(),
-          filterUpper(currentPinnedSelfFloorIdx()),
-          filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+        provenPredecessorFloor = selectLastWithinLimit(
+          database,
+          fallbackAnchor,
+          provenActivePrefix,
+          exclusiveUpper,
         );
       }
     }
+    const fallbackPredecessorFloor = () =>
+      maxDefined(
+        provenPredecessorFloor,
+        isStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+        filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+        effectiveTarget >= 0 ? currentCompactedAnchorFloor() : undefined,
+      );
     const unresolvedOwnership = () => ({
       index: undefined,
       provenOwnIndex: undefined,
       completionIndex: undefined,
-      errorExclusionIndex: isStrictlyAfterSelf
-        ? maxDefined(
-            provenPredecessorFloor,
-            filterUpper(currentPinnedSelfFloorIdx()),
-            filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
-            currentCompactedAnchorFloor(),
-          )
-        : undefined,
+      errorExclusionIndex: fallbackPredecessorFloor(),
     });
     if (isTargetConfirmedAbsent) {
       return unresolvedOwnership();
@@ -1979,7 +1980,8 @@ const resolvePromptSequenceUserInputIndex = (
         index: baseIdx,
         provenOwnIndex: baseIdx,
         completionIndex: baseIdx,
-        errorExclusionIndex: baseIdx ?? (isStrictlyAfterSelf ? provenPredecessorFloor : undefined),
+        errorExclusionIndex: baseIdx ?? fallbackPredecessorFloor(),
+        upperBoundCandidateIndex: baseIdx,
       };
     }
     const ownOffset = activeBeforeTarget;
@@ -1999,15 +2001,12 @@ const resolvePromptSequenceUserInputIndex = (
     const shiftedBaseIndex = selectAfter(fallbackAnchor, completionOffset, exclusiveUpper);
     const completionIndex = hasProof ? shiftedBaseIndex : undefined;
     const predecessorFloor =
-      baseIdx === undefined && isStrictlyAfterSelf
+      baseIdx === undefined
         ? maxDefined(
             !hasUnsettledBeforeTarget && ownOffset > 0
               ? selectLastWithinLimit(database, fallbackAnchor, ownOffset, exclusiveUpper)
               : undefined,
-            provenPredecessorFloor,
-            currentCompactedAnchorFloor(),
-            filterUpper(currentPinnedSelfFloorIdx()),
-            filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+            fallbackPredecessorFloor(),
           )
         : undefined;
     return {
@@ -2015,6 +2014,7 @@ const resolvePromptSequenceUserInputIndex = (
       provenOwnIndex: shiftedBaseIndex,
       completionIndex,
       errorExclusionIndex: completionIndex ?? baseIdx ?? predecessorFloor,
+      upperBoundCandidateIndex: completionIndex ?? baseIdx,
     };
   };
   const paddedLength = Math.max(chain.entries.length, effectiveTarget + 1);
@@ -2073,9 +2073,7 @@ const resolvePromptSequenceUserInputIndex = (
       chain.frozenAtReanchor === true ? chain.frozenAtStepIndex : undefined,
     );
     if (!baseAligned.matched) return fallbackWhenAlignmentUnavailable();
-    const basePredecessorFloor = isStrictlyAfterSelf
-      ? alignedPredecessorFloor(baseAligned, rows, effectiveTarget)
-      : undefined;
+    const basePredecessorFloor = alignedPredecessorFloor(baseAligned, rows, effectiveTarget);
     const priorCompactedAnchorFloor = currentCompactedAnchorFloor();
     if (
       canCompactChain &&
@@ -2097,29 +2095,28 @@ const resolvePromptSequenceUserInputIndex = (
         index: undefined,
         provenOwnIndex: undefined,
         completionIndex: undefined,
-        errorExclusionIndex: isStrictlyAfterSelf
-          ? maxDefined(
-              filterUpper(basePredecessorFloor),
-              filterUpper(currentPinnedSelfFloorIdx()),
-              filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
-              priorCompactedAnchorFloor,
-            )
-          : undefined,
+        errorExclusionIndex: maxDefined(
+          filterUpper(basePredecessorFloor),
+          isStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+          filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
+          priorCompactedAnchorFloor,
+        ),
       };
     }
+    const candidateErrorExclusionIndex = filterUpper(baseAligned.errorExclusionIndex);
     return {
       index: filterUpper(baseAligned.minIndex),
       provenOwnIndex: filterUpper(baseAligned.maxIndex),
       completionIndex: filterUpper(baseAligned.maxIndex),
       errorExclusionIndex:
-        filterUpper(baseAligned.errorExclusionIndex) ??
-        (isStrictlyAfterSelf
-          ? maxDefined(
-              filterUpper(basePredecessorFloor),
-              filterUpper(currentPinnedSelfFloorIdx()),
-              priorCompactedAnchorFloor,
-            )
-          : undefined),
+        candidateErrorExclusionIndex ??
+        maxDefined(
+          filterUpper(basePredecessorFloor),
+          isStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+          filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+          priorCompactedAnchorFloor,
+        ),
+      upperBoundCandidateIndex: candidateErrorExclusionIndex,
     };
   }
   const trailingActiveEntries = countTrailingActiveChainEntries(chain, effectiveTarget);
@@ -2236,7 +2233,8 @@ const resolvePromptSequenceUserInputIndex = (
     }
   }
   let viablePredecessorFloor: number | undefined = undefined;
-  if (isStrictlyAfterSelf && filterUpper(chosenErrorExclusionIndex) === undefined) {
+  const candidateChosenErrorExclusionIndex = filterUpper(chosenErrorExclusionIndex);
+  if (candidateChosenErrorExclusionIndex === undefined) {
     let allHaveFloor = true;
     for (const candidate of viable) {
       const floor = alignedPredecessorFloor(candidate.aligned, rows, effectiveTarget + candidate.w);
@@ -2285,30 +2283,28 @@ const resolvePromptSequenceUserInputIndex = (
       index: undefined,
       provenOwnIndex: undefined,
       completionIndex: undefined,
-      errorExclusionIndex: isStrictlyAfterSelf
-        ? maxDefined(
-            filterUpper(viablePredecessorFloor),
-            filterUpper(currentPinnedSelfFloorIdx()),
-            filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
-            priorCompactedAnchorFloor,
-          )
-        : undefined,
+      errorExclusionIndex: maxDefined(
+        filterUpper(viablePredecessorFloor),
+        isStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+        filterUpper(resolvedTargetEntry.resolvedPredecessorIndex),
+        priorCompactedAnchorFloor,
+      ),
     };
   }
   const filteredErrorExclusionIndex =
-    filterUpper(chosenErrorExclusionIndex) ??
-    (isStrictlyAfterSelf
-      ? maxDefined(
-          filterUpper(viablePredecessorFloor),
-          filterUpper(currentPinnedSelfFloorIdx()),
-          priorCompactedAnchorFloor,
-        )
-      : undefined);
+    candidateChosenErrorExclusionIndex ??
+    maxDefined(
+      filterUpper(viablePredecessorFloor),
+      isStrictlyAfterSelf ? filterUpper(currentPinnedSelfFloorIdx()) : undefined,
+      filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+      priorCompactedAnchorFloor,
+    );
   return {
     index: filterUpper(resolvedOwnIndex),
     provenOwnIndex: filterUpper(resolvedProvenOwnIndex),
     completionIndex,
     errorExclusionIndex: filteredErrorExclusionIndex,
+    upperBoundCandidateIndex: candidateChosenErrorExclusionIndex,
   };
 };
 
@@ -2331,6 +2327,7 @@ const resolveBaselineUserInputIndex = (
   readonly provenOwnIndex: number | undefined;
   readonly completionIndex: number | undefined;
   readonly errorExclusionIndex: number | undefined;
+  readonly upperBoundCandidateIndex?: number | undefined;
 } => {
   const delta = resolveOptions?.offsetDelta ?? 0;
   const exclusiveUpper = resolveOptions?.exclusiveUpperIndex;
@@ -2393,17 +2390,25 @@ const resolveBaselineUserInputIndex = (
   const ownOffset = baseline.ownUserInputOffset + delta;
   const completionOffset = baseline.completionUserInputOffset + delta;
   const baseIndex = selectAfter(baseline.startIndex, ownOffset, exclusiveUpper);
+  const seq = baseline.promptSequence;
+  const seqTargetLocal =
+    seq === undefined
+      ? -1
+      : seq.targetEntry !== undefined && delta === 0
+        ? seq.chain.entries.indexOf(seq.targetEntry)
+        : seq.targetIndex + delta - seq.chain.baseIndex;
   const canUsePositionalPredecessorFloor =
-    delta > 0 &&
     ownOffset > 0 &&
-    (baseline.promptSequence === undefined ||
-      !baseline.promptSequence.chain.entries.some(
-        (entry, idx) =>
-          entry.maybeRejected ||
-          (!entry.settled &&
-            !entry.confirmedAbsent &&
-            idx < baseline.promptSequence!.chain.entries.length - 1),
-      ));
+    (seq === undefined ||
+      (seqTargetLocal >= 0
+        ? !seq.chain.entries
+            .slice(0, Math.min(seqTargetLocal, seq.chain.entries.length))
+            .some((entry) => entry.maybeRejected || (!entry.settled && !entry.confirmedAbsent))
+        : !seq.chain.entries.some(
+            (entry, idx) =>
+              entry.maybeRejected ||
+              (!entry.settled && !entry.confirmedAbsent && idx < seq.chain.entries.length - 1),
+          )));
   const positionalPredecessorFloor =
     baseIndex === undefined && canUsePositionalPredecessorFloor
       ? selectLastWithinLimit(database, baseline.startIndex, ownOffset, exclusiveUpper)
@@ -2414,6 +2419,7 @@ const resolveBaselineUserInputIndex = (
       provenOwnIndex: baseIndex,
       completionIndex: baseIndex,
       errorExclusionIndex: baseIndex ?? positionalPredecessorFloor,
+      upperBoundCandidateIndex: baseIndex,
     };
   }
   const subsequentCount = Math.max(
@@ -2435,6 +2441,7 @@ const resolveBaselineUserInputIndex = (
     provenOwnIndex: shiftedBaseIndex,
     completionIndex,
     errorExclusionIndex: completionIndex ?? baseIndex ?? positionalPredecessorFloor,
+    upperBoundCandidateIndex: completionIndex ?? baseIndex,
   };
 };
 
@@ -3054,7 +3061,7 @@ const resolveSingleUpperBound = (
   if (resolved.index !== undefined && resolved.provenOwnIndex !== undefined) {
     return { _tag: "found", index: resolved.index };
   }
-  const earliestCandidateIndex = resolved.index ?? resolved.errorExclusionIndex;
+  const earliestCandidateIndex = resolved.index ?? resolved.upperBoundCandidateIndex;
   if (earliestCandidateIndex !== undefined) {
     return { _tag: "ambiguous", earliestCandidateIndex };
   }

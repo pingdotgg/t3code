@@ -4161,6 +4161,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly allowIdle?: boolean;
             readonly rearmOnClear?: boolean;
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
+            readonly swallowInterrupt?: boolean;
           },
         ) => Effect.Effect<void> = () => Effect.void;
         const unreadToolCalls = makeAcpUnreadToolCalls();
@@ -8498,6 +8499,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               readonly allowIdle?: boolean;
               readonly rearmOnClear?: boolean;
               readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
+              readonly swallowInterrupt?: boolean;
             },
           ) {
             if (flavor.subagentsOutlivingPrompt === undefined) return;
@@ -8551,7 +8553,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         .pipe(Effect.timeout(atWorkBudget)),
                     ).pipe(
                       Effect.catchCause((cause) =>
-                        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([]),
+                        Cause.hasInterruptsOnly(cause) &&
+                        reconcileOptions?.swallowInterrupt !== true
+                          ? Effect.interrupt
+                          : Effect.succeed([]),
                       ),
                     );
               for (const child of atWork) {
@@ -8623,7 +8628,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 .pipe(Effect.timeoutOption(outlivingBudget)),
             ).pipe(
               Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeedNone,
+                Cause.hasInterruptsOnly(cause) && reconcileOptions?.swallowInterrupt !== true
+                  ? Effect.interrupt
+                  : Effect.succeedNone,
               ),
             );
             if (Option.isNone(outlivingResult)) return;
@@ -8730,6 +8737,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           emitOptions?: {
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
             readonly suppressLiveUsageInvalidation?: boolean;
+            readonly swallowInterrupt?: boolean;
           },
         ) => Effect.Effect<void> = () => Effect.void;
 
@@ -8787,6 +8795,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           emitOptions?: {
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
             readonly suppressLiveUsageInvalidation?: boolean;
+            readonly swallowInterrupt?: boolean;
           },
         ) {
           const previous = context.tools.get(incoming.toolCallId);
@@ -9323,9 +9332,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* reconcileOutlivingSubagents(
               context,
-              emitOptions?.remainingBudget === undefined
+              emitOptions?.remainingBudget === undefined && emitOptions?.swallowInterrupt !== true
                 ? undefined
-                : { remainingBudget: emitOptions.remainingBudget },
+                : {
+                    ...(emitOptions?.remainingBudget === undefined
+                      ? {}
+                      : { remainingBudget: emitOptions.remainingBudget }),
+                    ...(emitOptions?.swallowInterrupt === true ? { swallowInterrupt: true } : {}),
+                  },
             );
           }
           yield* rearmDeferredFinalize(context);
@@ -11301,6 +11315,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly allowFinalizingTurn?: boolean;
             readonly activityRecorded?: boolean;
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
+            readonly swallowInterrupt?: boolean;
           },
         ) => Effect.Effect<void, IdAllocator.IdAllocatorV2AllocationError> = () => Effect.void;
 
@@ -11310,6 +11325,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flushOptions?: {
             readonly allowFinalizingTurn?: boolean;
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
+            readonly swallowInterrupt?: boolean;
           },
         ) {
           while (context.pendingAmbiguousPreAttachWake.length > 0) {
@@ -11321,6 +11337,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ...(flushOptions?.remainingBudget === undefined
                 ? {}
                 : { remainingBudget: flushOptions.remainingBudget }),
+              ...(flushOptions?.swallowInterrupt === true ? { swallowInterrupt: true } : {}),
             }).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
@@ -11329,6 +11346,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
               Effect.catchCause((cause) => {
                 if (Cause.hasInterruptsOnly(cause)) {
+                  if (flushOptions?.swallowInterrupt === true) {
+                    consumed = true;
+                    return Effect.void;
+                  }
                   return Effect.interrupt;
                 }
                 consumed = true;
@@ -11351,6 +11372,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly allowFinalizingTurn?: boolean;
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
             readonly retryDelays?: ReadonlyArray<Duration.Input>;
+            readonly swallowInterrupt?: boolean;
           },
         ) {
           if (context.pendingAmbiguousPreAttachWake.length === 0) return;
@@ -11413,9 +11435,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* flushPendingAmbiguousPreAttachWake(
                 context,
                 "wake",
-                resolveOptions?.remainingBudget === undefined
+                resolveOptions?.remainingBudget === undefined &&
+                  resolveOptions?.swallowInterrupt !== true
                   ? undefined
-                  : { remainingBudget: resolveOptions.remainingBudget },
+                  : {
+                      ...(resolveOptions?.remainingBudget === undefined
+                        ? {}
+                        : { remainingBudget: resolveOptions.remainingBudget }),
+                      ...(resolveOptions?.swallowInterrupt === true
+                        ? { swallowInterrupt: true }
+                        : {}),
+                    },
               );
             } else {
               context.pendingAmbiguousPreAttachWake.length = 0;
@@ -11499,6 +11529,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly allowFinalizingTurn?: boolean;
             readonly activityRecorded?: boolean;
             readonly remainingBudget?: Effect.Effect<Duration.Duration | undefined>;
+            readonly swallowInterrupt?: boolean;
           },
         ) {
           const liveContext = yield* Ref.get(activeTurn);
@@ -11820,9 +11851,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 yield* reconcileOutlivingSubagents(
                   context,
-                  updateOptions?.remainingBudget === undefined
+                  updateOptions?.remainingBudget === undefined &&
+                    updateOptions?.swallowInterrupt !== true
                     ? undefined
-                    : { remainingBudget: updateOptions.remainingBudget },
+                    : {
+                        ...(updateOptions?.remainingBudget === undefined
+                          ? {}
+                          : { remainingBudget: updateOptions.remainingBudget }),
+                        ...(updateOptions?.swallowInterrupt === true
+                          ? { swallowInterrupt: true }
+                          : {}),
+                      },
                 );
                 yield* rearmDeferredFinalize(context);
                 // Check deferred reply outcome on every settled usage_update so a failure is not
@@ -12468,7 +12507,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     event.toolCall,
                     undefined,
                     event.rawPayload,
-                    updateOptions?.remainingBudget === undefined && !suppressLiveUsageInvalidation
+                    updateOptions?.remainingBudget === undefined &&
+                      !suppressLiveUsageInvalidation &&
+                      updateOptions?.swallowInterrupt !== true
                       ? undefined
                       : {
                           ...(updateOptions?.remainingBudget === undefined
@@ -12476,6 +12517,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             : { remainingBudget: updateOptions.remainingBudget }),
                           ...(suppressLiveUsageInvalidation
                             ? { suppressLiveUsageInvalidation: true }
+                            : {}),
+                          ...(updateOptions?.swallowInterrupt === true
+                            ? { swallowInterrupt: true }
                             : {}),
                         },
                   );
@@ -19250,6 +19294,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     preReplacementCandidate &&
                     hiddenFailure !== undefined &&
                     (hasDeferredBackgroundWork(context) || preReplacementPendingReply);
+                  const heldPreReplacementFailure = preReplacementHeldOpenFailure
+                    ? hiddenFailure
+                    : undefined;
                   if (hiddenFailure !== undefined && !preReplacementHeldOpenFailure) {
                     if (
                       settle.checkPromptOutcome !== undefined &&
@@ -19362,11 +19409,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ? false
                       : (yield* checkPendingReplyStatus(context, pendingSteerReplyBudget)) ===
                         "pending";
+                  const shouldRecheckHeldPreReplacementFailure =
+                    heldPreReplacementFailure !== undefined &&
+                    !deferredBackgroundWork &&
+                    !pendingReply &&
+                    status === "completed" &&
+                    !context.interrupted;
                   if (context.finalized || superseded()) return;
                   if (
                     settle.checkPromptOutcome !== undefined &&
                     !context.interrupted &&
                     ((shouldProbePendingReply && !pendingReply) ||
+                      shouldRecheckHeldPreReplacementFailure ||
                       (shouldProbePendingSteerReply &&
                         !pendingSteerReply &&
                         context.providerRetry?.confirmOnOutcome === true &&
@@ -19399,52 +19453,61 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             remainingSettleBudget,
                           );
                     if (context.finalized || superseded()) return;
-                    confirmedProgress = confirmedProgress || postProbeOutcome === "completed";
-                    const rawPostProbeFailure =
-                      postProbeOutcome === "completed" || postProbeOutcome === "inconclusive"
-                        ? undefined
-                        : postProbeOutcome;
-                    const revalidatedPostProbe =
-                      yield* revalidateSettleOutcomeFailure(rawPostProbeFailure);
-                    if (revalidatedPostProbe._tag === "aborted") return;
-                    if (revalidatedPostProbe.inconclusive) {
-                      unresolvedSettleFailure = revalidatedPostProbe.failure;
-                    }
-                    const postProbeFailure = revalidatedPostProbe.inconclusive
-                      ? undefined
-                      : revalidatedPostProbe.failure;
-                    const postProbePreReplacementHeldOpen =
-                      postProbeFailure !== undefined &&
-                      postProbeFailure.evidenceId !== undefined &&
-                      result.stopReason === "end_turn" &&
-                      settleTracksOwnUserInput &&
-                      settle.checkPromptOutcome.ownUserInputIndex !== undefined &&
-                      observedSettleOwnUserInputIndex === undefined &&
-                      deferredBackgroundWork;
-                    if (postProbeFailure !== undefined && !postProbePreReplacementHeldOpen) {
-                      if (matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)) {
-                        context.lastCheckedOutcomeFailure = {
-                          check: settle.checkPromptOutcome,
-                          promptSequence: sequence,
-                          failure: postProbeFailure,
-                        };
+                    if (
+                      shouldRecheckHeldPreReplacementFailure &&
+                      (postProbeBudget === undefined || postProbeOutcome === "inconclusive")
+                    ) {
+                      unresolvedSettleFailure ??= heldPreReplacementFailure;
+                    } else {
+                      confirmedProgress = confirmedProgress || postProbeOutcome === "completed";
+                      const rawPostProbeFailure =
+                        postProbeOutcome === "completed" || postProbeOutcome === "inconclusive"
+                          ? undefined
+                          : postProbeOutcome;
+                      const revalidatedPostProbe =
+                        yield* revalidateSettleOutcomeFailure(rawPostProbeFailure);
+                      if (revalidatedPostProbe._tag === "aborted") return;
+                      if (revalidatedPostProbe.inconclusive) {
+                        unresolvedSettleFailure = revalidatedPostProbe.failure;
                       }
-                      yield* settleHiddenOutcomeFailure(
-                        context,
-                        postProbeFailure,
-                        settle.generation,
-                        settleDeadline,
-                      );
-                      return;
-                    }
-                    if (postProbePreReplacementHeldOpen && postProbeFailure !== undefined) {
-                      recordTentativeMainFailure(
-                        context,
-                        settle.checkPromptOutcome,
-                        sequence,
-                        postProbeFailure,
-                        settle.checkPromptOutcome,
-                      );
+                      const postProbeFailure = revalidatedPostProbe.inconclusive
+                        ? undefined
+                        : revalidatedPostProbe.failure;
+                      const postProbePreReplacementHeldOpen =
+                        postProbeFailure !== undefined &&
+                        postProbeFailure.evidenceId !== undefined &&
+                        result.stopReason === "end_turn" &&
+                        settleTracksOwnUserInput &&
+                        settle.checkPromptOutcome.ownUserInputIndex !== undefined &&
+                        observedSettleOwnUserInputIndex === undefined &&
+                        deferredBackgroundWork;
+                      if (postProbeFailure !== undefined && !postProbePreReplacementHeldOpen) {
+                        if (
+                          matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)
+                        ) {
+                          context.lastCheckedOutcomeFailure = {
+                            check: settle.checkPromptOutcome,
+                            promptSequence: sequence,
+                            failure: postProbeFailure,
+                          };
+                        }
+                        yield* settleHiddenOutcomeFailure(
+                          context,
+                          postProbeFailure,
+                          settle.generation,
+                          settleDeadline,
+                        );
+                        return;
+                      }
+                      if (postProbePreReplacementHeldOpen && postProbeFailure !== undefined) {
+                        recordTentativeMainFailure(
+                          context,
+                          settle.checkPromptOutcome,
+                          sequence,
+                          postProbeFailure,
+                          settle.checkPromptOutcome,
+                        );
+                      }
                     }
                   }
                   if (unresolvedSettleFailure !== undefined) {
@@ -25345,28 +25408,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           );
                           // Serialize with any in-flight ambiguous recheck drain before finalizing so
                           // finalizeTurn cannot interrupt an active projection loop mid-batch.
-                          yield* runtimeCallbackPermit.withPermit(
-                            Effect.gen(function* () {
-                              if (
-                                context.finalized ||
-                                context.pendingAmbiguousPreAttachWake.length === 0
-                              ) {
-                                return;
-                              }
-                              const resolveBudget = yield* remainingInterruptBudget;
-                              if (resolveBudget !== undefined) {
-                                yield* resolvePendingAmbiguousPreAttachWake(
-                                  context,
-                                  Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
-                                  { remainingBudget: remainingInterruptBudget },
-                                );
-                              } else {
-                                yield* flushPendingAmbiguousPreAttachWake(context, "wake", {
-                                  remainingBudget: remainingInterruptBudget,
-                                });
-                              }
-                            }),
-                          );
+                          yield* runtimeCallbackPermit
+                            .withPermit(
+                              Effect.gen(function* () {
+                                if (
+                                  context.finalized ||
+                                  context.pendingAmbiguousPreAttachWake.length === 0
+                                ) {
+                                  return;
+                                }
+                                const resolveBudget = yield* remainingInterruptBudget;
+                                if (resolveBudget !== undefined) {
+                                  yield* resolvePendingAmbiguousPreAttachWake(
+                                    context,
+                                    Duration.millis(
+                                      Math.min(250, Duration.toMillis(resolveBudget)),
+                                    ),
+                                    {
+                                      remainingBudget: remainingInterruptBudget,
+                                      swallowInterrupt: true,
+                                    },
+                                  );
+                                } else {
+                                  yield* flushPendingAmbiguousPreAttachWake(context, "wake", {
+                                    remainingBudget: remainingInterruptBudget,
+                                    swallowInterrupt: true,
+                                  });
+                                }
+                              }),
+                            )
+                            .pipe(Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void));
                         }
                         if (!context.finalized) {
                           yield* finalizeTurn(context, "interrupted", undefined, {
@@ -25394,16 +25465,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* Deferred.succeed(teardownBarrier!, undefined).pipe(Effect.ignore);
                       } else {
                         // Settled soft interrupts have no prompt to cancel; cancel could kill background subagents.
-                        if (!settledSoftInterrupt && (yield* promptStillRunsAfterHold(context))) {
-                          yield* runtime.cancel;
+                        if (
+                          !settledSoftInterrupt &&
+                          (yield* restore(promptStillRunsAfterHold(context)))
+                        ) {
+                          yield* restore(runtime.cancel);
                         }
                         if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
                           yield* requireRuntimeRestart;
                         }
                       }
-                      const stopped = yield* Deferred.await(context.completed).pipe(
+                      const awaitCompleted = Deferred.await(context.completed).pipe(
                         Effect.timeoutOption(ACP_STOP_CONFIRM_TIMEOUT_MS),
                       );
+                      const stopped = yield* hardRestart ? awaitCompleted : restore(awaitCompleted);
                       // The turn stays open: the agent may still be working, and the user
                       // decides whether to Force stop it.
                       if (Option.isNone(stopped)) {
@@ -25416,7 +25491,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                     });
                     if (!hardRestart) {
-                      return yield* restore(runTransition);
+                      return yield* runTransition;
                     }
                     return yield* runTransition.pipe(
                       Effect.catchCause((cause) =>
