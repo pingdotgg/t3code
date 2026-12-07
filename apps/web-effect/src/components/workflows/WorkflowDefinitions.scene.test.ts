@@ -1,6 +1,7 @@
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
@@ -71,9 +72,17 @@ it.effect("the workflow editor saves what Pierre's editor reports, by Save and b
     reload();
     s.expect(Locator.text("Saved and running")).toExist();
 
-    // apps/web saves on Cmd+S, Ctrl+S off a Mac; both are held, as the host OS picks one.
+    // apps/web saves on Cmd+S, Ctrl+S off a Mac.
+    const mac = isMacPlatform(navigator.platform);
+    const source = HtmlLocator.label(`Source of ${NAME}`);
     edit(`// again\n${changed}`).expectMount(HoldUnload({}));
-    s.keydown(HtmlLocator.label(`Source of ${NAME}`), "s", { ctrl: true, meta: true });
+    // Another modifier makes it another shortcut, and a held key saves only once.
+    s.keydown(source, "s", { ctrl: true, meta: true }).expectIgnored();
+    s.keydown(source, "s", { ctrl: !mac, meta: mac, shift: true }).expectIgnored();
+    s.keydown(source, "s", { ctrl: !mac, meta: mac, alt: true }).expectIgnored();
+    s.keydown(source, "s", { ctrl: !mac, meta: mac, repeat: true });
+    assert.isFalse(s.pending.some(({ command }) => command.name === SaveDefinition.key));
+    s.keydown(source, "s", { ctrl: !mac, meta: mac });
     s.resolve(
       SaveDefinition,
       WorkflowDefinitionsMessage.SucceededSave({ name: NAME, changed: true, problems: [] }),

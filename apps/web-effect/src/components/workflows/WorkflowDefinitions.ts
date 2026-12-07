@@ -29,6 +29,16 @@ import { interleave, part } from "./workflowUi.ts";
 const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, "\n");
 const MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
+/** apps/web's isSaveChord: plain Cmd+S on macOS or Ctrl+S elsewhere; another modifier is another shortcut. */
+export const isSaveChord = (
+  press: Pick<Html.KeyPayload, "key" | "meta" | "ctrl" | "shift" | "alt">,
+  mac: boolean,
+) =>
+  (mac ? press.meta && !press.ctrl : press.ctrl && !press.meta) &&
+  !press.shift &&
+  !press.alt &&
+  press.key.toLowerCase() === "s";
+
 const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
 
 workflow(
@@ -109,6 +119,7 @@ export const WorkflowDefinitionsMessage = UiSchema.TaggedEnum({
   PressedOpenFile: { name: Schema.NullOr(Schema.String) },
   UpdatedSource: { name: Schema.String, value: Schema.String },
   PressedSave: {},
+  HeldSaveShortcut: {},
   LeavingWithDraft: { attempt: Router.Attempt },
   ConfirmedLeave: {},
   CancelledLeave: {},
@@ -334,6 +345,7 @@ export const WorkflowDefinitions = Html.component({
         );
       },
       CancelledLeave: ($) => $.evolve({ leaving: ConfirmDialog.closed }),
+      HeldSaveShortcut: ($) => $.model,
       PressedSave: ($) => {
         const name = $.props.file;
         if (name === null || !canSaveOf($.queries.access)) return $.model;
@@ -560,13 +572,14 @@ export const WorkflowDefinitions = Html.component({
             .attr("role", "group")
             .attr("aria-label", m(msg`Source of ${{ file: name }}`))
             .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
-            // apps/web saves on Cmd+S (Ctrl+S off a Mac).
             .on(
               "keydown",
-              ({ key, meta, ctrl }) =>
-                key.toLowerCase() === "s" && (MAC ? meta : ctrl)
-                  ? WorkflowDefinitionsMessage.PressedSave()
-                  : undefined,
+              (press) =>
+                press.composing || !isSaveChord(press, MAC)
+                  ? undefined
+                  : press.repeat
+                    ? WorkflowDefinitionsMessage.HeldSaveShortcut()
+                    : WorkflowDefinitionsMessage.PressedSave(),
               { preventDefault: true },
             )
             .children(
