@@ -3852,6 +3852,10 @@ const ThreadViewBase = Html.component({
               turnCount: derived.turnCount,
               editor: model.editor,
               projectName: h.props.projectTitle,
+              // apps/web's readThreadProjectRef: the thread shell's project, known at once.
+              ...(h.props.fallbackThread?.projectId === undefined
+                ? {}
+                : { projectId: h.props.fallbackThread.projectId }),
               request: model.panelRequest,
               terminalOpen: h.props.terminalOpen,
               detailsOpen: detailsPopover,

@@ -6,7 +6,7 @@ import {
   type PreviewAnnotationPayload,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -15,9 +15,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 
+import { AppNoDeps } from "./components/App.ts";
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { AppRoute } from "./routes.ts";
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
@@ -27,6 +30,7 @@ import {
   PreviewComposerInbox,
   type PreviewDelivery,
 } from "./components/preview/PreviewComposerInbox.ts";
+import { faviconStateAtom } from "./components/preview/browserFavicons.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
@@ -386,3 +390,25 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost()))),
 );
+
+// apps/web's readThreadProjectRef reads the thread shell's project at once; the thread's links
+// (which never arrive here) are not waited for.
+it.effect("a thread's browser keeps its captured favicon by the thread's project at once", () => {
+  const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+  const capture = { dataUrl, pageUrl: "http://localhost:5173/", capturedAt: 1_000 };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Browser/ }));
+    yield* play.click(Locator.text("localhost:5173"));
+    yield* play.expect(Locator.attr("src", dataUrl)).toExist();
+    const registry = yield* AtomRegistry.AtomRegistry;
+    assert.deepStrictEqual(Object.keys(registry.get(faviconStateAtom).byKey), [
+      `${memoryEnvironmentId}:proj-1 http://localhost:5173`,
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/local/thread-1" }, fakeHost([], capture))),
+  );
+});

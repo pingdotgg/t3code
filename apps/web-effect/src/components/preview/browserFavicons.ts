@@ -379,7 +379,8 @@ export function faviconFor(
   return stored?.dataUrl ?? null;
 }
 
-const faviconStateAtom = Atom.make<BrowserFaviconState>({
+/** The captured favicons and the captures still waiting on their thread. */
+export const faviconStateAtom = Atom.make<BrowserFaviconState>({
   byKey: faviconsFromFile(readStoredText(BROWSER_FAVICON_STORAGE_KEY), Date.now()),
   pendingByThread: {},
 }).pipe(Atom.keepAlive);

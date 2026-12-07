@@ -210,7 +210,7 @@ export const DiffViewProps = Schema.Struct({
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
   /** apps/web's history project key: the project group the browser tabs' history is kept by. */
   historyProjectKey: Schema.optional(Schema.String),
-  /** A draft's project, which a thread reads from its relations: browser favicons are kept by it. */
+  /** The thread's or draft's project, which browser favicons are kept by. */
   projectId: Schema.optional(ProjectId),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
@@ -2092,8 +2092,9 @@ export const DiffViewNoDeps = Html.component({
     };
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
-    // apps/web's readThreadProjectRef: the thread's project, else its draft's.
-    const faviconProjectId = model.relations?.projectId ?? props.projectId;
+    // apps/web's readThreadProjectRef: the thread shell's project (a draft's own), as the panel
+    // was given it, else the thread's links once read.
+    const faviconProjectId = props.projectId ?? model.relations?.projectId;
     const previewContext = {
       ...(props.historyProjectKey === undefined
         ? {}
