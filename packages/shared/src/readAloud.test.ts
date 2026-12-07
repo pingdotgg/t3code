@@ -60,11 +60,13 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "<https://t3.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
         "[labeled](https://example.com/a/b/c)",
+        "<http://[::1]:5173/settings>",
+        "<https://example.com:/api/v2?token=secret>",
       ].join(", "),
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
 });
 
@@ -171,6 +173,24 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   const plain = readAloudSpeech(markdown, true);
   const tex = plain.text.indexOf("$i$");
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
+});
+
+it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
+  const markdown = "Press ⌘K and pick a file, and a menu opens.";
+  const speech = readAloudSpeech(markdown, true);
+  const and = speech.text.indexOf(" and ") + 1;
+  // The paragraph shows "⌘K", not "Command K", so this is its first "and".
+  expect(readAloudPosition(speech, and, and + 3)?.word.cue).toEqual({ text: "and", occurrence: 0 });
+  const command = speech.text.indexOf("Command");
+  expect(readAloudPosition(speech, command, command + 7)?.word.cue).toBeNull();
+  const party = readAloudSpeech("🎉 A party for all!", true, {
+    emoji: (emoji) => (emoji === "🎉" ? "party popper" : undefined),
+  });
+  const word = party.text.lastIndexOf("party");
+  expect(readAloudPosition(party, word, word + 5)?.word.cue).toEqual({
+    text: "party",
+    occurrence: 0,
+  });
 });
 
 it("places words spoken for a block formula, which shows no text a renderer can search", () => {
