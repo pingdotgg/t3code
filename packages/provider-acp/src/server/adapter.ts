@@ -505,6 +505,7 @@ type AcpPromptOutcomeCheck = ((
   readonly boundedBeforeUserInput?: boolean;
   readonly upperBoundCheck?: AcpPromptOutcomeCheck;
   readonly fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>;
+  readonly fallbackUpperBoundOverflowed?: boolean;
   readonly boundedInnerCheck?: AcpPromptOutcomeCheck;
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
   readonly ownUserInputIndex?: (
@@ -705,6 +706,9 @@ const boundOutcomeCheck = (
     check.fallbackUpperBoundChecks === undefined
       ? {}
       : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.fallbackUpperBoundOverflowed === true
+      ? { fallbackUpperBoundOverflowed: true as const }
+      : {},
     check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
@@ -752,6 +756,9 @@ const boundOutcomeCheckTurnEvidence = (
     check.fallbackUpperBoundChecks === undefined
       ? {}
       : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.fallbackUpperBoundOverflowed === true
+      ? { fallbackUpperBoundOverflowed: true as const }
+      : {},
     check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
@@ -784,6 +791,9 @@ const markFreshPostSettleOutcomeCheck = (check: AcpPromptOutcomeCheck): AcpPromp
     check.fallbackUpperBoundChecks === undefined
       ? {}
       : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.fallbackUpperBoundOverflowed === true
+      ? { fallbackUpperBoundOverflowed: true as const }
+      : {},
     check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
@@ -817,6 +827,9 @@ const boundOutcomeCheckToOwnUserInput = (check: AcpPromptOutcomeCheck): AcpPromp
     check.fallbackUpperBoundChecks === undefined
       ? {}
       : { fallbackUpperBoundChecks: check.fallbackUpperBoundChecks },
+    check.fallbackUpperBoundOverflowed === true
+      ? { fallbackUpperBoundOverflowed: true as const }
+      : {},
     check.boundedInnerCheck === undefined ? {} : { boundedInnerCheck: check.boundedInnerCheck },
     check.hasUserInputSinceBaseline === undefined
       ? {}
@@ -931,6 +944,7 @@ const boundFreshPostSettleToPriorOwnUserInput = (
 // surviving tentative failures can revalidate without reading the intervening turn's steps.
 // Subsequent ordinary turns append fallback upper bounds used only if earlier ones prove absent.
 const MAX_FALLBACK_UPPER_BOUND_CHECKS = 16;
+const FALLBACK_UPPER_BOUND_OVERFLOW_SENTINEL = { upperBoundOverflow: true as const };
 
 const upperBoundCandidateStatus = (
   candidate: AcpPromptOutcomeCheck,
@@ -941,11 +955,14 @@ const mergeFallbackUpperBoundChecks = (
   primaryUpper: AcpPromptOutcomeCheck,
   existingFallbacks: ReadonlyArray<AcpPromptOutcomeCheck>,
   incomingCandidates: ReadonlyArray<AcpPromptOutcomeCheck>,
+  existingOverflowed = false,
 ): {
   readonly fallbacks: Array<AcpPromptOutcomeCheck>;
+  readonly overflowed: boolean;
   readonly changed: boolean;
 } => {
   const combined: Array<AcpPromptOutcomeCheck> = [...existingFallbacks];
+  let overflowed = existingOverflowed;
   for (const candidate of incomingCandidates) {
     if (
       candidate.baselineUnavailable === true ||
@@ -957,11 +974,7 @@ const mergeFallbackUpperBoundChecks = (
     combined.push(candidate);
   }
   if (combined.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
-    for (
-      let i = combined.length - 1;
-      i >= 0 && combined.length > MAX_FALLBACK_UPPER_BOUND_CHECKS;
-      i -= 1
-    ) {
+    for (let i = combined.length - 1; i >= 0; i -= 1) {
       if (upperBoundCandidateStatus(combined[i]!) === "confirmed_absent") {
         combined.splice(i, 1);
       }
@@ -977,19 +990,22 @@ const mergeFallbackUpperBoundChecks = (
       const suffix = keepSuffixCount > 0 ? combined.slice(combined.length - keepSuffixCount) : [];
       combined.splice(keepPrefixCount, combined.length - keepPrefixCount, ...suffix);
     } else {
+      overflowed = true;
       combined.splice(0, combined.length - MAX_FALLBACK_UPPER_BOUND_CHECKS);
     }
   }
   const changed =
+    overflowed !== existingOverflowed ||
     combined.length !== existingFallbacks.length ||
     combined.some((candidate, idx) => !sameOutcomeCheckIdentity(candidate, existingFallbacks[idx]));
-  return { fallbacks: combined, changed };
+  return { fallbacks: combined, overflowed, changed };
 };
 
 const boundOutcomeCheckBeforeUserInput = (
   check: AcpPromptOutcomeCheck,
   upperBoundCheck: AcpPromptOutcomeCheck,
   fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>,
+  fallbackUpperBoundOverflowed?: boolean,
 ): AcpPromptOutcomeCheck => {
   const inner = check.boundedInnerCheck ?? check;
   const primaryUpper =
@@ -997,6 +1013,8 @@ const boundOutcomeCheckBeforeUserInput = (
       ? (check.upperBoundCheck ?? upperBoundCheck)
       : upperBoundCheck;
   const existingFallbacks = check.fallbackUpperBoundChecks ?? [];
+  const priorOverflowed = check.fallbackUpperBoundOverflowed === true;
+  const initialOverflowed = priorOverflowed || fallbackUpperBoundOverflowed === true;
   const incomingCandidates: Array<AcpPromptOutcomeCheck> = [];
   if (check.boundedBeforeUserInput === true) {
     incomingCandidates.push(upperBoundCheck);
@@ -1004,17 +1022,28 @@ const boundOutcomeCheckBeforeUserInput = (
   if (fallbackUpperBoundChecks !== undefined) {
     incomingCandidates.push(...fallbackUpperBoundChecks);
   }
-  const { fallbacks: combinedFallbacks, changed: fallbacksChanged } = mergeFallbackUpperBoundChecks(
+  const {
+    fallbacks: combinedFallbacks,
+    overflowed: combinedOverflowed,
+    changed: fallbacksChanged,
+  } = mergeFallbackUpperBoundChecks(
     primaryUpper,
     existingFallbacks,
     incomingCandidates,
+    initialOverflowed,
   );
-  if (check.boundedBeforeUserInput === true && !fallbacksChanged) {
+  const overflowChanged = combinedOverflowed !== priorOverflowed;
+  if (check.boundedBeforeUserInput === true && !fallbacksChanged && !overflowChanged) {
     return check;
   }
   const baseCheck = inner.baseCheck ?? inner;
-  const upperBoundList: ReadonlyArray<AcpPromptOutcomeCheck> =
-    combinedFallbacks.length === 0 ? [primaryUpper] : [primaryUpper, ...combinedFallbacks];
+  const upperBoundList: ReadonlyArray<
+    AcpPromptOutcomeCheck | typeof FALLBACK_UPPER_BOUND_OVERFLOW_SENTINEL
+  > = combinedOverflowed
+    ? [primaryUpper, FALLBACK_UPPER_BOUND_OVERFLOW_SENTINEL, ...combinedFallbacks]
+    : combinedFallbacks.length === 0
+      ? [primaryUpper]
+      : [primaryUpper, ...combinedFallbacks];
   const resolveUpperBounds = () => upperBoundList;
   const wrappedOwnUserInputIndex =
     inner.ownUserInputIndex === undefined
@@ -1060,6 +1089,7 @@ const boundOutcomeCheckBeforeUserInput = (
       boundedBeforeUserInput: true as const,
       upperBoundCheck: primaryUpper,
       ...(combinedFallbacks.length === 0 ? {} : { fallbackUpperBoundChecks: combinedFallbacks }),
+      ...(combinedOverflowed ? { fallbackUpperBoundOverflowed: true as const } : {}),
     },
     inner.baselineUnavailable === true ? { baselineUnavailable: true as const } : {},
     inner.minTurnStartIndex === undefined ? {} : { minTurnStartIndex: inner.minTurnStartIndex },
@@ -1078,6 +1108,7 @@ const resolveEntryOwnershipCheck = (entry: {
   readonly preserveForContinuation?: boolean;
   readonly upperBoundCheck?: AcpPromptOutcomeCheck | undefined;
   readonly fallbackUpperBoundChecks?: ReadonlyArray<AcpPromptOutcomeCheck>;
+  readonly fallbackUpperBoundOverflowed?: boolean;
 }): AcpPromptOutcomeCheck | undefined => {
   const source = wakeOwnershipCheckOf(entry.check);
   if (source === undefined) return undefined;
@@ -1089,6 +1120,7 @@ const resolveEntryOwnershipCheck = (entry: {
       boundOutcomeCheckToOwnUserInputIfNeeded(source),
       entry.upperBoundCheck,
       entry.fallbackUpperBoundChecks,
+      entry.fallbackUpperBoundOverflowed,
     );
   }
   return boundOutcomeCheckToOwnUserInputIfNeeded(source);
@@ -3065,8 +3097,14 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
-  /** Non-deferred superseded steers rejected on the wire before acquiring the callback permit. */
-  readonly wireRejectedSteerMessageIds: Array<MessageId>;
+  /** Deferred steers rejected on the wire before acquiring the callback permit (even after release/drain). */
+  readonly wireRejectedDeferredSteers: Array<PendingPromptSteer>;
+  /** Non-deferred steers rejected on the wire before acquiring the callback permit. */
+  readonly wireRejectedDirectSteers: Array<{
+    readonly messageId: MessageId;
+    readonly sequence: number;
+    emitted: boolean;
+  }>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
   /** The outcome check of the turn's latest prompt or continuation, checked before deferred completion. */
@@ -3135,6 +3173,7 @@ interface ActiveAcpTurn {
     preserveForContinuation?: boolean;
     upperBoundCheck?: AcpPromptOutcomeCheck | undefined;
     fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
+    fallbackUpperBoundOverflowed?: boolean;
     attachedTo?: ActiveAcpTurn["pendingUsageOutcomeChecks"] | null;
     attachedTurn?: ActiveAcpTurn | null;
     attachedPromptSequence?: number | null;
@@ -5155,6 +5194,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           preserveForContinuation: boolean;
           upperBoundCheck: AcpPromptOutcomeCheck | undefined;
           fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
+          fallbackUpperBoundOverflowed?: boolean;
           stepBound: number | undefined;
           observedOwnUserInputIndex: number | undefined;
           wakeGeneration: number;
@@ -5368,12 +5408,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const collected: Array<AcpPromptOutcomeCheck> = [];
           const seen = new Set<AcpPromptOutcomeCheck>();
-          const pushCandidate = (candidate: AcpPromptOutcomeCheck | undefined) => {
+          const pushCandidate = (
+            candidate: AcpPromptOutcomeCheck | undefined,
+            allowUncertainUpperBound = false,
+          ) => {
             const unwrapped = unwrapOutcomeCheck(candidate);
             if (
               unwrapped === undefined ||
               unwrapped.baselineUnavailable === true ||
-              unwrapped.noteSubsequentPrompt === undefined ||
+              (!allowUncertainUpperBound && unwrapped.noteSubsequentPrompt === undefined) ||
+              (allowUncertainUpperBound &&
+                unwrapped.noteSubsequentPrompt === undefined &&
+                upperBoundCandidateStatus(unwrapped) !== "uncertain") ||
               seen.has(unwrapped)
             ) {
               return;
@@ -5381,12 +5427,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             seen.add(unwrapped);
             collected.push(unwrapped);
           };
+          const pushUpperBounds = (owner: AcpPromptOutcomeCheck | undefined) => {
+            if (owner === undefined) return;
+            pushCandidate(owner.upperBoundCheck, true);
+            if (owner.fallbackUpperBoundChecks !== undefined) {
+              for (const fallback of owner.fallbackUpperBoundChecks) {
+                pushCandidate(fallback, true);
+              }
+            }
+          };
           for (const entry of pendingPostSettleOutcomeChecks) {
             if (!entry.retired && entry.sessionId === sessionId) {
-              pushCandidate(entry.upperBoundCheck);
+              pushCandidate(entry.upperBoundCheck, true);
               if (entry.fallbackUpperBoundChecks !== undefined) {
                 for (const fallback of entry.fallbackUpperBoundChecks) {
-                  pushCandidate(fallback);
+                  pushCandidate(fallback, true);
                 }
               }
               pushCandidate(entry.check);
@@ -5396,22 +5451,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const bufferedFailure = bufferedState.failure;
           if (bufferedFailure !== null && bufferedFailure.sessionId === sessionId) {
             pushCandidate(bufferedFailure.ownUserInputCheck);
-            pushCandidate(bufferedFailure.ownUserInputCheck?.upperBoundCheck);
+            pushUpperBounds(bufferedFailure.ownUserInputCheck);
           }
           for (const bounded of bufferedState.boundedFailures) {
             if (bounded.sessionId === sessionId) {
               pushCandidate(bounded.ownUserInputCheck);
-              pushCandidate(bounded.ownUserInputCheck.upperBoundCheck);
-              if (bounded.ownUserInputCheck.fallbackUpperBoundChecks !== undefined) {
-                for (const fallback of bounded.ownUserInputCheck.fallbackUpperBoundChecks) {
-                  pushCandidate(fallback);
-                }
-              }
+              pushUpperBounds(bounded.ownUserInputCheck);
             }
           }
           if (extra !== undefined) {
             for (const candidate of extra) {
               pushCandidate(candidate);
+              pushUpperBounds(candidate);
             }
           }
           return collected.length > 0 ? collected : undefined;
@@ -6560,8 +6611,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // either reports delivery unconfirmed on Stop or requeues the unread steer.
             if (everDispatched) yield* emitPendingSteer(context, steer);
           }
-          for (const messageId of context.wireRejectedSteerMessageIds.splice(0)) {
-            yield* emitSteerStatus(context, messageId, "pending");
+          for (const steer of context.wireRejectedDeferredSteers.splice(0)) {
+            if (yield* Deferred.isDone(steer.dispatched)) {
+              yield* emitPendingSteer(context, steer);
+            }
+          }
+          const remainingDirectSteers: Array<ActiveAcpTurn["wireRejectedDirectSteers"][number]> =
+            [];
+          for (const rejected of context.wireRejectedDirectSteers.splice(0)) {
+            if (rejected.emitted) continue;
+            if (context.promptSequence !== rejected.sequence || settledStatus === "completed") {
+              rejected.emitted = true;
+              yield* emitSteerStatus(context, rejected.messageId, "pending");
+            } else {
+              remainingDirectSteers.push(rejected);
+            }
+          }
+          if (remainingDirectSteers.length > 0) {
+            context.wireRejectedDirectSteers.push(...remainingDirectSteers);
           }
         });
 
@@ -10689,6 +10756,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             preserveForContinuation: boolean;
             upperBoundCheck: AcpPromptOutcomeCheck | undefined;
             fallbackUpperBoundChecks?: Array<AcpPromptOutcomeCheck>;
+            fallbackUpperBoundOverflowed?: boolean;
             stepBound: number | undefined;
             observedOwnUserInputIndex: number | undefined;
             wakeGeneration: number;
@@ -10719,10 +10787,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 stopBeforeUserInputAfter: () =>
                   pendingEntry.upperBoundCheck === undefined
                     ? undefined
-                    : pendingEntry.fallbackUpperBoundChecks === undefined ||
-                        pendingEntry.fallbackUpperBoundChecks.length === 0
-                      ? pendingEntry.upperBoundCheck
-                      : [pendingEntry.upperBoundCheck, ...pendingEntry.fallbackUpperBoundChecks],
+                    : pendingEntry.fallbackUpperBoundOverflowed === true
+                      ? [
+                          pendingEntry.upperBoundCheck,
+                          FALLBACK_UPPER_BOUND_OVERFLOW_SENTINEL,
+                          ...(pendingEntry.fallbackUpperBoundChecks ?? []),
+                        ]
+                      : pendingEntry.fallbackUpperBoundChecks === undefined ||
+                          pendingEntry.fallbackUpperBoundChecks.length === 0
+                        ? pendingEntry.upperBoundCheck
+                        : [pendingEntry.upperBoundCheck, ...pendingEntry.fallbackUpperBoundChecks],
                 onStepBound: (stepIndex) => {
                   pendingEntry.stepBound =
                     pendingEntry.stepBound === undefined
@@ -18638,7 +18712,59 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.appContextOffered = settle.appContext.before;
             }
           };
-          let queuedNonDeferredPending = false;
+          let directRejectRecord: ActiveAcpTurn["wireRejectedDirectSteers"][number] | undefined =
+            undefined;
+          const recordWireSteerRejection = Effect.fnUntraced(function* () {
+            if (settle.steerTrack === undefined) return;
+            const { trackedSteer, messageId, dispatched: steerDispatched } = settle.steerTrack;
+            if (trackedSteer !== undefined) {
+              trackedSteer.wireRejected = true;
+              trackedSteer.attemptDispatched = null;
+              if (!context.wireRejectedDeferredSteers.includes(trackedSteer)) {
+                context.wireRejectedDeferredSteers.push(trackedSteer);
+              }
+              return;
+            }
+            if (
+              directRejectRecord === undefined &&
+              !context.finalized &&
+              (yield* Deferred.isDone(steerDispatched))
+            ) {
+              directRejectRecord = { messageId, sequence, emitted: false };
+              context.wireRejectedDirectSteers.push(directRejectRecord);
+            }
+          });
+          const flushSerializedSteerRejection = Effect.fnUntraced(function* () {
+            if (settle.steerTrack === undefined) return;
+            const { trackedSteer, messageId, dispatched: steerDispatched } = settle.steerTrack;
+            if (trackedSteer !== undefined) {
+              trackedSteer.wireRejected = true;
+              trackedSteer.attemptDispatched = null;
+              const pendingIdx = context.pendingPromptSteers.indexOf(trackedSteer);
+              if (pendingIdx !== -1) context.pendingPromptSteers.splice(pendingIdx, 1);
+              const rejectedIdx = context.wireRejectedDeferredSteers.indexOf(trackedSteer);
+              if (rejectedIdx !== -1) context.wireRejectedDeferredSteers.splice(rejectedIdx, 1);
+              if (!context.finalized && (yield* Deferred.isDone(trackedSteer.dispatched))) {
+                yield* emitPendingSteer(context, trackedSteer);
+              }
+              return;
+            }
+            if (directRejectRecord !== undefined) {
+              const idx = context.wireRejectedDirectSteers.indexOf(directRejectRecord);
+              if (idx !== -1) context.wireRejectedDirectSteers.splice(idx, 1);
+            }
+            if (
+              !context.finalized &&
+              superseded() &&
+              (yield* Deferred.isDone(steerDispatched)) &&
+              directRejectRecord?.emitted !== true
+            ) {
+              if (directRejectRecord !== undefined) {
+                directRejectRecord.emitted = true;
+              }
+              yield* emitSteerStatus(context, messageId, "pending");
+            }
+          });
           return prompt(superseded).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
@@ -18653,29 +18779,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Deferred.succeed(settle.promptDispatchTrack.dispatched, undefined);
                 }
                 if (
-                  settle.steerTrack !== undefined &&
-                  (result.stopReason === "refusal" ||
-                    result.stopReason === "error" ||
-                    result.stopReason === "cancelled")
+                  result.stopReason === "refusal" ||
+                  result.stopReason === "error" ||
+                  result.stopReason === "cancelled"
                 ) {
-                  const {
-                    trackedSteer,
-                    messageId,
-                    dispatched: steerDispatched,
-                  } = settle.steerTrack;
-                  if (trackedSteer !== undefined) {
-                    trackedSteer.wireRejected = true;
-                    trackedSteer.attemptDispatched = null;
-                  } else if (
-                    !context.finalized &&
-                    superseded() &&
-                    (yield* Deferred.isDone(steerDispatched))
-                  ) {
-                    if (!context.wireRejectedSteerMessageIds.includes(messageId)) {
-                      context.wireRejectedSteerMessageIds.push(messageId);
-                    }
-                    queuedNonDeferredPending = true;
-                  }
+                  yield* recordWireSteerRejection();
                 }
                 if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
@@ -18722,37 +18830,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   if (
-                    settle.steerTrack !== undefined &&
-                    (result.stopReason === "refusal" ||
-                      result.stopReason === "error" ||
-                      result.stopReason === "cancelled")
+                    result.stopReason === "refusal" ||
+                    result.stopReason === "error" ||
+                    result.stopReason === "cancelled"
                   ) {
-                    const {
-                      trackedSteer,
-                      messageId,
-                      dispatched: steerDispatched,
-                    } = settle.steerTrack;
-                    if (trackedSteer !== undefined) {
-                      trackedSteer.wireRejected = true;
-                      trackedSteer.attemptDispatched = null;
-                      const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                      if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
-                      if (!context.finalized && (yield* Deferred.isDone(trackedSteer.dispatched))) {
-                        yield* emitPendingSteer(context, trackedSteer);
-                      }
-                    } else if (
-                      !context.finalized &&
-                      superseded() &&
-                      (yield* Deferred.isDone(steerDispatched))
-                    ) {
-                      const queuedIdx = context.wireRejectedSteerMessageIds.indexOf(messageId);
-                      if (queuedIdx !== -1) {
-                        context.wireRejectedSteerMessageIds.splice(queuedIdx, 1);
-                        yield* emitSteerStatus(context, messageId, "pending");
-                      } else if (!queuedNonDeferredPending) {
-                        yield* emitSteerStatus(context, messageId, "pending");
-                      }
-                    }
+                    yield* flushSerializedSteerRejection();
                   }
                   // Record delivery only for this runtime: a replacement can reuse the session id.
                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
@@ -19359,6 +19441,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
             Effect.catchCause((cause) =>
               Effect.gen(function* () {
+                if (!Cause.hasInterruptsOnly(cause)) {
+                  yield* recordWireSteerRejection();
+                }
                 yield* Deferred.succeed(settle.ownWireSettled, undefined);
                 if (!superseded() && !Cause.hasInterruptsOnly(cause)) {
                   yield* Deferred.succeed(context.promptWireSettled, undefined);
@@ -19402,6 +19487,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           settle.promptDispatchTrack.abortedBeforeSend,
                         );
                       }
+                    }
+                    if (!Cause.hasInterruptsOnly(cause)) {
+                      yield* flushSerializedSteerRejection();
                     }
                     rollbackOfferedAppContext();
                     if (
@@ -19890,7 +19978,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 turnOutcomeCheck: undefined,
                 steerBoundary: flavor.promptSteerBoundary?.(),
                 pendingPromptSteers: [],
-                wireRejectedSteerMessageIds: [],
+                wireRejectedDeferredSteers: [],
+                wireRejectedDirectSteers: [],
                 completedPreSteerReply: null,
                 latestOutcomeCheck: undefined,
                 capturedWakeFailure: undefined,
@@ -20600,9 +20689,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             entry.upperBoundCheck,
                             entry.fallbackUpperBoundChecks ?? [],
                             [upperBoundCheck],
+                            entry.fallbackUpperBoundOverflowed === true,
                           );
                           if (merged.changed) {
                             entry.fallbackUpperBoundChecks = merged.fallbacks;
+                            entry.fallbackUpperBoundOverflowed = merged.overflowed;
                           }
                         }
                       }
@@ -24125,6 +24216,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       const attempt = yield* Deferred.make<void, never>();
                       trackedSteer.wireRejected = false;
                       trackedSteer.attemptDispatched = attempt;
+                      const rejectedIdx = context.wireRejectedDeferredSteers.indexOf(trackedSteer);
+                      if (rejectedIdx !== -1) {
+                        context.wireRejectedDeferredSteers.splice(rejectedIdx, 1);
+                      }
                       const forward = yield* Deferred.await(attempt).pipe(
                         Effect.andThen(Deferred.succeed(dispatched, undefined)),
                         Effect.forkIn(sessionScope),
@@ -24149,25 +24244,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const steerOwnWireSettled = yield* Deferred.make<void, never>();
                     yield* followPrompt(
                       context,
-                      (superseded) => {
-                        const signalTerminalSteerWireSettled = (
-                          error: EffectAcpErrors.AcpError,
-                          allowBusyRetry: boolean,
-                        ) =>
-                          allowBusyRetry &&
-                          isAgentBusyPromptError(error) &&
-                          !context.interrupted &&
-                          !context.finalized &&
-                          !superseded()
-                            ? Effect.void
-                            : Deferred.succeed(steerOwnWireSettled, undefined).pipe(
-                                Effect.andThen(
-                                  superseded()
-                                    ? Effect.void
-                                    : Deferred.succeed(context.promptWireSettled, undefined),
-                                ),
-                              );
-                        return sendPromptWhenIdle(
+                      (superseded) =>
+                        sendPromptWhenIdle(
                           context,
                           () =>
                             runPromptAttempt({
@@ -24186,121 +24264,62 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   !superseded(),
                                 () => runPromptAttempt({ prompt: steerPrompt }),
                               ),
-                              Effect.tapError((error) =>
-                                signalTerminalSteerWireSettled(error, true).pipe(
-                                  Effect.andThen(
-                                    trackedSteer !== undefined
-                                      ? Effect.sync(() => {
-                                          trackedSteer.attemptDispatched = null;
-                                        }).pipe(
-                                          Effect.andThen(
-                                            runRuntimeCallbackAtGeneration(
-                                              generation,
-                                              Effect.gen(function* () {
-                                                trackedSteer.attemptDispatched = null;
-                                                // Output from an earlier reply may have released this steer
-                                                // while its rejected RPC was in flight: revert it to pending
-                                                // so a retry or failed settlement still accounts for it.
-                                                if (
-                                                  context.finalized ||
-                                                  superseded() ||
-                                                  trackedSteer.lastEmittedStatus !== "completed"
-                                                )
-                                                  return;
-                                                if (
-                                                  !context.pendingPromptSteers.includes(
-                                                    trackedSteer,
-                                                  )
-                                                ) {
-                                                  context.pendingPromptSteers.push(trackedSteer);
-                                                }
-                                                yield* emitPendingSteer(context, trackedSteer);
-                                              }),
-                                            ),
-                                          ),
-                                        )
-                                      : Effect.void,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          superseded,
-                        ).pipe(
-                          Effect.tapError((error) => {
-                            let queuedNonDeferredErrorPending = false;
-                            return signalTerminalSteerWireSettled(error, false).pipe(
-                              Effect.andThen(
-                                Effect.gen(function* () {
+                              Effect.tapError((error) => {
+                                const isRetryableBusy =
+                                  isAgentBusyPromptError(error) &&
+                                  !context.interrupted &&
+                                  !context.finalized &&
+                                  !superseded();
+                                if (!isRetryableBusy) {
                                   if (trackedSteer !== undefined) {
                                     trackedSteer.wireRejected = true;
                                     trackedSteer.attemptDispatched = null;
-                                  } else if (
-                                    trackSteer &&
-                                    context.steerBoundary !== undefined &&
-                                    !context.finalized &&
-                                    superseded() &&
-                                    (yield* Deferred.isDone(dispatched))
-                                  ) {
-                                    if (
-                                      !context.wireRejectedSteerMessageIds.includes(
-                                        turnInput.message.messageId,
-                                      )
-                                    ) {
-                                      context.wireRejectedSteerMessageIds.push(
-                                        turnInput.message.messageId,
-                                      );
-                                    }
-                                    queuedNonDeferredErrorPending = true;
                                   }
-                                }),
-                              ),
-                              Effect.andThen(
-                                trackSteer && context.steerBoundary !== undefined && superseded()
-                                  ? runRuntimeCallbackAtGeneration(
+                                  return Effect.void;
+                                }
+                                if (trackedSteer === undefined) return Effect.void;
+                                return Effect.sync(() => {
+                                  trackedSteer.attemptDispatched = null;
+                                  if (
+                                    trackedSteer.lastEmittedStatus === "completed" &&
+                                    !context.wireRejectedDeferredSteers.includes(trackedSteer)
+                                  ) {
+                                    context.wireRejectedDeferredSteers.push(trackedSteer);
+                                  }
+                                }).pipe(
+                                  Effect.andThen(
+                                    runRuntimeCallbackAtGeneration(
                                       generation,
                                       Effect.gen(function* () {
-                                        if (context.finalized) return;
-                                        if (trackedSteer !== undefined) {
-                                          trackedSteer.wireRejected = true;
-                                          trackedSteer.attemptDispatched = null;
-                                          const idx =
-                                            context.pendingPromptSteers.indexOf(trackedSteer);
-                                          if (idx !== -1)
-                                            context.pendingPromptSteers.splice(idx, 1);
-                                          if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                            yield* emitPendingSteer(context, trackedSteer);
-                                          }
-                                        } else if (yield* Deferred.isDone(dispatched)) {
-                                          const queuedIdx =
-                                            context.wireRejectedSteerMessageIds.indexOf(
-                                              turnInput.message.messageId,
-                                            );
-                                          if (queuedIdx !== -1) {
-                                            context.wireRejectedSteerMessageIds.splice(
-                                              queuedIdx,
-                                              1,
-                                            );
-                                            yield* emitSteerStatus(
-                                              context,
-                                              turnInput.message.messageId,
-                                              "pending",
-                                            );
-                                          } else if (!queuedNonDeferredErrorPending) {
-                                            yield* emitSteerStatus(
-                                              context,
-                                              turnInput.message.messageId,
-                                              "pending",
-                                            );
-                                          }
+                                        trackedSteer.attemptDispatched = null;
+                                        // Output from an earlier reply may have released this steer
+                                        // while its rejected RPC was in flight: revert it to pending
+                                        // so a retry or failed settlement still accounts for it.
+                                        if (
+                                          context.finalized ||
+                                          trackedSteer.lastEmittedStatus !== "completed"
+                                        )
+                                          return;
+                                        const rejectedIdx =
+                                          context.wireRejectedDeferredSteers.indexOf(trackedSteer);
+                                        if (rejectedIdx !== -1) {
+                                          context.wireRejectedDeferredSteers.splice(rejectedIdx, 1);
                                         }
+                                        if (
+                                          !superseded() &&
+                                          !context.pendingPromptSteers.includes(trackedSteer)
+                                        ) {
+                                          context.pendingPromptSteers.push(trackedSteer);
+                                        }
+                                        yield* emitPendingSteer(context, trackedSteer);
                                       }),
-                                    )
-                                  : Effect.void,
-                              ),
-                            );
-                          }),
-                        );
-                      },
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          superseded,
+                        ),
                       {
                         generation,
                         checkPromptOutcome: effectiveOutcomeCheck,

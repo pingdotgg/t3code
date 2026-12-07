@@ -5096,6 +5096,220 @@ describe("watchAntigravityPromptOutcome", () => {
         "502 Bad Gateway",
         "strict wake bounded by absent A must stay proven absent (not ambiguous) after C freezes the chain",
       );
+
+      // Partial compaction keeps the compacted anchor floor on reread when B and C remain uncompacted.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const partialCompactBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const partialCompactEntryX = {
+        needle: "partial-compact-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialCompactEntryA = {
+        needle: "partial-compact-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialCompactEntryB = {
+        needle: "partial-compact-b",
+        settled: false,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const partialCompactEntryC = {
+        needle: "partial-compact-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialCompactChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          partialCompactEntryX,
+          partialCompactEntryA,
+          partialCompactEntryB,
+          partialCompactEntryC,
+        ],
+      };
+      const partialCompactBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        partialCompactBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: partialCompactBase,
+          promptSequence: { chain: partialCompactChain, targetIndex: 2 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("partial-compact-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("partial-compact-a")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* partialCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: partialCompactEntryC,
+          },
+        ),
+        "first fallback steer C lookup must exclude X's 502 while partially compacting X and A",
+      );
+      assert.equal(partialCompactChain.baseIndex, 2);
+      assert.isDefined(partialCompactChain.anchorStartIndex);
+      assert.equal(
+        yield* partialCompactBCheck.errorExclusionIndex!(1, {
+          targetSequenceEntry: partialCompactEntryC,
+        }),
+        partialCompactChain.anchorStartIndex,
+        "reread after partial compaction must preserve A's compacted anchor as C's errorExclusionIndex",
+      );
+      assert.isUndefined(
+        yield* partialCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: partialCompactEntryC,
+          },
+        ),
+        "reread after partial compaction must not leak X's 502 when B and C have no rows yet",
+      );
+
+      // Fallback upper-bound overflow sentinel blocks jumping past an evicted uncertain fallback.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const overflowWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const overflowPrimaryChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "overflow-primary-absent",
+            settled: false,
+            maybeRejected: false,
+            confirmedAbsent: true,
+          },
+        ],
+      };
+      const overflowPrimaryCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      overflowPrimaryCheck.attachPromptSequence!({
+        chain: overflowPrimaryChain,
+        targetEntry: overflowPrimaryChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      const overflowFallback1Check = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const overflowFallback1Chain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "overflow-fallback-1",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      overflowFallback1Check.attachPromptSequence!({
+        chain: overflowFallback1Chain,
+        targetEntry: overflowFallback1Chain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: overflowPrimaryChain,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-fallback-1")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+      ]);
+      const overflowFallback2Check = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const overflowFallback2Chain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "overflow-fallback-2",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      overflowFallback2Check.attachPromptSequence!({
+        chain: overflowFallback2Chain,
+        targetEntry: overflowFallback2Chain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: overflowFallback1Chain,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-fallback-2")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const overflowSentinel = { upperBoundOverflow: true as const };
+      assert.isUndefined(
+        yield* overflowWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => [
+              overflowPrimaryCheck,
+              overflowSentinel,
+              overflowFallback2Check,
+            ],
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict check must stop at the overflow sentinel instead of jumping to fallback #2 and leaking fallback #1's 502",
+      );
+      assert.isUndefined(
+        yield* overflowWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => [
+              overflowPrimaryCheck,
+              overflowSentinel,
+              overflowFallback2Check,
+            ],
+            requireUserInputUpperBound: false,
+          },
+        ),
+        "non-strict check must also stop at the overflow sentinel instead of leaking fallback #1's 502",
+      );
+      assert.isUndefined(
+        yield* overflowWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => [
+              overflowFallback1Check,
+              overflowSentinel,
+              overflowFallback2Check,
+            ],
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "a found primary before the overflow sentinel must still bound cleanly at the primary",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
