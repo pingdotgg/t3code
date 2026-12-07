@@ -1,9 +1,11 @@
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -16,6 +18,7 @@ import {
   CodexShadowHomePathConflictError,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  migrateLegacyManagedRolloutByThreadId,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -421,13 +424,11 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             { mode: "configOverlay", modelProvider: "openai_token_sharing" },
           );
 
-          // First and second runs both succeed without symlink privileges, keeping sessions/auth isolated.
-          for (let pass = 0; pass < 2; pass += 1) {
-            yield* materializeCodexShadowHome(layout).pipe(
-              Effect.provideService(FileSystem.FileSystem, epermFs),
-              Effect.provideService(HostProcess.Platform, "win32"),
-            );
-          }
+          // First run creates junctions for dirs and hash-tracked copies for files, keeping sessions/auth isolated.
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
 
           expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
             'model = "gpt-5.4"\n',
@@ -439,6 +440,195 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* realFs.exists(path.join(shadowHome, "plugins"))).toBe(true);
           expect(yield* realFs.exists(path.join(shadowHome, "sessions"))).toBe(false);
           expect(yield* realFs.exists(path.join(shadowHome, "auth.json"))).toBe(false);
+
+          // Atomically replacing shared config.toml via rename refreshes the shadow copy on next setup.
+          const tmpConfig = path.join(sharedHome, "config.toml.next");
+          yield* writeTextFile(tmpConfig, 'model = "gpt-5.5"\n');
+          yield* realFs.rename(tmpConfig, path.join(sharedHome, "config.toml"));
+          // Locally editing shadow AGENTS.md preserves the edit across source updates and removal/re-creation.
+          yield* writeTextFile(path.join(shadowHome, "AGENTS.md"), "# Local edit\n");
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Upstream edit\n");
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.5"\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Local edit\n",
+          );
+
+          // Removing shared files removes unmodified copies while keeping locally edited copies owned.
+          yield* realFs.remove(path.join(sharedHome, "config.toml"));
+          yield* realFs.remove(path.join(sharedHome, "AGENTS.md"));
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Local edit\n",
+          );
+          // Re-adding shared AGENTS.md keeps the local edit without triggering an entry conflict.
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Re-added\n");
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Local edit\n",
+          );
+
+          // An unrelated pre-existing untracked shadow file still raises an entry conflict.
+          const conflictShadow = path.join(shadowRoot, "conflict-shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "shared"\n');
+          yield* writeTextFile(path.join(conflictShadow, "config.toml"), 'model = "untracked"\n');
+          const conflictLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: conflictShadow }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          const conflictErr = yield* materializeCodexShadowHome(conflictLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(conflictErr).toBeInstanceOf(CodexShadowHomeEntryConflictError);
+        }),
+    );
+
+    it.effect(
+      "migrates a single legacy managed rollout (and its history_base) on demand without touching unrelated sessions",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-ondemand-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-ondemand-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          const targetId = "019a5f00-0000-7000-8000-000000000010";
+          const baseId = "019a5f00-0000-7000-8000-000000000009";
+          const otherManagedId = "019a5f00-0000-7000-8000-000000000011";
+          const standardOpenAiId = "019a5f00-0000-7000-8000-000000000012";
+          const legacyMtimeMs = Date.parse("2026-08-01T00:00:00.000Z");
+
+          const targetPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            `rollout-2026-12-06T00-00-00-${targetId}.jsonl.zst`,
+          );
+          const basePath = path.join(
+            sharedHome,
+            "archived_sessions",
+            `rollout-2026-12-05T00-00-00-${baseId}.jsonl`,
+          );
+          const otherManagedPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            `rollout-2026-12-06T00-00-01-${otherManagedId}.jsonl`,
+          );
+          const standardPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            `rollout-2026-12-06T00-00-02-${standardOpenAiId}.jsonl`,
+          );
+
+          yield* realFs.makeDirectory(path.dirname(targetPath), { recursive: true });
+          yield* realFs.writeFile(
+            targetPath,
+            NodeZlib.zstdCompressSync(
+              Buffer.from(
+                `${JSON.stringify({
+                  type: "session_meta",
+                  payload: {
+                    id: targetId,
+                    model_provider: "openai_token_sharing",
+                    base_instructions: { text: "x".repeat(72 * 1024) },
+                    history_base: { thread_id: baseId },
+                  },
+                })}\n{"type":"event_msg"}\n`,
+                "utf8",
+              ),
+            ),
+          );
+          yield* realFs.utimes(targetPath, legacyMtimeMs / 1000, legacyMtimeMs / 1000);
+          yield* writeTextFile(
+            basePath,
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: baseId, model_provider: "openai_token_sharing" },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            otherManagedPath,
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: otherManagedId, model_provider: "openai_token_sharing" },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            standardPath,
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: standardOpenAiId, model_provider: "openai" },
+            })}\n`,
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          // Standard openai threads are never migrated.
+          expect(yield* migrateLegacyManagedRolloutByThreadId(layout, standardOpenAiId)).toBe(
+            false,
+          );
+          // Requested managed thread and its archived history_base are migrated with preserved mtime;
+          // unrequested managed threads remain untouched.
+          expect(yield* migrateLegacyManagedRolloutByThreadId(layout, targetId)).toBe(true);
+          const migratedTarget = path.join(
+            shadowHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            `rollout-2026-12-06T00-00-00-${targetId}.jsonl.zst`,
+          );
+          const migratedBase = path.join(
+            shadowHome,
+            "archived_sessions",
+            `rollout-2026-12-05T00-00-00-${baseId}.jsonl`,
+          );
+          expect(yield* realFs.exists(migratedTarget)).toBe(true);
+          expect(yield* realFs.exists(migratedBase)).toBe(true);
+          expect(Option.getOrUndefined((yield* realFs.stat(migratedTarget)).mtime)?.getTime()).toBe(
+            legacyMtimeMs,
+          );
+          expect(
+            yield* realFs.exists(
+              path.join(
+                shadowHome,
+                "sessions",
+                "2026",
+                "12",
+                "06",
+                `rollout-2026-12-06T00-00-01-${otherManagedId}.jsonl`,
+              ),
+            ),
+          ).toBe(false);
+          // Re-running does not overwrite the already-migrated rollout and returns false.
+          expect(yield* migrateLegacyManagedRolloutByThreadId(layout, targetId)).toBe(false);
         }),
     );
 

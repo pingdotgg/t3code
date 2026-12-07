@@ -136,8 +136,10 @@ import {
 } from "../../provider/CodexMcpElicitation.ts";
 import { resolveManagedCodexHomeLayout } from "../../provider/CodexManagedHome.ts";
 import {
+  type CodexHomeLayout,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  migrateLegacyManagedRolloutByThreadId,
   resolveCodexHomeLayout,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
@@ -2224,6 +2226,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
+    homeLayout,
     // Managed setup runs its private runtime, so only an existing Codex looks on the vendor PATH.
     environment:
       config.setupMode === "managed"
@@ -2243,6 +2246,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
 export interface CodexAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
+  readonly homeLayout?: CodexHomeLayout;
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
@@ -2269,7 +2273,17 @@ export interface CodexAdapterV2Options {
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
+  const path = yield* Path.Path;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const isMissingCodexRolloutError = (message: string) =>
+    /\bno rollout found for thread id\b|\bthread not found\b/i.test(message);
+  const migrateLegacyRolloutIfManaged = (threadId: string) =>
+    adapterOptions.homeLayout === undefined
+      ? Effect.succeed(false)
+      : migrateLegacyManagedRolloutByThreadId(adapterOptions.homeLayout, threadId).pipe(
+          Effect.provideService(FileSystem.FileSystem, adapterOptions.fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -8378,7 +8392,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           params: Record<string, unknown>,
         ) {
           const resume = client.raw.request("thread/resume", { threadId, ...params });
-          return yield* resume.pipe(
+          const attemptResume = resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
@@ -8396,6 +8410,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }
                 return Effect.fail(cause);
               },
+            }),
+          );
+          return yield* attemptResume.pipe(
+            Effect.catchTags({
+              CodexAppServerRequestError: (cause) =>
+                isMissingCodexRolloutError(cause.errorMessage)
+                  ? migrateLegacyRolloutIfManaged(threadId).pipe(
+                      Effect.flatMap((migrated) => (migrated ? attemptResume : Effect.fail(cause))),
+                    )
+                  : Effect.fail(cause),
             }),
             Effect.tap(() => Effect.sync(() => pinStdioMcpServers(threadId, stdioMcpServers))),
           );
@@ -9967,8 +9991,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readThreadSnapshot: Effect.fn("CodexAdapterV2.readThreadSnapshot")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
+              const read = client.request("thread/read", { threadId, includeTurns: true });
               const response = yield* ensureInitialized.pipe(
-                Effect.andThen(client.request("thread/read", { threadId, includeTurns: true })),
+                Effect.andThen(
+                  read.pipe(
+                    Effect.catchTags({
+                      CodexAppServerRequestError: (cause) =>
+                        isMissingCodexRolloutError(cause.errorMessage)
+                          ? migrateLegacyRolloutIfManaged(threadId).pipe(
+                              Effect.flatMap((migrated) => (migrated ? read : Effect.fail(cause))),
+                            )
+                          : Effect.fail(cause),
+                    }),
+                  ),
+                ),
               );
               return {
                 providerThread: {
@@ -10213,15 +10249,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     : { runtimePolicy: threadInput.runtimePolicy }),
                 }),
               });
+              const attemptFork = fork.pipe(
+                Effect.catchTags({
+                  CodexAppServerRequestError: (cause) =>
+                    /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
+                      ? client.raw
+                          .request("thread/unarchive", { threadId })
+                          .pipe(Effect.andThen(fork))
+                      : Effect.fail(cause),
+                }),
+              );
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
-                  fork.pipe(
+                  attemptFork.pipe(
                     Effect.catchTags({
                       CodexAppServerRequestError: (cause) =>
-                        /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                          ? client.raw
-                              .request("thread/unarchive", { threadId })
-                              .pipe(Effect.andThen(fork))
+                        isMissingCodexRolloutError(cause.errorMessage)
+                          ? migrateLegacyRolloutIfManaged(threadId).pipe(
+                              Effect.flatMap((migrated) =>
+                                migrated ? attemptFork : Effect.fail(cause),
+                              ),
+                            )
                           : Effect.fail(cause),
                     }),
                   ),

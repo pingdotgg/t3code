@@ -1,8 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows without Developer Mode needs directory junctions and file hard links.
+// @effect-diagnostics nodeBuiltinImport:off - Effect's symlink has no type argument, Windows needs junctions without elevation, and on-demand rollout migration needs exclusive links plus streaming zstd header reads.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeStringDecoder from "node:string_decoder";
+import * as NodeZlib from "node:zlib";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -147,6 +152,52 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
 // config names the original home, so shadow homes must override it through their .tmp link.
 const BUNDLED_MARKETPLACE = "openai-bundled";
 const BUNDLED_MARKETPLACES_DIR = "bundled-marketplaces";
+const SHARED_CONFIG_COPIES_MANIFEST = ".t3-shared-config-copies.json";
+const LEGACY_ROLLOUT_SUBDIRECTORIES = ["sessions", "archived_sessions"] as const;
+const COMPRESSED_ROLLOUT_SUFFIX = ".jsonl.zst";
+const MAX_ROLLOUT_HEADER_BYTES = 16 * 1024 * 1024;
+const SAFE_THREAD_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+const SharedConfigCopyHashesSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Array(Schema.String)),
+);
+const decodeSharedConfigCopyHashes = Schema.decodeUnknownOption(SharedConfigCopyHashesSchema);
+const encodeSharedConfigCopyHashes = Schema.encodeSync(SharedConfigCopyHashesSchema);
+
+const RolloutSessionMetaLineSchema = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("session_meta"),
+    payload: Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      session_id: Schema.optionalKey(Schema.String),
+      model_provider: Schema.optionalKey(Schema.String),
+      history_base: Schema.optionalKey(
+        Schema.Struct({
+          thread_id: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  }),
+);
+const decodeRolloutSessionMetaLine = Schema.decodeUnknownOption(RolloutSessionMetaLineSchema);
+
+const sha256Hex = (content: string) =>
+  NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex");
+
+const isRolloutFileName = (entryName: string) =>
+  entryName.endsWith(".jsonl") || entryName.endsWith(COMPRESSED_ROLLOUT_SUFFIX);
+
+const siblingRolloutPath = (filePath: string) =>
+  filePath.endsWith(COMPRESSED_ROLLOUT_SUFFIX)
+    ? filePath.slice(0, -".zst".length)
+    : `${filePath}.zst`;
+
+const matchesRolloutThreadId = (entryName: string, threadId: string) =>
+  isRolloutFileName(entryName) &&
+  (entryName.includes(`-${threadId}.`) ||
+    entryName.includes(`-${threadId}_`) ||
+    entryName === `${threadId}.jsonl` ||
+    entryName === `${threadId}${COMPRESSED_ROLLOUT_SUFFIX}`);
 
 const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
 
@@ -220,6 +271,8 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
       "remove",
       "symlink",
       "stat",
+      "readFile",
+      "writeFile",
       "copyFile",
     ]),
     path: Schema.String,
@@ -360,12 +413,55 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+const persistSharedConfigCopyHashes = Effect.fn("CodexHomeLayout.persistSharedConfigCopyHashes")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly manifestPath: string;
+    readonly copiedFiles: ReadonlyMap<string, ReadonlyArray<string>>;
+  }): Effect.fn.Return<void, CodexShadowHomeError> {
+    if (input.copiedFiles.size === 0) {
+      yield* input.fileSystem.remove(input.manifestPath).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.void
+              : new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "remove",
+                  path: input.manifestPath,
+                  cause,
+                }),
+        }),
+      );
+      return;
+    }
+    const encoded = encodeSharedConfigCopyHashes(Object.fromEntries(input.copiedFiles));
+    yield* input.fileSystem.writeFileString(input.manifestPath, encoded).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "writeFile",
+            path: input.manifestPath,
+            cause,
+          }),
+      }),
+    );
+  },
+);
+
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
   readonly mode: "authOverlay" | "configOverlay";
+  readonly copiedFiles?: Map<string, ReadonlyArray<string>>;
+  readonly manifestPath?: string;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -405,22 +501,73 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       }),
     );
 
-  const linkFileWithoutSymlinkPrivilege = Effect.tryPromise({
-    try: () => NodeFSP.link(target, link),
-    catch: (cause) => ({ cause }),
-  }).pipe(
-    Effect.catch(({ cause }) => {
-      if (isAlreadyExistsError(cause)) return Effect.void;
-      const code = errorCode(cause);
-      // Cross-volume links (EXDEV) fall back to copying so the overlay remains usable.
-      if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
-        return input.fileSystem
-          .copyFile(target, link)
-          .pipe(Effect.mapError((copyCause) => fsError("copyFile", link, copyCause, target)));
+  const persistManifest = () =>
+    input.copiedFiles === undefined || input.manifestPath === undefined
+      ? Effect.void
+      : persistSharedConfigCopyHashes({
+          fileSystem: input.fileSystem,
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          manifestPath: input.manifestPath,
+          copiedFiles: input.copiedFiles,
+        });
+
+  const syncCopiedFile = Effect.gen(function* () {
+    const source = yield* input.fileSystem
+      .readFileString(target)
+      .pipe(Effect.mapError((cause) => fsError("readFile", target, cause)));
+    const sourceHash = sha256Hex(source);
+    const copiedFiles = input.copiedFiles;
+    const previousHashes = copiedFiles?.get(input.entryName);
+
+    if (previousHashes !== undefined) {
+      const current = yield* input.fileSystem.readFileString(link).pipe(
+        Effect.asSome,
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(Option.none<string>())
+              : Effect.fail(fsError("readFile", link, cause)),
+        }),
+      );
+      if (Option.isSome(current)) {
+        const currentHash = sha256Hex(current.value);
+        // Preserve independent local edits; only refresh copies matching a recorded baseline hash.
+        if (!previousHashes.includes(currentHash)) return;
+        if (currentHash === sourceHash) {
+          if (copiedFiles !== undefined && previousHashes.length > 1) {
+            copiedFiles.set(input.entryName, [sourceHash]);
+            yield* persistManifest();
+          }
+          return;
+        }
       }
-      return Effect.fail(fsError("symlink", link, cause, target));
-    }),
-  );
+    }
+
+    if (copiedFiles !== undefined) {
+      const stagedHashes = previousHashes
+        ? Array.from(new Set([...previousHashes, sourceHash]))
+        : [sourceHash];
+      // Record the target baseline hash before writing so an interrupted copy never looks untracked
+      // and never misclassifies an independent local edit as an unmodified copy.
+      copiedFiles.set(input.entryName, stagedHashes);
+      yield* persistManifest().pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (previousHashes === undefined) copiedFiles.delete(input.entryName);
+            else copiedFiles.set(input.entryName, previousHashes);
+          }),
+        ),
+      );
+    }
+    yield* input.fileSystem
+      .writeFileString(link, source)
+      .pipe(Effect.mapError((cause) => fsError("writeFile", link, cause, target)));
+    if (copiedFiles !== undefined) {
+      copiedFiles.set(input.entryName, [sourceHash]);
+      yield* persistManifest();
+    }
+  });
 
   const createLink: Effect.Effect<void, CodexShadowHomeError> = input.fileSystem
     .symlink(target, link)
@@ -451,7 +598,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
                           : Effect.fail(fsError("symlink", link, junctionCause, target)),
                       ),
                     )
-                  : linkFileWithoutSymlinkPrivilege,
+                  : syncCopiedFile,
               ),
             );
           }
@@ -461,18 +608,8 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     );
 
   if (state._tag === "NotSymlink") {
-    if (input.mode === "configOverlay" && platform === "win32") {
-      const [linkStat, targetStat] = yield* Effect.all([
-        input.fileSystem
-          .stat(link)
-          .pipe(Effect.mapError((statCause) => fsError("stat", link, statCause))),
-        input.fileSystem
-          .stat(target)
-          .pipe(Effect.mapError((statCause) => fsError("stat", target, statCause))),
-      ]);
-      if (linkStat.type === "File" && targetStat.type === "File") {
-        return;
-      }
+    if (input.mode === "configOverlay" && input.copiedFiles?.has(input.entryName)) {
+      return yield* syncCopiedFile;
     }
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
@@ -679,12 +816,75 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         }
       }
 
+      const copiedFilesManifestPath = path.join(effectiveHomePath, SHARED_CONFIG_COPIES_MANIFEST);
+      const initialCopiedFiles =
+        mode === "configOverlay"
+          ? yield* fileSystem.readFileString(copiedFilesManifestPath).pipe(
+              Effect.map((content) =>
+                Option.getOrElse(decodeSharedConfigCopyHashes(content), () => ({})),
+              ),
+              Effect.orElseSucceed((): Record<string, ReadonlyArray<string>> => ({})),
+            )
+          : {};
+      const copiedFiles = new Map<string, ReadonlyArray<string>>(
+        Object.entries(initialCopiedFiles),
+      );
+      let cleanupMutatedManifest = false;
+
       yield* Effect.forEach(
         shadowEntryNames,
         (entryName) => {
           if (entryName === "auth.json") return Effect.void;
           if (mode === "configOverlay") {
             if (entries.has(entryName)) return Effect.void;
+            if (copiedFiles.has(entryName)) {
+              const copiedPath = path.join(effectiveHomePath, entryName);
+              const knownHashes = copiedFiles.get(entryName) ?? [];
+              return Effect.gen(function* () {
+                const current = yield* fileSystem.readFileString(copiedPath).pipe(
+                  Effect.asSome,
+                  Effect.catchTags({
+                    PlatformError: (cause) =>
+                      cause.reason._tag === "NotFound"
+                        ? Effect.succeed(Option.none<string>())
+                        : Effect.fail(
+                            new CodexShadowHomeFileSystemError({
+                              sharedHomePath: layout.sharedHomePath,
+                              effectiveHomePath,
+                              operation: "readFile",
+                              path: copiedPath,
+                              entryName,
+                              cause,
+                            }),
+                          ),
+                  }),
+                );
+                if (Option.isNone(current)) {
+                  copiedFiles.delete(entryName);
+                  cleanupMutatedManifest = true;
+                  return;
+                }
+                if (knownHashes.includes(sha256Hex(current.value))) {
+                  yield* fileSystem.remove(copiedPath).pipe(
+                    Effect.catchTags({
+                      PlatformError: (cause) =>
+                        cause.reason._tag === "NotFound"
+                          ? Effect.void
+                          : new CodexShadowHomeFileSystemError({
+                              sharedHomePath: layout.sharedHomePath,
+                              effectiveHomePath,
+                              operation: "remove",
+                              path: copiedPath,
+                              entryName,
+                              cause,
+                            }),
+                    }),
+                  );
+                  copiedFiles.delete(entryName);
+                  cleanupMutatedManifest = true;
+                }
+              });
+            }
             return removeStaleSharedSymlink({
               fileSystem,
               sharedHomePath: layout.sharedHomePath,
@@ -705,6 +905,24 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         { discard: true },
       );
 
+      if (mode === "configOverlay") {
+        for (const entryName of copiedFiles.keys()) {
+          if (!entries.has(entryName) && !shadowEntryNames.includes(entryName)) {
+            copiedFiles.delete(entryName);
+            cleanupMutatedManifest = true;
+          }
+        }
+        if (cleanupMutatedManifest) {
+          yield* persistSharedConfigCopyHashes({
+            fileSystem,
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            manifestPath: copiedFilesManifestPath,
+            copiedFiles,
+          });
+        }
+      }
+
       yield* Effect.forEach(
         entries,
         (entryName) => {
@@ -717,6 +935,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             effectiveHomePath,
             entryName,
             mode,
+            ...(mode === "configOverlay"
+              ? { copiedFiles, manifestPath: copiedFilesManifestPath }
+              : {}),
           });
         },
         { discard: true },
@@ -754,6 +975,194 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       });
     }),
   );
+});
+
+const readRolloutFirstLine = (filePath: string) =>
+  Effect.promise(
+    () =>
+      new Promise<string | null>((resolve) => {
+        const compressed = filePath.endsWith(COMPRESSED_ROLLOUT_SUFFIX);
+        const fileStream = NodeFS.createReadStream(filePath);
+        const inputStream = compressed
+          ? fileStream.pipe(NodeZlib.createZstdDecompress())
+          : fileStream;
+        const decoder = new NodeStringDecoder.StringDecoder("utf8");
+        let lineBuffer = "";
+        let totalBytes = 0;
+        let settled = false;
+
+        const finish = (value: string | null) => {
+          if (settled) return;
+          settled = true;
+          fileStream.destroy();
+          if (inputStream !== fileStream) inputStream.destroy();
+          resolve(value);
+        };
+
+        const onError = () => finish(null);
+        fileStream.on("error", onError);
+        if (inputStream !== fileStream) inputStream.on("error", onError);
+
+        inputStream.on("data", (chunk: Buffer | string) => {
+          if (settled) return;
+          const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+          const newlineOffset = buf.indexOf(0x0a);
+          if (newlineOffset !== -1) {
+            totalBytes += newlineOffset;
+            if (totalBytes > MAX_ROLLOUT_HEADER_BYTES) {
+              finish(null);
+              return;
+            }
+            lineBuffer += decoder.write(buf.subarray(0, newlineOffset)) + decoder.end();
+            finish(lineBuffer.trim());
+            return;
+          }
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_ROLLOUT_HEADER_BYTES) {
+            finish(null);
+            return;
+          }
+          lineBuffer += decoder.write(buf);
+        });
+
+        inputStream.on("end", () => {
+          lineBuffer += decoder.end();
+          finish(lineBuffer.trim());
+        });
+      }),
+  );
+
+const publishMigratedRolloutExclusive = Effect.fn(
+  "CodexHomeLayout.publishMigratedRolloutExclusive",
+)(function* (sourcePath: string, destPath: string) {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* fileSystem
+    .makeDirectory(path.dirname(destPath), { recursive: true })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const tempPath = `${destPath}.${NodeCrypto.randomUUID()}.t3-migrate.tmp`;
+  return yield* Effect.promise(async () => {
+    try {
+      const sourceStat = await NodeFSP.stat(sourcePath);
+      await NodeFSP.copyFile(sourcePath, tempPath);
+      const tempStat = await NodeFSP.stat(tempPath);
+      await NodeFSP.utimes(tempPath, sourceStat.atime, sourceStat.mtime).catch(() => undefined);
+      try {
+        await NodeFSP.link(tempPath, destPath);
+      } catch (linkError) {
+        const code = errorCode(linkError);
+        if (code === "EEXIST") return false;
+        if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
+          await NodeFSP.copyFile(tempPath, destPath, NodeFS.constants.COPYFILE_EXCL);
+          const destStat = await NodeFSP.stat(destPath).catch(() => undefined);
+          if (destStat !== undefined && destStat.size === tempStat.size) {
+            await NodeFSP.utimes(destPath, sourceStat.atime, sourceStat.mtime).catch(
+              () => undefined,
+            );
+          }
+        } else {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await NodeFSP.unlink(tempPath).catch(() => undefined);
+    }
+  });
+});
+
+// On-demand single-thread migration: when resuming/reading/forking a pre-upgrade managed thread
+// whose rollout still sits in ~/.codex, copy only that verified thread (and any history_base)
+// into the isolated shadow home while leaving ~/.codex untouched.
+export const migrateLegacyManagedRolloutByThreadId = Effect.fn(
+  "CodexHomeLayout.migrateLegacyManagedRolloutByThreadId",
+)(function* (layout: CodexHomeLayout, threadId: string) {
+  const effectiveHomePath = layout.effectiveHomePath;
+  if (
+    layout.mode !== "configOverlay" ||
+    effectiveHomePath === undefined ||
+    layout.modelProvider === undefined ||
+    layout.sharedHomePath === effectiveHomePath ||
+    !SAFE_THREAD_ID_PATTERN.test(threadId)
+  ) {
+    return false;
+  }
+
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const pendingThreadIds: Array<string> = [threadId];
+  const visitedThreadIds = new Set<string>();
+  let migratedAny = false;
+
+  while (pendingThreadIds.length > 0) {
+    const currentId = pendingThreadIds.pop()!;
+    if (visitedThreadIds.has(currentId)) continue;
+    visitedThreadIds.add(currentId);
+
+    const pendingDirs = LEGACY_ROLLOUT_SUBDIRECTORIES.map((sub) => ({
+      sourceDir: path.join(layout.sharedHomePath, sub),
+      destDir: path.join(effectiveHomePath, sub),
+    }));
+
+    while (pendingDirs.length > 0) {
+      const dir = pendingDirs.pop()!;
+      const dirEntries = yield* fileSystem
+        .readDirectory(dir.sourceDir)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+      for (const entryName of dirEntries) {
+        const sourceEntry = path.join(dir.sourceDir, entryName);
+        const destEntry = path.join(dir.destDir, entryName);
+        const isSymlink = yield* fileSystem.readLink(sourceEntry).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (isSymlink) continue;
+
+        const stat = yield* fileSystem
+          .stat(sourceEntry)
+          .pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+        if (Option.isNone(stat)) continue;
+        if (stat.value.type === "Directory") {
+          pendingDirs.push({ sourceDir: sourceEntry, destDir: destEntry });
+          continue;
+        }
+        if (stat.value.type !== "File" || !matchesRolloutThreadId(entryName, currentId)) {
+          continue;
+        }
+
+        const firstLine = yield* readRolloutFirstLine(sourceEntry);
+        if (firstLine === null || firstLine.length === 0) continue;
+        const meta = decodeRolloutSessionMetaLine(firstLine);
+        if (Option.isNone(meta)) continue;
+        const payload = meta.value.payload;
+        const rolloutId = payload.id ?? payload.session_id;
+        if (payload.model_provider !== layout.modelProvider || rolloutId !== currentId) {
+          continue;
+        }
+
+        const baseId = payload.history_base?.thread_id;
+        if (baseId !== undefined && SAFE_THREAD_ID_PATTERN.test(baseId)) {
+          pendingThreadIds.push(baseId);
+        }
+
+        const destOrSiblingExists =
+          (yield* fileSystem.exists(destEntry).pipe(Effect.orElseSucceed(() => false))) ||
+          (yield* fileSystem
+            .exists(siblingRolloutPath(destEntry))
+            .pipe(Effect.orElseSucceed(() => false)));
+        if (destOrSiblingExists) continue;
+
+        if (yield* publishMigratedRolloutExclusive(sourceEntry, destEntry)) {
+          migratedAny = true;
+        }
+      }
+    }
+  }
+
+  return migratedAny;
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

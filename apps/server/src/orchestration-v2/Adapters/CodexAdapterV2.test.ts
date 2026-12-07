@@ -47,6 +47,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -1510,6 +1511,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    homeLayout?: CodexAdapterV2.CodexAdapterV2Options["homeLayout"],
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1574,6 +1576,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
         ...(models ? { models } : {}),
+        ...(homeLayout ? { homeLayout } : {}),
         digest: yield* Digest.Digest,
         fileSystem,
         idAllocator,
@@ -5043,6 +5046,127 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "migrates a pre-upgrade managed rollout on demand and retries thread/resume with the same native ID",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-mig-shared-" });
+        const shadowHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-mig-shadow-" });
+        const nativeThreadId = "019a5f00-0000-7000-8000-000000000099";
+        const sharedRollout = path.join(
+          sharedHome,
+          "sessions",
+          "2026",
+          "12",
+          "06",
+          `rollout-2026-12-06T00-00-00-${nativeThreadId}.jsonl`,
+        );
+        yield* fs.makeDirectory(path.dirname(sharedRollout), { recursive: true });
+        yield* fs.writeFileString(
+          sharedRollout,
+          `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: nativeThreadId, model_provider: "openai_token_sharing" },
+          })}\n`,
+        );
+
+        const params = {
+          threadId: nativeThreadId,
+          excludeTurns: true,
+          cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+          model: CODEX_TEST_MODEL_SELECTION.model,
+          config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+        };
+        const entries: Array<CodexReplay.CodexAppServerReplayEntry> = [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "unused-turn",
+            prompt: "unused-prompt",
+          }).slice(0, 5),
+          {
+            type: "expect_outbound",
+            label: "initial resume misses rollout in isolated home",
+            frame: { id: 3, method: "thread/resume", params },
+          },
+          {
+            type: "emit_inbound",
+            label: "missing rollout error",
+            frame: {
+              id: 3,
+              error: { code: -32600, message: `no rollout found for thread id ${nativeThreadId}` },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "retry resume after on-demand migration",
+            frame: { id: 4, method: "thread/resume", params },
+          },
+          {
+            type: "emit_inbound",
+            label: "retry succeeds with same native id",
+            frame: {
+              id: 4,
+              result: {
+                thread: {
+                  id: nativeThreadId,
+                  updatedAt: 1782622450,
+                  turns: [{ type: "unknown-history-item" }],
+                },
+              },
+            },
+          },
+        ];
+
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: "on-demand-managed-migration", entries }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            mode: "configOverlay",
+            sharedHomePath: sharedHome,
+            effectiveHomePath: shadowHome,
+            continuationKey: `codex:home:${shadowHome}:provider:openai_token_sharing`,
+            modelProvider: "openai_token_sharing",
+          },
+        );
+        const resumed = yield* harness.runtime.resumeThread({
+          providerThread: harness.providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+        assert.isTrue(
+          yield* fs.exists(
+            path.join(
+              shadowHome,
+              "sessions",
+              "2026",
+              "12",
+              "06",
+              `rollout-2026-12-06T00-00-00-${nativeThreadId}.jsonl`,
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
