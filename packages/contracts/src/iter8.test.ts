@@ -185,6 +185,29 @@ it("round-trips an open-card key with colons in the URL", () => {
   expect(parseIter8OpenCardKey(key)).toStrictEqual({ turnItemId: "tool-1", url });
 });
 
+it("round-trips a colon-joined provider item id and an https URL with path, query and fragment", () => {
+  const turnItemId = "turn-item:provider:claudeAgent:native-item:toolu_1";
+  const httpsUrl = "https://example.com/a/b:c?x=1&y=http://z:80#frag:1";
+  const key = iter8OpenCardKey(turnItemId, httpsUrl);
+  expect(key).toBe(
+    "open:turn-item%3Aprovider%3AclaudeAgent%3Anative-item%3Atoolu_1:https://example.com/a/b:c?x=1&y=http://z:80#frag:1",
+  );
+  expect(parseIter8OpenCardKey(key)).toStrictEqual({ turnItemId, url: httpsUrl });
+});
+
+it("round-trips a turn item id containing percent signs and punctuation", () => {
+  const turnItemId = "100%:a b/c?d#e%3A";
+  expect(parseIter8OpenCardKey(iter8OpenCardKey(turnItemId, url))).toStrictEqual({
+    turnItemId,
+    url,
+  });
+});
+
+it("rejects a key whose turn item id is malformed percent-encoding", () => {
+  expect(parseIter8OpenCardKey("open:%E0%A4%A:http://pg1.localhost:4173/")).toBeNull();
+  expect(parseIter8OpenCardKey("open:100%:http://pg1.localhost:4173/")).toBeNull();
+});
+
 it("rejects a key without the open-card prefix", () => {
   const withoutPrefix = iter8OpenCardKey("tool-1", url).slice(ITER8_OPEN_CARD_KEY_PREFIX.length);
   expect(withoutPrefix.startsWith(ITER8_OPEN_CARD_KEY_PREFIX)).toBe(false);

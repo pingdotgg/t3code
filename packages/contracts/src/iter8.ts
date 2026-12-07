@@ -183,7 +183,7 @@ export type Iter8SendRoundInput = typeof Iter8SendRoundInput.Type;
 export const ITER8_OPEN_CARD_KEY_PREFIX = "open:";
 
 export function iter8OpenCardKey(turnItemId: string, url: string): string {
-  return `${ITER8_OPEN_CARD_KEY_PREFIX}${turnItemId}:${url}`;
+  return `${ITER8_OPEN_CARD_KEY_PREFIX}${encodeURIComponent(turnItemId)}:${url}`;
 }
 
 export function parseIter8OpenCardKey(key: string): { turnItemId: string; url: string } | null {
@@ -191,7 +191,14 @@ export function parseIter8OpenCardKey(key: string): { turnItemId: string; url: s
   const start = ITER8_OPEN_CARD_KEY_PREFIX.length;
   const separator = key.indexOf(":", start);
   if (separator <= start || separator === key.length - 1) return null;
-  return { turnItemId: key.slice(start, separator), url: key.slice(separator + 1) };
+  try {
+    return {
+      turnItemId: decodeURIComponent(key.slice(start, separator)),
+      url: key.slice(separator + 1),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const Iter8SendRefusal = Schema.Literals(["session-gone", "stale-generation", "no-pairing"]);
