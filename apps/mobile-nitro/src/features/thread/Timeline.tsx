@@ -461,11 +461,8 @@ const UserMessage = memo(function UserMessage(props: {
   const bubbleAttachments =
     fileCards !== null
       ? []
-      : attachments.filter(
-          (attachment) =>
-            !(standaloneMedia && isMediaAttachment(attachment)) &&
-            (isImageAttachment(attachment) || !inlineAttachmentIds.has(attachment.id)),
-        );
+      : // A referenced file reads as a plain label in the text, so its card stays to open it.
+        attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const bubbleImages = bubbleAttachments.filter(isImageAttachment);
   return (
     <View>

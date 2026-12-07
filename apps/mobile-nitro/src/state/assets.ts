@@ -49,6 +49,34 @@ export function useAssetUrlState(
   );
 }
 
+/**
+ * `useAssetUrlState` outside React: `onChange` gets each state until the returned stop runs, so a
+ * URL refused while offline arrives once the host reconnects.
+ */
+export function watchAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  onChange: (state: AssetUrlState) => void,
+): () => void {
+  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  const emit = () => {
+    const connection = appAtomRegistry.get(connectionAtom);
+    onChange(
+      assetUrlStateFromResult(
+        appAtomRegistry.get(atom) as Parameters<typeof assetUrlStateFromResult>[0],
+        connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+      ),
+    );
+  };
+  const stopUrl = appAtomRegistry.subscribe(atom, emit);
+  const stopConnection = appAtomRegistry.subscribe(connectionAtom, emit, { immediate: true });
+  return () => {
+    stopUrl();
+    stopConnection();
+  };
+}
+
 /** A signed URL for `resource` on the environment, or null while it is minted or refused. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
@@ -58,21 +86,17 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
-/**
- * Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. With
- * `refresh: false` a URL already minted is reused, so views showing it keep their image.
- */
+/** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */
 export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
-  options: { readonly refresh?: boolean } = {},
 ): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
   const result = await executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",
-    refresh: options.refresh ?? true,
+    refresh: true,
     reportFailure: false,
   });
   if (result._tag === "Failure") return null;

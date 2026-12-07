@@ -3,7 +3,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl } from "../../state/assets.ts";
+import { watchAssetUrlState } from "../../state/assets.ts";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
@@ -32,6 +32,7 @@ export function openImagePreview(
   if (items.length === 0) return;
   const selectedIndex = "items" in params ? (params.initialIndex ?? 0) : 0;
   const token = ++presentation;
+  const stops: Array<() => void> = [];
   presentImageViewer(
     items.map((item, index) => {
       const source = sources[index] ?? undefined;
@@ -43,19 +44,20 @@ export function openImagePreview(
     }),
     Math.max(0, Math.min(items.length - 1, selectedIndex)),
     () => {
+      for (const stop of stops) stop();
       if (presentation === token) presentation++;
     },
   );
-  // A refresh would also reset the URL the tapped thumbnails draw from, blanking them.
+  // Subscribed after presenting, so no update reaches the viewer this one replaces. Watching the
+  // shared URL, not refreshing it, keeps the tapped thumbnails drawn; the native page takes the
+  // first URL, including one that arrives after a failure.
   items.forEach((item, index) => {
     if (!("resource" in item)) return;
-    void refreshAssetUrl(params.environmentId, item.resource, { refresh: false }).then(
-      (url) => {
-        if (presentation === token) updateImageViewer(index, url ?? "");
-      },
-      () => {
-        if (presentation === token) updateImageViewer(index, "");
-      },
+    stops.push(
+      watchAssetUrlState(params.environmentId, item.resource, (state) => {
+        if (presentation !== token || state._tag === "Loading") return;
+        updateImageViewer(index, state._tag === "Success" ? state.url : "");
+      }),
     );
   });
 }

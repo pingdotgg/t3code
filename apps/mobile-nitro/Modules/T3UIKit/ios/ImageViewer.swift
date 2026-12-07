@@ -184,11 +184,13 @@ final class T3NativeImageViewer: NSObject {
         if !settled, !finished, isNearCurrent(index), !decoded.contains(index) { decode(index) }
       }
       guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
-      // ImageIO reads SVG poorly or not at all; the thumbnail is vector, so redraw it at full-screen size.
+      // ImageIO reads SVG poorly or not at all, so CoreSVG draws it; a page with no thumbnail needs that.
       let isSVG = file.pathExtension.lowercased() == "svg"
-      let image = isSVG ? nil : await Task.detached(priority: .userInitiated) { Self.decode(file) }.value
+      let image = await Task.detached(priority: .userInitiated) {
+        isSVG ? Self.rasterizeSVG(file) : Self.decode(file)
+      }.value
       guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
-      if isSVG {
+      if isSVG, image == nil {
         // The open transition hides the thumbnail, which draws blank until it is back.
         await controller?.untilRevealed()
         guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
@@ -322,6 +324,13 @@ final class T3NativeImageViewer: NSObject {
   }
 
   /// Decodes off the main thread at no more than zooming needs, and keeps GIFs animated.
+  nonisolated private static func rasterizeSVG(_ file: URL) -> UIImage? {
+    guard let data = try? Data(contentsOf: file),
+      let png = try? SvgRasterizer.png(data, pixelSize: 1600)
+    else { return nil }
+    return UIImage(data: png)
+  }
+
   nonisolated private static func decode(_ file: URL) -> UIImage? {
     guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
     let count = CGImageSourceGetCount(source)

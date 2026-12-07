@@ -308,33 +308,34 @@ export function VideoFilePreview(props: {
   if (props.inline) {
     const height = Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
-      <View layout={{ width: "100%", gap: 8 }}>
-        {error !== null ? (
-          <View
-            layout={{
-              minHeight: 140,
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 10,
-              padding: 16,
-            }}
-            style={{ background: theme.subtle, cornerRadius: radius }}
-          >
-            <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
-              {error}
-            </Text>
-            <Button
-              label={m(msg("Try again"))}
-              tone="secondary"
-              compact
-              onPress={() => {
-                setError(null);
-                setAttempt((value) => value + 1);
+      // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
+      <MaybeMediaMenu url={props.url} media={props.media}>
+        <View layout={{ width: "100%" }}>
+          {error !== null ? (
+            <View
+              layout={{
+                minHeight: 140,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 10,
+                padding: 16,
               }}
-            />
-          </View>
-        ) : (
-          <MaybeMediaMenu url={props.url} media={props.media}>
+              style={{ background: theme.subtle, cornerRadius: radius }}
+            >
+              <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+                {error}
+              </Text>
+              <Button
+                label={m(msg("Try again"))}
+                tone="secondary"
+                compact
+                onPress={() => {
+                  setError(null);
+                  setAttempt((value) => value + 1);
+                }}
+              />
+            </View>
+          ) : (
             <View
               layout={{ width: "100%", height, overflow: "hidden" }}
               style={{ background: "#000000", cornerRadius: radius }}
@@ -362,9 +363,9 @@ export function VideoFilePreview(props: {
                 />
               )}
             </View>
-          </MaybeMediaMenu>
-        )}
-      </View>
+          )}
+        </View>
+      </MaybeMediaMenu>
     );
   }
 
