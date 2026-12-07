@@ -832,6 +832,11 @@ const makeLaptop = (
         ),
       ),
       Layer.provide(NodeCrypto.layer),
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
       Layer.provideMerge(layerThreads),
       Layer.provide(
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),

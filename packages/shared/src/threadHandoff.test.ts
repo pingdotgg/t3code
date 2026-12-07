@@ -21,6 +21,15 @@ describe("freshHandoffRequestPrompt", () => {
     );
   });
 
+  it("tells the agent to save the file in the RuCode home's handoffs folder, not the repository or temp", () => {
+    const prompt = freshHandoffRequestPrompt("");
+
+    expect(prompt).toContain("`$T3CODE_HOME/handoffs/`");
+    expect(prompt).toContain("`~/.t3/handoffs/` when T3CODE_HOME is unset");
+    expect(prompt).toContain("never inside the repository");
+    expect(prompt).not.toContain("temp");
+  });
+
   it("omits the note paragraph when the note is empty", () => {
     const prompt = freshHandoffRequestPrompt("");
 

@@ -698,6 +698,27 @@ it.effect("handoff hands off $T3CODE_THREAD_ID or --thread and prints the new th
     });
     assert.deepStrictEqual(JSON.parse(String((yield* TestConsole.logLines).at(-1))), started);
 
+    yield* handoff(
+      [
+        "--file",
+        "handoff.md",
+        "--environment",
+        "environment-laptop",
+        "--project",
+        " project-laptop ",
+      ],
+      { T3CODE_THREAD_ID: "thread-src" },
+    );
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_fresh_handoff",
+      args: {
+        threadId: "thread-src",
+        file: path.join(cwd, "handoff.md"),
+        targetEnvironmentId: "environment-laptop",
+        targetProjectId: "project-laptop",
+      },
+    });
+
     const sessions = session.mock.calls.length;
     for (const env of [{}, { T3CODE_THREAD_ID: "  " }]) {
       const error = yield* handoff(["--file", "handoff.md"], env).pipe(Effect.flip);

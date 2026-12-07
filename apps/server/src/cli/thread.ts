@@ -987,6 +987,7 @@ const threadArgument = Argument.String("thread").pipe(Argument.withDescription("
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
+const decodeProjectId = Schema.decodeEffect(ProjectId);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
@@ -1249,6 +1250,12 @@ const threadHandoffCommand = Command.make("handoff", {
     ),
     Flag.optional,
   ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription(
+      "The project on --environment to start in. Defaults to the one with this thread's repository.",
+    ),
+    Flag.optional,
+  ),
   title: Flag.String("title").pipe(
     Flag.withDescription("The fresh thread's title. Defaults to the source's title with (cont.)."),
     Flag.optional,
@@ -1280,6 +1287,15 @@ const threadHandoffCommand = Command.make("handoff", {
             Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
           );
       const environment = Option.getOrUndefined(flags.environment)?.trim() || undefined;
+      const projectValue = Option.getOrUndefined(flags.project)?.trim() || undefined;
+      const targetProjectId =
+        projectValue === undefined
+          ? undefined
+          : yield* decodeProjectId(projectValue).pipe(
+              Effect.mapError(
+                () => new ThreadUsageError({ detail: `'${projectValue}' is not a project id.` }),
+              ),
+            );
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.handoff")(function* (tools) {
@@ -1290,6 +1306,7 @@ const threadHandoffCommand = Command.make("handoff", {
               file,
               ...(title === undefined ? {} : { title }),
               ...(environment === undefined ? {} : { targetEnvironmentId: environment }),
+              ...(targetProjectId === undefined ? {} : { targetProjectId }),
             },
             OrchestratorMcpThreadFreshHandoffResult,
           );

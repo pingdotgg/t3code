@@ -876,10 +876,7 @@ export function useThreadComposerState(input: {
     }
 
     const handoffCommand =
-      beforeDispatch === undefined &&
-      thread.latestRun != null &&
-      attachments.length === 0 &&
-      draft.context === undefined
+      beforeDispatch === undefined && attachments.length === 0 && draft.context === undefined
         ? parseHandoffCommand(text)
         : null;
     const outgoingText =

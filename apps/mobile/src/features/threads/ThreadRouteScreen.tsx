@@ -597,9 +597,8 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
-  // The shell does not carry handoff links; the loaded thread detail does.
-  const handedOffFrom = selectedThreadDetail?.thread.handedOffFrom ?? null;
-  const handedOffTo = selectedThreadDetail?.thread.handedOffTo ?? null;
+  const handedOffFrom = selectedThread?.handedOffFrom ?? null;
+  const handedOffTo = selectedThread?.handedOffTo ?? null;
   const handedOffFromThread = useThreadShell(
     handedOffFrom === null
       ? null

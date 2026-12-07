@@ -207,7 +207,7 @@ const layerTools = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(HandoffTestkit.layerUnused),
   Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provide(
+  Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-fresh-handoff-" }).pipe(
       Layer.provide(NodeServices.layer),
     ),
@@ -516,7 +516,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("t3_thread_fresh_ha
       assert.equal(error.code, "invalid_request");
       assert.equal(
         error.message,
-        "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.",
+        "The handoff file must be inside this thread's worktree, its project root, or the RuCode home's handoffs folder unless the caller has full access. Save it in one of them and call again.",
       );
       assert.lengthOf(world.launched, 0);
       assert.isFalse(
@@ -541,6 +541,55 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("t3_thread_fresh_ha
       assert.equal(world.launched[0]?.threadId, started.threadId);
       assert.include(world.launched[0]?.initialMessage?.text, content);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts a file in the server's handoffs folder for a limited caller", () =>
+    Effect.gen(function* () {
+      const { dir, fs, path } = yield* arrange;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const handoffs = path.join(baseDir, "handoffs");
+      yield* fs.makeDirectory(handoffs, { recursive: true });
+      const file = path.join(handoffs, "2026-12-07-limited.md");
+      yield* fs.writeFileString(file, content);
+      const source = yield* createSource("thread:handoffs-folder-source", {
+        worktreePath: path.join(dir, "elsewhere"),
+        branch: "feature/auth",
+      });
+
+      const started = yield* handOffFromCallingThread(source, file);
+
+      assert.lengthOf(world.launched, 1);
+      assert.equal(world.launched[0]?.threadId, started.threadId);
+      assert.include(world.launched[0]?.initialMessage?.text, content);
+      assert.equal((yield* shellOf(started.threadId))?.handedOffFrom?.file, file);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refuses a symlink in the handoffs folder that points outside for a limited caller",
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, write } = yield* arrange;
+        const { baseDir } = yield* ServerConfig.ServerConfig;
+        const handoffs = path.join(baseDir, "handoffs");
+        yield* fs.makeDirectory(handoffs, { recursive: true });
+        const outside = yield* write("secret.md", content);
+        const link = path.join(handoffs, "2026-12-07-escape.md");
+        yield* fs.symlink(outside, link);
+        const source = yield* createSource("thread:handoffs-symlink-source", null);
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        using dispatch = vi.spyOn(threads, "dispatch");
+
+        const error = yield* Effect.flip(handOffFromCallingThread(source, link));
+
+        assert.equal(error.code, "invalid_request");
+        assert.include(error.message, "handoffs folder");
+        assert.lengthOf(world.launched, 0);
+        assert.isFalse(
+          dispatch.mock.calls.some(([command]) => command.type === "thread.handed-off.record"),
+        );
+        assert.isUndefined((yield* shellOf(source))?.handedOffTo);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("accepts a file outside the workspace for a full-access caller", () =>
@@ -612,6 +661,29 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("t3_thread_fresh_ha
           [["t3_thread_launch", "project:laptop-other"]],
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("handing the same file to a second target records the second one", () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* arrange;
+      const source = yield* createSource("thread:two-targets", {
+        worktreePath: dir,
+        branch: "feature/auth",
+      });
+      const file = yield* write("handoff.md", content);
+
+      const local = yield* handOff({ threadId: source, file });
+      assert.isFalse(local.isError, JSON.stringify(local));
+      assert.equal((yield* shellOf(source))?.handedOffTo?.threadId, local.threadId);
+
+      const remote = yield* handOff({ threadId: source, file, targetEnvironmentId: laptop });
+      assert.isFalse(remote.isError, JSON.stringify(remote));
+      assert.deepEqual((yield* shellOf(source))?.handedOffTo, {
+        environmentId: laptop,
+        threadId: ThreadId.make("thread:on-the-laptop"),
+        title: "Auth refactor (cont.)",
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.effect("a target of this machine's own id starts the thread here", () =>

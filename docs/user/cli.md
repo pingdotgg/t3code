@@ -26,12 +26,12 @@ See [Install RuCode](./install.md#command-line) for installation (`curl -fsSL ht
 
 ## Threads, projects, and workflows
 
-| Command                           | Description                                                                                                                                                                                                   |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 thread`                       | Script threads on the host (`start`, `send`, `show`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `t3 thread handoff --file <path>` | Start a fresh thread from a handoff file and print its ID. See [For scripts, dp and dispatch](./thread-handoff.md#for-scripts-dp-and-dispatch).                                                               |
-| `t3 project`                      | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                  |
-| `t3 workflow`                     | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                        |
+| Command                           | Description                                                                                                                                                                                                           |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `t3 thread`                       | Script threads on the host (`start`, `send`, `show`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread).         |
+| `t3 thread handoff --file <path>` | Start a fresh thread from a handoff file and print its ID. Add `--environment <id> --project <id>` to start on a linked machine. See [For scripts, dp and dispatch](./thread-handoff.md#for-scripts-dp-and-dispatch). |
+| `t3 project`                      | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                          |
+| `t3 workflow`                     | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                |
 
 ## Environments, auth, themes, and policy
 

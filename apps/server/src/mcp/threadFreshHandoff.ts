@@ -19,6 +19,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
+import * as ServerConfig from "../config.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -58,6 +59,7 @@ const readHandoffFile = Effect.fn("ThreadFreshHandoff.readFile")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
   const base = worktreePath ?? projectRoot;
   const absolutePath = path.isAbsolute(file)
     ? path.resolve(file)
@@ -69,9 +71,10 @@ const readHandoffFile = Effect.fn("ThreadFreshHandoff.readFile")(function* (
       `The handoff file ${file} is relative, and the thread has no checkout to resolve it against. Pass an absolute path.`,
     );
   }
-  const roots = [worktreePath, projectRoot];
+  // The prompt tells agents to save here, so any caller may hand off from it.
+  const roots = [worktreePath, projectRoot, path.join(baseDir, "handoffs")];
   const outsideWorkspace =
-    "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.";
+    "The handoff file must be inside this thread's worktree, its project root, or the RuCode home's handoffs folder unless the caller has full access. Save it in one of them and call again.";
   const fullAccess = yield* Effect.isSuccess(assertFullAccess(caller, outsideWorkspace));
   if (
     !fullAccess &&
@@ -335,7 +338,10 @@ export const freshHandoff = Effect.fn("ThreadFreshHandoff.start")(function* (
   yield* threads
     .dispatch({
       type: "thread.handed-off.record",
-      commandId: CommandId.make(`command:fresh-handoff:${key}:record`),
+      // The target is part of the id: the same file handed to a second machine is a new record.
+      commandId: CommandId.make(
+        `command:fresh-handoff:${key}:${started.environmentId}:${started.threadId}:record`,
+      ),
       threadId: source.id,
       handedOffTo: {
         environmentId: started.environmentId,

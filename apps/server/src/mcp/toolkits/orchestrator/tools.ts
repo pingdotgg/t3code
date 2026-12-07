@@ -49,6 +49,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as ServerConfig from "../../../config.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -357,6 +358,7 @@ const ThreadFreshHandoffTool = Tool.make("t3_thread_fresh_handoff", {
     ProjectService.ProjectService,
     PeerForwarding.PeerForwarding,
     PeerLinks.PeerLinks,
+    ServerConfig.ServerConfig,
     FileSystem.FileSystem,
     Path.Path,
     Digest.Digest,
