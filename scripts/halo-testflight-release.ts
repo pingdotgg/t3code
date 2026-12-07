@@ -751,14 +751,13 @@ const release = Command.make(
         ? yield* verifyHaloArchive(artifact)
         : yield* archiveHaloNative(native).pipe(
             Effect.catchTags({
-              HaloPodLockChangedError: (changed) =>
-                Effect.gen(function* () {
-                  const source = yield* commitPodLock(repoRoot, state.source, changed.lock);
-                  state = { ...state, source };
-                  yield* save(state);
-                  yield* writeComparison(repoRoot, releaseDir, source, state.previousBuild);
-                  return yield* archiveHaloNative({ ...native, source });
-                }),
+              HaloPodLockChangedError: Effect.fn("haloRelease.adoptPodLock")(function* (changed) {
+                const source = yield* commitPodLock(repoRoot, state.source, changed.lock);
+                state = { ...state, source };
+                yield* save(state);
+                yield* writeComparison(repoRoot, releaseDir, source, state.previousBuild);
+                return yield* archiveHaloNative({ ...native, source });
+              }),
             }),
           );
       const hash = yield* getArchiveHash(verified.app);
