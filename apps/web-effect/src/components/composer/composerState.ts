@@ -431,6 +431,8 @@ export const QuestionAttachment = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   uploaded: Schema.NullOr(UploadedAttachment),
   previewUrl: Schema.NullOr(Schema.String),
+  /** An uploaded image's content key, which tells a copy of an image the draft holds. */
+  dedupKey: Schema.optional(Schema.String),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
@@ -443,8 +445,6 @@ export const SetAsideAnswer = Schema.Struct({
   questionId: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(QuestionAttachment),
-  /** Those that landed as copies of an image the draft already had: undo still takes them back. */
-  duplicates: Schema.Array(Schema.String),
 });
 export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 

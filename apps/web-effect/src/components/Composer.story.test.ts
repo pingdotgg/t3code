@@ -865,7 +865,7 @@ describe("Composer question", () => {
     });
   });
 
-  it("undo takes back a set-aside image the draft dropped as a copy of its own", () => {
+  it("a set-aside image the draft already holds a copy of is released, and undo leaves it out, as apps/web", () => {
     const existing = {
       type: "image" as const,
       id: ChatAttachmentId.make("att-existing"),
@@ -873,63 +873,70 @@ describe("Composer question", () => {
       mimeType: "image/png",
       sizeBytes: 4,
     };
-    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
-      .shared(DraftReviewComments, [])
-      .shared(HeldSendFailures, [])
-      .shared(DraftUploads, {})
-      .given((model) => ({
-        ...model,
-        attachments: [existing],
-        imageKeys: { [existing.id]: "same-image" },
-      }));
-    s.keepPending("settings").keepPending("notices");
-    s.loaded("catalog", MEMORY_COMPOSER_CATALOG).send(
-      ComposerMessage.ArrivedQuestion({ requestId }),
-    );
-    const settle = () => {
-      for (const pending of s.current.pending) s.keepPending(pending.command);
-    };
-    settle();
-    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
-    s.send(
-      ComposerMessage.ChoseFiles({
-        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
-      }),
-    );
-    const [staged] = s.current.model.questionAttachments;
-    assert.isDefined(staged);
-    settle();
-    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
-      Toast.ScopedOwner,
-      Toast.addScoped(threadScope, {
-        id: "composer-question-set-aside",
-        variant: "info",
-        title: "Your typed text was set aside",
-        description: "It will be back in the composer once the question is answered.",
-      }),
-    );
-    settle();
     const attachment = { ...existing, id: ChatAttachmentId.make("att-copy") };
-    // It lands in the thread's draft as a copy of the image already there, so only one shows.
-    s.send(
-      ComposerMessage.SucceededUploadFile({
+    // The copy finished uploading before the option was picked, or only after.
+    for (const uploadedFirst of [true, false]) {
+      const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
+        .shared(DraftReviewComments, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {})
+        .given((model) => ({
+          ...model,
+          attachments: [existing],
+          imageKeys: { [existing.id]: "same-image" },
+        }));
+      s.keepPending("settings").keepPending("notices");
+      s.loaded("catalog", MEMORY_COMPOSER_CATALOG).send(
+        ComposerMessage.ArrivedQuestion({ requestId }),
+      );
+      const settle = () => {
+        for (const pending of s.current.pending) s.keepPending(pending.command);
+      };
+      settle();
+      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      s.send(
+        ComposerMessage.ChoseFiles({
+          files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+        }),
+      );
+      const [staged] = s.current.model.questionAttachments;
+      assert.isDefined(staged);
+      settle();
+      const landed = ComposerMessage.SucceededUploadFile({
         attachment,
         previewUrl: null,
         pendingId: staged.id,
         dedupKey: "same-image",
-      }),
-    );
-    settle();
-    assert.deepStrictEqual(s.current.model.attachments, [existing]);
+      });
+      if (uploadedFirst) s.send(landed);
+      settle();
+      s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+        Toast.ScopedOwner,
+        Toast.addScoped(threadScope, {
+          id: "composer-question-set-aside",
+          variant: "info",
+          title: "Your typed text was set aside",
+          description: "It will be back in the composer once the question is answered.",
+        }),
+      );
+      if (!uploadedFirst) {
+        settle();
+        s.send(landed);
+      }
+      const released = s.current.pending.some(
+        (pending) =>
+          pending.command.name === "t3/ComposerReleaseUpload" &&
+          (pending.command.args as { readonly id: string }).id === staged.id,
+      );
+      assert.isTrue(released);
+      settle();
+      assert.deepStrictEqual(s.current.model.attachments, [existing]);
 
-    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
-    settle();
-    assert.deepStrictEqual(s.current.model.attachments, [existing]);
-    assert.deepInclude(s.current.model.questionAttachments[0], {
-      id: staged.id,
-      status: "ready",
-      uploaded: attachment,
-    });
+      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      settle();
+      assert.deepStrictEqual(s.current.model.attachments, [existing]);
+      assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    }
   });
 
   it("dictating while a question is open fills its answer, not the thread's draft", () => {

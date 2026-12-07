@@ -4975,14 +4975,14 @@ const flushPending = (
   const gone = new Set<string>();
   const drop = new Set(dropped);
   const keys = new Set(Object.values($.model.imageKeys));
-  const duplicates = new Set<string>();
+  const duplicates: Array<string> = [];
   for (const entry of pending) {
     if (entry.status === "failed") continue;
     if (entry.uploaded === null) break;
     gone.add(entry.id);
     if (entry.dedupKey !== null && keys.has(entry.dedupKey)) {
       drop.add(pendingChipId(entry));
-      duplicates.add(entry.id);
+      duplicates.push(entry.id);
       continue;
     }
     if (entry.dedupKey !== null) keys.add(entry.dedupKey);
@@ -5005,7 +5005,12 @@ const flushPending = (
     landing,
     { pending: pending.filter((entry) => !gone.has(entry.id)), uploading },
     drop,
-  ).evolve({ setAsideAnswers: (entries) => noteSetAsideDuplicates(entries, duplicates) });
+  ).run(
+    // apps/web adds no copy of an image the draft holds: its upload is released.
+    ...duplicates.map((id) =>
+      ReleaseUpload.make({ id, environmentId: $.props.environmentId, uploaded: false }),
+    ),
+  );
   const pasted = landing.find((entry) => entry.pastedText);
   if (pasted === undefined) return step;
   return step.send(
@@ -5302,10 +5307,6 @@ const takeBackSetAsideFiles = (model: ComposerModel, entry: SetAsideAnswer) => {
   const landed = new Set<string>();
   let inFlight = 0;
   for (const file of entry.attachments) {
-    if (entry.duplicates.includes(file.id)) {
-      if (file.uploaded !== null) back.push({ ...file, status: "ready", error: null });
-      continue;
-    }
     const pending = model.pending.find((candidate) => candidate.id === file.id);
     if (pending !== undefined) {
       staged.add(pending.id);
@@ -5346,18 +5347,6 @@ const takeBackSetAsideFiles = (model: ComposerModel, entry: SetAsideAnswer) => {
     previews: Object.fromEntries(Object.entries(model.previews).filter(([id]) => !landed.has(id))),
   };
 };
-
-/** Set-aside files the draft dropped as copies of its own images, which undo still takes back. */
-const noteSetAsideDuplicates = (
-  entries: ReadonlyArray<SetAsideAnswer>,
-  duplicates: ReadonlySet<string>,
-) =>
-  duplicates.size === 0
-    ? entries
-    : entries.map((entry) => {
-        const ids = entry.attachments.flatMap((file) => (duplicates.has(file.id) ? [file.id] : []));
-        return ids.length === 0 ? entry : { ...entry, duplicates: [...entry.duplicates, ...ids] };
-      });
 
 /** A set-aside file that finished uploading in the thread's draft, so undo can find it there. */
 const noteSetAsideUpload = (
@@ -5402,12 +5391,28 @@ const pickQuestionOption = (
       0,
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length,
     );
-    const moved = files.slice(0, room);
-    const released = files.slice(room);
+    // apps/web's moveDraftAttachments: a copy of an image the draft holds, or one it has no room
+    // for, is released, and undo can't bring it back.
+    const keys = new Set(Object.values($.model.imageKeys));
+    const copies = files.filter((entry) => {
+      if (entry.status !== "ready" || entry.dedupKey === undefined) return false;
+      if (keys.has(entry.dedupKey)) return true;
+      keys.add(entry.dedupKey);
+      return false;
+    });
+    const kept = files.filter((entry) => !copies.includes(entry));
+    const moved = kept.slice(0, room);
+    const released = [...copies, ...kept.slice(room)];
     const landed = moved.flatMap((entry) =>
       entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
     );
     const attachments = [...$.model.attachments, ...landed];
+    const imageKeys = { ...$.model.imageKeys };
+    for (const entry of moved) {
+      if (entry.uploaded !== null && entry.dedupKey !== undefined) {
+        imageKeys[entry.uploaded.id] = entry.dedupKey;
+      }
+    }
     const previews = { ...$.model.previews };
     for (const entry of moved) {
       if (entry.uploaded !== null && entry.previewUrl !== null) {
@@ -5430,6 +5435,7 @@ const pickQuestionOption = (
         ...picked,
         attachments,
         previews,
+        imageKeys,
         pending,
         uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
         questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
@@ -5440,7 +5446,6 @@ const pickQuestionOption = (
             questionId: progress.question.id,
             text: displaced,
             attachments: moved,
-            duplicates: [],
           },
         ],
       })
@@ -6899,6 +6904,7 @@ export const ComposerNoDeps = ComposerDef.make({
           error: null,
           uploaded: payload.attachment,
           previewUrl: payload.previewUrl,
+          ...(payload.dedupKey === undefined ? {} : { dedupKey: payload.dedupKey }),
         })).run(
           ...(fullUrl === undefined || fullUrl === payload.previewUrl
             ? []
