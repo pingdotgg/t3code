@@ -270,7 +270,9 @@ function shellCommandArgumentIndex(
       commandMode = true;
       continue;
     }
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
+    // zsh's `-O` is SH_FILE_EXPANSION, not Bash's shopt `-O name`.
+    const isZshFlag = shell === "zsh" && option === "-O";
+    if ((SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) || takesValue) {
       index += 1;
       continue;
     }
