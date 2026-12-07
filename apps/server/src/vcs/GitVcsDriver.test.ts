@@ -874,6 +874,40 @@ it.effect.each(["sha1"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// Windows and default macOS volumes ignore case, so `Components/` and `components/` are one folder.
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "linux")(
+  "checkpoint restore brings back a folder that was later renamed to lowercase",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-case-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* fileSystem.makeDirectory(path.join(cwd, "Components"));
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "button\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Card.tsx"), "card\n");
+      yield* git(["add", "Components"]);
+      yield* git(["commit", "-m", "components"]);
+      yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "edited\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      yield* git(["mv", "Components", "tmp_rename"]);
+      yield* git(["mv", "tmp_rename", "components"]);
+      yield* git(["commit", "-m", "lowercase"]);
+
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "Components", "Button.tsx")),
+        "edited\n",
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "Components", "Card.tsx")),
+        "card\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture skips untracked nested repositories without a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
