@@ -20,26 +20,31 @@ import * as Settings from "../serverSettings.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
+const NO_ASK_PASSWORD_FLAG = "--no-ask-password";
+const UNSUPPORTED_NO_ASK_PASSWORD_PATTERN = /unrecognized option.*no-ask-password/i;
+// Matches `systemd-inhibit` (`inhibit.c`) + `bus-polkit.c` denial errors under LC_ALL=C.
+const AUTHORIZATION_DENIED_PATTERN =
+  /Failed to inhibit:.*(?:Interactive authentication required|Access denied|Permission denied|Operation not permitted)/i;
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
+
+interface InhibitorCommand {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly stdin: "ignore" | "pipe";
+}
 
 /**
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
  * exits on its own if the server dies.
  */
-function inhibitorCommand(
+export function inhibitorCommand(
   platform: NodeJS.Platform,
   serverPid: number,
   isWsl: boolean,
   env: NodeJS.ProcessEnv,
-):
-  | {
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly stdin: "ignore" | "pipe";
-    }
-  | undefined {
+): InhibitorCommand | undefined {
   // logind inside the WSL VM cannot block Windows sleep. Windows cannot wait on a Linux pid, so
   // the hold ends when its stdin pipe closes, which also happens if the server dies.
   if (isWsl) {
@@ -65,6 +70,8 @@ function inhibitorCommand(
       return {
         command: "systemd-inhibit",
         args: [
+          // Prevent systemd v257+ from triggering interactive polkit password prompts.
+          NO_ASK_PASSWORD_FLAG,
           "--what=sleep",
           "--who=T3 Code",
           "--why=Agents are working",
@@ -112,6 +119,49 @@ export const holdWhileWanted = <E, R>(
     Stream.runDrain,
   );
 
+export const holdWhileEnabled = <E1, R1, E2, R2, R3>(
+  enabled: Stream.Stream<boolean, E1, R1>,
+  active: Stream.Stream<boolean, E2, R2>,
+  makeHold: Effect.Effect<Effect.Effect<void>, never, R3>,
+  grace: Duration.Input = RELEASE_GRACE,
+) =>
+  enabled.pipe(
+    Stream.changes,
+    Stream.switchMap((on) =>
+      on
+        ? Stream.fromEffect(
+            Effect.flatMap(makeHold, (hold) => holdWhileWanted(active, hold, grace)),
+          )
+        : Stream.empty,
+    ),
+    Stream.runDrain,
+  );
+
+const isSystemdInhibit = (command: InhibitorCommand): boolean =>
+  command.command === "systemd-inhibit";
+
+const withoutNoAskPassword = (command: InhibitorCommand): InhibitorCommand => ({
+  ...command,
+  args: command.args.filter((arg) => arg !== NO_ASK_PASSWORD_FLAG),
+});
+
+const isUnsupportedNoAskPassword = (
+  command: InhibitorCommand,
+  exitCode: number,
+  stderr: string,
+): boolean =>
+  isSystemdInhibit(command) &&
+  command.args.includes(NO_ASK_PASSWORD_FLAG) &&
+  exitCode !== 0 &&
+  UNSUPPORTED_NO_ASK_PASSWORD_PATTERN.test(stderr);
+
+const isPolkitAuthorizationDenied = (
+  command: InhibitorCommand,
+  exitCode: number,
+  stderr: string,
+): boolean =>
+  isSystemdInhibit(command) && exitCode !== 0 && AUTHORIZATION_DENIED_PATTERN.test(stderr);
+
 // Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
 // host without an inhibitor (e.g. no logind) from retrying and warning constantly.
 const backoff = Schedule.exponential("5 seconds").pipe(
@@ -136,6 +186,81 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
+export const makeInhibitorHold = Effect.fn("KeepAwake.makeInhibitorHold")(function* (
+  command: InhibitorCommand,
+  noAskPassword: Ref.Ref<boolean>,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const denied = yield* Ref.make(false);
+
+  const spawnOnce = Effect.fn("KeepAwake.spawnInhibitorOnce")(function* (
+    currentCommand: InhibitorCommand,
+  ) {
+    const child = yield* spawner.spawn(
+      ChildProcess.make(currentCommand.command, currentCommand.args, {
+        detached: false,
+        shell: false,
+        stdin: currentCommand.stdin,
+        stdout: "pipe",
+        stderr: "pipe",
+        ...(isSystemdInhibit(currentCommand) ? { env: { LC_ALL: "C" }, extendEnv: true } : {}),
+      }),
+    );
+    const stderr = yield* child.stderr.pipe(
+      Stream.decodeText(),
+      Stream.mkString,
+      Effect.forkScoped,
+    );
+    const held = yield* Ref.make(false);
+    yield* Effect.addFinalizer(() =>
+      Effect.when(Effect.logInfo("keep-awake released sleep inhibitor"), Ref.get(held)),
+    );
+    const stdout = yield* child.stdout.pipe(
+      Stream.take(1),
+      Stream.runForEach(() =>
+        Ref.set(held, true).pipe(
+          Effect.andThen(
+            Effect.logInfo("keep-awake holding sleep inhibitor", { pid: Number(child.pid) }),
+          ),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    const exitCode = Number(yield* child.exitCode);
+    yield* Fiber.await(stdout);
+    const stderrText = (yield* Fiber.join(stderr)).trim();
+    const wasHeld = yield* Ref.get(held);
+    return { exitCode, stderr: stderrText, wasHeld };
+  }, Effect.scoped);
+
+  const holdOnce = Effect.gen(function* () {
+    if (yield* Ref.get(denied)) return;
+
+    while (true) {
+      const useNoAskPassword = yield* Ref.get(noAskPassword);
+      const currentCommand =
+        isSystemdInhibit(command) && !useNoAskPassword ? withoutNoAskPassword(command) : command;
+      const { exitCode, stderr, wasHeld } = yield* spawnOnce(currentCommand);
+      // systemd < 257 rejects --no-ask-password and already refuses interactive polkit prompts.
+      if (!wasHeld && isUnsupportedNoAskPassword(currentCommand, exitCode, stderr)) {
+        yield* Ref.set(noAskPassword, false);
+        continue;
+      }
+      if (!wasHeld && isPolkitAuthorizationDenied(currentCommand, exitCode, stderr)) {
+        yield* Ref.set(denied, true);
+        yield* Effect.logWarning(
+          "keep-awake sleep inhibitor denied by polkit; pausing keep-awake until the setting is toggled or the server restarts. Grant org.freedesktop.login1.inhibit-block-sleep via a polkit rule, run inside a user session, or turn off Keep awake while agents work.",
+          { exitCode, stderr: stderr.slice(0, 500) },
+        );
+        return;
+      }
+      return yield* new KeepAwakeInhibitorExited({ exitCode, stderr });
+    }
+  });
+
+  return holdOnce.pipe(retryWithBackoff("keep-awake sleep inhibitor stopped"), Effect.ignore);
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -152,7 +277,6 @@ export const layer = Layer.effectDiscard(
     const settings = yield* Settings.ServerSettingsService;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const sql = yield* SqlClient.SqlClient;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
     const hasActiveRun = sql<{ readonly active: number }>`
       SELECT EXISTS (
@@ -204,52 +328,12 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
-    const holdOnce = Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
-          detached: false,
-          shell: false,
-          stdin: command.stdin,
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-      );
-      const stderr = yield* child.stderr.pipe(
-        Stream.decodeText(),
-        Stream.mkString,
-        Effect.forkScoped,
-      );
-      const held = yield* Ref.make(false);
-      yield* Effect.addFinalizer(() =>
-        Effect.when(Effect.logInfo("keep-awake released sleep inhibitor"), Ref.get(held)),
-      );
-      yield* child.stdout.pipe(
-        Stream.take(1),
-        Stream.runForEach(() =>
-          Ref.set(held, true).pipe(
-            Effect.andThen(
-              Effect.logInfo("keep-awake holding sleep inhibitor", { pid: Number(child.pid) }),
-            ),
-          ),
-        ),
-        Effect.forkScoped,
-      );
-      const exitCode = yield* child.exitCode;
-      return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
-      });
-    }).pipe(Effect.scoped);
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
-    );
+    const noAskPassword = yield* Ref.make(true);
 
     yield* forkParked(
-      holdWhileWanted(
-        Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
-        hold,
-      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
+      holdWhileEnabled(enabled, active, makeInhibitorHold(command, noAskPassword)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause })),
+      ),
     );
   }),
 );
