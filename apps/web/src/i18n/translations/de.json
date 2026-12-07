@@ -22035,7 +22035,7 @@
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
-  "794c799ae95f95cd": "Ohne Preis",
+  "794c799ae95f95cd": "Nicht bepreist",
   "f22f04439026c7a9": "Tokens",
   "ccc3d1ee721610e0": "Pro 1 Mio. Tokens",
   "d2ab31a194e6bdba": "Cache-Treffer",
@@ -23103,10 +23103,44 @@
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "60f2d0dd39fa7b7a": "Deine Sitzung kann keine Nutzungsdaten lesen",
+  "e64772a4a5bd6ad4": "Aktualisiere diesen Server, um Thread-Kosten zu sehen",
+  "2c60f26217f49850": "Nutzungsdaten konnten nicht gelesen werden",
+  "a8f568becb44b5c4": "Die Nutzung für diesen Thread kann nicht gelesen werden",
+  "38e0fd8e21278a3d": "Für diesen Thread wurden noch keine Nutzungsdaten aufgezeichnet",
+  "31171ccbb7ad5264": "Für diese Modelle ist kein Preis bekannt",
   "8f4c87540cda0501": "Kosten",
+  "517deff1a9bc20a5": "Gesamt",
+  "501c09228910c33c": "Gesamtkosten",
+  "c107dbbe548ca200": [["cost"], " · Teilweise"],
+  "19f5400af7eb10ec": "Teilweise",
   "c777dcec7fc957e8": [["tokens"], " Tokens"],
-  "e2ae957aa36c0633": "Kosten: kein bekannter Preis für dieses Modell",
   "a600661456cfbade": ["Kosten: ", ["value"], " · API-Schätzung"],
-  "baa3b53503864377": ["Ohne ", ["share"], " Einträge ohne Preis"],
+  "baa3b53503864377": [["share"], " nicht bepreiste Einträge ausgeschlossen"],
+  "b2b3e1e77a645724": [["label"], " ", ["value"]],
+  "fe41ba80f88856a0": "Aufgaben in verknüpften Umgebungen sind nicht enthalten",
+  "c4e839bfd1ebbc71": "Einige ältere Aufgaben werden erst ab ihrem ersten Lauf gezählt",
+  "99692f1d324c35bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Die Nutzung für ", ["count"], " Thread kann nicht gelesen werden"],
+        "other": ["Die Nutzung für ", ["count"], " Threads kann nicht gelesen werden"]
+      }
+    ]
+  ],
+  "862a64e1c3eae344": [
+    "Enthält ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "fc9a886a1059e331": "Kosten pro Modell",
   "fe9ac0d59ee91c0e": "Kosten"
 }

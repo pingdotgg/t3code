@@ -31,6 +31,7 @@ export interface ModelTotals {
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly tokens: UsageTokenTotals;
+  readonly categoryCost: CategoryCost;
   readonly records: number;
   readonly unpricedRecords: number;
   readonly unpricedTokens: number;
@@ -388,6 +389,7 @@ export function mergeUsage(
       costUsd: number;
       totalTokens: number;
       tokens: UsageTokenTotals;
+      categoryCost: { input: number; cacheRead: number; cacheWrite: number; output: number };
       records: number;
       unpricedRecords: number;
       unpricedTokens: number;
@@ -482,12 +484,19 @@ export function mergeUsage(
           outputTokens: 0,
           reasoningTokens: 0,
         },
+        categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
         records: 0,
         unpricedRecords: 0,
         unpricedTokens: 0,
       };
       model.costUsd += bucket.costUsd;
       model.totalTokens += tokens;
+      if (bucket.categoryCostUsd !== undefined) {
+        model.categoryCost.input += bucket.categoryCostUsd.input;
+        model.categoryCost.cacheRead += bucket.categoryCostUsd.cacheRead;
+        model.categoryCost.cacheWrite += bucket.categoryCostUsd.cacheWrite;
+        model.categoryCost.output += bucket.categoryCostUsd.output;
+      }
       model.tokens = {
         uncachedInputTokens: model.tokens.uncachedInputTokens + bucket.totals.uncachedInputTokens,
         cachedInputTokens: model.tokens.cachedInputTokens + bucket.totals.cachedInputTokens,
@@ -560,6 +569,17 @@ export function mergeUsage(
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       tokens: totals.tokens,
+      categoryCost: {
+        ...totals.categoryCost,
+        unsplit: Math.max(
+          0,
+          totals.costUsd -
+            totals.categoryCost.input -
+            totals.categoryCost.cacheRead -
+            totals.categoryCost.cacheWrite -
+            totals.categoryCost.output,
+        ),
+      },
       records: totals.records,
       unpricedRecords: totals.unpricedRecords,
       unpricedTokens: totals.unpricedTokens,

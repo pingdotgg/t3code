@@ -209,6 +209,7 @@ const make = Effect.gen(function* () {
 
   const accountSource = Effect.fn("CursorUsageAccounts.accountSource")(function* (
     credential: CursorCredentialSource,
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
     windowStartMs: number,
     retentionStartMs: number,
     awaitRefresh: boolean,
@@ -242,6 +243,7 @@ const make = Effect.gen(function* () {
     if (cache === undefined) {
       return {
         dir: "cursor-account",
+        instanceIds,
         ...(refreshing
           ? { files: [], refreshing: true }
           : { files: null, message: failureMessage ?? CURSOR_ACCOUNT_READ_ERROR }),
@@ -251,6 +253,7 @@ const make = Effect.gen(function* () {
     const source = `cursor-account:${cache.accountKey}`;
     return {
       dir: source,
+      instanceIds,
       hostId: "cursor.com",
       volumeId: cache.accountKey,
       files: [
@@ -269,20 +272,31 @@ const make = Effect.gen(function* () {
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
     function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) {
       const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
-        environment.CURSOR_API_KEY?.trim()
+        (environment.CURSOR_API_KEY?.trim()
           ? Effect.succeed(environment.CURSOR_API_KEY.trim())
           : readStoredCursorApiKey(instanceId).pipe(
               Effect.provideService(ProviderHost.ProviderHost, host),
               Effect.orElseSucceed(() => undefined),
-            ),
+            )
+        ).pipe(Effect.map((apiKey) => ({ instanceId, apiKey }))),
       );
-      const uniqueApiKeys = [...new Set(apiKeys.filter((apiKey) => apiKey !== undefined))];
-      if (uniqueApiKeys.length > 0) {
+      const instanceIdsByApiKey = new Map<string, Set<ProviderInstanceId>>();
+      for (const { instanceId, apiKey } of apiKeys) {
+        if (apiKey === undefined) continue;
+        let ownerIds = instanceIdsByApiKey.get(apiKey);
+        if (ownerIds === undefined) {
+          ownerIds = new Set();
+          instanceIdsByApiKey.set(apiKey, ownerIds);
+        }
+        ownerIds.add(instanceId);
+      }
+      if (instanceIdsByApiKey.size > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
-          uniqueApiKeys,
-          (apiKey) =>
+          instanceIdsByApiKey,
+          ([apiKey, ownerIds]) =>
             accountSource(
               { kind: "apiKey", apiKey },
+              [...ownerIds],
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
@@ -298,9 +312,15 @@ const make = Effect.gen(function* () {
         for (const source of sources) {
           if (source === null) continue;
           const kept = byAccount.get(source.dir);
-          if (kept === undefined || rank(source) > rank(kept)) {
+          if (kept === undefined) {
             byAccount.set(source.dir, source);
+            continue;
           }
+          const preferred = rank(source) > rank(kept) ? source : kept;
+          byAccount.set(source.dir, {
+            ...preferred,
+            instanceIds: [...new Set([...(kept.instanceIds ?? []), ...(source.instanceIds ?? [])])],
+          });
         }
         return [...byAccount.values()];
       }

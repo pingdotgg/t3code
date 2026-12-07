@@ -23139,10 +23139,44 @@
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "60f2d0dd39fa7b7a": "Votre session ne peut pas lire les données d’utilisation",
+  "e64772a4a5bd6ad4": "Mettez ce serveur à jour pour voir le coût du fil",
+  "2c60f26217f49850": "Impossible de lire les données d’utilisation",
+  "a8f568becb44b5c4": "Impossible de lire l'utilisation de ce fil",
+  "38e0fd8e21278a3d": "Aucune utilisation n’a encore été enregistrée pour ce fil",
+  "31171ccbb7ad5264": "Aucun prix connu pour ces modèles",
   "8f4c87540cda0501": "Coût",
-  "c777dcec7fc957e8": [["tokens"], " tokens"],
-  "e2ae957aa36c0633": "Coût : aucun prix connu pour ce modèle",
-  "a600661456cfbade": ["Coût : ", ["value"], " · Estimation API"],
-  "baa3b53503864377": ["Hors ", ["share"], " d’enregistrements sans prix"],
+  "517deff1a9bc20a5": "Total",
+  "501c09228910c33c": "Coût total",
+  "c107dbbe548ca200": [["cost"], " · Partiel"],
+  "19f5400af7eb10ec": "Partiel",
+  "c777dcec7fc957e8": [["tokens"], " jetons"],
+  "a600661456cfbade": ["Coût : ", ["value"], " · Estimation équivalente à l’API"],
+  "baa3b53503864377": ["Exclut ", ["share"], " des entrées sans prix"],
+  "b2b3e1e77a645724": [["label"], " ", ["value"]],
+  "fe41ba80f88856a0": "Les tâches exécutées dans des environnements liés ne sont pas incluses",
+  "c4e839bfd1ebbc71": "Certaines anciennes tâches ne sont comptées qu’à partir de leur première exécution",
+  "99692f1d324c35bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de lire l'utilisation de ", ["count"], " fil"],
+        "other": ["Impossible de lire l'utilisation de ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "862a64e1c3eae344": [
+    "Inclut ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
+  "fc9a886a1059e331": "Coût par modèle",
   "fe9ac0d59ee91c0e": "Coût"
 }

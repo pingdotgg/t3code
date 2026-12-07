@@ -306,6 +306,72 @@ describe("mergeUsage", () => {
     expect(merged.contractMismatches).toEqual([]);
   });
 
+  it("splits category cost per model and keeps model and aggregate totals aligned", () => {
+    const merged = mergeUsage(
+      [
+        environment(
+          "env-a",
+          summary(
+            [
+              bucket({
+                model: "model-a",
+                costUsd: 10,
+                categoryCostUsd: { input: 1, cacheRead: 2, cacheWrite: 1, output: 3 },
+              }),
+              bucket({
+                model: "model-b",
+                costUsd: 20,
+                categoryCostUsd: { input: 2, cacheRead: 3, cacheWrite: 4, output: 6 },
+              }),
+            ],
+            [{ provider: "claude", hostId: "mac", homePath: "/a/.claude" }],
+          ),
+        ),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    const modelA = merged.models.find(({ model }) => model === "model-a");
+    const modelB = merged.models.find(({ model }) => model === "model-b");
+    expect(modelA?.categoryCost).toEqual({
+      input: 1,
+      cacheRead: 2,
+      cacheWrite: 1,
+      output: 3,
+      unsplit: 3,
+    });
+    expect(modelB?.categoryCost).toEqual({
+      input: 2,
+      cacheRead: 3,
+      cacheWrite: 4,
+      output: 6,
+      unsplit: 5,
+    });
+    expect(
+      [modelA, modelB].map((model) =>
+        Object.values(model?.categoryCost ?? {}).reduce((sum, value) => sum + value, 0),
+      ),
+    ).toEqual([modelA?.costUsd, modelB?.costUsd]);
+    expect(merged.categoryCost).toEqual({
+      input: 3,
+      cacheRead: 5,
+      cacheWrite: 5,
+      output: 9,
+      unsplit: 8,
+    });
+    expect(
+      Object.fromEntries(
+        Object.keys(merged.categoryCost).map((key) => [
+          key,
+          merged.models.reduce(
+            (sum, model) => sum + model.categoryCost[key as keyof typeof model.categoryCost],
+            0,
+          ),
+        ]),
+      ),
+    ).toEqual(merged.categoryCost);
+  });
+
   it("keeps two machines apart when hostname and home path collide", () => {
     const shape = { provider: "claude" as const, hostId: "mac", homePath: "/Users/theo/.claude" };
     const merged = mergeUsage(

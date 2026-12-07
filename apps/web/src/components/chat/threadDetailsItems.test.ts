@@ -4,7 +4,12 @@ import {
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
+  THREAD_DETAILS_BLOCKS,
+  THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
+
+const cost = THREAD_DETAILS_ITEMS.find((item) => item.id === "cost")!;
+const costByModel = THREAD_DETAILS_ITEMS.find((item) => item.id === "costByModel")!;
 
 describe("thread details items", () => {
   it.each([
@@ -18,7 +23,16 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.cost).toBe(false);
+    expect(visibility.costByModel).toBe(false);
     expect(visibility.servers).toBe(true);
+  });
+
+  it("keeps both cost items hidden in the existing cost block by default", () => {
+    expect(cost.label).toBeDefined();
+    expect(cost.defaultVisible).toBe(false);
+    expect(costByModel.label).toBeDefined();
+    expect(costByModel.defaultVisible).toBe(false);
+    expect(THREAD_DETAILS_BLOCKS.find((block) => block.id === "cost")).toBeDefined();
   });
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {

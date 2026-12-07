@@ -31,7 +31,12 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
     id: "cost",
-    label: msg({ context: "thread details item: what the thread cost" })`Cost`,
+    label: msg({ context: "thread details item: what the thread cost" })`Total cost`,
+    defaultVisible: false,
+  },
+  {
+    id: "costByModel",
+    label: msg({ context: "thread details item: cost by model" })`Per-model cost`,
     defaultVisible: false,
   },
   {

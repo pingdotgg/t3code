@@ -4,7 +4,9 @@ import type {
   ThreadId,
   UsageModelFilter,
   UsageSummaryInput,
+  UsageThreadScope,
 } from "@t3tools/contracts";
+import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -15,9 +17,112 @@ import type { M } from "gt-i18n";
 
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
+import type { ThreadStructure } from "./models.ts";
 import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
+
+export type ThreadCostUnavailableReason =
+  | "noAccess"
+  | "unsupportedServer"
+  | "readFailed"
+  | "noUsage"
+  | "unreadable"
+  | "unpriced";
+export type ThreadCostGap = "remoteTasks" | "inferredTasks" | "unreadThreads" | "unpriced";
+export type ThreadCost =
+  | { readonly status: "unavailable"; readonly reason: ThreadCostUnavailableReason }
+  | {
+      readonly status: "complete" | "partial";
+      readonly usage: MergedUsage;
+      readonly scope: UsageThreadScope;
+      readonly gaps: ReadonlyArray<ThreadCostGap>;
+      readonly unpricedShare: number;
+    };
+
+export function resolveThreadCost(
+  usage: MergedUsage,
+  scope: UsageThreadScope | undefined,
+): ThreadCost {
+  if (scope === undefined) return { status: "unavailable", reason: "unsupportedServer" };
+  if (usage.records === 0 && scope.unreadThreads > 0) {
+    return { status: "unavailable", reason: "unreadable" };
+  }
+  if (usage.records === 0) return { status: "unavailable", reason: "noUsage" };
+  const unpricedShare = usage.costQuality.unpricedShare;
+  if (unpricedShare >= 1) return { status: "unavailable", reason: "unpriced" };
+  const gaps: ThreadCostGap[] = [];
+  if (scope.remoteTasks > 0) gaps.push("remoteTasks");
+  if (scope.inferredTasks > 0) gaps.push("inferredTasks");
+  if (scope.unreadThreads > 0) gaps.push("unreadThreads");
+  if (unpricedShare > 0) gaps.push("unpriced");
+  return {
+    status: gaps.length > 0 ? "partial" : "complete",
+    usage,
+    scope,
+    gaps,
+    unpricedShare,
+  };
+}
+
+export function threadCostActivityMs(
+  projection: Pick<ThreadStructure, "providerTurns" | "subagents">,
+  activeRuns: ReadonlyArray<{
+    readonly startedAt: string | null;
+    readonly completedAt: string | null;
+  } | null>,
+): number {
+  return Math.max(
+    projection.providerTurns.reduce(
+      (latest, turn) =>
+        turn.completedAt === null
+          ? latest
+          : Math.max(latest, DateTime.toEpochMillis(turn.completedAt)),
+      0,
+    ),
+    projection.subagents.reduce(
+      (latest, subagent) =>
+        subagent.origin === "app_owned" && subagent.completedAt !== null
+          ? Math.max(latest, DateTime.toEpochMillis(subagent.completedAt))
+          : latest,
+      0,
+    ),
+    ...activeRuns.flatMap((run) =>
+      run === null
+        ? []
+        : [run.startedAt, run.completedAt].flatMap((timestamp) => {
+            if (timestamp === null) return [];
+            const milliseconds = Date.parse(timestamp);
+            return Number.isNaN(milliseconds) ? [] : [milliseconds];
+          }),
+    ),
+  );
+}
+
+export function threadCostActivityForActiveThreads(
+  projection: Pick<ThreadStructure, "providerTurns" | "subagents">,
+  activeThreadIds: ReadonlyArray<ThreadId>,
+  latestRunOf: (threadId: ThreadId) => {
+    readonly runId: string;
+    readonly startedAt: string | null;
+    readonly completedAt: string | null;
+  } | null,
+): string {
+  const activeRuns = activeThreadIds.flatMap((threadId) => {
+    const run = latestRunOf(threadId);
+    return run === null ? [] : [{ threadId, ...run }];
+  });
+  activeRuns.sort((left, right) => left.threadId.localeCompare(right.threadId));
+  return JSON.stringify({
+    activityMs: threadCostActivityMs(projection, activeRuns),
+    activeRuns: activeRuns.map(({ threadId, runId, startedAt, completedAt }) => [
+      threadId,
+      runId,
+      startedAt,
+      completedAt,
+    ]),
+  });
+}
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
@@ -78,16 +183,16 @@ export function threadUsageSummaryInput(input: {
  * ends, and a read in flight at that moment may have scanned before them, so that read's answer
  * is followed by another.
  */
-export function makeTurnEndRefresh(): (lastTurnEndMs: number, waiting: boolean) => boolean {
-  // The latest turn end that the read in flight, or the answer in hand, began after.
-  let readAfter: number | null = null;
-  return (lastTurnEndMs, waiting) => {
+export function makeTurnEndRefresh(): (activity: number | string, waiting: boolean) => boolean {
+  // The latest activity that the read in flight, or the answer in hand, began after.
+  let readAfter: number | string | null = null;
+  return (activity, waiting) => {
     if (readAfter === null) {
-      readAfter = lastTurnEndMs;
+      readAfter = activity;
       return false;
     }
-    if (waiting || readAfter === lastTurnEndMs) return false;
-    readAfter = lastTurnEndMs;
+    if (waiting || readAfter === activity) return false;
+    readAfter = activity;
     return true;
   };
 }

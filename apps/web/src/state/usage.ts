@@ -5,6 +5,7 @@ import {
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadId,
   type UsageBucket,
   type UsageAccessRequest,
   type UsageSummary,
@@ -15,14 +16,16 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import {
   makeTurnEndRefresh,
   refreshUsage,
+  resolveThreadCost,
+  threadCostActivityForActiveThreads,
   threadUsageSummaryInput,
+  type ThreadCost,
   usageSummaryInput,
 } from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
-import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
@@ -32,7 +35,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { environmentThreadDetails } from "./threads";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
@@ -293,63 +296,66 @@ export function useUsage(
   };
 }
 
-const threadUsageAtom = Atom.family((key: string) => {
+const threadCostAtom = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   const { environmentId, threadId } = ref;
   const shouldRefresh = makeTurnEndRefresh();
+  let activeThreadIds: ReadonlyArray<ThreadId> = [];
   // Stays on screen while a changed query, such as a new day's, is still being read.
-  let answered: MergedUsage | null = null;
-  return Atom.make((get): MergedUsage | null => {
-    if (
-      !sessionHasScope(
-        get(environmentSession.sessionStateAtom(environmentId)),
-        AuthDiagnosticsReadScope,
-      )
-    ) {
-      return null;
+  let answered: ThreadCost | null = null;
+  return Atom.make((get): ThreadCost | null => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (session.waiting) return null;
+    if (!sessionHasScope(session, AuthDiagnosticsReadScope)) {
+      return { status: "unavailable", reason: "noAccess" };
     }
     const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
-    const input =
-      projection === undefined
-        ? null
-        : threadUsageSummaryInput({
-            threadId,
-            createdAt: projection.thread.createdAt,
-            capabilities: get(environmentPresentations.presentationAtom(environmentId))
-              ?.serverConfig?.environment.capabilities,
-          });
-    if (projection === undefined || input === null) return null;
+    if (projection === undefined) return null;
+    const input = threadUsageSummaryInput({
+      threadId,
+      createdAt: projection.thread.createdAt,
+      capabilities: get(environmentPresentations.presentationAtom(environmentId))?.serverConfig
+        ?.environment.capabilities,
+    });
+    if (input === null) return { status: "unavailable", reason: "unsupportedServer" };
     const query = serverEnvironment.usageSummary({
       environmentId,
       input: usageSummaryInput(input, get(serverEnvironment.usageModelFilterAtom(environmentId))),
     });
     const result = get(query);
-    const lastTurnEndMs = projection.providerTurns.reduce(
-      (latest, turn) =>
-        turn.completedAt === null
-          ? latest
-          : Math.max(latest, DateTime.toEpochMillis(turn.completedAt)),
-      0,
-    );
-    if (shouldRefresh(lastTurnEndMs, result.waiting)) get.refresh(query);
-    // A failed read has no figure; the one before it would pass for current.
-    if (AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result)) {
-      answered = null;
-      return null;
-    }
     const summary = AsyncResult.getOrElse(result, () => null);
+    if (AsyncResult.isSuccess(result) && summary !== null) {
+      activeThreadIds = summary.threadScope?.activeThreadIds ?? [];
+    }
+    const activity = threadCostActivityForActiveThreads(
+      projection,
+      activeThreadIds,
+      (activeThreadId) =>
+        get(
+          environmentThreadShells.quietThreadShellAtom({
+            environmentId,
+            threadId: activeThreadId,
+          }),
+        )?.latestRun ?? null,
+    );
+    if (shouldRefresh(activity, result.waiting)) get.refresh(query);
+    if (AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result)) {
+      answered = { status: "unavailable", reason: "readFailed" };
+      return answered;
+    }
     if (summary === null) return answered;
     const merged = mergeUsage([{ environmentId, label: "", summary }], USAGE_CONTRACT_VERSION);
-    // A summary from another contract version merges to nothing, which is not a zero cost.
-    answered = merged.contractMismatches.length === 0 ? merged : null;
+    answered =
+      merged.contractMismatches.length === 0
+        ? resolveThreadCost(merged, summary.threadScope)
+        : { status: "unavailable", reason: "readFailed" };
     return answered;
-  }).pipe(Atom.withLabel(`web-usage:thread:${key}`));
+  }).pipe(Atom.withLabel(`web-usage:thread-cost:${key}`));
 });
 
 /**
- * One thread's usage so far, priced like the Usage tab. Null until the server answers, and on a
- * server that cannot narrow usage to a thread.
+ * One thread's cost and coverage. Null while the session, projection, or first usage read loads.
  */
-export function useThreadUsage(ref: ScopedThreadRef): MergedUsage | null {
-  return useAtomValue(threadUsageAtom(threadKey(ref)));
+export function useThreadCost(ref: ScopedThreadRef): ThreadCost | null {
+  return useAtomValue(threadCostAtom(threadKey(ref)));
 }
