@@ -616,6 +616,8 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
+    expect(scoreMessageMatch("Open Cafe\u0301Tools", "tools")).toEqual({ quality: 1, offset: 10 });
+    expect(findSearchTokenRanges("Cafe\u0301Tools", "tools")).toEqual([{ start: 5, end: 10 }]);
     for (const [text, query, expected] of [
       ["model mode mode", "mode", { quality: 1, offset: 6 }],
       ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
