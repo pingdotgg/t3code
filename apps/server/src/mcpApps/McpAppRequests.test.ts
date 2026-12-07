@@ -286,6 +286,7 @@ describe("McpAppRequests", () => {
         });
         assert.isTrue(info.callable);
         assert.isFalse(info.readOnly);
+        assert.strictEqual(Object.getPrototypeOf(info.tool), Object.prototype);
       }).pipe(withToken, Effect.provide(pageLayer())),
     );
 

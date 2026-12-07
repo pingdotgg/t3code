@@ -24,7 +24,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { McpClient, McpClientError, McpProtocol, type McpSchema } from "effect/ai";
+import { McpClient, McpClientError, McpProtocol, McpSchema } from "effect/ai";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -95,6 +95,8 @@ const shortHash = (value: string) =>
 /** Names the server and app, so a document stops being served once either changes. */
 const pageSegment = (server: PagesServer, appId: string) =>
   `${PAGE_DOCUMENT_PREFIX}${server.key}-${shortHash(appId)}`;
+
+const encodeTool = Schema.encodeSync(McpSchema.Tool);
 
 const visibleToModel = (tool: McpSchema.Tool) => {
   const visibility =
@@ -493,7 +495,10 @@ const make = Effect.gen(function* () {
       appPageUris.add(resourceUri);
       return {
         server: server.name,
-        listTools: Effect.succeed(tools.filter((tool) => inApp(tool.name))),
+        // RPCs carry the tool as JSON, and McpClient's tools are class instances.
+        listTools: Effect.succeed(
+          tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
+        ),
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
           if (!inApp(name)) return yield* fail("tool-not-callable");
           const { tool } = yield* findTool(server, name);
