@@ -34,8 +34,13 @@ const oid = (dotted: string) => {
   }
   return der(0x06, Buffer.from(bytes));
 };
-const positiveInteger = (bytes: Buffer) =>
-  der(0x02, (bytes[0] ?? 0) & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+// DER wants the shortest form: no leading zero bytes, except one before a high bit.
+const positiveInteger = (bytes: Buffer) => {
+  let start = 0;
+  while (start < bytes.length - 1 && bytes[start] === 0) start += 1;
+  const minimal = bytes.subarray(start);
+  return der(0x02, (minimal[0] ?? 0) & 0x80 ? Buffer.concat([Buffer.from([0]), minimal]) : minimal);
+};
 const time = (date: DateTime.Utc) => {
   const digits = DateTime.formatIso(date).replace(/[-:T]/g, "").slice(0, 14);
   // UTCTime until 2049, GeneralizedTime after (RFC 5280, 4.1.2.5).

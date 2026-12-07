@@ -1183,6 +1183,30 @@ it.effect("re-signing for a new address keeps the pinned fingerprint", () =>
   }),
 );
 
+it.effect("a random serial that starts with zero bytes still makes a valid certificate", () =>
+  Effect.gen(function* () {
+    const key = generatePrivateKeyPem();
+    const now = yield* DateTime.now;
+    // About one random serial in 512 starts like these; DER needs them written shortest.
+    for (const head of [
+      [0x00, 0x12],
+      [0x00, 0x00, 0x7f],
+      [0x00, 0x9a],
+    ]) {
+      const serial = Buffer.concat([Buffer.from(head), Buffer.alloc(16 - head.length, 0x33)]);
+      const pem = signCertificate({
+        privateKeyPem: key,
+        ipAddresses: ["127.0.0.1"],
+        dnsNames: [],
+        serial,
+        now,
+      });
+      const parsed = new NodeCrypto.X509Certificate(pem);
+      expect(BigInt(`0x${parsed.serialNumber}`)).toBe(BigInt(`0x${serial.toString("hex")}`));
+    }
+  }),
+);
+
 it.live("chat files stay with their uploader until one message carries them", () =>
   withNodes(({ host, member, groupId, invite, origin }) =>
     Effect.gen(function* () {
