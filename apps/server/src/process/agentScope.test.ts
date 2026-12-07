@@ -8,8 +8,10 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
@@ -327,6 +329,35 @@ describe("AgentScope service", () => {
       }),
     );
   });
+
+  it.effect("waits out a user manager re-executing before it launches an agent", () =>
+    withFakeSystemd(({ scope, calls, failingVerbs }) =>
+      Effect.gen(function* () {
+        const probes = () =>
+          calls.filter(([, verb, property]) => verb === "show" && property === "--property=Version")
+            .length;
+        failingVerbs.add("show");
+        const launch = yield* scope
+          .wrap({ command: "agent", args: [], name: "t", threadId: "a" })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        expect(launch.pollUnsafe()).toBeUndefined();
+        failingVerbs.delete("show");
+        yield* TestClock.adjust("250 millis");
+        const launched = yield* Fiber.join(launch);
+        expect(unitOf({ args: launched.args })).toMatch(/^t3code-t-[0-9a-f]{8}\.scope$/);
+        expect(probes()).toBe(6);
+
+        // A manager that never comes back still gets the launch, whose error the turn reports.
+        failingVerbs.add("show");
+        const stuck = yield* scope
+          .wrap({ command: "agent", args: [], name: "t", threadId: "b" })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 seconds");
+        expect(unitOf({ args: (yield* Fiber.join(stuck)).args })).not.toBe("");
+      }),
+    ),
+  );
 
   it.effect("stops agents a killed server left before startup completes", () =>
     withFakeSystemd(

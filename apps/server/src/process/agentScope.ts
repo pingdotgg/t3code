@@ -99,6 +99,10 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+// A user manager re-executing (each home-manager switch does) refuses its bus for about
+// 2 s, and systemd-run then fails the launch before the agent starts.
+const MANAGER_WAIT_INTERVAL = "250 millis";
+const MANAGER_WAIT_ATTEMPTS = 24;
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -247,6 +251,25 @@ export const make = Effect.gen(function* () {
           appliedHasSwap = hasSwap;
         }),
       );
+      const awaitManager = Effect.gen(function* () {
+        let stderr: string | undefined;
+        for (let attempt = 0; attempt < MANAGER_WAIT_ATTEMPTS; attempt++) {
+          const shown = yield* run(systemctl, ["--user", "show", "--property=Version"]);
+          if (shown._tag === "Some" && shown.value.code === 0) {
+            if (attempt > 0) {
+              yield* Effect.logInfo("Agent launch waited for the systemd user manager", {
+                attempts: attempt + 1,
+              });
+            }
+            return;
+          }
+          stderr = shown._tag === "Some" ? shown.value.stderr.trim() : undefined;
+          yield* Effect.sleep(MANAGER_WAIT_INTERVAL);
+        }
+        yield* Effect.logWarning("Agent launch found no systemd user manager after waiting", {
+          stderr,
+        });
+      });
       yield* applyMemoryLimits;
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
@@ -260,6 +283,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
+        awaitManager,
       };
     }),
   );
@@ -493,6 +517,7 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      yield* scope.awaitManager;
       yield* scope.applyMemoryLimits;
       const unit = `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
