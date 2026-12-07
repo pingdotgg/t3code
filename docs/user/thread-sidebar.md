@@ -6,7 +6,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
-  In a thread, pull up past the end, hold until the bar fills, and let go to start a new thread in that thread's project. Point left while pulling to settle the thread instead, or right to snooze it until 9:00 tomorrow morning. When the thread list isn't on screen beside it, settling or snoozing takes you back to the list. To cancel, drag back down before letting go; a quick flick does nothing.
+  In a thread, pull up past the end, hold until the bar fills, and let go to start a new thread in that thread's project. Point left while pulling to settle the thread instead, or right to snooze it until 9:00 tomorrow morning. When the thread list isn't on screen beside it, settling or snoozing takes you back to the list. To cancel, drag back down before letting go; a quick flick does nothing. Choose what each direction does, or turn the pull off, in **Settings → Pull actions**.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
 ### Start without a project

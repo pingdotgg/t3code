@@ -224,6 +224,10 @@ class T3PullWheelView(
     "checkmark" -> R.drawable.t3_pull_settle
     "square.and.pencil" -> R.drawable.t3_new_thread
     "clock" -> R.drawable.t3_pull_snooze
+    "archivebox" -> R.drawable.t3_pull_archive
+    "pin" -> R.drawable.t3_pull_pin
+    "pin.slash" -> R.drawable.t3_pull_unpin
+    "arrow.left" -> R.drawable.t3_pull_back
     else -> null
   }
 

@@ -142,6 +142,15 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
   ],
+  SettingsPullActions: [
+    msg({ context: "settings search keyword" })`pull bar`,
+    msg({ context: "settings search keyword" })`gesture`,
+    msg({ context: "settings search keyword" })`settle`,
+    msg({ context: "settings search keyword" })`snooze`,
+    msg({ context: "settings search keyword" })`archive`,
+    msg({ context: "settings search keyword" })`pin`,
+    msg({ context: "settings search keyword" })`new thread`,
+  ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,
     msg({ context: "settings search keyword" })`archived`,

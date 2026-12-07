@@ -13581,5 +13581,20 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Directions",
+  "a15ba1183591c925": "Tirez au-delà de la fin d’un fil, inclinez vers une action puis relâchez. Réglez chaque direction sur Aucune pour désactiver le geste.",
+  "bed086db0fdeddf5": "Actions de tirage",
+  "aa23be4aee02bc11": "barre de tirage",
+  "b2d40436b4a3798b": "geste",
+  "79fe996741d3d35a": "nouveau fil",
+  "0094c66628b0a4a0": "Retour",
+  "2eb81788ba8a24d5": "Nouveau fil",
+  "fc5ab75e82a4486c": "Retour aux conversations",
+  "370c2e180d98aace": "Aucune",
+  "8ad516b50a2c64c7": "Incliner à gauche",
+  "0128d4d78d50b4cb": "Tout droit",
+  "e59a48527a6297e9": "Incliner à droite",
+  "b69fdfdb9c6d0450": "Désactivé",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

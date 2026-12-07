@@ -13536,5 +13536,20 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Direcciones",
+  "a15ba1183591c925": "Desliza más allá del final de un hilo, inclínate hacia una acción y suelta. Pon todas las direcciones en Ninguna para desactivar el gesto.",
+  "bed086db0fdeddf5": "Acciones al deslizar",
+  "aa23be4aee02bc11": "barra de deslizar",
+  "b2d40436b4a3798b": "gesto",
+  "79fe996741d3d35a": "nuevo hilo",
+  "0094c66628b0a4a0": "Atrás",
+  "2eb81788ba8a24d5": "Nuevo hilo",
+  "fc5ab75e82a4486c": "Volver a los hilos",
+  "370c2e180d98aace": "Ninguna",
+  "8ad516b50a2c64c7": "Inclinar a la izquierda",
+  "0128d4d78d50b4cb": "Hacia arriba",
+  "e59a48527a6297e9": "Inclinar a la derecha",
+  "b69fdfdb9c6d0450": "Desactivado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

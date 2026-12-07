@@ -14589,5 +14589,20 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Kierunki",
+  "a15ba1183591c925": "Pociągnij poza koniec wątku, przechyl w stronę akcji i puść. Ustaw każdy kierunek na Brak, aby wyłączyć pociągnięcie.",
+  "bed086db0fdeddf5": "Akcje pociągnięcia",
+  "aa23be4aee02bc11": "pasek pociągnięcia",
+  "b2d40436b4a3798b": "gest",
+  "79fe996741d3d35a": "nowy wątek",
+  "0094c66628b0a4a0": "Wstecz",
+  "2eb81788ba8a24d5": "Nowy wątek",
+  "fc5ab75e82a4486c": "Wróć do wątków",
+  "370c2e180d98aace": "Brak",
+  "8ad516b50a2c64c7": "Przechyl w lewo",
+  "0128d4d78d50b4cb": "Prosto w górę",
+  "e59a48527a6297e9": "Przechyl w prawo",
+  "b69fdfdb9c6d0450": "Wyłączone",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

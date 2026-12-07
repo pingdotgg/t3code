@@ -4,6 +4,7 @@ import {
   HStack,
   Image,
   Namespace,
+  Spacer,
   Text,
   VStack,
   ZStack,
@@ -24,6 +25,7 @@ import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated
 import { useResolveClassNames } from "uniwind";
 
 import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
+import { THREAD_PULL_DIRECTIONS } from "@t3tools/client-runtime/thread-pull-settings";
 import {
   usePullWheelView,
   useToneColors,
@@ -66,6 +68,7 @@ function useGlassPalette(screenColor: string) {
     primary: primaryForeground,
     success: screenColor,
     warning: screenColor,
+    neutral: screenColor,
   };
   return {
     tone,
@@ -165,9 +168,22 @@ function LensWheel(props: {
           />
         </GlassEffectContainer>
         <HStack spacing={0}>
-          {actions.map((action, index) => (
-            <LensItem key={action.id} view={view} palette={palette} action={action} index={index} />
-          ))}
+          {actions.map((action, index) =>
+            action === null ? (
+              <Spacer
+                key={THREAD_PULL_DIRECTIONS[index]}
+                modifiers={[frame({ width: ITEM, height: BAR_HEIGHT })]}
+              />
+            ) : (
+              <LensItem
+                key={action.id}
+                view={view}
+                palette={palette}
+                action={action}
+                index={index}
+              />
+            ),
+          )}
         </HStack>
       </ZStack>
     </Namespace>

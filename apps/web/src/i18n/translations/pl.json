@@ -24367,5 +24367,15 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "ac0e7f48d9a9bd7e": "Uśpij",
+  "d49a2e7210b8429e": "Zarchiwizuj",
+  "2eb81788ba8a24d5": "Nowy wątek",
+  "fc5ab75e82a4486c": "Wróć do wątków",
+  "370c2e180d98aace": "Brak",
+  "8ad516b50a2c64c7": "Przechyl w lewo",
+  "0128d4d78d50b4cb": "Prosto w górę",
+  "e59a48527a6297e9": "Przechyl w prawo",
+  "b69fdfdb9c6d0450": "Wyłączone",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

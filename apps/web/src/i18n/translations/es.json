@@ -22730,5 +22730,15 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "ac0e7f48d9a9bd7e": "Posponer",
+  "d49a2e7210b8429e": "Archivar",
+  "2eb81788ba8a24d5": "Nuevo hilo",
+  "fc5ab75e82a4486c": "Volver a los hilos",
+  "370c2e180d98aace": "Ninguna",
+  "8ad516b50a2c64c7": "Inclinar a la izquierda",
+  "0128d4d78d50b4cb": "Hacia arriba",
+  "e59a48527a6297e9": "Inclinar a la derecha",
+  "b69fdfdb9c6d0450": "Desactivado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

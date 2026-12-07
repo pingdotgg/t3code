@@ -6,7 +6,12 @@ import { androidWorkspaceNavigationColors } from "../features/layout/workspace/a
 import { FLOATING_TABS } from "../features/layout/workspace/floating-workspace-tabs";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
-import { pullStage, useTonePalette, type PullActionWheelState } from "./PullActionWheel";
+import {
+  pullEnabledMask,
+  pullStage,
+  useTonePalette,
+  type PullActionWheelState,
+} from "./PullActionWheel";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 interface NativePullWheelProps extends ViewProps {
@@ -71,15 +76,16 @@ export function PullActionOneUiWheel(props: {
     >
       <NativePullWheel
         icons={actions.map((action) =>
-          typeof action.icon === "string" ? action.icon : action.icon.ios,
+          action === null ? "" : typeof action.icon === "string" ? action.icon : action.icon.ios,
         )}
-        labels={actions.map((action) => action.label)}
-        enabledMask={actions.reduce(
-          (mask, action, index) => (action.enabled ? mask | (1 << index) : mask),
-          0,
+        labels={actions.map((action) => action?.label ?? "")}
+        enabledMask={pullEnabledMask(actions)}
+        toneColors={actions.map((action) =>
+          action === null ? 0 : nativeColor(palette.tone[action.tone]),
         )}
-        toneColors={actions.map((action) => nativeColor(palette.tone[action.tone]))}
-        onToneColors={actions.map((action) => nativeColor(palette.onFill[action.tone]))}
+        onToneColors={actions.map((action) =>
+          action === null ? 0 : nativeColor(palette.onFill[action.tone]),
+        )}
         containerColor={nativeColor(colors.containerColor)}
         indicatorColor={nativeColor(colors.indicatorColor)}
         selectedColor={nativeColor(colors.selectedColor)}

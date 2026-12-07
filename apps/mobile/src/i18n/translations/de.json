@@ -13574,5 +13574,20 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Richtungen",
+  "a15ba1183591c925": "Ziehe über das Ende eines Threads hinaus, neige dich dann zu einer Aktion und lass los. Setze jede Richtung auf „Keine“, um das Ziehen auszuschalten.",
+  "bed086db0fdeddf5": "Zieh-Aktionen",
+  "aa23be4aee02bc11": "Zieh-Leiste",
+  "b2d40436b4a3798b": "Geste",
+  "79fe996741d3d35a": "neuer Thread",
+  "0094c66628b0a4a0": "Zurück",
+  "2eb81788ba8a24d5": "Neuer Thread",
+  "fc5ab75e82a4486c": "Zurück zu den Threads",
+  "370c2e180d98aace": "Keine",
+  "8ad516b50a2c64c7": "Nach links neigen",
+  "0128d4d78d50b4cb": "Gerade nach oben",
+  "e59a48527a6297e9": "Nach rechts neigen",
+  "b69fdfdb9c6d0450": "Aus",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

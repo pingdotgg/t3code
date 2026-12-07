@@ -22746,5 +22746,15 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "ac0e7f48d9a9bd7e": "Adiar",
+  "d49a2e7210b8429e": "Arquivar",
+  "2eb81788ba8a24d5": "Nova thread",
+  "fc5ab75e82a4486c": "Voltar às threads",
+  "370c2e180d98aace": "Nenhuma",
+  "8ad516b50a2c64c7": "Inclinar à esquerda",
+  "0128d4d78d50b4cb": "Para cima",
+  "e59a48527a6297e9": "Inclinar à direita",
+  "b69fdfdb9c6d0450": "Desativado",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

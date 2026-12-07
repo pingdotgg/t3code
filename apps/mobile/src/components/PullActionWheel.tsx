@@ -35,7 +35,7 @@ import {
   type PullSamples,
 } from "@t3tools/client-runtime/pull-action-wheel";
 
-export type PullActionTone = "primary" | "success" | "warning";
+export type PullActionTone = "primary" | "success" | "warning" | "neutral";
 
 export interface PullAction {
   readonly id: string;
@@ -50,6 +50,7 @@ const TONE_ON_FILL_CLASS = {
   primary: "accent-primary-foreground",
   success: "accent-screen",
   warning: "accent-screen",
+  neutral: "accent-screen",
 } satisfies Record<PullActionTone, string>;
 
 const SETTLE = { duration: 180 };
@@ -70,6 +71,10 @@ const SCRIM_FADE = 48;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
+export function pullEnabledMask(actions: ReadonlyArray<PullAction | null>) {
+  return actions.reduce((mask, action, index) => (action?.enabled ? mask | (1 << index) : mask), 0);
+}
+
 const readyHaptic =
   Platform.OS === "android"
     ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm)
@@ -79,13 +84,13 @@ const selectionHaptic =
     ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Segment_Tick)
     : () => void Haptics.selectionAsync();
 
-export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIndex: number) {
-  const enabled = actions.length > 0;
+export function usePullActionWheel(
+  actions: ReadonlyArray<PullAction | null>,
+  defaultIndex: number,
+) {
+  const enabled = actions.some((action) => action !== null);
   const count = actions.length;
-  const enabledMask = actions.reduce(
-    (mask, action, index) => (action.enabled ? mask | (1 << index) : mask),
-    0,
-  );
+  const enabledMask = pullEnabledMask(actions);
   const choices = useDerivedValue(() => ({ count, defaultIndex, enabledMask }));
   const latestActions = useRef(actions);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a release on the UI thread calls back into the actions this commit rendered
@@ -270,6 +275,7 @@ export function useToneColors(): Record<PullActionTone, string> {
     primary: String(useResolveClassNames("text-primary").color),
     success: String(useResolveClassNames("text-adaptive-emerald-600-400").color),
     warning: String(useResolveClassNames("text-warning-foreground").color),
+    neutral: String(useResolveClassNames("text-foreground").color),
   };
 }
 
@@ -280,6 +286,7 @@ export function useTonePalette(screenColor: string) {
     primary: primaryForeground,
     success: screenColor,
     warning: screenColor,
+    neutral: screenColor,
   };
   return { tone, onFill };
 }
@@ -345,8 +352,8 @@ export function PullActionWheel(props: {
   const { actions, distance, ready, needle, selected } = props.wheel;
   const count = actions.length;
   const toneColors = useToneColors();
-  const colors = actions.map((action) => toneColors[action.tone]);
   const mutedColor = String(useResolveClassNames("text-border").color);
+  const colors = actions.map((action) => (action ? toneColors[action.tone] : mutedColor));
   const { halfWidth, width, arc } = wheelGeometry(count);
 
   const appearStyle = useAnimatedStyle(() => {
@@ -406,6 +413,7 @@ export function PullActionWheel(props: {
             ]}
           />
           {actions.map((action, index) => {
+            if (action === null) return null;
             const { x, y } = slot(index, count);
             return (
               <WheelButton

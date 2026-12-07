@@ -13394,5 +13394,20 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Riktningar",
+  "a15ba1183591c925": "Dra förbi slutet av en tråd, luta mot en åtgärd och släpp. Ställ alla riktningar på Ingen för att stänga av dragningen.",
+  "bed086db0fdeddf5": "Dragåtgärder",
+  "aa23be4aee02bc11": "dragfält",
+  "b2d40436b4a3798b": "gest",
+  "79fe996741d3d35a": "ny tråd",
+  "0094c66628b0a4a0": "Tillbaka",
+  "2eb81788ba8a24d5": "Ny tråd",
+  "fc5ab75e82a4486c": "Tillbaka till trådar",
+  "370c2e180d98aace": "Ingen",
+  "8ad516b50a2c64c7": "Luta åt vänster",
+  "0128d4d78d50b4cb": "Rakt upp",
+  "e59a48527a6297e9": "Luta åt höger",
+  "b69fdfdb9c6d0450": "Av",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

@@ -244,7 +244,10 @@ function confirmThreadDeletion(
 }
 
 export function useThreadListActions(): {
-  readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly archiveThread: (
+    thread: EnvironmentThreadShell,
+    onStarted?: () => void,
+  ) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly settleThread: (
     thread: EnvironmentThreadShell,
@@ -287,7 +290,8 @@ export function useThreadListActions(): {
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = (thread: EnvironmentThreadShell, onStarted?: () => void) =>
+    executeAction("archive", thread, onStarted);
   const offerUndo = (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -864,8 +868,8 @@ export function useThreadListActions(): {
   // Stable, so a list that re-renders does not re-render every row these reach.
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
-    archiveThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      archiveThread(liveThread(thread)),
+    archiveThread: useStableCallback((thread: EnvironmentThreadShell, onStarted?: () => void) =>
+      archiveThread(liveThread(thread), onStarted),
     ),
     confirmDeleteThread: useStableCallback((thread: EnvironmentThreadShell) =>
       confirmDeleteThread(liveThread(thread)),

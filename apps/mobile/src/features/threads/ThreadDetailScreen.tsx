@@ -34,11 +34,9 @@ import {
   snoozeWakeLabel,
   canSnooze,
 } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  THREAD_PULL_DEFAULT_ACTION,
-  THREAD_PULL_SNOOZE,
-  useThreadPullActions,
-} from "./useThreadPullActions";
+import { THREAD_PULL_DEFAULT_INDEX } from "@t3tools/client-runtime/thread-pull-settings";
+import { useThreadPullActions } from "./useThreadPullActions";
+import { threadCanArchive } from "../home/threadArchive";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -705,8 +703,11 @@ function ThreadDetailBody(
     threadId: props.selectedThread.id,
     canSettle: configLoaded && !settled,
     canSnooze: configLoaded && !snoozed && canSnooze(props.selectedThread, { now: lifecycleNow }),
+    canArchive:
+      props.selectedThread.archivedAt === null && threadCanArchive(props.selectedThread.runtime),
+    canPin: configLoaded && props.selectedThread.archivedAt === null,
+    pinned: props.selectedThread.pinnedAt != null,
     now: lifecycleNow,
-    snooze: THREAD_PULL_SNOOZE,
     onReturnToList: props.onReturnToList,
   });
   const wokeAt = configLoaded ? threadWokeAt(props.selectedThread, { now: lifecycleNow }) : null;
@@ -1666,7 +1667,7 @@ function ThreadDetailBody(
                     }
                     onUseArtifactTemplate={handleUseArtifactTemplate}
                     pullActions={props.canOperateThread ? pullActions : undefined}
-                    pullDefaultAction={THREAD_PULL_DEFAULT_ACTION}
+                    pullDefaultAction={THREAD_PULL_DEFAULT_INDEX}
                   />
                 </McpServerIconsProvider>
               </ColumnWidth>

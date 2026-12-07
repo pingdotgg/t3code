@@ -13321,5 +13321,20 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "3e1fbabde8266a44": "Directions",
+  "a15ba1183591c925": "Pull past the end of a thread, then lean toward an action and let go. Set every direction to None to turn the pull off.",
+  "bed086db0fdeddf5": "Pull actions",
+  "aa23be4aee02bc11": "pull bar",
+  "b2d40436b4a3798b": "gesture",
+  "79fe996741d3d35a": "new thread",
+  "0094c66628b0a4a0": "Back",
+  "2eb81788ba8a24d5": "New thread",
+  "fc5ab75e82a4486c": "Back to threads",
+  "370c2e180d98aace": "None",
+  "8ad516b50a2c64c7": "Lean left",
+  "0128d4d78d50b4cb": "Straight up",
+  "e59a48527a6297e9": "Lean right",
+  "b69fdfdb9c6d0450": "Off",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }

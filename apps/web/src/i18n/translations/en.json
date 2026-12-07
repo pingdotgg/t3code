@@ -22438,5 +22438,15 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "ac0e7f48d9a9bd7e": "Snooze",
+  "d49a2e7210b8429e": "Archive",
+  "2eb81788ba8a24d5": "New thread",
+  "fc5ab75e82a4486c": "Back to threads",
+  "370c2e180d98aace": "None",
+  "8ad516b50a2c64c7": "Lean left",
+  "0128d4d78d50b4cb": "Straight up",
+  "e59a48527a6297e9": "Lean right",
+  "b69fdfdb9c6d0450": "Off",
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
 }
