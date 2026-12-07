@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Navigate, Outlet } from "@tanstack/react-router";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -11,6 +11,7 @@ import { useEnvironments } from "../state/environments";
 
 const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
+/** Around every page of the context-agent app's settings; the address alone goes to Goals. */
 function ContextAgentSettingsRoute() {
   const { instanceId } = Route.useSearch();
   const { environment, scope } = useSettingsScope();
@@ -30,7 +31,9 @@ function ContextAgentSettingsRoute() {
     );
   }
   return (
-    <ContextAgentSettingsPanel environmentId={environment.environmentId} instanceId={instanceId} />
+    <ContextAgentSettingsPanel environmentId={environment.environmentId} instanceId={instanceId}>
+      <Outlet />
+    </ContextAgentSettingsPanel>
   );
 }
 

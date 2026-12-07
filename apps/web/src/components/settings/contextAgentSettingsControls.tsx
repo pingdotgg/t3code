@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ContextAgentAppSettingsCommand } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import type { ReactNode } from "react";
 
 import { m } from "../../i18n/messages";
 import { toastManager } from "../ui/toast";
@@ -17,7 +16,7 @@ export type RunCommand = (
   failureTitle: string,
 ) => Promise<boolean>;
 
-/** How every row of the context-agent settings page changes the app's settings. */
+/** How every row of the context-agent settings pages changes the app's settings. */
 export interface Controls {
   readonly run: RunCommand;
   /** A command is under way, so no other can be sent. */
@@ -39,14 +38,6 @@ export function toastCommandFailure(
         ? (thrownErrorMessage(error, m) ?? error.message)
         : m(msg("The context-agent app did not carry out the change.")),
   });
-}
-
-export function SectionNotice(props: { readonly children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground sm:px-4">
-      {props.children}
-    </div>
-  );
 }
 
 /** The number typed, when it is a whole number. */

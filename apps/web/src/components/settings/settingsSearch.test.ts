@@ -5,6 +5,8 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  CONTEXT_AGENT_SETTINGS_PATHS,
+  isContextAgentSettingsPath,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -102,7 +104,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the context-agent page in nav and search only when an environment runs one", () => {
+  it("shows the context-agent group in nav and search only when an environment runs one", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -112,7 +114,8 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
+      const groups = settingsNavGroups(false, false, enabled);
+      const navPaths = groups.flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "planner",
         filterAvailableSettingsSearchItems({
@@ -120,8 +123,12 @@ describe("searchSettings", () => {
           hasContextAgentEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/context-agent")).toBe(enabled);
-      expect(searchPaths.includes("/settings/context-agent")).toBe(enabled);
+      expect(navPaths.filter(isContextAgentSettingsPath)).toEqual(
+        enabled ? [...CONTEXT_AGENT_SETTINGS_PATHS] : [],
+      );
+      // Without its pages, the group's heading goes too.
+      expect(groups.every((group) => group.paths.length > 0)).toBe(true);
+      expect(searchPaths.includes("/settings/context-agent/goals")).toBe(enabled);
     }
   });
 

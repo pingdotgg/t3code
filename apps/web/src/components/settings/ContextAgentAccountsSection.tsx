@@ -127,7 +127,9 @@ export function ContextAgentAccountsSection(props: {
         <Button
           size="xs"
           variant="outline"
-          render={<Link to="/settings/context-agent" search={{ instanceId: props.instanceId }} />}
+          render={
+            <Link to="/settings/context-agent/goals" search={{ instanceId: props.instanceId }} />
+          }
         >
           <T>Open app settings</T>
         </Button>
