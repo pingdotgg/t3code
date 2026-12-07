@@ -71,7 +71,7 @@ export function SettingsLabsRouteScreen() {
         <View className="gap-3">
           <SettingsSection>
             <SettingsSwitchRow
-              icon="tray.and.arrow.down"
+              icon="square.grid.2x2"
               label={gt`Thread groups`}
               value={threadGroupsEnabled}
               onValueChange={(value) => {
