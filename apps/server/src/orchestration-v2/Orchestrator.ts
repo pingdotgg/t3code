@@ -15303,6 +15303,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           latestTurnByProviderThread.set(turn.providerThreadId, { turn, runOrdinal });
         }
       }
+      // Some providers list background commands only on the provider thread's roster.
+      if (
+        beforeProviderStart &&
+        !latestTurnByProviderThread.has(providerThread.id) &&
+        (providerThread.pendingBackgroundTasks?.length ?? 0) > 0
+      ) {
+        const {
+          providerTurns: [latestTurn],
+        } = yield* loadProjectionForCommand(command, ["providerTurns"], {
+          providerTurnThreadIds: [providerThread.id],
+          latestProviderTurnOnly: true,
+        });
+        if (latestTurn !== undefined) {
+          latestTurnByProviderThread.set(providerThread.id, {
+            turn: latestTurn,
+            runOrdinal: run.ordinal,
+          });
+        }
+      }
       for (const { turn } of latestTurnByProviderThread.values()) {
         const owner = projection.providerThreads.find(
           (candidate) => candidate.id === turn.providerThreadId,
