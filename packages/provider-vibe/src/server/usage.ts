@@ -141,7 +141,7 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
           return yield* Effect.firstSuccessOf(
             candidates.map((instance) =>
               // Set before the app server starts, so pages already read are returned as partial
-              // before the timeout below discards them.
+              // before the timeout below discards them. Stopping the process is not timed.
               Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
                 Effect.scoped(
                   withVibeAppServerClient(
@@ -152,8 +152,8 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
                         Math.max(windowStartMs, retentionCutoffMs),
                         startedAt + SCAN_DEADLINE_MS,
                       ),
-                  ),
-                ).pipe(Effect.timeout("20 seconds")),
+                  ).pipe(Effect.timeout("20 seconds")),
+                ),
               ),
             ),
           ).pipe(

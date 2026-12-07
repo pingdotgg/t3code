@@ -333,7 +333,7 @@ interface AdapterState {
   entries: Map<string, Record<string, unknown>>;
   historyEventIds: Map<string, number>;
   settledEntries: Set<string>;
-  /** Terminals held back while a steer or callback reply is in flight, by native turn id. */
+  /** Terminals held back while a steer, callback reply or history reload is in flight, by native turn id. */
   deferredTerminals: Map<
     string,
     {
@@ -787,10 +787,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               ? state.recoveredStop
               : undefined);
         if (!tracked) return;
+        // A held terminal can be replayed after another one already settled its turn.
+        if (state.observedTurns.get(nativeTurnId)?.turn.completedAt != null) return;
         const { providerTurn, runOrdinal, run } = tracked;
         const providerTurnId = providerTurn.id;
         if (
           state.steering > 0 ||
+          historyReloads.size > 0 ||
           [...state.callbackByRequest.values()].some(
             (pending) =>
               pending.responding && pending.runtimeRequest.providerTurnId === providerTurnId,
@@ -894,6 +897,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const activeTurn = state.activeTurn;
       if (!activeTurn || record?.["sessionId"] !== sessionId) return;
       const entryId = nonEmpty(record["entryId"]);
+      if (method === "history/entryUpdated" && entryId && !state.entries.has(entryId)) {
+        // Only native history can say which turn an entry never seen belongs to.
+        return yield* reloadHistoryEntry(sessionId, entryId, false, activeTurn.nativeTurnId);
+      }
       const entry =
         method === "history/entryAdded"
           ? asRecord(record["entry"])
@@ -1201,6 +1208,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       sessionId: string,
       entryId: string,
       childSession: boolean,
+      onlyTurnId?: string,
     ): Effect.fn.Return<void> {
       const pending = historyReloads.get(entryId);
       if (pending) {
@@ -1208,6 +1216,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         return;
       }
       const attached = connection;
+      if (attached.closing) return;
       const reload = { revision: 0 };
       historyReloads.set(entryId, reload);
       yield* Effect.gen(function* () {
@@ -1240,6 +1249,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               )
                 return false;
               const nativeTurnId = nonEmpty(entry.value["turnId"]);
+              if (onlyTurnId !== undefined && nativeTurnId !== onlyTurnId) return false;
               const turn =
                 nativeTurnId === undefined
                   ? undefined
@@ -1266,11 +1276,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         Effect.timeout("10 seconds"),
         Effect.catch(() => Effect.logWarning("Could not reload an updated Vibe history entry")),
         Effect.ensuring(
-          Effect.sync(() => {
+          Effect.suspend(() => {
             if (historyReloads.get(entryId) === reload) historyReloads.delete(entryId);
+            return flushDeferredTerminal;
           }),
         ),
-        Effect.forkIn(attached.scope),
+        // Started here: a fiber interrupted before it runs would never release a held terminal.
+        Effect.forkIn(attached.scope, { startImmediately: true }),
       );
     });
 

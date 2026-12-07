@@ -130,8 +130,12 @@ const callbackCall = (id: number, params: Record<string, unknown>) => ({
 });
 
 const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
-  reply: (method: string, params: Record<string, unknown>) => FakeReply | undefined = () =>
-    undefined,
+  reply: (
+    method: string,
+    params: Record<string, unknown>,
+    binary: string,
+  ) => FakeReply | undefined = () => undefined,
+  killDelayMs = 0,
 ) {
   const responses = yield* Queue.unbounded<Record<string, unknown>>();
   const requests = yield* Queue.unbounded<{
@@ -145,8 +149,9 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
   const send = (message: FakeMessage) => Queue.offer(activeStdout, frame(message));
   let processCount = 0;
   let turnCount = 0;
-  const spawner = ChildProcessSpawner.make(() =>
+  const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
+      const binary = command._tag === "StandardCommand" ? command.command : "";
       processCount++;
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -160,7 +165,11 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
         exitCode: Deferred.await(exited),
         exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
         isRunning: Effect.succeed(true),
-        kill: () => Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid),
+        kill: () =>
+          (killDelayMs > 0 ? Effect.sleep(killDelayMs) : Effect.void).pipe(
+            Effect.andThen(Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0))),
+            Effect.asVoid,
+          ),
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) =>
           Effect.gen(function* () {
@@ -177,7 +186,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
               const method = String(message["method"]);
               const params = (message["params"] ?? {}) as Record<string, unknown>;
               yield* Queue.offer(requests, { method, params });
-              const custom = reply(method, params);
+              const custom = reply(method, params, binary);
               if (custom !== undefined) {
                 const { notifications, ...response } = custom;
                 for (const pushed of notifications ?? []) yield* sendToProcess(pushed);
@@ -471,9 +480,8 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
 
   it.effect("reads a shared Vibe home through another instance when the first cannot start", () =>
     Effect.gen(function* () {
-      let starts = 0;
-      const { withSpawner } = yield* fakeVibeProcess((method) => {
-        if (method === "initialize" && ++starts === 1) {
+      const { withSpawner } = yield* fakeVibeProcess((method, _, binary) => {
+        if (binary !== "/working/vibe") {
           return { error: { code: "internal_error", message: "Broken install" } };
         }
         if (method === "session/read") {
@@ -488,15 +496,15 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         return undefined;
       });
       if (vibeUsageReader.kind !== "scan") throw new Error("Vibe usage is read by scanning");
-      const instance = (id: string) => ({
+      const instance = (id: string, binaryPath: string) => ({
         instanceId: ProviderInstanceId.make(id),
-        config: decodeSettings({}),
+        config: decodeSettings({ binaryPath }),
         environment: { VIBE_HOME: "/vibe-home" },
         configured: true,
       });
       const scans = yield* vibeUsageReader
         .scan({
-          instances: [instance("first"), instance("second")],
+          instances: [instance("first", "/broken/vibe"), instance("second", "/working/vibe")],
           settings: DEFAULT_SERVER_SETTINGS,
           windowStartMs: 1000,
           retentionCutoffMs: 0,
@@ -505,6 +513,46 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         .pipe(withSpawner);
       expect(scans).toMatchObject([
         { status: "ok", files: [{ records: [{ sessionId: "latest" }] }] },
+      ]);
+    }),
+  );
+
+  it.effect("keeps usage already read when the app server is slow to stop", () =>
+    Effect.gen(function* () {
+      const { withSpawner, takeRequest } = yield* fakeVibeProcess((method, params) => {
+        if (method === "session/read") {
+          return { result: { state: { session: { id: "latest", model: "mistral-large-4-0-3" } } } };
+        }
+        if (method !== "session/list") return undefined;
+        if (params["cursor"] === "older") return { noReply: true };
+        const tokenUsage = { inputTokens: 120, outputTokens: 15 };
+        return {
+          result: { items: [{ id: "latest", updatedAt: 2000, tokenUsage }], nextCursor: "older" },
+        };
+      }, 2_000);
+      if (vibeUsageReader.kind !== "scan") throw new Error("Vibe usage is read by scanning");
+      const scan = yield* vibeUsageReader
+        .scan({
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("vibe"),
+              config: decodeSettings({}),
+              environment: { VIBE_HOME: "/vibe-home" },
+              configured: true,
+            },
+          ],
+          settings: DEFAULT_SERVER_SETTINGS,
+          windowStartMs: 1000,
+          retentionCutoffMs: 0,
+          awaitRefresh: true,
+        })
+        .pipe(withSpawner, Effect.forkScoped({ startImmediately: true }));
+      yield* takeRequest("session/list");
+      expect(yield* takeRequest("session/list")).toMatchObject({ cursor: "older" });
+      yield* TestClock.adjust("19 seconds");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(scan)).toMatchObject([
+        { status: "partial", files: [{ records: [{ sessionId: "latest" }] }] },
       ]);
     }),
   );
@@ -1709,6 +1757,51 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             streaming: false,
           });
         }
+      }),
+  );
+
+  it.effect.each(["live update", "rejected resume"] as const)(
+    "publishes a reloaded final reply before its turn ends (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const entry = assistantMessage(
+          "missing-answer",
+          "native-turn",
+          "Final answer",
+          "completed",
+        );
+        const turnCompleted = notification("turn/completed", { turn: { id: entry.turnId } });
+        let resuming = false;
+        const vibe = yield* openFakeVibe((method) => {
+          // The turn ends while the history read is still unanswered.
+          if (method === "session/history/list") {
+            return {
+              result: { items: [entry] },
+              notifications: mode === "live update" ? [turnCompleted] : [],
+            };
+          }
+          if (method === "session/resume") {
+            resuming = true;
+            return sessionReply({}, [textAppended(entry.id, " answer"), turnCompleted]);
+          }
+          if (method === "runtime/read" && resuming) {
+            return { result: { runtime: { bypassToolPermissions: false } } };
+          }
+          return undefined;
+        });
+        yield* vibe.turnStarted(entry.turnId);
+        if (mode === "live update") {
+          yield* vibe.notify("history/entryUpdated", { entryId: entry.id, patch: [] });
+        } else {
+          yield* Effect.flip(vibe.runtime.resumeThread({ providerThread: vibe.providerThread }));
+        }
+        const order: string[] = [];
+        while (order.at(-1) !== "turn.terminal") {
+          const event = yield* vibe.takeNextEvent;
+          if (event.type === "message.updated") order.push(event.message.text);
+          if (event.type === "turn.terminal") order.push(event.type);
+        }
+        expect(order).toEqual(["Final answer", "turn.terminal"]);
       }),
   );
 
