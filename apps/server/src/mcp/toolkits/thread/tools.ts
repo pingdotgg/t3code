@@ -98,7 +98,7 @@ const QueueTool = Tool.make("t3_queue", {
     threadId: Schema.optional(ThreadId),
     queuedRunId: Schema.optional(RunId),
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
-    beforeRunId: Schema.optional(Schema.NullOr(RunId)),
+    beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
