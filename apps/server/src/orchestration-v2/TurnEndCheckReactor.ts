@@ -180,6 +180,20 @@ export function parseHooks(value: string): ReadonlyArray<string> | null {
 
 const hookInput = (input: Record<string, unknown>): string => JSON.stringify(input);
 
+/**
+ * True the first time a run id is seen. A finished run is announced again when its checkpoint
+ * lands, so each run is checked once; the newest `limit` ids are kept.
+ */
+export function firstSighting(limit: number): (runId: string) => boolean {
+  const seen = new Set<string>();
+  return (runId) => {
+    if (seen.has(runId)) return false;
+    seen.add(runId);
+    if (seen.size > limit) seen.delete(seen.values().next().value!);
+    return true;
+  };
+}
+
 export class TurnEndCheckReactor extends Context.Service<
   TurnEndCheckReactor,
   {
@@ -226,11 +240,14 @@ const make = Effect.gen(function* () {
     return hookRefusal(output.stdout);
   });
 
+  const firstCompletion = firstSighting(1000);
+
   // Provider-neutral: every provider's turn ends in run.updated, so one check covers them all.
   const handle: TurnEndCheckReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
       const run = event.payload;
+      if (!firstCompletion(run.id)) return;
       if (run.delegatedTaskId !== undefined || run.outputSchema !== undefined) return;
       const depth = pushDepth(run.userMessageId);
       if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;

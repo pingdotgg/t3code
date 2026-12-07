@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  firstSighting,
   hookLabel,
   hookRefusal,
   mcpToolOf,
@@ -131,4 +132,11 @@ it("keeps the newest tool calls within the hook input's total budget", () => {
   assert.ok(JSON.stringify(kept).length <= 200_000);
   assert.deepStrictEqual(kept.at(-1), calls.at(-1));
   assert.strictEqual(kept.length + omitted, 200);
+});
+
+it("checks a run once when its completion is announced again with its checkpoint", () => {
+  const first = firstSighting(2);
+  assert.deepStrictEqual([first("run:a"), first("run:a"), first("run:b")], [true, false, true]);
+  // Past the limit the oldest id is forgotten, so memory stays bounded.
+  assert.deepStrictEqual([first("run:c"), first("run:a"), first("run:c")], [true, true, false]);
 });
