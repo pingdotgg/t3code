@@ -3256,9 +3256,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (
           imageHistory &&
           composerEditorRef.current
-            ?.captureAttachmentInsertion(selection ?? "caret")
+            ?.captureAttachmentInsertion("caret")
             ?.insert(references, imageHistory)
         ) {
+          if (focus) composerEditorRef.current?.focus();
           return true;
         }
         if (selection) {

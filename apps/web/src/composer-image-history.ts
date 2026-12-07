@@ -1,7 +1,7 @@
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
-import { Step, StepMap, StepResult } from "@tiptap/pm/transform";
+import { Step, StepResult } from "@tiptap/pm/transform";
 
 import type { ComposerImageAttachment } from "./composerDraftStore";
 
@@ -66,16 +66,8 @@ export class ComposerImageHistoryStep extends Step {
     );
   }
 
-  override getMap(): StepMap {
-    return StepMap.empty;
-  }
-
   override map(): Step {
     return this;
-  }
-
-  override merge(): Step | null {
-    return null;
   }
 
   override toJSON() {
@@ -91,12 +83,7 @@ export function extractComposerImageHistoryChanges(
   transactions: ReadonlyArray<Transaction>,
 ): ComposerImageHistoryChange[] {
   return transactions.flatMap((tr) =>
-    tr.steps.flatMap((step) =>
-      step instanceof ComposerImageHistoryStep &&
-      (step.change.kind === "replace" || step.change.images.length > 0)
-        ? [step.change]
-        : [],
-    ),
+    tr.steps.flatMap((step) => (step instanceof ComposerImageHistoryStep ? [step.change] : [])),
   );
 }
 
@@ -110,8 +97,8 @@ export function inlineContextReferenceRemovalRanges(
   const ranges: Array<{ readonly start: number; readonly end: number }> = [];
   let rightBoundary = prompt.length;
   let reachedPromptEnd = true;
-  for (let index = occurrences.length - 1; index >= 0; index -= 1) {
-    let { start, end } = occurrences[index]!;
+  for (const occurrence of occurrences.toReversed()) {
+    let { start, end } = occurrence;
     if (end < rightBoundary && prompt[end] === " ") end += 1;
     else if (start > 0 && prompt[start - 1] === " ") start -= 1;
     if (end < rightBoundary) reachedPromptEnd = false;

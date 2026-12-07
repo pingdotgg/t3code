@@ -175,9 +175,7 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
   readSelectionRange: () => { start: number; end: number };
-  captureAttachmentInsertion: (
-    range?: { start: number; end: number } | "caret",
-  ) => ComposerAttachmentInsertion | undefined;
+  captureAttachmentInsertion: (at?: "caret") => ComposerAttachmentInsertion | undefined;
   recordImageHistory: (change: ComposerImageHistoryChange, removeContextId?: string) => boolean;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -2239,22 +2237,13 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
-      captureAttachmentInsertion: (range) => {
+      captureAttachmentInsertion: (at) => {
         if (!editor || editor.isDestroyed) return undefined;
-        let pmRange: { from: number; to: number } | undefined;
-        if (range === "caret") {
-          pmRange = { from: editor.state.selection.from, to: editor.state.selection.from };
-        } else if (range) {
-          const map = serializeEditorDoc(editor.state.doc);
-          pmRange = {
-            from: flatToPm(map, markdownToFlat(map, range.start)),
-            to: flatToPm(map, markdownToFlat(map, range.end)),
-          };
-        }
+        const caret = editor.state.selection.from;
         return captureComposerAttachmentInsertion(
           editor,
           () => `${appliedDraftKeyRef.current}\u0000${appliedHistoryResetKeyRef.current}`,
-          pmRange,
+          at === "caret" ? { from: caret, to: caret } : undefined,
         );
       },
       recordImageHistory: (change, removeContextId) => {

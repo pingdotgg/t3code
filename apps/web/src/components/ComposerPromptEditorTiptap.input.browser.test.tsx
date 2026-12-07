@@ -771,7 +771,8 @@ it("keeps a rejected image-restore history event intact until preflight allows i
     index: 0,
   };
   const chipRef = { kind: "image" as const, contextId: "image_shot-1", label: "shot.png" };
-  const initialPrompt = `Check ${formatInlineContextReference(chipRef)} `;
+  const ref = formatInlineContextReference(chipRef);
+  const initialPrompt = `Check ${ref} and ${ref} carefully`;
   let allowRestore = false;
   const applied = vi.fn();
 
@@ -806,18 +807,18 @@ it("keeps a rejected image-restore history event intact until preflight allows i
       ),
     ).toBe(true);
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check and carefully");
   expect(undoDepth(editor.state)).toBe(1);
 
-  // Blocked restore: neither the chip nor the history stack advances.
+  // Blocked restore: neither the chips nor the history stack advances.
   await act(() => {
     editor.commands.undo();
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check and carefully");
   expect(undoDepth(editor.state)).toBe(1);
   expect(applied).not.toHaveBeenCalled();
 
-  // Once space is available, the same undo event restores both chip and retained File.
+  // Once space is available, the same undo event restores both chips and retained File.
   allowRestore = true;
   await act(() => {
     editor.commands.undo();
@@ -826,8 +827,16 @@ it("keeps a rejected image-restore history event intact until preflight allows i
   expect(applied).toHaveBeenCalledWith([{ kind: "add", targetKey: "draft-1", images: [retained] }]);
 });
 
-it("invalidates undone shelf-only image history when draftKey changes between targets", async () => {
-  const retained = {
+it("isolates question image history, restores the draft on return, and resets on historyResetKey", async () => {
+  const draftImage = {
+    id: "img-draft",
+    name: "draft.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    file: new File(["png"], "draft.png", { type: "image/png" }),
+    index: 0,
+  };
+  const questionImage = {
     id: "img-q1",
     name: "question.png",
     mimeType: "image/png",
@@ -838,11 +847,18 @@ it("invalidates undone shelf-only image history when draftKey changes between ta
   const editorRef = createRef<ComposerPromptEditorHandle>();
   const applied = vi.fn();
 
-  function Harness({ targetKey }: { targetKey: string }) {
+  function Harness(props: {
+    answeringQuestion: boolean;
+    imageTargetKey: string;
+    historyResetKey: number;
+  }) {
     const [prompt, setPrompt] = useState({ value: "", cursor: 0 });
     return (
       <ComposerPromptEditor
-        draftKey={targetKey}
+        draftKey="draft-1"
+        answeringQuestion={props.answeringQuestion}
+        imageTargetKey={props.imageTargetKey}
+        historyResetKey={props.historyResetKey}
         editorRef={editorRef}
         value={prompt.value}
         cursor={prompt.cursor}
@@ -858,34 +874,70 @@ it("invalidates undone shelf-only image history when draftKey changes between ta
     );
   }
 
-  await using screen = await render(<Harness targetKey="question-1" />);
-  let editor = editorIn(screen.container);
+  await using screen = await render(
+    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={0} />,
+  );
+  const editor = () => editorIn(screen.container);
   await act(() => {
-    editor.view.focus();
+    editor().view.focus();
+    expect(
+      editorRef.current?.recordImageHistory({
+        kind: "add",
+        targetKey: "draft-1",
+        images: [draftImage],
+      }),
+    ).toBe(true);
+  });
+
+  // Question 1 gets its own history; switching to Question 2 and back clears Question 1's redo.
+  await screen.rerender(
+    <Harness answeringQuestion imageTargetKey="question-1" historyResetKey={0} />,
+  );
+  await act(() => {
+    editor().view.focus();
     expect(
       editorRef.current?.recordImageHistory({
         kind: "add",
         targetKey: "question-1",
-        images: [retained],
+        images: [questionImage],
       }),
     ).toBe(true);
-    editor.commands.undo();
+    editor().commands.undo();
   });
-  expect(applied).toHaveBeenLastCalledWith([
-    { kind: "remove", targetKey: "question-1", images: [retained] },
-  ]);
-  expect(redoDepth(editor.state)).toBe(1);
+  expect(redoDepth(editor().state)).toBe(1);
 
   applied.mockClear();
-  await screen.rerender(<Harness targetKey="question-2" />);
-  await screen.rerender(<Harness targetKey="question-1" />);
-  editor = editorIn(screen.container);
-  expect(undoDepth(editor.state)).toBe(0);
-  expect(redoDepth(editor.state)).toBe(0);
+  await screen.rerender(
+    <Harness answeringQuestion imageTargetKey="question-2" historyResetKey={0} />,
+  );
+  await screen.rerender(
+    <Harness answeringQuestion imageTargetKey="question-1" historyResetKey={0} />,
+  );
+  expect(undoDepth(editor().state)).toBe(0);
+  expect(redoDepth(editor().state)).toBe(0);
 
+  // Returning to the main draft restores its set-aside image undo history.
+  await screen.rerender(
+    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={0} />,
+  );
   await act(() => {
-    editor.view.focus();
-    editor.commands.redo();
+    editor().view.focus();
+    editor().commands.undo();
+  });
+  expect(applied).toHaveBeenLastCalledWith([
+    { kind: "remove", targetKey: "draft-1", images: [draftImage] },
+  ]);
+  expect(redoDepth(editor().state)).toBe(1);
+
+  // Bumping historyResetKey (send/stash clear) wipes image history on an empty prompt.
+  applied.mockClear();
+  await screen.rerender(
+    <Harness answeringQuestion={false} imageTargetKey="draft-1" historyResetKey={1} />,
+  );
+  await act(() => {
+    editor().view.focus();
+    editor().commands.undo();
+    editor().commands.redo();
   });
   expect(applied).not.toHaveBeenCalled();
 });
