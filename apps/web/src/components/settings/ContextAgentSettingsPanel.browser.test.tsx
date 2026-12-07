@@ -4,6 +4,7 @@ import {
   type ContextAgentAppSettings,
   type ContextAgentAppSettingsUpdate,
   type ContextAgentGoalSettings,
+  type ContextAgentImprovements,
   type ContextAgentKagiSettings,
   ContextAgentAppSettingsError,
   EnvironmentId,
@@ -20,6 +21,8 @@ const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   appSettings: null as ContextAgentAppSettingsUpdate | null,
   accounts: null as ContextAgentAccountsUpdate | null,
+  improvements: null as ContextAgentImprovements | null,
+  refresh: vi.fn(),
   providers: [] as ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>,
   command: vi.fn(),
   toast: vi.fn(),
@@ -35,13 +38,21 @@ vi.mock(import("../../state/contextAgentSettings"), () => ({
     appSettings: () => "appSettings",
     accounts: () => "accounts",
     appSettingsCommand: "appSettingsCommand",
+    improvements: () => "improvements",
+    improvementScan: "improvementScan",
   } as never,
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((atom: unknown) => {
     const data =
-      atom === "appSettings" ? state.appSettings : atom === "accounts" ? state.accounts : null;
+      atom === "appSettings"
+        ? state.appSettings
+        : atom === "accounts"
+          ? state.accounts
+          : atom === "improvements"
+            ? state.improvements
+            : null;
     return {
       data,
       error: null,
@@ -49,7 +60,7 @@ vi.mock(import("../../state/query"), async (original) => ({
       isPending: false,
       isSuccess: data !== null,
       dataUpdatedAt: 0,
-      refresh: vi.fn(),
+      refresh: state.refresh,
     };
   }) as never,
 }));
@@ -216,6 +227,8 @@ function setup() {
   state.scopes = new Set(["providers:manage"]);
   state.appSettings = { _tag: "Available", settings: { goals, ...others } };
   state.accounts = { _tag: "Available", accounts };
+  state.improvements = { _tag: "Read", state: { _tag: "Idle" }, scan: null };
+  state.refresh.mockReset();
   state.providers = [{ instanceId: "contextAgent", driver: "contextAgent" }];
   state.command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.toast.mockReset();
@@ -417,6 +430,121 @@ describe("ContextAgentSettingsPanel", () => {
     await expect.element(screen.getByText(/could not read this computer's keychain/)).toBeVisible();
     await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
     await expect.element(screen.getByLabelText("Kagi API key")).toBeEnabled();
+  });
+
+  it("lists the last scan's work specifications and starts a scan again", async () => {
+    setup();
+    state.improvements = {
+      _tag: "Read",
+      state: { _tag: "Idle" },
+      scan: {
+        generatedAt: "2026-12-06T09:00:00.000Z",
+        reports: [
+          {
+            repository: "/Users/me/work/web",
+            file: "/Users/me/.context-agent/improvements/web.md",
+            markdown: "# web improvements",
+            items: [
+              {
+                id: "correction-1",
+                source: "correction",
+                title: "Tests run too widely",
+                count: 3,
+                reading: {
+                  _tag: "Interpreted",
+                  rule: "Run only the tests of the files you changed.",
+                },
+              },
+              {
+                id: "tool-1",
+                source: "toolFailure",
+                title: "pnpm test kept failing",
+                count: 1,
+                reading: { _tag: "NotInterpreted" },
+              },
+            ],
+          },
+          {
+            repository: "/Users/me/work/docs",
+            file: "/Users/me/.context-agent/improvements/docs.md",
+            markdown: "# docs improvements",
+            items: [],
+          },
+        ],
+      },
+    };
+    await using screen = await render(panel());
+    await expect.element(screen.getByText(/These are the results of the scan at/)).toBeVisible();
+    await expect.element(screen.getByText("2 items")).toBeVisible();
+    await expect.element(screen.getByText("Repeated correction")).toBeVisible();
+    await expect.element(screen.getByText("3 times")).toBeVisible();
+    await expect
+      .element(screen.getByText("Guidance: Run only the tests of the files you changed."))
+      .toBeVisible();
+    await expect.element(screen.getByText(/The model could not read this item/)).toBeVisible();
+    await expect
+      .element(screen.getByText("No correction or failure repeated, so there is nothing to fix."))
+      .toBeVisible();
+    await expect.element(screen.getByText("# web improvements")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Show the work specification" }).nth(0).click();
+    await expect.element(screen.getByText("# web improvements")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Find again" }).click();
+    expect(sent()).toEqual({ _tag: "Start" });
+    expect(state.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows a running scan, stops it, and says why a scan or a read failed", async () => {
+    setup();
+    state.improvements = {
+      _tag: "Read",
+      state: {
+        _tag: "Running",
+        startedAt: "2026-12-07T09:00:00.000Z",
+        repositories: { done: 1, total: 2 },
+        items: { done: 3, total: 5 },
+      },
+      scan: null,
+    };
+    {
+      await using screen = await render(panel());
+      await expect
+        .element(
+          screen.getByText(
+            "Scanning: 1 of 2 repositories, 3 of 5 items read. No scan has run yet.",
+          ),
+        )
+        .toBeVisible();
+      await screen.getByRole("button", { name: "Stop" }).click();
+      expect(sent()).toEqual({ _tag: "Stop" });
+    }
+    state.improvements = {
+      _tag: "Read",
+      state: { _tag: "Stopped", at: "2026-12-07T09:00:30.000Z" },
+      scan: null,
+    };
+    {
+      // With no earlier result there is none to keep.
+      await using screen = await render(panel());
+      await expect
+        .element(screen.getByText("The scan was stopped. No scan has run yet."))
+        .toBeVisible();
+    }
+    state.improvements = {
+      _tag: "Read",
+      state: { _tag: "Failed", failure: "modelUnavailable", at: "2026-12-07T09:01:00.000Z" },
+      scan: null,
+    };
+    {
+      await using screen = await render(panel());
+      await expect.element(screen.getByText(/No model can read the items/)).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Find improvements" })).toBeEnabled();
+    }
+    state.improvements = { _tag: "Unreadable", failure: "storage" };
+    await using screen = await render(panel());
+    await expect
+      .element(screen.getByText("The context-agent app could not read the projects' history."))
+      .toBeVisible();
   });
 
   it("says what the app answered when it refuses a change", async () => {

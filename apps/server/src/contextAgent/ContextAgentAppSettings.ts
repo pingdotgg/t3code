@@ -2,11 +2,16 @@ import {
   ContextAgentAppSettingsError,
   type ContextAgentAppSettingsCommandInput,
   ContextAgentAppSettingsUpdate,
+  type ContextAgentImprovementScanInput,
+  type ContextAgentImprovements,
+  type ContextAgentReadImprovementsInput,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
   makeContextAgentAppSettingsFeeds,
+  readImprovements,
   runContextAgentAppSettingsCommand,
+  runImprovementScan,
 } from "@t3tools/provider-context-agent/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,6 +38,14 @@ export class ContextAgentAppSettings extends Context.Service<
     readonly command: (
       input: ContextAgentAppSettingsCommandInput,
     ) => Effect.Effect<void, ContextAgentAppSettingsError>;
+    /** Where the app's improvement scan stands and its last result, read when a client asks. */
+    readonly readImprovements: (
+      input: ContextAgentReadImprovementsInput,
+    ) => Effect.Effect<ContextAgentImprovements, ContextAgentAppSettingsError>;
+    /** Starts or stops the app's improvement scan; the client reads where it stands again. */
+    readonly improvementScan: (
+      input: ContextAgentImprovementScanInput,
+    ) => Effect.Effect<void, ContextAgentAppSettingsError>;
   }
 >()("t3/contextAgent/ContextAgentAppSettings") {}
 
@@ -52,10 +65,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const command = Effect.fn("ContextAgentAppSettings.command")(function* ({
-    instanceId,
-    command,
-  }: ContextAgentAppSettingsCommandInput) {
+  const appUrlOf = Effect.fn("ContextAgentAppSettings.appUrlOf")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
     const found = yield* currentContextAgentAppUrl(serverSettings, instanceId);
     if (Option.isNone(found)) {
       return yield* new ContextAgentAppSettingsError({
@@ -63,12 +75,38 @@ const make = Effect.gen(function* () {
         message: "No context-agent provider has this id.",
       });
     }
-    const part = yield* runContextAgentAppSettingsCommand(httpClient, found.value, command);
-    // The app also announces the change; reading at once shows it without that wait.
-    yield* feeds.refresh(found.value, part);
+    return found.value;
   });
 
-  return ContextAgentAppSettings.of({ subscribe, command });
+  const command = Effect.fn("ContextAgentAppSettings.command")(function* ({
+    instanceId,
+    command,
+  }: ContextAgentAppSettingsCommandInput) {
+    const appUrl = yield* appUrlOf(instanceId);
+    const part = yield* runContextAgentAppSettingsCommand(httpClient, appUrl, command);
+    // The app also announces the change; reading at once shows it without that wait.
+    yield* feeds.refresh(appUrl, part);
+  });
+
+  const readAppImprovements = Effect.fn("ContextAgentAppSettings.readImprovements")(function* ({
+    instanceId,
+  }: ContextAgentReadImprovementsInput) {
+    return yield* readImprovements(httpClient, yield* appUrlOf(instanceId));
+  });
+
+  const improvementScan = Effect.fn("ContextAgentAppSettings.improvementScan")(function* ({
+    instanceId,
+    command,
+  }: ContextAgentImprovementScanInput) {
+    yield* runImprovementScan(httpClient, yield* appUrlOf(instanceId), command);
+  });
+
+  return ContextAgentAppSettings.of({
+    subscribe,
+    command,
+    readImprovements: readAppImprovements,
+    improvementScan,
+  });
 });
 
 export const layer = Layer.effect(ContextAgentAppSettings, make);

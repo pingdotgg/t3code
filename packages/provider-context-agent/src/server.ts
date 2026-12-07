@@ -24,6 +24,7 @@ export {
   runContextAgentAppSettingsCommand,
   type ContextAgentAppSettingsPart,
 } from "./server/settings/engineSettings.ts";
+export { readImprovements, runImprovementScan } from "./server/settings/engineImprovements.ts";
 export {
   makeContextAgentAppSettingsFeeds,
   type ContextAgentAppSettingsFeeds,
