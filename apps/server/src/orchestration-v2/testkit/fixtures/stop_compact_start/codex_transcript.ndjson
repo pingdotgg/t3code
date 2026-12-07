@@ -1,0 +1,8 @@
+{"type":"transcript_start","provider":"codex","protocol":"codex.app-server","version":"1","scenario":"stop_compact_start"}
+{"type":"expect_outbound","label":"thread/compact/start","frame":{"id":3,"method":"thread/compact/start","params":{"threadId":"compact-thread"}}}
+{"type":"emit_inbound","label":"thread/compact/start","frame":{"id":3,"result":{}}}
+{"type":"emit_inbound","label":"turn/started","frame":{"method":"turn/started","params":{"threadId":"compact-thread","turn":{"id":"compact-turn","rootTurnId":"compact-turn","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1796655980,"completedAt":null,"durationMs":null}},"emittedAtMs":1796655980636}}
+{"type":"expect_outbound","label":"turn/interrupt","frame":{"id":4,"method":"turn/interrupt","params":{"threadId":"compact-thread","turnId":"compact-turn"}}}
+{"type":"emit_inbound","label":"turn/interrupt","frame":{"id":4,"result":{}}}
+{"type":"emit_inbound","label":"turn/completed","frame":{"method":"turn/completed","params":{"threadId":"compact-thread","turn":{"id":"compact-turn","rootTurnId":"compact-turn","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1796655980,"completedAt":1796655980,"durationMs":5}},"emittedAtMs":1796655980640}}
+{"type":"runtime_exit","status":"success"}

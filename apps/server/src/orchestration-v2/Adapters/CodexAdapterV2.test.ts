@@ -33,6 +33,8 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
@@ -80,6 +82,9 @@ import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
 const decodeReplayTranscriptJson = Schema.decodeUnknownEffect(replayTranscriptJson);
+const decodeCodexReplayTranscript = Schema.decodeUnknownEffect(
+  CodexReplay.CodexAppServerReplayTranscript,
+);
 const encodeStringJson = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
@@ -1510,6 +1515,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    sessionOptions?: {
+      readonly wrapClient: (
+        client: CodexClient.CodexAppServerClient["Service"],
+      ) => CodexClient.CodexAppServerClient["Service"];
+      readonly factory?: CodexAdapterV2.CodexAppServerClientFactoryShape;
+      readonly settings?: CodexSettings;
+      readonly environment?: NodeJS.ProcessEnv;
+      readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+      readonly modelSelection?: ModelSelection;
+    },
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1525,7 +1540,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         withConfigReads(transcript),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
-      const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
+      const replayFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
         open: (openInput) =>
           Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
             Effect.mapError(
@@ -1567,11 +1582,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ),
           ),
       };
+      const factory = sessionOptions?.factory ?? replayFactory;
+      const runtimePolicy = sessionOptions?.runtimePolicy ?? CODEX_TEST_RUNTIME_POLICY;
+      const modelSelection = sessionOptions?.modelSelection ?? CODEX_TEST_MODEL_SELECTION;
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
-        environment: {},
-        clientFactory,
+        settings: sessionOptions?.settings ?? DEFAULT_CODEX_SETTINGS,
+        environment: sessionOptions?.environment ?? {},
+        clientFactory: {
+          open: (input) =>
+            factory
+              .open(input)
+              .pipe(Effect.map(sessionOptions?.wrapClient ?? ((client) => client))),
+        },
         ...(onUsageLimits ? { onUsageLimits } : {}),
         ...(models ? { models } : {}),
         digest: yield* Digest.Digest,
@@ -1593,14 +1616,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make(`provider-session-${transcript.scenario}`),
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        modelSelection,
+        runtimePolicy,
         promptSuggestions,
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        modelSelection,
+        runtimePolicy,
       });
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const firstTerminal = yield* Deferred.make<void>();
@@ -3113,6 +3136,191 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.live("interrupts a compaction that Codex accepted before Stop", () =>
+    Effect.gen(function* () {
+      const env = yield* HostProcess.Environment;
+      const live = env.FLEET_PROVIDER_LIVE === "codex";
+      const captured = yield* readProviderReplayTranscript(
+        new URL("../testkit/fixtures/stop_compact_start/codex_transcript.ndjson", import.meta.url),
+      );
+      const recording = yield* decodeCodexReplayTranscript(captured);
+      const transcript = {
+        ...recording,
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId: "compact-thread",
+            nativeTurnId: "unused",
+            prompt: "unused",
+          }).slice(0, 5),
+          ...recording.entries,
+        ],
+      };
+      const compactAccepted = yield* Deferred.make<string>();
+      const releaseStart = yield* Deferred.make<void>();
+      const startHandled = yield* Deferred.make<void>();
+      const interruptRequested = yield* Deferred.make<void>();
+      const nativeCompactionEnded = yield* Deferred.make<void>();
+      let compacting = false;
+      const fs = yield* FileSystem.FileSystem;
+      const workDir = live
+        ? yield* fs.makeTempDirectoryScoped({ prefix: "codex-compact-stop-" })
+        : null;
+      const runtimePolicy =
+        workDir === null
+          ? CODEX_TEST_RUNTIME_POLICY
+          : { ...CODEX_TEST_RUNTIME_POLICY, cwd: workDir };
+      const modelSelection = live
+        ? { ...CODEX_TEST_MODEL_SELECTION, model: env.FLEET_PROVIDER_MODEL! }
+        : CODEX_TEST_MODEL_SELECTION;
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          wrapClient: (client) => ({
+            ...client,
+            request: (method, params) => {
+              const request = client.request(method, params);
+              if (method === "thread/compact/start") {
+                return request.pipe(Effect.tap(() => Deferred.await(releaseStart)));
+              }
+              if (method === "turn/interrupt") {
+                return Deferred.succeed(interruptRequested, undefined).pipe(
+                  Effect.andThen(request),
+                );
+              }
+              return request;
+            },
+            handleServerNotification: (method, handler) =>
+              client.handleServerNotification(method, (payload) =>
+                Effect.gen(function* () {
+                  if (
+                    compacting &&
+                    method === "turn/started" &&
+                    Predicate.hasProperty(payload, "turn")
+                  ) {
+                    const turn = payload.turn;
+                    if (Predicate.hasProperty(turn, "id") && typeof turn.id === "string") {
+                      yield* Deferred.succeed(compactAccepted, turn.id);
+                      yield* Deferred.await(releaseStart);
+                      yield* handler(payload);
+                      yield* Deferred.succeed(startHandled, undefined);
+                      return;
+                    }
+                  }
+                  if (compacting && method === "turn/completed") {
+                    yield* Deferred.await(interruptRequested);
+                    yield* handler(payload);
+                    yield* Deferred.succeed(nativeCompactionEnded, undefined);
+                    return;
+                  }
+                  yield* handler(payload);
+                }),
+              ),
+          }),
+          ...(workDir === null
+            ? {}
+            : {
+                factory: yield* CodexAdapterV2.CodexAppServerClientFactory,
+                settings: {
+                  ...DEFAULT_CODEX_SETTINGS,
+                  binaryPath: env.T3_CODEX_BIN!,
+                  homePath: workDir,
+                },
+                environment: {
+                  PATH: env.PATH,
+                  HOME: workDir,
+                  FLEET_PROVIDER_KEY: env.FLEET_PROVIDER_KEY,
+                  OPENAI_BASE_URL: `${env.FLEET_PROVIDER_BASE_URL}/v1`,
+                },
+                modelSelection,
+                runtimePolicy,
+              }),
+        },
+      );
+      const turn = (name: string, text: string, ordinal: number) => ({
+        ...makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+          attemptId: RunAttemptId.make(name),
+          text,
+        }),
+        modelSelection,
+        runtimePolicy,
+        providerTurnOrdinal: ordinal,
+        runOrdinal: ordinal,
+      });
+      if (live) {
+        yield* harness.runtime.startTurn(
+          turn("before-compaction", "Reply exactly: Ready for compaction.", 1),
+        );
+        yield* harness.firstTerminal;
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }
+      compacting = true;
+      const start = yield* harness.runtime.compactThread!(
+        turn("stop-compaction", "/compact", 2),
+      ).pipe(Effect.forkScoped);
+      const nativeTurnId = yield* Deferred.await(compactAccepted);
+      yield* Fiber.interrupt(start);
+      yield* Deferred.succeed(releaseStart, undefined);
+      yield* Deferred.await(startHandled);
+      const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+        nativeTurnId,
+      });
+      const stop = yield* harness.runtime
+        .interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId,
+        })
+        .pipe(Effect.exit);
+      if (Exit.isSuccess(stop)) {
+        yield* harness.awaitTerminal(live ? 2 : 1);
+      } else if (live) {
+        // Let the unowned native turn finish so the gateway can account for its usage.
+        yield* Deferred.succeed(interruptRequested, undefined);
+        yield* Deferred.await(nativeCompactionEnded);
+      }
+      const terminal = harness
+        .terminalEvents()
+        .find((event) => event.providerTurnId === providerTurnId);
+      assert.equal(
+        terminal?.status,
+        "interrupted",
+        "Codex's accepted compaction should end as interrupted",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          CodexAdapterV2.layerAppServerClientFactory.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                PortScanner.layerTest,
+                Layer.succeed(
+                  ProviderEventLoggers.ProviderEventLoggers,
+                  ProviderEventLoggers.NoOpProviderEventLoggers,
+                ),
+              ),
+            ),
+          ),
           IdAllocator.layer,
           McpProviderSessions.layer,
           NodeServices.layer,
