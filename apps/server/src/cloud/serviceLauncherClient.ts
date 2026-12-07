@@ -28,7 +28,7 @@ import {
   type ServiceLauncherParentMessage,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
-import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
+import { CLEAR_STALE_OOM_AVOID_SCRIPT, RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLauncherClientError>()(
   "ServiceLauncherClientError",
@@ -320,20 +320,22 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // The launcher that commits a remote update is the old one; its reload after commit
-  // keeps oomd's watch only if the policy is mirrored before it.
-  const keepOomdWatch =
+  // The launcher that commits a remote update is the old one; its reload after commit keeps
+  // oomd's watch only if the policy is mirrored before it, and loads a stale `avoid` unless cleared.
+  const runShell = (script: string) =>
+    spawner
+      .exitCode(
+        ChildProcess.make("/bin/sh", ["-c", script], {
+          env: environment,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        }),
+      )
+      .pipe(Effect.timeout("30 seconds"), Effect.ignore);
+  const prepareForLauncherReload =
     platform === "linux"
-      ? spawner
-          .exitCode(
-            ChildProcess.make("/bin/sh", ["-c", RESTORE_OOMD_WATCH_SCRIPT], {
-              env: environment,
-              stdin: "ignore",
-              stdout: "ignore",
-              stderr: "ignore",
-            }),
-          )
-          .pipe(Effect.timeout("30 seconds"), Effect.ignore)
+      ? Effect.andThen(runShell(CLEAR_STALE_OOM_AVOID_SCRIPT), runShell(RESTORE_OOMD_WATCH_SCRIPT))
       : Effect.void;
 
   const exchange = (
@@ -415,7 +417,7 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   const prepareTrial = (input: { readonly baseDir: string }) =>
     pending !== undefined
       ? Effect.andThen(
-          keepOomdWatch,
+          prepareForLauncherReload,
           exchange(
             { type: "prepared", updateId: pending.id },
             (reply) => reply.type === "committed" && reply.updateId === pending.id,
