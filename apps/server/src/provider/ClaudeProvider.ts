@@ -907,6 +907,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(capabilities.email ? { email: capabilities.email } : {}),
         ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
+        // `claude auth logout` removes only a key saved by `/login`, not one from env or settings.
+        ...(authMetadata?.type === "apiKey" &&
+        capabilities.apiKeySource !== "/login managed key"
+          ? { canLogout: false }
+          : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
