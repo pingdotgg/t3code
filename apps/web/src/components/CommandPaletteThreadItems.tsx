@@ -12,7 +12,7 @@ import {
   pickedQuery,
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, ScopedProjectRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -113,11 +113,19 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
   );
 }
 
-function useConnectedThreadSearch(query: string) {
+function useConnectedThreadSearch(
+  query: string,
+  scopedProjectRefs: ReadonlyArray<ScopedProjectRef> | null,
+) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
-    .filter((environment) => environment.connection.phase === "connected")
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        (scopedProjectRefs === null ||
+          scopedProjectRefs.some((ref) => ref.environmentId === environment.environmentId)),
+    )
     .map((environment) => environment.environmentId);
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
@@ -129,11 +137,12 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
-  return useThreadSearch(
-    environmentIds,
-    query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  return useThreadSearch(environmentIds, query, {
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+    ...(scopedProjectRefs === null
+      ? {}
+      : { projectIds: [...new Set(scopedProjectRefs.map((ref) => ref.projectId))] }),
+  });
 }
 
 type PaletteActiveThread = {
@@ -147,9 +156,10 @@ type PaletteActiveThread = {
  */
 function useThreadActionItems(input: {
   readonly activeThread: PaletteActiveThread | null;
+  readonly scopedProjectRefs: ReadonlyArray<ScopedProjectRef> | null;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
-  const { activeThread, runThread } = input;
+  const { activeThread, runThread, scopedProjectRefs } = input;
   const messages = useMessages();
   const gt = useGT();
   const threads = usePaletteThreadShells();
@@ -162,6 +172,7 @@ function useThreadActionItems(input: {
   return buildThreadActionItems(
     {
       threads,
+      scopedProjectRefs,
       ...(environments.length > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>
@@ -220,12 +231,13 @@ function useThreadActionItems(input: {
 export function useCommandPaletteThreadItems(input: {
   readonly activeThread: PaletteActiveThread | null;
   readonly threadSearchQuery: string;
+  readonly scopedProjectRefs: ReadonlyArray<ScopedProjectRef> | null;
   readonly hasInteractedWithResults?: boolean;
 }) {
-  const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const { activeThread, threadSearchQuery, scopedProjectRefs, hasInteractedWithResults = false } = input;
   const messages = useMessages();
   const navigate = useNavigate();
-  const messageSearch = useConnectedThreadSearch(threadSearchQuery);
+  const messageSearch = useConnectedThreadSearch(threadSearchQuery, scopedProjectRefs);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
@@ -264,7 +276,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const threadItems = useThreadActionItems({ activeThread, runThread, scopedProjectRefs });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>

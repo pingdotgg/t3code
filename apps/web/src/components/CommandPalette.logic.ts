@@ -29,6 +29,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import {
   type ScopedThreadRef,
+  type ScopedProjectRef,
   type EnvironmentId,
   type ProjectId,
   type EnvironmentMachineKind,
@@ -486,6 +487,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     threads: ReadonlyArray<TThread>;
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
+    scopedProjectRefs?: ReadonlyArray<ScopedProjectRef> | null;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
@@ -497,7 +499,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads);
+  const scopedProjectKeys = input.scopedProjectRefs == null ? null : new Set(input.scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+  const visibleThreads = filterSearchableThreads(input.threads).filter((thread) => scopedProjectKeys === null || scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`));
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
