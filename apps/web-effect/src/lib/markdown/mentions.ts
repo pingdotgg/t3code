@@ -80,13 +80,17 @@ const modelMentionsOf = (providers: ReadonlyArray<ServerProvider>) =>
   });
 
 const catalogs = new WeakMap<ServerConfig, Map<string, MarkdownMentions>>();
-// Status pushes replace the config without changing its models or skills; the last catalog keeps
-// its identity then, so no message draws again.
-let lastCatalog: { readonly json: string; readonly mentions: MarkdownMentions } | null = null;
+// Status pushes replace the config without changing its models or skills; each scope's last
+// catalog keeps its identity then, so no message draws again.
+const lastCatalogs = new Map<
+  string,
+  { readonly json: string; readonly mentions: MarkdownMentions }
+>();
 
 /**
- * What the thread's markdown can chip: every model of the environment's providers, and the
- * thread's provider's skills for its checkout (apps/web ChatView's timelineSkills).
+ * What markdown can chip: every model of the environment's providers, and with a `provider`, its
+ * skills for the checkout (apps/web ChatView's timelineSkills). Without one, models alone, as
+ * apps/web's markdown outside the timeline draws them.
  */
 export function markdownMentionsOf(
   config: ServerConfig | null,
@@ -110,8 +114,9 @@ export function markdownMentionsOf(
     })),
   };
   const json = JSON.stringify(mentions);
-  const stable = lastCatalog?.json === json ? lastCatalog.mentions : mentions;
-  lastCatalog = { json, mentions: stable };
+  const last = lastCatalogs.get(key);
+  const stable = last?.json === json ? last.mentions : mentions;
+  lastCatalogs.set(key, { json, mentions: stable });
   byKey.set(key, stable);
   return stable;
 }

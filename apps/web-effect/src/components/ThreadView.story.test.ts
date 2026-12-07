@@ -1112,7 +1112,31 @@ describe("ThreadView progressive find", () => {
         .loaded("worktreeSetup", null)
         .loaded("childInputs", [])
         .keepPending("settings")
-        .loaded("config", ServerConfigFixtures.serverConfig({ threadFindProgressive: true }))
+        .loaded(
+          "config",
+          ServerConfigFixtures.serverConfig({
+            threadFindProgressive: true,
+            // apps/web's find sends the thread provider's skills: the server matches a skill chip
+            // by the name it shows.
+            providers: [
+              {
+                instanceId: ProviderInstanceId.make("devReplay"),
+                driver: "devReplay",
+                displayName: "Replay",
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                version: "1.0.0",
+                checkedAt: "2026-11-01T00:00:00.000Z",
+                models: [],
+                skills: [
+                  { name: "review", displayName: "Review", path: "/s/SKILL.md", enabled: true },
+                ],
+              },
+            ],
+          }),
+        )
         .loaded("thread", { ...loaded, meta: { ...loaded.meta, hasEarlier: true } })
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }))
         .expectExact(
@@ -1123,6 +1147,7 @@ describe("ThreadView progressive find", () => {
             offset: 0,
             debounce: true,
             progressive: true,
+            skills: [{ name: "review", displayName: "Review" }],
           }),
         );
 
@@ -1158,6 +1183,7 @@ describe("ThreadView progressive find", () => {
           offset: 1,
           debounce: false,
           progressive: true,
+          skills: [{ name: "review", displayName: "Review" }],
         }),
       );
       s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));

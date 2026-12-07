@@ -19,7 +19,7 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 import { ThreadApi } from "../../services/ThreadApi.ts";
 import type { ImageLightbox } from "../../ui/ImageLightbox.ts";
@@ -213,12 +213,18 @@ const MarkdownBlock = <Msg>(
   markdown: string,
   theme: "dark" | "light",
   changeRequest: ChangeRequest,
+  gallery = false,
 ) =>
-  h.div
-    .key(`${key}:${theme}`)
-    .class("t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]")
-    .onMount(MountWordsMarkdown({ markdown, theme, changeRequest }))
-    .children(markdown);
+  WordsMarkdown(h, {
+    key: `${key}:${theme}`,
+    props: {
+      markdown,
+      theme,
+      className: "t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]",
+      changeRequest,
+      gallery,
+    },
+  });
 
 const PullRequestHostMediaProps = Schema.Struct({
   environmentId: EnvironmentId,
@@ -412,10 +418,7 @@ export function PullRequestMarkdown<Msg>(
   const only = segments[0];
   // A body with nothing lifted draws as one document, as before.
   if (segments.length === 1 && only?.kind === "markdown" && only.text === input.markdown.trim()) {
-    return MarkdownBlock(h, input.key, input.markdown, input.theme, changeRequest).attr(
-      "data-image-gallery",
-      "",
-    );
+    return MarkdownBlock(h, input.key, input.markdown, input.theme, changeRequest, true);
   }
   const context: SegmentContext = {
     key: input.key,

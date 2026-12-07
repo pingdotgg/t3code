@@ -15,6 +15,7 @@ import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
+import type { MarkdownMentions } from "../../lib/markdown/mentions.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;
@@ -156,7 +157,13 @@ export const FindSearchArgs = {
   debounce: Schema.Boolean,
   /** The server's `threadFindProgressive`: its first match comes before the full count. */
   progressive: Schema.Boolean,
+  /** apps/web's find `skills`: the server matches a `$skill` mention by the name its chip shows. */
+  skills: Schema.Array(Schema.Struct({ name: Schema.String, displayName: Schema.String })),
 };
+
+/** The skills a thread's messages chip, as its find sends them. */
+export const findSkillsOf = (mentions: MarkdownMentions) =>
+  mentions.skills.map((skill) => ({ name: skill.name, displayName: skill.label }));
 
 export interface FindResult {
   readonly query: string;
@@ -168,12 +175,17 @@ export interface FindResult {
 /** The server's find over the whole thread, loaded history or not. */
 export function threadFindResults(
   api: ThreadApi.ThreadApi["Service"],
-  args: FindSearch & { readonly threadId: ThreadId; readonly progressive: boolean },
+  args: FindSearch & {
+    readonly threadId: ThreadId;
+    readonly progressive: boolean;
+    readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
+  },
 ) {
-  const { threadId, query, start, offset, debounce, progressive } = args;
+  const { threadId, query, start, offset, debounce, progressive, skills } = args;
   const input = {
     threadId,
     query,
+    skills,
     ...(start === null ? {} : { start }),
     ...(offset === 0 ? {} : { offset }),
   };

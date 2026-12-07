@@ -631,6 +631,12 @@ function inlineMarkdown(node: Node): string {
       continue;
     }
     if (!(child instanceof Element) || child.getAttribute("aria-hidden") === "true") continue;
+    // apps/web serializeNode: a chip, such as a mention, copies as the Markdown it was written as.
+    const copy = child.getAttribute("data-markdown-copy");
+    if (copy !== null) {
+      out += copy;
+      continue;
+    }
     const inner = inlineMarkdown(child);
     switch (child.tagName) {
       case "CODE":
@@ -1298,6 +1304,16 @@ const sameChips = (
   b: ReadonlyArray<MarkdownContextChip> | undefined,
 ) => a === b || JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 
+const mentionCatalogFor = (
+  catalog: MarkdownMentions | undefined,
+  kinds: "models" | "none" | undefined,
+): MarkdownMentions | undefined =>
+  catalog === undefined || kinds === "none"
+    ? undefined
+    : kinds === "models"
+      ? { models: catalog.models, skills: [] }
+      : catalog;
+
 /** `changes`, plus `null` when the syntax colors change under drawn code blocks. */
 const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
   Stream.merge(
@@ -1386,6 +1402,49 @@ export const MountWordsMarkdown = Mount.make(
     });
   },
 );
+
+/**
+ * `MountWordsMarkdown` in its own element, whose model mentions chip by the catalog above it, as
+ * apps/web's PullRequestMarkdown with an `environmentId` draws them.
+ */
+export const WordsMarkdown = Html.component({
+  name: "WordsMarkdown",
+  props: Schema.Struct({
+    markdown: Schema.String,
+    theme: Schema.Literals(["dark", "light"]),
+    className: Schema.String,
+    changeRequest: Schema.optional(ChangeRequest),
+    /** The element's `data-image-gallery`: its images open as one lightbox gallery. */
+    gallery: Schema.optional(Schema.Boolean),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { i18n: I18n, mentions: { owner: MarkdownMentionCatalog, optional: true } },
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => {
+    const props = h.props;
+    const mentions = mentionsInMarkdown(
+      props.markdown,
+      mentionCatalogFor(h.reads.mentions, "models"),
+    );
+    return h.div
+      .class(props.className)
+      .attr("data-image-gallery", props.gallery === true ? "" : undefined)
+      .onMount(
+        MountWordsMarkdown({
+          markdown: props.markdown,
+          theme: props.theme,
+          locale: h.reads.i18n.locale,
+          ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
+          ...(mentions ? { mentions } : {}),
+        }),
+      )
+      .children(props.markdown);
+  },
+});
 
 const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 const ImageUrls = Schema.Record(Schema.String, MintedMedia);
@@ -1945,6 +2004,11 @@ export const ChatMarkdown = Html.component({
     /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
     lineBreaks: Schema.optional(Schema.Boolean),
     contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+    /**
+     * Which mentions of the catalog above draw as chips: apps/web's ChatMarkdown without `skills`
+     * draws model mentions alone, and without a thread none.
+     */
+    mentionKinds: Schema.optional(Schema.Literals(["models", "none"])),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -2109,7 +2173,10 @@ export const ChatMarkdown = Html.component({
       const actions = props.actions === true;
       const menu = model.menu;
       const fileMenu = model.fileMenu;
-      const mentions = mentionsInMarkdown(props.markdown, h.reads.mentions);
+      const mentions = mentionsInMarkdown(
+        props.markdown,
+        mentionCatalogFor(h.reads.mentions, props.mentionKinds),
+      );
       const body = h.div
         .class(props.className)
         .attr("data-thread-find-text", props.findText ? "true" : undefined)

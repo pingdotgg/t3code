@@ -72,12 +72,14 @@ import {
   ServerFind,
   stepFindPlan,
   threadFindResults,
+  findSkillsOf,
 } from "../thread/threadFind.ts";
 import { ServerFindMatch } from "../thread/messages.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
+import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -928,54 +930,66 @@ const SideChatPaneBase = Html.component({
                 .children(
                   // A side chat starts from its parent's context; apps/web shows no empty-state copy.
                   snapshot.rows.length > 0 &&
-                    ThreadTimeline(h, {
+                    // apps/web's side chat is a ChatView: its messages chip its provider's skills.
+                    MarkdownMentionCatalog(h, {
+                      key: "markdown-mentions",
                       props: {
-                        rows: snapshot.rows,
-                        threadId: props.threadId,
-                        theme: props.theme,
-                        busy: isRunning || isWorking,
-                        findQuery: model.findOpen ? model.findQuery : "",
-                        readOnly: false,
-                        guestShareId: null,
-                        hasEarlier: snapshot.meta.hasEarlier,
-                        loadingEarlier: snapshot.meta.loadingEarlier,
-                        earlierError: snapshot.meta.earlierError,
-                        scrollRequest: model.scrollRequest,
-                        modelNames: modelNamesOf(
+                        mentions: markdownMentionsOf(
                           Option.getOrNull(AsyncResult.value(h.queries.config)),
+                          snapshot.detail.provider,
+                          snapshot.meta.worktreePath ?? props.cwd,
                         ),
-                        cwd: snapshot.meta.worktreePath ?? props.cwd,
-                        environmentId: props.environmentId,
                       },
-                      onEmit: (event) => {
-                        switch (event._tag) {
-                          case "DecidedApproval":
-                            return SideChatPaneMessage.PressedApprovalDecision({
-                              requestId: event.requestId,
-                              decision: event.decision,
-                            });
-                          case "RequestedLoadEarlier":
-                            return SideChatPaneMessage.PressedLoadEarlier();
-                          case "RequestedSendAppMessage":
-                            return SideChatPaneMessage.RequestedSendAppMessage({
-                              text: event.text,
-                            });
-                          case "RequestedOpenAttachment":
-                            return SideChatPaneMessage.PressedAttachment({
-                              attachment: event.attachment,
-                            });
-                          case "RequestedOpenChangeRequest":
-                            return SideChatPaneMessage.PressedChangeRequestLink({
-                              url: event.url,
-                            });
-                          case "Scrolled":
-                            return SideChatPaneMessage.ScrolledTimeline({
-                              firstRowId: event.firstRowId,
-                            });
-                          default:
-                            return undefined;
-                        }
-                      },
+                      view: () =>
+                        ThreadTimeline(h, {
+                          props: {
+                            rows: snapshot.rows,
+                            threadId: props.threadId,
+                            theme: props.theme,
+                            busy: isRunning || isWorking,
+                            findQuery: model.findOpen ? model.findQuery : "",
+                            readOnly: false,
+                            guestShareId: null,
+                            hasEarlier: snapshot.meta.hasEarlier,
+                            loadingEarlier: snapshot.meta.loadingEarlier,
+                            earlierError: snapshot.meta.earlierError,
+                            scrollRequest: model.scrollRequest,
+                            modelNames: modelNamesOf(
+                              Option.getOrNull(AsyncResult.value(h.queries.config)),
+                            ),
+                            cwd: snapshot.meta.worktreePath ?? props.cwd,
+                            environmentId: props.environmentId,
+                          },
+                          onEmit: (event) => {
+                            switch (event._tag) {
+                              case "DecidedApproval":
+                                return SideChatPaneMessage.PressedApprovalDecision({
+                                  requestId: event.requestId,
+                                  decision: event.decision,
+                                });
+                              case "RequestedLoadEarlier":
+                                return SideChatPaneMessage.PressedLoadEarlier();
+                              case "RequestedSendAppMessage":
+                                return SideChatPaneMessage.RequestedSendAppMessage({
+                                  text: event.text,
+                                });
+                              case "RequestedOpenAttachment":
+                                return SideChatPaneMessage.PressedAttachment({
+                                  attachment: event.attachment,
+                                });
+                              case "RequestedOpenChangeRequest":
+                                return SideChatPaneMessage.PressedChangeRequestLink({
+                                  url: event.url,
+                                });
+                              case "Scrolled":
+                                return SideChatPaneMessage.ScrolledTimeline({
+                                  firstRowId: event.firstRowId,
+                                });
+                              default:
+                                return undefined;
+                            }
+                          },
+                        }),
                     }),
                   snapshot.meta.queued.length > 0 &&
                     QueuedMessages(h, m, {
@@ -1102,11 +1116,13 @@ interface FindContext {
   readonly threadId: ThreadId;
   /** apps/web ChatView: the server streams find's first match before its count. */
   readonly progressive: boolean;
+  /** The side chat's skill chips, which the server's find matches by their names. */
+  readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
   readonly m: M;
 }
 
 const findContext = ($: {
-  readonly props: { readonly threadId: ThreadId };
+  readonly props: { readonly threadId: ThreadId; readonly cwd: string };
   readonly queries: {
     readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, unknown>;
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
@@ -1117,6 +1133,13 @@ const findContext = ($: {
   threadId: $.props.threadId,
   progressive:
     Option.getOrNull(AsyncResult.value($.queries.config))?.threadFindProgressive === true,
+  skills: findSkillsOf(
+    markdownMentionsOf(
+      Option.getOrNull(AsyncResult.value($.queries.config)),
+      snapshotOf($.queries.thread)?.detail.provider,
+      snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
+    ),
+  ),
   m: messagesFor($.reads.i18n.locale),
 });
 
@@ -1131,6 +1154,7 @@ function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, va
           ...plan.search,
           threadId: context.threadId,
           progressive: context.progressive,
+          skills: context.skills,
         }),
       );
 }
@@ -1145,6 +1169,7 @@ function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delt
           ...plan.search,
           threadId: context.threadId,
           progressive: context.progressive,
+          skills: context.skills,
         }),
       );
 }

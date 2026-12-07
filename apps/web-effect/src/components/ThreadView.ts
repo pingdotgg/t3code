@@ -169,6 +169,7 @@ import {
   ServerFind,
   stepFindPlan,
   threadFindResults,
+  findSkillsOf,
 } from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -1901,7 +1902,7 @@ const ThreadViewBase = Html.component({
               snapshotOf($.queries.thread),
               $.props.threadId,
               messagesFor($.reads.i18n.locale),
-              findProgressive($.queries.config),
+              findServerOf($),
             ),
           // apps/web's openThreadFindOnQuery, for a message search match.
           FindText: ({ query, entryId }) =>
@@ -1912,7 +1913,7 @@ const ThreadViewBase = Html.component({
                     snapshotOf($.queries.thread),
                     $.props.threadId,
                     query,
-                    findProgressive($.queries.config),
+                    findServerOf($),
                     entryId,
                   ),
                   snapshotOf($.queries.thread),
@@ -2066,7 +2067,7 @@ const ThreadViewBase = Html.component({
               snapshot,
               threadId,
               messagesFor($.reads.i18n.locale),
-              findProgressive($.queries.config),
+              findServerOf($),
             );
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
@@ -2178,13 +2179,7 @@ const ThreadViewBase = Html.component({
       PressedCloseFind: ($) => closeFind($),
       UpdatedFindQuery: ($, { value }) =>
         announceFind(
-          searchFind(
-            $,
-            snapshotOf($.queries.thread),
-            $.props.threadId,
-            value,
-            findProgressive($.queries.config),
-          ),
+          searchFind($, snapshotOf($.queries.thread), $.props.threadId, value, findServerOf($)),
           snapshotOf($.queries.thread),
           messagesFor($.reads.i18n.locale),
         ),
@@ -2195,7 +2190,7 @@ const ThreadViewBase = Html.component({
             snapshotOf($.queries.thread),
             $.props.threadId,
             $.model.findQuery,
-            findProgressive($.queries.config),
+            findServerOf($),
           ),
           snapshotOf($.queries.thread),
           messagesFor($.reads.i18n.locale),
@@ -2235,7 +2230,7 @@ const ThreadViewBase = Html.component({
           $.props.threadId,
           1,
           messagesFor($.reads.i18n.locale),
-          findProgressive($.queries.config),
+          findServerOf($),
         ),
       PressedFindPrevious: ($) =>
         stepFind(
@@ -2244,7 +2239,7 @@ const ThreadViewBase = Html.component({
           $.props.threadId,
           -1,
           messagesFor($.reads.i18n.locale),
-          findProgressive($.queries.config),
+          findServerOf($),
         ),
       ScrolledTimeline: ($, { firstRowId, atEnd }) => {
         const release = $.model.followRelease;
@@ -3056,7 +3051,7 @@ const ThreadViewBase = Html.component({
       const root = h.div
         .class("flex min-h-0 min-w-0 flex-1 overflow-hidden")
         .onMount(FocusOnEnter({ onScreen: !hidden, terminalOpen: h.props.terminalOpen }));
-      return root.children(
+      const content = root.children(
         h.section
           .attr("data-thread-view", "")
           .attr("data-chat-canvas", "")
@@ -3754,6 +3749,19 @@ const ThreadViewBase = Html.component({
             },
           }),
       );
+      // apps/web's markdown outside the timeline (questions, plans, files, pull requests) chips
+      // the environment's models; the timeline's own catalog adds the provider's skills.
+      return MarkdownMentionCatalog(h, {
+        key: "markdown-models",
+        props: {
+          mentions: markdownMentionsOf(
+            Option.getOrNull(AsyncResult.value(h.queries.config)),
+            undefined,
+            "",
+          ),
+        },
+        view: () => content,
+      });
     },
   })
   .pipe(
@@ -4197,11 +4205,11 @@ function restartFind<R, L>(
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   m: M,
-  progressive: boolean,
+  server: FindServer,
 ) {
   if (!wasOpen || !step.model.findOpen || step.model.findQuery.trim().length === 0) return step;
   return announceFind(
-    searchFind(step, snapshot, threadId, step.model.findQuery, progressive),
+    searchFind(step, snapshot, threadId, step.model.findQuery, server),
     snapshot,
     m,
   );
@@ -4340,8 +4348,30 @@ function handoffBanner(
 }
 
 /** apps/web ChatView: the server streams find's first match before its count. */
-function findProgressive(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
-  return Option.getOrNull(AsyncResult.value(config))?.threadFindProgressive === true;
+/** How the server finds in the thread: progressively, and by the names its skill chips show. */
+interface FindServer {
+  readonly progressive: boolean;
+  readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
+}
+
+function findServerOf($: {
+  readonly queries: {
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, T3Server.T3ServerRequestError>;
+  };
+  readonly props: ThreadViewProps;
+}): FindServer {
+  const config = Option.getOrNull(AsyncResult.value($.queries.config));
+  const snapshot = snapshotOf($.queries.thread);
+  const mentions = markdownMentionsOf(
+    config,
+    snapshot?.detail.provider ?? $.props.fallbackThread?.provider,
+    snapshot?.meta.worktreePath ?? $.props.fallbackThread?.worktreePath ?? $.props.cwd,
+  );
+  return {
+    progressive: config?.threadFindProgressive === true,
+    skills: findSkillsOf(mentions),
+  };
 }
 
 function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
@@ -4357,14 +4387,14 @@ function searchFind<R, L>(
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   value: string,
-  progressive: boolean,
+  server: FindServer,
   startEntryId?: string,
 ) {
   const plan = searchFindPlan($.model, snapshot, value, $.model.firstVisibleRowId, startEntryId);
   const step = $.evolve(plan.patch);
   return plan.search === null
     ? step
-    : step.run(SearchThreadFind.make({ ...plan.search, threadId, progressive }));
+    : step.run(SearchThreadFind.make({ ...plan.search, threadId, ...server }));
 }
 
 /** Next or previous match: locally, or through the server while it holds the selection. */
@@ -4374,13 +4404,13 @@ function stepFind<R, L>(
   threadId: ThreadId,
   delta: number,
   m: M,
-  progressive: boolean,
+  server: FindServer,
 ) {
   const plan = stepFindPlan($.model, snapshot, delta);
   if (plan === null) return $;
   return plan._tag === "Local"
     ? announceFind($.evolve(plan.patch), snapshot, m)
-    : $.run(SearchThreadFind.make({ ...plan.search, threadId, progressive }));
+    : $.run(SearchThreadFind.make({ ...plan.search, threadId, ...server }));
 }
 
 function announceFind<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot | null, m: M) {

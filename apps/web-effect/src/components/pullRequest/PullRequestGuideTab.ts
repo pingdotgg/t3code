@@ -30,7 +30,7 @@ import { PatchFile, splitPatchByFile } from "../../domain/patch.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { RenderReviewDiff } from "../../lib/pierreDiff.ts";
-import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import {
   Alert,
@@ -267,11 +267,15 @@ const markdown = (
   theme: "dark" | "light",
   className = "",
 ) =>
-  h.div
-    .key(`${key}:${theme}`)
-    .class("t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]", className)
-    .onMount(MountWordsMarkdown({ markdown: text, theme }))
-    .children(text);
+  WordsMarkdown(h, {
+    key: `${key}:${theme}`,
+    props: {
+      markdown: text,
+      theme,
+      className:
+        `t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word] ${className}`.trim(),
+    },
+  });
 
 const diffView = (
   h: Html.H<PullRequestGuideTabMessage>,

@@ -81,6 +81,7 @@ export {
   PullRequestDetailPanelModel,
   PullRequestDetailPanelProps,
 } from "./pullRequestDetailSchema.ts";
+import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
 
 const Msg = PullRequestDetailPanelMessage;
 
@@ -1304,7 +1305,7 @@ export const PullRequestDetailPanel = Html.component({
                   ),
               );
 
-      return h.div
+      const content = h.div
         .class("relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background")
         .children(
           h.div
@@ -1337,6 +1338,18 @@ export const PullRequestDetailPanel = Html.component({
                 m,
               }),
         );
+      // apps/web's PullRequestMarkdown takes the pull request's environment: its models chip.
+      return MarkdownMentionCatalog(h, {
+        key: "markdown-models",
+        props: {
+          mentions: markdownMentionsOf(
+            Option.getOrNull(AsyncResult.value(h.queries.config)),
+            undefined,
+            "",
+          ),
+        },
+        view: () => content,
+      });
     },
   })
   .pipe(
