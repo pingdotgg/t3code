@@ -88,13 +88,16 @@ import { CopyText } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
 import { ServerBrowserCommand, ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
 import {
+  BrowserHistoryEntry,
   browserHistoryKey,
+  ImportAppsWebHistory,
   recentEntries,
   recordsHistory,
   recordVisit,
   removeVisit,
   StampVisit,
   StoredBrowserHistory,
+  withAppsWebHistory,
 } from "./browserHistory.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
@@ -297,6 +300,8 @@ export const PreviewSurfaceModel = Schema.Struct({
 export type PreviewSurfaceModel = typeof PreviewSurfaceModel.Type;
 
 export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
+  /** The visits apps/web recorded for this history, on its first use here. */
+  ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedUrlKey: { key: Schema.String },
@@ -467,32 +472,51 @@ export const PreviewSurfaceNoDeps = Html.component({
   },
   restore: false,
 }).make({
-  init: () => ({
-    urlDraft: null,
-    errorDetails: false,
-    command: null,
-    commandSeq: 0,
-    control: null,
-    hostSetup: null,
-    refused: false,
-    attempt: 0,
-    deviceToolbarOpen: false,
-    moreMenuOpen: false,
-    appearanceMenuOpen: false,
-    promptText: "",
-    notice: null,
-    download: null,
-    error: null,
-    servers: [],
-    desktopHosted: null,
-    find: null,
-    tooltip: null,
-    picking: false,
-    pickOutcome: null,
-    recording: false,
-    capture: null,
-  }),
+  init: ($) =>
+    $.set({
+      urlDraft: null,
+      errorDetails: false,
+      command: null,
+      commandSeq: 0,
+      control: null,
+      hostSetup: null,
+      refused: false,
+      attempt: 0,
+      deviceToolbarOpen: false,
+      moreMenuOpen: false,
+      appearanceMenuOpen: false,
+      promptText: "",
+      notice: null,
+      download: null,
+      error: null,
+      servers: [],
+      desktopHosted: null,
+      find: null,
+      tooltip: null,
+      picking: false,
+      pickOutcome: null,
+      recording: false,
+      capture: null,
+    }).run(
+      ImportAppsWebHistory.make({
+        key: browserHistoryKey($.props.threadId, $.props.projectId),
+        threadId: $.props.threadId,
+      }).pipe(
+        Command.map((entries) =>
+          entries.length === 0
+            ? Component.noop
+            : PreviewSurfaceMessage.ImportedAppsWebHistory({ entries }),
+        ),
+      ),
+    ),
   update: {
+    ImportedAppsWebHistory: ($, { entries }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.projectId),
+          withAppsWebHistory($.reads.history, entries),
+        ),
+      ),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     UpdatedUrl: ($, { value }) => $.evolve({ urlDraft: value }),

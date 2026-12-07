@@ -5,6 +5,7 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { vi } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
@@ -72,4 +73,47 @@ it.effect("a blank tab offers the live local servers to open", () =>
     yield* play.expect(Locator.text("Local servers")).toExist();
     yield* play.expect(Locator.text("No preview yet")).toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect("a blank tab offers the pages apps/web's tabs visited for the thread's project", () =>
+  Effect.gen(function* () {
+    // As apps/web's browserHistoryStore left it in localStorage (where IndexedDB is denied).
+    const values = new Map([
+      [
+        "t3code:browser-history:v1",
+        JSON.stringify({
+          state: {
+            byProjectKey: {
+              "github.com/acme/app": [
+                { url: "http://localhost:5173/", lastVisitedAt: 100, title: "Acme dashboard" },
+              ],
+            },
+            projectKeyByThreadKey: { [`local:${threadId}`]: "github.com/acme/app" },
+          },
+          version: 1,
+        }),
+      ],
+    ]);
+    vi.stubGlobal("window", {
+      localStorage: {
+        get length() {
+          return values.size;
+        },
+        key: (index: number) => [...values.keys()][index] ?? null,
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, value),
+        removeItem: (key: string) => void values.delete(key),
+        clear: () => values.clear(),
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const play = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      projectId: "project-acme",
+      snapshot: tab({ _tag: "Idle" }),
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
+    yield* play.expect(Locator.text("Recently used")).toExist();
+    yield* play.expect(Locator.text("Acme dashboard")).toExist();
+  }).pipe(Effect.scoped, Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );
