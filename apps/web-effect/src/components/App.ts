@@ -384,9 +384,12 @@ const promptLinkContinuation = (model: AppModel) => {
 /** A route's identity for the painted-route check: its tag and params. */
 const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
 
-/** The environment a Settings link names, which becomes the page's scope. */
+/** The environment a Settings route scopes to: its `machine`, as apps/web's settings search. */
 const settingsEnvironmentOf = (route: AppRoute) =>
-  route._tag === "SettingsSection" ? route.search.environmentId : undefined;
+  route._tag === "SettingsSection" ? route.search.machine : undefined;
+
+const isSettingsRoute = (route: AppRoute) =>
+  route._tag === "Settings" || route._tag === "SettingsSection";
 
 /** Two animation frames, as apps/web waits before re-enabling panel animations. */
 const afterTwoFrames = Effect.callback<void>((resume) => {
@@ -627,10 +630,15 @@ export const AppNoDeps = Html.component({
         const folderPicker = $.model.commandPaletteOpen
           ? $.model.commandPaletteWorkspaceFolder
           : null;
-        const settingsEnvironmentId = settingsEnvironmentOf(route);
+        // A Settings route without a machine keeps the scope picked inside Settings, as apps/web's
+        // retainSettingsScope; arriving from elsewhere it spans every environment.
+        const settingsEnvironmentId = isSettingsRoute(route)
+          ? (settingsEnvironmentOf(route) ??
+            (isSettingsRoute($.model.route) ? $.model.settingsEnvironmentId : null))
+          : $.model.settingsEnvironmentId;
         const step = $.evolve({
           route,
-          ...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId }),
+          settingsEnvironmentId,
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
@@ -1191,8 +1199,25 @@ export const AppNoDeps = Html.component({
         return $.run(Router.patchSearch(AppRoute, route, patch, { history }).pipe(Command.asNoop));
       },
       RequestedRoute: ($, { route }) => $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
-      RequestedSettingsEnvironment: ($, { environmentId }) =>
-        $.evolve({ settingsEnvironmentId: environmentId }),
+      // apps/web's scope picker navigates to the page with only the scope in its search.
+      RequestedSettingsEnvironment: ($, { environmentId }) => {
+        const route = $.model.route;
+        const step = $.evolve({ settingsEnvironmentId: environmentId });
+        return route._tag !== "SettingsSection"
+          ? step
+          : step.run(
+              Router.push(
+                AppRoute,
+                AppRoute.SettingsSection({
+                  params: route.params,
+                  search: {
+                    project: route.search.project,
+                    machine: environmentId ?? undefined,
+                  },
+                }),
+              ).pipe(Command.asNoop),
+            );
+      },
       RequestedUsageEnvironments: ($, { environmentIds }) =>
         $.evolve({ usageEnvironmentIds: environmentIds }),
       RequestedWorkflowsEnvironment: ($, { environmentId }) =>
@@ -1470,10 +1495,19 @@ export const AppNoDeps = Html.component({
           ),
         ),
       RequestedSettingsSection: ($, { section, targetId }) => {
-        const route = AppRoute.SettingsSection({ params: { section } });
+        const current = $.model.route;
         // Moving between sections replaces the entry, as apps/web's settings nav: Back leaves Settings.
-        const inSettings =
-          $.model.route._tag === "Settings" || $.model.route._tag === "SettingsSection";
+        const inSettings = isSettingsRoute(current);
+        // The scope goes along, as apps/web's retainSettingsScope.
+        const route = AppRoute.SettingsSection({
+          params: { section },
+          search: inSettings
+            ? {
+                project: current._tag === "SettingsSection" ? current.search.project : undefined,
+                machine: $.model.settingsEnvironmentId ?? undefined,
+              }
+            : {},
+        });
         return $.evolve({
           ...(targetId === undefined ? {} : ask($.model, PageAsk.JumpToSetting({ targetId }))),
         }).run(

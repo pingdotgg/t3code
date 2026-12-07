@@ -31,6 +31,16 @@ export function redirectOf(route: AppRoute): AppRoute | null {
     // apps/web's settings index opens General.
     case "Settings":
       return AppRoute.SettingsSection({ params: { section: "general" }, search: {} });
+    // apps/web's validateSettingsRouteSearch: a link naming only an environment scopes to it.
+    case "SettingsSection": {
+      const { environmentId, machine, project } = route.search;
+      return environmentId === undefined || machine !== undefined || project !== undefined
+        ? null
+        : AppRoute.SettingsSection({
+            params: route.params,
+            search: { ...route.search, machine: environmentId },
+          });
+    }
     case "ProjectLanding":
       return AppRoute.SettingsSection({
         params: { section: "projects" },

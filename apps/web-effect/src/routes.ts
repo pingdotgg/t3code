@@ -128,10 +128,9 @@ export const AppRoute = Route.union({
   Settings: Route.make("/settings"),
   SettingsSection: Route.make("/settings/:section", {
     params: { section: Schema.String },
-    // The project in scope (its grouping key), as apps/web's `?project=`. On Environments,
-    // `connect` (with `label`, `host`) opens Add environment for that machine, as apps/web's
-    // addEnvironmentPrefillAtom. `environmentId` and `instanceId` open one provider instance's
-    // settings on that environment, as apps/web's `/settings/providers` search.
+    // apps/web's settings search: `project` and `machine` are the scope. On Environments,
+    // `connect` (with `label`, `host`) opens Add environment for that machine.
+    // `environmentId` and `instanceId` open one provider instance on that environment.
     search: {
       project: Schema.optional(Schema.String),
       connect: Schema.optional(Schema.String),
@@ -139,6 +138,8 @@ export const AppRoute = Route.union({
       host: Schema.optional(Schema.String),
       environmentId: Schema.optional(EnvironmentId),
       instanceId: Schema.optional(ProviderInstanceId),
+      // Last, as apps/web appends it to a link that named only `environmentId`.
+      machine: Schema.optional(EnvironmentId),
     },
   }),
   /** A thread on an environment this client may not reach, read through one linked to it. */

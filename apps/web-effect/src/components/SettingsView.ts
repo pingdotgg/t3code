@@ -163,6 +163,12 @@ function scopeKeyOf(props: SettingsProps): ScopeKey {
   return chosen.primary ? PRIMARY_SCOPE : chosen.environmentId;
 }
 
+/** The scope as the route carries it, apps/web's `project` and `machine` search. */
+const scopeSearchOf = (props: SettingsProps) => ({
+  project: props.projectScope ?? undefined,
+  machine: props.scope ?? undefined,
+});
+
 function primaryEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   return (
     (props.environments ?? []).find((env) => env.primary)?.environmentId ??
@@ -766,7 +772,7 @@ const SettingsViewBase = SettingsDef.make({
             AppRoute,
             AppRoute.SettingsSection({
               params: { section: renamed },
-              search: { project: $.props.projectScope ?? undefined },
+              search: scopeSearchOf($.props),
             }),
           ).pipe(Command.asNoop),
         );
@@ -778,7 +784,7 @@ const SettingsViewBase = SettingsDef.make({
           AppRoute,
           AppRoute.SettingsSection({
             params: { section: $.props.section },
-            search: { project: $.props.projectScope ?? undefined },
+            search: scopeSearchOf($.props),
           }),
         ).pipe(Command.asNoop),
       ),
@@ -820,7 +826,7 @@ const SettingsViewBase = SettingsDef.make({
           AppRoute,
           AppRoute.SettingsSection({
             params: { section: $.props.section },
-            search: { project: $.props.projectScope ?? undefined },
+            search: scopeSearchOf($.props),
           }),
           { project: project ?? undefined },
         ).pipe(Command.asNoop),
@@ -866,7 +872,7 @@ const SettingsViewBase = SettingsDef.make({
                 AppRoute,
                 AppRoute.SettingsSection({
                   params: { section: $.props.section },
-                  search: { project: $.props.projectScope ?? undefined },
+                  search: scopeSearchOf($.props),
                 }),
                 { project: project ?? undefined },
               ).pipe(Command.asNoop),
@@ -931,7 +937,7 @@ const SettingsViewBase = SettingsDef.make({
               AppRoute,
               AppRoute.SettingsSection({
                 params: { section: "general" },
-                search: { project: $.props.projectScope ?? undefined },
+                search: scopeSearchOf($.props),
               }),
             ).pipe(Command.asNoop),
           )

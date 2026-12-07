@@ -2,7 +2,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId, ProjectId } from "@t3tools
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
@@ -335,4 +335,44 @@ it.effect("the scope picker tells same-named environments on one host apart, as 
       )
       .toExist();
   }).pipe(Effect.provide(twinBoxes)),
+);
+
+it.effect("Settings links carry the scope as apps/web's machine search", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const remote = EnvironmentId.make("remote-env");
+    const search = () => {
+      // The router reads untyped; this app's routes are AppRoute's.
+      const route = router.location().route as AppRoute;
+      return route._tag === "SettingsSection" ? route.search : null;
+    };
+
+    // A pasted link's machine scopes the page.
+    yield* router.push(
+      AppRoute.SettingsSection({ params: { section: "labs" }, search: { machine: remote } }),
+    );
+    const scope = HtmlLocator.role("button", { name: /^Environment scope: / });
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Environment scope: Build box" }))
+      .toExist();
+
+    // Picking an environment writes it, and a section change keeps it.
+    yield* play.click(scope);
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Local/ }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Environment scope: Local" })).toExist();
+    assert.strictEqual(search()?.machine, memoryEnvironmentId);
+    yield* play.click(HtmlLocator.role("button", { name: "Threads" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Environment scope: Local" })).toExist();
+    assert.strictEqual(search()?.machine, memoryEnvironmentId);
+
+    // A link naming only an environment gains its machine, as a provider setup link does.
+    yield* router.push(
+      AppRoute.SettingsSection({ params: { section: "labs" }, search: { environmentId: remote } }),
+    );
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Environment scope: Build box" }))
+      .toExist();
+    assert.strictEqual(search()?.machine, remote);
+  }).pipe(Effect.provide(twoMachines)),
 );
