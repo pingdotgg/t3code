@@ -134,8 +134,9 @@ class ComposerSubmitTest {
     pressOnScreenReturn()
     releaseHardwareReturn()
 
-    // The resend lost the race with the key-up.
+    // The resend lost the race with the key-up of a Return held for a while.
     editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    ShadowSystemClock.advanceBy(Duration.ofMillis(150))
     releaseHardwareReturn()
     ShadowSystemClock.advanceBy(Duration.ofMillis(20))
     pressOnScreenReturn()
@@ -148,12 +149,29 @@ class ComposerSubmitTest {
   fun onScreenReturnAfterAHardwareReturnTheKeyboardAppKeptInsertsANewline() {
     // The keyboard app kept the hardware Return, to commit a composition for example.
     editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    ShadowSystemClock.advanceBy(Duration.ofMillis(5))
     releaseHardwareReturn()
-    ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(150))
     pressOnScreenReturn()
 
     assertEquals(emptyList<Boolean>(), sends)
     assertEquals("\n", editor.text.toString())
+  }
+
+  @Test
+  fun hardwareReturnStillDownWhenFocusLeavesDoesNotSendLater() {
+    // The key-ups went to whatever took focus, so the composer never saw them.
+    editor.requestFocus()
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    editor.clearFocus()
+    pressOnScreenReturn()
+
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    editor.onWindowFocusChanged(false)
+    pressOnScreenReturn()
+
+    assertEquals(emptyList<Boolean>(), sends)
+    assertEquals("\n\n", editor.text.toString())
   }
 
   @Test

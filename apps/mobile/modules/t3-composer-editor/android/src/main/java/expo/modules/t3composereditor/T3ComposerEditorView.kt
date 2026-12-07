@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -644,7 +645,7 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
 }
 
 // An IME sends a hardware Return back before the key is released, about 30 ms after the press on
-// Samsung Keyboard. The grace covers a resend that loses the race with the key-up.
+// Samsung Keyboard. The grace after the key-up covers a resend that loses the race with it.
 private const val IME_RESEND_GRACE_MS = 100L
 
 internal class SelectionAwareEditText(
@@ -660,8 +661,7 @@ internal class SelectionAwareEditText(
   var submitEnabled = false
   var returnSends = true
   private var hardwareKeyDown: KeyEvent? = null
-  private var hardwareKeyDownAt = 0L
-  private var hardwareKeyReleased = false
+  private var hardwareKeyUpAt: Long? = null
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
@@ -786,10 +786,9 @@ internal class SelectionAwareEditText(
   override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
     if (event.action == KeyEvent.ACTION_DOWN) {
       hardwareKeyDown = event.takeIf { isFromPhysicalKeyboard(it) }
-      hardwareKeyDownAt = SystemClock.uptimeMillis()
-      hardwareKeyReleased = false
+      hardwareKeyUpAt = null
     } else if (event.action == KeyEvent.ACTION_UP && keyCode == hardwareKeyDown?.keyCode) {
-      hardwareKeyReleased = true
+      hardwareKeyUpAt = SystemClock.uptimeMillis()
     }
     return super.onKeyPreIme(keyCode, event)
   }
@@ -800,8 +799,20 @@ internal class SelectionAwareEditText(
     val pending = hardwareKeyDown
     hardwareKeyDown = null
     if (isFromPhysicalKeyboard(event)) return event
-    val inGrace = SystemClock.uptimeMillis() - hardwareKeyDownAt <= IME_RESEND_GRACE_MS
-    return pending?.takeIf { it.keyCode == keyCode && (!hardwareKeyReleased || inGrace) }
+    val upAt = hardwareKeyUpAt
+    val current = upAt == null || SystemClock.uptimeMillis() - upAt <= IME_RESEND_GRACE_MS
+    return pending?.takeIf { it.keyCode == keyCode && current }
+  }
+
+  // The key-up of a press goes wherever focus is by then, so a press cannot outlive this focus.
+  override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+    if (!focused) hardwareKeyDown = null
+    super.onFocusChanged(focused, direction, previouslyFocusedRect)
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    if (!hasWindowFocus) hardwareKeyDown = null
+    super.onWindowFocusChanged(hasWindowFocus)
   }
 
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
