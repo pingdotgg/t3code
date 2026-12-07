@@ -562,13 +562,13 @@ export function previewDraftAttachments(
 export async function pickDraftAttachments(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly source: "media" | "files";
+  readonly source: "media" | "camera" | "files";
 }): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
-    source === "media"
-      ? mNow(msg("Could not attach photo or video"))
-      : mNow(msg("Could not attach file"));
+    source === "files"
+      ? mNow(msg("Could not attach file"))
+      : mNow(msg("Could not attach photo or video"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   if (source === "files" && maxUploadBytes === undefined) {
@@ -585,13 +585,19 @@ export async function pickDraftAttachments(input: {
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
-      source === "media" ? await picker.pickMedia(options) : await picker.pickDocuments(options);
+      source === "media"
+        ? await picker.pickMedia(options)
+        : source === "camera"
+          ? await picker.takePhoto(options)
+          : await picker.pickDocuments(options);
   } catch {
     void showAlert(
       title,
       source === "media"
         ? mNow(msg("Could not open the photo library."))
-        : mNow(msg("Could not open the file picker.")),
+        : source === "camera"
+          ? mNow(msg("Could not open the camera."))
+          : mNow(msg("Could not open the file picker.")),
     );
     return;
   }
