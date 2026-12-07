@@ -21,8 +21,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { engineMcpUrl } from "../engineMcpServer.ts";
-import { engineRefusalMessage } from "../engineRefusals.ts";
-import { normalizeAppUrl, REQUEST_TIMEOUT } from "../status.ts";
+import { normalizeAppUrl } from "../status.ts";
+import {
+  acceptEngineAnswer,
+  type EngineFailures,
+  readEngineAnswer,
+  sendToEngine,
+} from "./engineHttp.ts";
 
 const COMPATIBLE = "openai-compatible";
 const AccountProvider = Schema.Literals(["openai", "anthropic", COMPATIBLE]);
@@ -99,38 +104,16 @@ const TestPassed = Schema.Struct({ ok: Schema.Literal(true) });
 const accountError = (reason: ContextAgentAccountError["reason"], message: string) =>
   new ContextAgentAccountError({ reason, message });
 
-interface Answer {
-  readonly status: number;
-  readonly body: string;
-}
+const failures: EngineFailures<ContextAgentAccountError> = {
+  unreachable: () => accountError("unreachable", "The context-agent app did not answer."),
+  refused: (message) => accountError("refused", message),
+};
 
-/** One request to the app, answered with its status and body; no request detail is kept. */
 const send = (httpClient: HttpClient.HttpClient, request: HttpClientRequest.HttpClientRequest) =>
-  Effect.scoped(
-    httpClient
-      .execute(request)
-      .pipe(
-        Effect.flatMap((response) =>
-          Effect.map(response.text, (body): Answer => ({ status: response.status, body })),
-        ),
-      ),
-  ).pipe(
-    Effect.timeout(REQUEST_TIMEOUT),
-    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-    Effect.catchCause(() =>
-      Effect.fail(accountError("unreachable", "The context-agent app did not answer.")),
-    ),
-  );
+  sendToEngine(httpClient, request, failures);
 
-/** A 200 answer read with `schema`; any other status is the app's refusal. */
-const accept =
-  <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
-  (answer: Answer): Effect.Effect<S["Type"], ContextAgentAccountError> =>
-    answer.status === 200
-      ? Effect.fromOption(Schema.decodeOption(Schema.fromJsonString(schema))(answer.body), () =>
-          accountError("refused", "The context-agent app's answer was unreadable."),
-        )
-      : Effect.fail(accountError("refused", engineRefusalMessage(answer.body)));
+const accept = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+  readEngineAnswer(schema, failures);
 
 const endpointModel = (model: typeof EndpointModelView.Type): ContextAgentEndpointModel => ({
   id: model.id,
@@ -244,11 +227,8 @@ export const runContextAgentAccountCommand = (
   /** The app answers a change with the provider's accounts, which the subscription re-reads. */
   const change = (body: object) =>
     post("/api/accounts", body).pipe(
-      Effect.flatMap((answer) =>
-        answer.status === 200
-          ? Effect.succeed(results.Changed.make({}))
-          : Effect.fail(accountError("refused", engineRefusalMessage(answer.body))),
-      ),
+      Effect.flatMap(acceptEngineAnswer(failures)),
+      Effect.as(results.Changed.make({})),
     );
   return Match.valueTags(command, {
     SelectAccount: ({ provider, accountId }) => change({ provider, intent: "select", accountId }),
@@ -307,8 +287,7 @@ export const runContextAgentAccountCommand = (
         provider,
         ...(reasoningEffort === "" ? {} : { reasoningEffort }),
       });
-      if (answer.status !== 200)
-        return yield* accountError("refused", engineRefusalMessage(answer.body));
+      yield* acceptEngineAnswer(failures)(answer);
       return results.Changed.make({});
     }),
   });
