@@ -9,10 +9,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  RELAY_AGENT_ACTIVITY_BATCH_MAX_UPDATES,
   RelayApi,
   RelayAgentActivityPublishRateLimitedError,
   RelayAuthInvalidError,
-  type RelayAgentActivityPublishProofPayload,
+  type RelayAgentActivityBatchPublishProofPayload,
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
 import {
@@ -24,7 +25,7 @@ import {
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
+import { normalizeRelayIssuer, RELAY_ACTIVITY_BATCH_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -155,12 +156,17 @@ function shouldPublishAgentAwarenessEvent(
   }
 }
 
-export const makeAgentAwarenessPublishWorker = Effect.fnUntraced(function* <R>(
+export const makeAgentAwarenessPublishWorker = Effect.fnUntraced(function* <R, R2 = never>(
   publish: (threadId: ThreadId) => Effect.Effect<void, never, R>,
+  // Runs once the queue empties, so updates prepared back to back go out in one request.
+  flush: Effect.Effect<void, never, R2> = Effect.void,
 ) {
   const queued = new Set<ThreadId>();
   const worker = yield* makeDrainableWorker((threadId: ThreadId) =>
-    Effect.sync(() => queued.delete(threadId)).pipe(Effect.andThen(publish(threadId))),
+    Effect.sync(() => queued.delete(threadId)).pipe(
+      Effect.andThen(publish(threadId)),
+      Effect.andThen(Effect.suspend(() => (queued.size === 0 ? flush : Effect.void))),
+    ),
   );
   const enqueue = (threadId: ThreadId) =>
     Effect.suspend(() => {
@@ -273,11 +279,10 @@ function deliveryStats(
   };
 }
 
-const makePublishProof = Effect.fn("makePublishProof")(function* (input: {
+const makeBatchPublishProof = Effect.fn("makeBatchPublishProof")(function* (input: {
   readonly relayIssuer: string;
   readonly environmentId: string;
-  readonly threadId: ThreadId;
-  readonly state: RelayAgentActivityState | null;
+  readonly updates: RelayAgentActivityBatchPublishProofPayload["updates"];
   readonly jti: string;
 }) {
   const now = yield* DateTime.now;
@@ -289,12 +294,12 @@ const makePublishProof = Effect.fn("makePublishProof")(function* (input: {
     jti: input.jti,
     iat: Math.floor(now.epochMilliseconds / 1_000),
     exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-    environmentId: input.environmentId as RelayAgentActivityPublishProofPayload["environmentId"],
-    threadId: input.threadId,
-    state: input.state,
-  } satisfies RelayAgentActivityPublishProofPayload;
+    environmentId:
+      input.environmentId as RelayAgentActivityBatchPublishProofPayload["environmentId"],
+    updates: input.updates,
+  } satisfies RelayAgentActivityBatchPublishProofPayload;
   const signingKey = yield* EnvironmentSigningKey;
-  return yield* signingKey.sign({ typ: RELAY_ACTIVITY_PUBLISH_TYP, payload });
+  return yield* signingKey.sign({ typ: RELAY_ACTIVITY_BATCH_PUBLISH_TYP, payload });
 });
 
 function describeThreadShellForAwareness(
@@ -531,7 +536,17 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
   });
+  // Updates prepared since the last flush, newest per thread; `onSent` records what the relay has.
+  const pendingPublishes = new Map<
+    ThreadId,
+    {
+      readonly threadId: ThreadId;
+      readonly state: RelayAgentActivityState | null;
+      readonly onSent: Effect.Effect<void>;
+    }
+  >();
   const resetPublishedConnection = Effect.gen(function* () {
+    pendingPublishes.clear();
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
@@ -575,52 +590,13 @@ export const make = Effect.gen(function* () {
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
 
-    const publishState = Effect.fn("relay.agent_activity.publish")(function* (input: {
-      readonly projectId: string | null;
+    const publishState = (input: {
       readonly state: RelayAgentActivityState | null;
-      readonly reason: string;
-    }) {
-      if (cachedRelayClient === undefined) {
-        cachedRelayClient = yield* makeRelayClient(relayConfig);
-      }
-      const relayClient = cachedRelayClient;
-      const proof = yield* makePublishProof({
-        relayIssuer: relayConfig.issuer,
-        environmentId,
-        threadId,
-        state: input.state,
-        jti: yield* random.uuidV4(),
-      }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
-
-      yield* Effect.logInfo("publishing agent activity for thread", {
-        environmentId,
-        threadId,
-        projectId: input.projectId,
-        statePhase: input.state?.phase ?? null,
-        hasState: input.state !== null,
-        reason: input.reason,
+      readonly onSent: Effect.Effect<void>;
+    }) =>
+      Effect.sync(() => {
+        pendingPublishes.set(threadId, { threadId, state: input.state, onSent: input.onSent });
       });
-
-      const response = yield* relayClient.server
-        .publishAgentActivity({
-          params: {
-            environmentId,
-            threadId,
-          },
-          payload: {
-            state: input.state,
-            proof,
-          },
-        })
-        .pipe(Effect.timeout("10 seconds"));
-
-      yield* Effect.logInfo("agent activity publish completed", {
-        environmentId,
-        threadId,
-        ok: response.ok,
-        deliveries: deliveryStats(response.deliveries),
-      });
-    });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
@@ -717,16 +693,16 @@ export const make = Effect.gen(function* () {
       if (unsettled?.state?.phase === "completed") {
         const completion = unsettled.state;
         yield* publishState({
-          projectId: unsettled.projectId,
           state: completion,
-          reason: unsettled.reason,
-        }).pipe(withRelayClientTracing);
-        heldCompletions.delete(threadId);
-        publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
-        );
-        yield* schedulePublishConfirm(threadId);
+          onSent: Effect.gen(function* () {
+            heldCompletions.delete(threadId);
+            publishConfirmDeadlines.set(threadId, nowMs + 5_000);
+            yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+              new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
+            );
+            yield* schedulePublishConfirm(threadId);
+          }),
+        });
         return;
       }
     } else {
@@ -755,19 +731,29 @@ export const make = Effect.gen(function* () {
       childAlert?.requestId === childRequestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state;
-    yield* publishState({
+    yield* Effect.logDebug("agent activity publish queued", {
+      environmentId,
+      threadId,
       projectId: snapshot.projectId,
-      state,
+      statePhase: state?.phase ?? null,
       reason: snapshot.reason,
-    }).pipe(withRelayClientTracing);
-    if (state !== null && childRequestId !== undefined) {
-      childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
-    }
-    publishConfirmDeadlines.delete(threadId);
-    heldCompletions.delete(threadId);
-    yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-      new Map(publishedStates).set(threadId, publishIdentity),
-    );
+    });
+    yield* publishState({
+      state,
+      onSent: Effect.gen(function* () {
+        if (state !== null && childRequestId !== undefined) {
+          childAlertByThread.set(threadId, {
+            requestId: childRequestId,
+            updatedAt: state.updatedAt,
+          });
+        }
+        publishConfirmDeadlines.delete(threadId);
+        heldCompletions.delete(threadId);
+        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+          new Map(publishedStates).set(threadId, publishIdentity),
+        );
+      }),
+    });
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>
@@ -837,6 +823,99 @@ export const make = Effect.gen(function* () {
     return pending;
   });
 
+  const handlePublishFailure = Effect.fnUntraced(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    cause: Cause.Cause<unknown>,
+  ) {
+    if (Cause.hasInterruptsOnly(cause)) return;
+    const error = Cause.findErrorOption(cause);
+    const rejectedCredential = publishedRelayConfig?.environmentCredential;
+    if (
+      rejectedCredential !== undefined &&
+      Option.isSome(error) &&
+      isRelayAuthInvalidError(error.value) &&
+      error.value.reason === "not_authorized"
+    ) {
+      rejectedEnvironmentCredential = rejectedCredential;
+      yield* Effect.logWarning(
+        "T3 Connect rejected this environment's link; agent activity publishing stops until it is linked again",
+      );
+      return yield* cancelPublishRetries;
+    }
+    if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
+      const { retryAfterSeconds } = error.value;
+      return yield* Effect.forEach(
+        threadIds,
+        (threadId) => pausePublishing(threadId, retryAfterSeconds),
+        { discard: true },
+      );
+    }
+    yield* Effect.logWarning("agent activity publish failed", {
+      threadIds,
+      cause: Cause.pretty(cause),
+    });
+    yield* Effect.forEach(threadIds, schedulePublishRetry, { discard: true });
+  });
+
+  const sendPublishBatch = Effect.fn("relay.agent_activity.publish")(function* (
+    batch: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly state: RelayAgentActivityState | null;
+    }>,
+  ) {
+    const relayConfig = publishedRelayConfig;
+    if (relayConfig === undefined) return;
+    if (cachedRelayClient === undefined) {
+      cachedRelayClient = yield* makeRelayClient(relayConfig);
+    }
+    const relayClient = cachedRelayClient;
+    const environmentId = yield* serverEnvironment.getEnvironmentId;
+    yield* Effect.annotateCurrentSpan({ "relay.agent_activity.batch_size": batch.length });
+    const proof = yield* makeBatchPublishProof({
+      relayIssuer: relayConfig.issuer,
+      environmentId,
+      updates: batch.map(({ threadId, state }) => ({ threadId, state })),
+      jti: yield* random.uuidV4(),
+    }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
+    const response = yield* relayClient.server
+      .publishAgentActivityBatch({ params: { environmentId }, payload: { proof } })
+      .pipe(Effect.timeout("10 seconds"));
+    yield* Effect.logInfo("agent activity publish completed", {
+      environmentId,
+      threadIds: batch.map((update) => update.threadId),
+      ok: response.ok,
+      deliveries: deliveryStats(response.deliveries),
+    });
+  });
+
+  const flushPublishes = Effect.gen(function* () {
+    while (pendingPublishes.size > 0) {
+      if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
+        for (const threadId of pendingPublishes.keys()) pausedThreads.add(threadId);
+        pendingPublishes.clear();
+        return;
+      }
+      const batch = [...pendingPublishes.values()].slice(0, RELAY_AGENT_ACTIVITY_BATCH_MAX_UPDATES);
+      for (const update of batch) pendingPublishes.delete(update.threadId);
+      yield* sendPublishBatch(batch).pipe(
+        withRelayClientTracing,
+        Effect.andThen(
+          Effect.forEach(
+            batch,
+            (update) => update.onSent.pipe(Effect.andThen(cancelPublishRetry(update.threadId))),
+            { discard: true },
+          ),
+        ),
+        Effect.catchCause((cause) =>
+          handlePublishFailure(
+            batch.map((update) => update.threadId),
+            cause,
+          ),
+        ),
+      );
+    }
+  });
+
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
@@ -849,35 +928,17 @@ export const make = Effect.gen(function* () {
       return yield* cancelPublishRetry(threadId);
     }
     yield* publishThreadUnsafe(threadId).pipe(
-      Effect.tap(() => cancelPublishRetry(threadId)),
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
-        const error = Cause.findErrorOption(cause);
-        const rejectedCredential = publishedRelayConfig?.environmentCredential;
-        if (
-          rejectedCredential !== undefined &&
-          Option.isSome(error) &&
-          isRelayAuthInvalidError(error.value) &&
-          error.value.reason === "not_authorized"
-        ) {
-          rejectedEnvironmentCredential = rejectedCredential;
-          return Effect.logWarning(
-            "T3 Connect rejected this environment's link; agent activity publishing stops until it is linked again",
-          ).pipe(Effect.andThen(cancelPublishRetries));
-        }
-        if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
-          return pausePublishing(threadId, error.value.retryAfterSeconds);
-        }
-        return Effect.logWarning("agent activity publish failed", {
-          threadId,
-          cause: Cause.pretty(cause),
-        }).pipe(Effect.andThen(schedulePublishRetry(threadId)));
-      }),
+      // A queued update keeps its retry until the relay accepts it.
+      Effect.tap(() =>
+        pendingPublishes.has(threadId) ? Effect.void : cancelPublishRetry(threadId),
+      ),
+      Effect.catchCause((cause) => handlePublishFailure([threadId], cause)),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
+    if (pendingPublishes.size >= RELAY_AGENT_ACTIVITY_BATCH_MAX_UPDATES) yield* flushPublishes;
   });
 
-  const worker = yield* makeAgentAwarenessPublishWorker(processThreadPublish);
+  const worker = yield* makeAgentAwarenessPublishWorker(processThreadPublish, flushPublishes);
   const enqueueThreadPublish = (threadId: ThreadId) =>
     cancelPublishRetry(threadId).pipe(Effect.andThen(worker.enqueue(threadId)));
   enqueueTopLevelPublish = enqueueThreadPublish;

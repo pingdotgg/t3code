@@ -114,8 +114,23 @@ function waitingChild(
   });
 }
 
-const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivityState) });
-const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(PublishPayload));
+const decodeBatchRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ proof: Schema.String })),
+);
+const decodeBatchProof = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      updates: Schema.Array(
+        Schema.Struct({ threadId: Schema.String, state: Schema.NullOr(RelayAgentActivityState) }),
+      ),
+    }),
+  ),
+);
+// The relay reads updates from the signed proof, so the fake does too.
+function decodePublishedUpdates(body: string) {
+  const [, payload = ""] = decodeBatchRequest(body).proof.split(".");
+  return decodeBatchProof(Buffer.from(payload, "base64url").toString("utf8")).updates;
+}
 const unused = () => Effect.die("Unexpected test dependency call");
 
 describe("startup agent activity", () => {
@@ -266,11 +281,14 @@ const makeTestRelay = Effect.fnUntraced(function* (
     streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,
   });
+  // One entry per thread update; a batch request adds several.
   const publications: Array<{
     readonly url: string;
     readonly authorization: string | null;
+    readonly threadId: string;
     readonly state: RelayAgentActivityState | null;
   }> = [];
+  let requests = 0;
   const fetch: typeof globalThis.fetch = Object.assign(
     (
       input: Parameters<typeof globalThis.fetch>[0],
@@ -280,17 +298,21 @@ const makeTestRelay = Effect.fnUntraced(function* (
       if (typeof body !== "string" && !(body instanceof Uint8Array)) {
         return Promise.reject(new Error("Expected a serialized activity publish payload"));
       }
-      const payload = decodePublishPayload(
+      const updates = decodePublishedUpdates(
         typeof body === "string" ? body : new TextDecoder().decode(body),
       );
-      publications.push({
-        url: String(input),
-        authorization: new Headers(init?.headers).get("authorization"),
-        state: payload.state,
-      });
+      for (const update of updates) {
+        publications.push({
+          url: String(input),
+          authorization: new Headers(init?.headers).get("authorization"),
+          threadId: update.threadId,
+          state: update.state,
+        });
+      }
+      requests += 1;
       try {
         return Promise.resolve(
-          options.respond?.(publications.length) ?? Response.json({ ok: true, deliveries: [] }),
+          options.respond?.(requests) ?? Response.json({ ok: true, deliveries: [] }),
         );
       } catch (error) {
         return Promise.reject(error);
@@ -333,7 +355,16 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    shellReads,
+    publications,
+    requestCount: () => requests,
+    catchUp,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
@@ -356,7 +387,7 @@ describe("AgentAwarenessRelay", () => {
       yield* setShell(waitingChild());
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 2);
-      assert.isTrue(publications[1]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
+      assert.equal(publications[1]?.threadId, THREAD_ID);
       assert.equal(publications[1]?.state?.phase, "waiting_for_approval");
 
       // A rename keeps the same request's alert time, so the phone doesn't re-alert.
@@ -436,7 +467,7 @@ describe("AgentAwarenessRelay", () => {
       yield* Queue.take(pulls);
       yield* relay.drain;
       assert.equal(publications.length, 1);
-      assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
+      assert.equal(publications[0]?.threadId, THREAD_ID);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
     }),
   );
@@ -706,6 +737,23 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 });
+
+it.effect("publishes threads prepared together in one batch request", () =>
+  Effect.gen(function* () {
+    const { relay, publications, requestCount } = yield* makeTestRelay({
+      catchUpThreads: [shell(), shell({ id: SECOND_THREAD_ID })],
+      readShell: (threadId) => Effect.succeed(shell({ id: threadId })),
+    });
+    yield* relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* relay.drain;
+    assert.deepEqual(
+      publications.map((publication) => publication.threadId).toSorted(),
+      [THREAD_ID, SECOND_THREAD_ID].toSorted(),
+    );
+    assert.equal(requestCount(), 1);
+  }),
+);
 
 it.effect("catches up after startup without polling after success", () =>
   Effect.gen(function* () {

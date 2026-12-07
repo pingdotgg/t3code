@@ -173,8 +173,7 @@ describe("AgentActivityPublisher", () => {
       yield* publisher.publish({
         environmentId: state.environmentId,
         environmentPublicKey: "key",
-        threadId: state.threadId,
-        state,
+        updates: [{ threadId: state.threadId, state }],
       });
       yield* publisher.replayForLiveActivityRegistration({
         userId: android.user_id,
@@ -221,6 +220,105 @@ describe("AgentActivityPublisher", () => {
     );
   });
 
+  it.effect(
+    "publishes a batch with one write, one Live Activity update, and a push per thread",
+    () => {
+      const withThread = (
+        threadId: string,
+        phase: RelayAgentActivityState["phase"],
+        updatedAt: string,
+      ): RelayAgentActivityState => ({
+        ...state,
+        threadId: threadId as RelayAgentActivityState["threadId"],
+        phase,
+        updatedAt,
+      });
+      const running = withThread("a", "running", "1970-01-01T00:00:01.000Z");
+      const completed = withThread("b", "completed", "1970-01-01T00:00:02.000Z");
+      const android = {
+        ...target("android"),
+        platform: "android" as const,
+        ios_major_version: null,
+      };
+      const liveActivity = { ...target("live-activity"), activity_push_token: "activity-token" };
+      const pushOnly = { ...target("push-only"), push_token: "push-token" };
+      const writes: Array<string> = [];
+      const apple: Array<string> = [];
+      const fcm: Array<string> = [];
+      return Effect.gen(function* () {
+        const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+        yield* publisher.publish({
+          environmentId: state.environmentId,
+          environmentPublicKey: "key",
+          updates: [
+            { threadId: running.threadId, state: running },
+            { threadId: completed.threadId, state: completed },
+            { threadId: "c" as RelayAgentActivityState["threadId"], state: null },
+          ],
+        });
+        expect(writes).toEqual(["upsert a,b", "remove c"]);
+        expect(fcm).toEqual(["a", "b", "deleted"]);
+        // The Live Activity's end alert speaks for the newest finished thread.
+        expect(apple).toEqual([
+          "live-activity:b",
+          "push-only:a",
+          "push-only:b",
+          "push-only:deleted",
+        ]);
+      }).pipe(
+        Effect.provide(
+          AgentActivityPublisher.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(
+                  AgentActivityRows.AgentActivityRows,
+                  makeAgentActivityRows({
+                    upsert: (input) =>
+                      Effect.sync(() => {
+                        writes.push(`upsert ${input.states.map((s) => s.threadId).join(",")}`);
+                      }),
+                    remove: (input) =>
+                      Effect.sync(() => {
+                        if (input.threadIds.length > 0)
+                          writes.push(`remove ${input.threadIds.join(",")}`);
+                      }),
+                  }),
+                ),
+                Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
+                Layer.succeed(
+                  LiveActivities.LiveActivities,
+                  makeLiveActivities({
+                    listTargets: () => Effect.succeed([android, liveActivity, pushOnly]),
+                  }),
+                ),
+                Layer.succeed(
+                  ApnsDeliveries.ApnsDeliveries,
+                  makeApnsDeliveries({
+                    sendForTarget: (input) =>
+                      Effect.sync(() => {
+                        apple.push(
+                          `${input.target.device_id}:${input.state?.threadId ?? "deleted"}`,
+                        );
+                        return null;
+                      }),
+                  }),
+                ),
+                Layer.succeed(FcmDeliveries.FcmDeliveries, {
+                  enqueue: (input) =>
+                    Effect.sync(() => {
+                      fcm.push(input.state?.threadId ?? "deleted");
+                      return null;
+                    }),
+                  process: () => Effect.void,
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect.each([
     {
       name: "aggregates activity for a running iOS Live Activity",
@@ -237,8 +335,7 @@ describe("AgentActivityPublisher", () => {
       yield* publisher.publish({
         environmentId: state.environmentId,
         environmentPublicKey: "key",
-        threadId: state.threadId,
-        state,
+        updates: [{ threadId: state.threadId, state }],
       });
       expect(listed).toBe(listCalls);
       expect(hasAggregate).toEqual([listCalls > 0]);
@@ -453,8 +550,7 @@ describe("AgentActivityPublisher", () => {
           publisher.publish({
             environmentId: state.environmentId,
             environmentPublicKey: "environment-public-key",
-            threadId: state.threadId,
-            state: publishedState,
+            updates: [{ threadId: state.threadId, state: publishedState }],
           });
         expect((yield* publish()).deliveries).toMatchObject([
           { deviceId: "device-1", kind: "push_notification", queued: true },

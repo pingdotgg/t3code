@@ -7,7 +7,7 @@ import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
@@ -16,12 +16,12 @@ export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<A
   "AgentActivityRowUpsertPersistenceError",
   {
     environmentId: Schema.String,
-    threadId: Schema.String,
+    threadIds: Schema.Array(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Failed to persist agent activity state for environment ${this.environmentId}, thread ${this.threadId}.`;
+    return `Failed to persist agent activity state for environment ${this.environmentId}, threads ${this.threadIds.join(", ")}.`;
   }
 }
 
@@ -29,12 +29,12 @@ export class AgentActivityRowDeletePersistenceError extends Schema.TaggedError<A
   "AgentActivityRowDeletePersistenceError",
   {
     environmentId: Schema.String,
-    threadId: Schema.String,
+    threadIds: Schema.Array(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Failed to delete agent activity state for environment ${this.environmentId}, thread ${this.threadId}.`;
+    return `Failed to delete agent activity state for environment ${this.environmentId}, threads ${this.threadIds.join(", ")}.`;
   }
 }
 
@@ -65,9 +65,11 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
+    /** One statement for every state; all states belong to `environmentId`. */
     readonly upsert: (input: {
+      readonly environmentId: string;
       readonly environmentPublicKey: string;
-      readonly state: RelayAgentActivityState;
+      readonly states: ReadonlyArray<RelayAgentActivityState>;
     }) => Effect.Effect<void, AgentActivityRowUpsertPersistenceError>;
     readonly pruneTerminal: (input: {
       readonly updatedBefore: string;
@@ -75,7 +77,7 @@ export class AgentActivityRows extends Context.Service<
     readonly remove: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
-      readonly threadId: string;
+      readonly threadIds: ReadonlyArray<string>;
     }) => Effect.Effect<void, AgentActivityRowDeletePersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
@@ -104,33 +106,38 @@ const make = Effect.gen(function* () {
 
   return AgentActivityRows.of({
     upsert: Effect.fn("relay.agent_activity_rows.upsert")(function* (input) {
+      const threadIds = input.states.map((state) => state.threadId);
       yield* Effect.annotateCurrentSpan({
-        "relay.environment_id": input.state.environmentId,
-        "relay.thread_id": input.state.threadId,
+        "relay.environment_id": input.environmentId,
+        "relay.agent_activity.row_count": input.states.length,
       });
-      const now = yield* DateTime.now;
-      const stateJson = yield* encodeRelayAgentActivityStateJson(input.state).pipe(
-        Effect.flatMap(decodeJsonString),
-        Effect.map(Function.cast<unknown, RelayAgentActivityState>),
+      if (input.states.length === 0) return;
+      const createdAt = DateTime.formatIso(yield* DateTime.now);
+      const values = yield* Effect.forEach(input.states, (state) =>
+        encodeRelayAgentActivityStateJson(state).pipe(
+          Effect.flatMap(decodeJsonString),
+          Effect.map((stateJson) => ({
+            environmentId: input.environmentId,
+            environmentPublicKey: input.environmentPublicKey,
+            threadId: state.threadId,
+            stateJson: Function.cast<unknown, RelayAgentActivityState>(stateJson),
+            updatedAt: state.updatedAt,
+            createdAt,
+          })),
+        ),
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new AgentActivityRowUpsertPersistenceError({
-              environmentId: input.state.environmentId,
-              threadId: input.state.threadId,
+              environmentId: input.environmentId,
+              threadIds,
               cause,
             }),
         ),
       );
       yield* db
         .insert(relayAgentActivityRows)
-        .values({
-          environmentId: input.state.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.state.threadId,
-          stateJson,
-          updatedAt: input.state.updatedAt,
-          createdAt: DateTime.formatIso(now),
-        })
+        .values(values)
         .onConflictDoUpdate({
           target: [
             relayAgentActivityRows.environmentId,
@@ -138,16 +145,16 @@ const make = Effect.gen(function* () {
             relayAgentActivityRows.threadId,
           ],
           set: {
-            stateJson,
-            updatedAt: input.state.updatedAt,
+            stateJson: sql`excluded.state_json`,
+            updatedAt: sql`excluded.updated_at`,
           },
         })
         .pipe(
           Effect.mapError(
             (cause) =>
               new AgentActivityRowUpsertPersistenceError({
-                environmentId: input.state.environmentId,
-                threadId: input.state.threadId,
+                environmentId: input.environmentId,
+                threadIds,
                 cause,
               }),
           ),
@@ -157,15 +164,16 @@ const make = Effect.gen(function* () {
     remove: Effect.fn("relay.agent_activity_rows.remove")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
-        "relay.thread_id": input.threadId,
+        "relay.agent_activity.row_count": input.threadIds.length,
       });
+      if (input.threadIds.length === 0) return;
       yield* db
         .delete(relayAgentActivityRows)
         .where(
           and(
             eq(relayAgentActivityRows.environmentId, input.environmentId),
             eq(relayAgentActivityRows.environmentPublicKey, input.environmentPublicKey),
-            eq(relayAgentActivityRows.threadId, input.threadId),
+            inArray(relayAgentActivityRows.threadId, [...input.threadIds]),
           ),
         )
         .pipe(
@@ -173,7 +181,7 @@ const make = Effect.gen(function* () {
             (cause) =>
               new AgentActivityRowDeletePersistenceError({
                 environmentId: input.environmentId,
-                threadId: input.threadId,
+                threadIds: input.threadIds,
                 cause,
               }),
           ),
