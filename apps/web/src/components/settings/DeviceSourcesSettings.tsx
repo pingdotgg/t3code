@@ -818,13 +818,22 @@ type SourceIssue = SourceEnvironment & { readonly status: SourceStatus };
 function DeviceSourceRow(props: { row: SourceRow }) {
   const { row } = props;
   const several = row.environments.length > 1;
+  const [running, setRunning] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const issues = row.environments.filter(
     (environment): environment is SourceIssue => environment.status !== undefined,
   );
-  const problems = issues.filter((environment) => environment.status.tone !== "pending");
-  const pending = issues.find((environment) => environment.status.tone === "pending");
-  const [running, setRunning] = useState<ReadonlySet<EnvironmentId>>(new Set());
-  const actionable = problems.filter((environment) => environment.status.action);
+  const visible = row.environments.filter(
+    (environment) =>
+      running.has(environment.environmentId) ||
+      (environment.status !== undefined && environment.status.tone !== "pending"),
+  );
+  const pending = issues.find(
+    (environment) =>
+      environment.status.tone === "pending" && !running.has(environment.environmentId),
+  );
+  const actionable = issues.filter(
+    (environment) => environment.status.tone !== "pending" && environment.status.action,
+  );
   const bulkAction = actionable.length > 1 ? actionable[0]?.status.action : undefined;
   const bulkRunning = actionable.some((environment) => running.has(environment.environmentId));
 
@@ -856,8 +865,9 @@ function DeviceSourceRow(props: { row: SourceRow }) {
           ) : null}
         </div>
         <p className="truncate text-xs text-muted-foreground">{row.description}</p>
-        {problems.map((environment) => {
+        {visible.map((environment) => {
           const refreshing = running.has(environment.environmentId);
+          const status = environment.status;
           return (
             <p
               key={environment.environmentId}
@@ -866,7 +876,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                 "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
                 refreshing
                   ? "text-muted-foreground"
-                  : environment.status.tone === "error"
+                  : status?.tone === "error"
                     ? "text-destructive"
                     : "text-warning",
               )}
@@ -879,29 +889,32 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                   <Spinner size="xs" aria-hidden />
                   <T>Refreshing…</T>
                 </>
-              ) : (
+              ) : status ? (
                 <span className="min-w-0 break-words">
                   {several ? `${environment.label}: ` : ""}
-                  {environment.status.tone === "error" && !several && environment.status.detail
-                    ? environment.status.detail
-                    : environment.status.label}
+                  {status.tone === "error" && !several && status.detail
+                    ? status.detail
+                    : status.label}
                 </span>
-              )}
-              {environment.status.detail && (several || environment.status.tone === "warning") ? (
+              ) : null}
+              {status?.detail && (several || status.tone === "warning") ? (
                 <Popover>
                   <PopoverTrigger render={<InlineButton />}>
                     <T>Details</T>
                   </PopoverTrigger>
                   <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
                     <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                      {environment.status.detail}
+                      {status.detail}
                     </p>
                   </PopoverPopup>
                 </Popover>
               ) : null}
-              {environment.status.action ? (
-                <InlineButton disabled={refreshing} onClick={() => run([environment])}>
-                  {environment.status.action.label}
+              {status?.action ? (
+                <InlineButton
+                  disabled={refreshing}
+                  onClick={() => run([{ ...environment, status }])}
+                >
+                  {status.action.label}
                 </InlineButton>
               ) : null}
             </p>
