@@ -65,7 +65,7 @@ it.effect("a pull request opened with apps/web's unsent review shows it, and sav
     assert.strictEqual(pullRequestReviewKey(reference), appsWebKey);
 
     const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark" });
-    for (const query of ["detail", "stack", "linked", "guides", "config"] as const) {
+    for (const query of ["detail", "stack", "linked", "guides", "config", "cached"] as const) {
       s.keepPending(query);
     }
     const read = s.current.pending.find(

@@ -69,6 +69,7 @@ import {
   type DetailState,
   type DetailTab,
 } from "./pullRequestDetailSchema.ts";
+import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import {
   CheckOutPullRequest,
   CheckPullRequestHead,
@@ -131,9 +132,19 @@ interface DetailResults {
   readonly stack: Result<typeof GetPullRequestStack>;
   readonly linked: Result<typeof GetPullRequestLinkedThreads>;
   readonly guides: Result<typeof GetReviewGuidesEnabled>;
+  readonly cached: Result<typeof GetCachedPullRequestDetail>;
 }
 
-const readOf = (queries: DetailResults) => Option.getOrNull(AsyncResult.value(queries.detail));
+/** The host's read, else apps/web's saved snapshot while that read is still on its way. */
+const readOf = (queries: DetailResults) =>
+  Option.getOrNull(AsyncResult.value(queries.detail)) ??
+  Option.match(AsyncResult.value(queries.cached), {
+    onNone: () => null,
+    onSome: (detail) =>
+      detail === null || AsyncResult.isFailure(queries.detail)
+        ? null
+        : { detail, activity: null, activityError: null },
+  });
 
 /**
  * The reads joined, once each has answered, as apps/web paints them together. A failed stack,
@@ -143,10 +154,11 @@ function loadedOf(queries: DetailResults): PullRequestLoaded | null {
   const read = readOf(queries);
   if (read === null) return null;
   const { stack, linked, guides } = queries;
+  // A snapshot paints at once, as apps/web's does; the host's read waits for the rest.
+  const fromSnapshot = !AsyncResult.isSuccess(queries.detail);
   if (
-    AsyncResult.isInitial(stack) ||
-    AsyncResult.isInitial(linked) ||
-    AsyncResult.isInitial(guides)
+    !fromSnapshot &&
+    (AsyncResult.isInitial(stack) || AsyncResult.isInitial(linked) || AsyncResult.isInitial(guides))
   )
     return null;
   return {
@@ -217,6 +229,12 @@ export const PullRequestDetailPanel = Html.component({
     guides: {
       query: GetReviewGuidesEnabled,
       args: ({ props }) => projectOf(props.reference, props.reference),
+    },
+    // apps/web's cold-start snapshot, shown until the host answers.
+    cached: {
+      query: GetCachedPullRequestDetail,
+      args: ({ props }) => ({ reference: props.reference }),
+      restore: false,
     },
     config: {
       query: LiveServerConfig,
