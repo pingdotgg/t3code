@@ -896,6 +896,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(false)
               return@post
             }
+            // Both captures share one result key, so an older one can never be delivered; settle it.
+            pendingCapture?.let { finishCapture(it, Result.success(false)) }
             val capture = PendingCapture { result -> if (cont.isActive) cont.resumeWith(result) }
             cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
             try {
