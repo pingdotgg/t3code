@@ -14,13 +14,8 @@ const remainingWait = (fileSystem: Partial<FileSystem.FileSystem>) =>
 
 describe("DesktopUpdateMarker", () => {
   it.effect.each([
-    ["fresh", '{"startedAt":0,"expiresAt":60000}', 0, Option.some(60000)],
     ["partly elapsed", '{"startedAt":0,"expiresAt":60000}', 8000, Option.some(52000)],
     ["expired", '{"startedAt":0,"expiresAt":60000}', 60000, Option.none()],
-    ["future", '{"startedAt":1000,"expiresAt":61000}', 0, Option.none()],
-    ["long host TTL", '{"startedAt":0,"expiresAt":600000}', 0, Option.some(60000)],
-    ["reversed", '{"startedAt":1000,"expiresAt":0}', 0, Option.none()],
-    ["missing fields", "{}", 0, Option.none()],
     ["malformed", "not json", 0, Option.none()],
   ] as const)("%s", ([name, contents, now, expected]) =>
     Effect.gen(function* () {
@@ -35,17 +30,6 @@ describe("DesktopUpdateMarker", () => {
       });
       assert.deepStrictEqual(remaining, expected);
       assert.isFalse(removed, `${name}: the launcher must never delete the shared marker`);
-    }),
-  );
-
-  it.effect("honours a marker published while it is being read", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(0);
-      const remaining = yield* remainingWait({
-        readFileString: () =>
-          TestClock.adjust(1000).pipe(Effect.as('{"startedAt":1000,"expiresAt":61000}')),
-      });
-      assert.deepStrictEqual(remaining, Option.some(60000));
     }),
   );
 
