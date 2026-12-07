@@ -902,6 +902,7 @@ const compactOverflowUniqueAnchor = (
   anchorStartIndex: number,
   effectiveExtraCompletion: number,
   maxInclusiveIndex?: number,
+  hasChainAnchor = chain.anchorStartIndex !== undefined,
 ): boolean => {
   const n = chain.entries.length;
   if (
@@ -1147,6 +1148,30 @@ const compactOverflowUniqueAnchor = (
     suffixMinCandidateIdx[i] = runningMin;
   }
   const priorChainAnchor = chain.baseIndex > 0 ? chain.anchorStartIndex : undefined;
+  const provenPrefixRowIdx: Array<number | undefined> = Array.from(
+    { length: anchorK },
+    () => undefined,
+  );
+  if (effectiveExtraCompletion === 0 && hasChainAnchor) {
+    let activePos = 0;
+    for (let i = 0; i < anchorK; i += 1) {
+      const entry = chain.entries[i]!;
+      if (entry.confirmedAbsent) continue;
+      if (entry.maybeRejected || !entry.settled) break;
+      if (activePos >= anchorMatchPos) break;
+      const row = rows[activePos]!;
+      if (
+        row.idx <= entryMinRowIndexes[i]! ||
+        (!row.overBudget &&
+          row.candidates !== undefined &&
+          !prepared[i]!.needles.some((needle) => row.candidates!.has(needle)))
+      ) {
+        break;
+      }
+      provenPrefixRowIdx[i] = row.idx;
+      activePos += 1;
+    }
+  }
   for (let i = 0; i < anchorK; i += 1) {
     const entry = chain.entries[i]!;
     const reqBefore = requiredBefore[i]!;
@@ -1170,7 +1195,12 @@ const compactOverflowUniqueAnchor = (
       entry.resolvedAbsentSuccessor =
         nextNonAbsent === -1
           ? { _tag: "found", index: anchorRowIdx }
-          : { _tag: "ambiguous", earliestCandidateIndex: suffixMinCandidateIdx[nextNonAbsent]! };
+          : provenPrefixRowIdx[nextNonAbsent] !== undefined
+            ? { _tag: "found", index: provenPrefixRowIdx[nextNonAbsent]! }
+            : { _tag: "ambiguous", earliestCandidateIndex: suffixMinCandidateIdx[nextNonAbsent]! };
+    } else if (provenPrefixRowIdx[i] !== undefined) {
+      entry.resolvedRowIndex = provenPrefixRowIdx[i]!;
+      entry.resolvedBounds = undefined;
     } else {
       entry.resolvedBounds = {
         index: undefined,
@@ -2029,7 +2059,14 @@ const resolvePromptSequenceUserInputIndex = (
       );
       if (
         overflowSubsequentCount <= overflowTrailingActive &&
-        compactOverflowUniqueAnchor(database, chain, anchorStartIndex, effectiveExtraCompletion)
+        compactOverflowUniqueAnchor(
+          database,
+          chain,
+          anchorStartIndex,
+          effectiveExtraCompletion,
+          undefined,
+          hasChainAnchor,
+        )
       ) {
         return resolvePromptSequenceUserInputIndex(
           database,
@@ -2506,6 +2543,9 @@ const resolveSingleUpperBound = (
           chain,
           chain.anchorStartIndex ?? baseline.startIndex,
           effectiveExtraCompletion,
+          undefined,
+          chain.anchorStartIndex !== undefined ||
+            (sequence.targetIndex === 0 && baseline.ownUserInputOffset === 0),
         )
       ) {
         effectiveExtraCompletion = effectiveSequenceExtraCompletionCount(sequence);
@@ -3903,6 +3943,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                       chain.anchorStartIndex ?? baseline.startIndex,
                       effectiveExtra,
                       currentStartIndex,
+                      chain.anchorStartIndex !== undefined ||
+                        (sequence.targetIndex === 0 && baseline.ownUserInputOffset === 0),
                     )
                   ) {
                     effectiveExtra = effectiveSequenceExtraCompletionCount(sequence);

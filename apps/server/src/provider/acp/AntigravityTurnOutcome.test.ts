@@ -8044,6 +8044,124 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "maybeRejected C must remain ambiguous when full alignment fails on unrecognized D",
       );
+
+      // P2: Successful overflow compaction of a >128-entry chain via unique anchor D must preserve
+      // exact resolvedRowIndex for the proven settled prefix [A, B] before maybeRejected C so
+      // strict upper-bound checks on A still accept B (idx 2) and catch A's 503.
+      const overflowPrefixSessionId = "session-overflow-compact-proven-prefix";
+      const overflowPrefixDbPath = path.join(conversations, `${overflowPrefixSessionId}.db`);
+      const resetOverflowPrefixSteps = (rows: ReadonlyArray<readonly [number, number, Buffer]>) => {
+        const database = new NodeSqlite.DatabaseSync(overflowPrefixDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB NOT NULL); DELETE FROM steps;",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          rows.forEach(([type, status, payload], idx) => {
+            insert.run(idx, type, status, payload);
+          });
+        } finally {
+          database.close();
+        }
+      };
+      resetOverflowPrefixSteps([]);
+      const overflowPrefixEntryA = {
+        needle: "overflow-prefix-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowPrefixEntryB = {
+        needle: "overflow-prefix-b",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowPrefixEntryC = {
+        needle: "overflow-prefix-c",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const overflowPrefixEntryD = {
+        needle: "overflow-unique-anchor-d",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowPrefixTailEntries = Array.from({ length: 126 }, () => ({
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      }));
+      const overflowPrefixChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [
+          overflowPrefixEntryA,
+          overflowPrefixEntryB,
+          overflowPrefixEntryC,
+          overflowPrefixEntryD,
+          ...overflowPrefixTailEntries,
+        ],
+      };
+      const overflowPrefixCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowPrefixSessionId,
+      );
+      overflowPrefixCheckA.attachPromptSequence!({
+        chain: overflowPrefixChain,
+        targetEntry: overflowPrefixEntryA,
+        targetIndex: 0,
+      });
+      const overflowPrefixCheckB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowPrefixSessionId,
+        overflowPrefixCheckA,
+        { priorPromptCount: 1, promptCountBaseline: overflowPrefixCheckA },
+      );
+      overflowPrefixCheckB.attachPromptSequence!({
+        chain: overflowPrefixChain,
+        targetEntry: overflowPrefixEntryB,
+        targetIndex: 1,
+      });
+      resetOverflowPrefixSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-prefix-a")],
+        [ERROR_MESSAGE, 3, upper503],
+        [USER_INPUT, 3, Buffer.from("overflow-prefix-b")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("overflow-unique-anchor-d")],
+        ...Array.from({ length: 126 }, () => [USER_INPUT, 3, Buffer.from("continue")] as const),
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const overflowPrefixOutcomeA = failureOf(
+        yield* overflowPrefixCheckA(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputUpperBound: true,
+            stopBeforeUserInputAfter: () => overflowPrefixCheckB,
+          },
+        ),
+      );
+      assert.isAtLeast(
+        overflowPrefixChain.baseIndex,
+        3,
+        "overflow unique anchor D must compact the >128-entry chain prefix",
+      );
+      assert.equal(
+        yield* overflowPrefixCheckB.ownUserInputIndex!(),
+        2,
+        "compacted proven settled prefix must preserve B's exact row index (2)",
+      );
+      assert.equal(
+        overflowPrefixOutcomeA?.failure.code,
+        "503 Service Unavailable",
+        "strict upper-bound check on A must accept proven compacted B (idx 2) and catch A's 503",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
