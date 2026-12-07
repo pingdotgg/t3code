@@ -142,6 +142,8 @@ export const DiffViewProps = Schema.Struct({
   threadId: ThreadId,
   /** Completed turns with checkpoints, newest last, for the Turn scopes. */
   turnCount: Schema.optional(Schema.Number),
+  /** Changes when the agent may have changed the workspace, so open files read again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
   editor: Schema.optional(EditorId),
   projectName: Schema.optional(Schema.String),
   /** Given, the panel draws apps/web's terminal drawer toggle beside its own controls. */
@@ -2295,6 +2297,7 @@ export const DiffViewNoDeps = Html.component({
               commentable: threadId.length > 0,
               threadId,
               active: surface.id === active?.id,
+              workspaceRevision: props.workspaceRevision ?? null,
             },
             onEmit: (event) => {
               switch (event._tag) {

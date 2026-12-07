@@ -144,6 +144,8 @@ export const FilePreviewProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** The panel's shown tab: only it answers the open-in-editor shortcut. True when left out. */
   active: Schema.optional(Schema.Boolean),
+  /** apps/web's workspace mutation id: a change reads the file again. */
+  workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type FilePreviewProps = typeof FilePreviewProps.Type;
 
@@ -184,11 +186,14 @@ export const FilePreviewModel = Schema.Struct({
   remoteHintSeen: Schema.Boolean,
   tooltip: OpenTooltip,
   explorerWidth: Schema.Number,
+  /** The workspace revision this tab last read the file at. */
+  readRevision: Schema.NullOr(Schema.String),
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
   ReadFileContents: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   SucceededCreateFileUrl: { url: Schema.String },
   FailedCreateFileUrl: { message: Schema.String },
   PressedRetry: {},
@@ -342,7 +347,7 @@ export class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/Cr
 }
 
 /** The text file's tab read again: its Try again button. */
-class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
+export class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
   args: ReadFile.args,
   invalidates: (args) => [ReadFile.entry(args)],
 }) {
@@ -796,6 +801,7 @@ export const FilePreviewNoDeps = Html.component({
       remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
+      readRevision: $.props.workspaceRevision ?? null,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
       showsPage($.props.relativePath, sourceShown)
@@ -834,6 +840,11 @@ export const FilePreviewNoDeps = Html.component({
     },
     SucceededCreateFileUrl: ($, { url }) => $.evolve({ mediaUrl: url, urlError: null }),
     FailedCreateFileUrl: ($, { message }) => $.evolve({ urlError: message }),
+    // apps/web's revisioned file query: the agent may have changed the workspace since the read.
+    ChangedWorkspaceRevision: ($, { revision }) =>
+      revision === $.model.readRevision
+        ? $.model
+        : $.evolve({ readRevision: revision }).run(RereadFile.make(fileArgs($.props))),
     PressedRetry: ($) =>
       previewKindOf($.props.relativePath) === "text"
         ? $.evolve({ mediaUrl: null, urlError: null }).run(
@@ -1003,6 +1014,14 @@ export const FilePreviewNoDeps = Html.component({
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
   },
   subscriptions: ({ props, model, queries }) => [
+    previewKindOf(props.relativePath) === "text" &&
+      Subscription.make("workspaceRevision", [props.workspaceRevision ?? null], () =>
+        Stream.make(
+          FilePreviewMessage.ChangedWorkspaceRevision({
+            revision: props.workspaceRevision ?? null,
+          }),
+        ),
+      ),
     // apps/web's save session lease: the file's save state while the tab is open, and a flush of
     // its unsaved edits when the tab goes away.
     previewKindOf(props.relativePath) === "text" &&

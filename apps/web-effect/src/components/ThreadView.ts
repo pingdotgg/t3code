@@ -3800,6 +3800,7 @@ const ThreadViewBase = Html.component({
               theme: h.props.theme,
               threadId: h.props.threadId,
               turnCount: derived.turnCount,
+              workspaceRevision: snapshot?.meta.workspaceRevision ?? null,
               editor: model.editor,
               projectName: h.props.projectTitle,
               request: model.panelRequest,

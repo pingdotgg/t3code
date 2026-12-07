@@ -16,6 +16,8 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { resolveHandoffEndpoints, resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
+import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
@@ -802,6 +804,8 @@ export const ThreadMeta = Schema.Struct({
   worktreePending: Schema.Boolean,
   /** apps/web's activeRuntime status (deriveThreadStructureRuntime), null before the thread ran. */
   runtimeStatus: Schema.NullOr(Schema.String),
+  /** apps/web's deriveWorkspaceMutationId: changes when the agent may have changed the workspace. */
+  workspaceRevision: Schema.NullOr(Schema.String),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -841,6 +845,7 @@ export const emptyThreadMeta: ThreadMeta = {
   extensionStatuses: [],
   worktreePending: false,
   runtimeStatus: null,
+  workspaceRevision: null,
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -3479,6 +3484,10 @@ export function projectThreadSnapshot(
         projection.runs,
       ),
       runtimeStatus: runtime?.status ?? null,
+      workspaceRevision: deriveWorkspaceMutationId(
+        projection.visibleTurnItems,
+        deriveThreadCheckpointSummaries(projection).at(-1)?.completedAt ?? null,
+      ),
     },
   };
 }
