@@ -36,6 +36,7 @@ import {
   type SidebarDerived,
   threadOf,
 } from "./sidebarDerive.ts";
+import { lockedMessageOrder } from "./messageOrder.ts";
 import { SidebarDef } from "./sidebarDef.ts";
 import {
   canSnoozeNow,
@@ -1378,17 +1379,24 @@ export const pickedSearchHistory = (value: string) =>
 
 export const pressedSearchKey = (key: string) =>
   SidebarDef.update(($) => {
-    const visible = ctxFor($).derived.visibleThreads;
+    const { visibleThreads: visible, messageOrder } = ctxFor($).derived;
     const count = visible.length;
+    // Moving through the results holds their order, so a late machine can't move the target.
     switch (key) {
       case "ArrowDown":
         return count === 0
           ? $.model
-          : $.evolve({ searchHighlight: ($.model.searchHighlight + 1) % count });
+          : $.evolve({
+              searchHighlight: ($.model.searchHighlight + 1) % count,
+              messageOrder: lockedMessageOrder(messageOrder),
+            });
       case "ArrowUp":
         return count === 0
           ? $.model
-          : $.evolve({ searchHighlight: ($.model.searchHighlight - 1 + count) % count });
+          : $.evolve({
+              searchHighlight: ($.model.searchHighlight - 1 + count) % count,
+              messageOrder: lockedMessageOrder(messageOrder),
+            });
       case "Enter": {
         const target = visible[Math.min($.model.searchHighlight, count - 1)];
         const remembered = $.combine(rememberSearch);
@@ -1400,6 +1408,27 @@ export const pressedSearchKey = (key: string) =>
         return $.model;
     }
   });
+
+/**
+ * Keeps the message results' order as a machine answers. It re-ranks freely until every machine
+ * has answered (this answer still ranks unlocked), then holds, as apps/web's `isSettled`.
+ */
+export const answeredMessageSearch = SidebarDef.update(($) => {
+  const order = ctxFor($).derived.messageOrder;
+  return $.evolve({
+    messageOrder: messageSearchWaiting(messageSearchOf($.queries))
+      ? order
+      : lockedMessageOrder(order),
+  });
+});
+
+/** apps/web's THREAD_SEARCH_SETTLE_MS passed with a machine still answering: the order holds. */
+export const settledMessageOrder = (query: string) =>
+  SidebarDef.update(($) =>
+    $.model.search.trim() === query
+      ? $.evolve({ messageOrder: lockedMessageOrder(ctxFor($).derived.messageOrder) })
+      : $.model,
+  );
 
 export const pressedShortcut = (command: string) =>
   SidebarDef.update(($) => {

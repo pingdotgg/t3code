@@ -3,6 +3,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -142,6 +143,8 @@ import {
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
+import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
+import { lockedMessageOrder, MessageOrder } from "./sidebar/messageOrder.ts";
 import {
   SearchThreadMessages,
   THREAD_SEARCH_DEBOUNCE,
@@ -297,6 +300,8 @@ const themeLibraryOf = (state: CoreThemeState) => {
 
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
+  /** The order "In messages" rows show in, held once the selection moves or every machine answered. */
+  messageOrder: Schema.NullOr(MessageOrder),
   /** The open thread's right panel has its preview in front, as read when the palette opened. */
   previewInFront: Schema.Boolean,
   activeIndex: Schema.Number,
@@ -379,6 +384,10 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   PressedBackspaceOnEmpty: {},
   PressedItem: { paletteItemId: Schema.String },
   HoveredItem: { index: Schema.Number },
+  /** A machine answered the message search. */
+  AnsweredMessageSearch: {},
+  /** The settle window passed while a machine was still answering `query`. */
+  SettledMessageOrder: { query: Schema.String },
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
@@ -1448,6 +1457,7 @@ function buildGroups(
       query: model.query,
       submenu: model.submenu,
       messageMatches: search.matches,
+      messageOrder: model.messageOrder,
       olderThreads: search.threads,
       environments: model.environments,
       capabilities: capabilitiesOf(props, results.configs),
@@ -1721,6 +1731,7 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
 
 const reset = {
   query: "",
+  messageOrder: null,
   activeIndex: 0,
   submenu: null,
   parentQuery: "",
@@ -2053,6 +2064,21 @@ function messageSearchArgs(props: CommandPaletteProps, model: CommandPaletteMode
       }));
 }
 
+/** Some machine answered the typed query and another is still answering, before the order held. */
+function paletteSettling(
+  model: CommandPaletteModel,
+  queries: Pick<PaletteResults, "messages" | "messagesAcross">,
+) {
+  const query = model.query.trim();
+  const results = messageResultsOf(queries);
+  return (
+    query.length > 0 &&
+    !(model.messageOrder?.query === query && model.messageOrder.locked) &&
+    results.some(({ result }) => AsyncResult.isSuccess(result) && !result.waiting) &&
+    messageSearchOf(results).pending
+  );
+}
+
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
   props: CommandPaletteProps,
@@ -2066,6 +2092,7 @@ const CommandPaletteDef = Html.component({
     messages: {
       queryMany: SearchThreadMessages,
       debounce: THREAD_SEARCH_DEBOUNCE,
+      onChange: () => CommandPaletteMessage.AnsweredMessageSearch(),
       args: ({ props, model }) => {
         const args = messageSearchArgs(props, model);
         return args.length === 1 ? args : [];
@@ -2074,6 +2101,7 @@ const CommandPaletteDef = Html.component({
     messagesAcross: {
       queryMany: SearchThreadMessages,
       debounce: THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+      onChange: () => CommandPaletteMessage.AnsweredMessageSearch(),
       args: ({ props, model }) => {
         const args = messageSearchArgs(props, model);
         return args.length > 1 ? args : [];
@@ -2199,6 +2227,22 @@ const itemsOf = ($: {
   readonly reads: { readonly i18n: { readonly locale: string } };
   readonly queries: PaletteResults;
 }) => flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries));
+
+/**
+ * The "In messages" rows' order now, held from here on when `lock` is set: moving through the
+ * results or every machine answering stops late answers from moving rows, as apps/web.
+ */
+const messageOrderNow = (
+  $: Parameters<typeof itemsOf>[0],
+  lock: boolean,
+): CommandPaletteModel["messageOrder"] => {
+  if ($.model.query.trim().length === 0) return $.model.messageOrder;
+  const order = groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries).find(
+    (group) => group.id === "messages",
+  )?.order;
+  if (order === undefined) return $.model.messageOrder;
+  return lock ? lockedMessageOrder(order) : order;
+};
 
 const choose = (item: PaletteItem | undefined) =>
   CommandPaletteDef.update(($) => {
@@ -2565,16 +2609,34 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       if (count === 0) return $.model;
       const from = $.model.activeIndex;
       const activeIndex = from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count;
-      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
+      return $.evolve({ activeIndex, messageOrder: messageOrderNow($, true) }).run(
+        ...revealRow(items[activeIndex]?.id),
+      );
     },
-    PressedHome: ($) => $.evolve({ activeIndex: 0 }).run(...revealRow(itemsOf($)[0]?.id)),
+    PressedHome: ($) =>
+      $.evolve({ activeIndex: 0, messageOrder: messageOrderNow($, true) }).run(
+        ...revealRow(itemsOf($)[0]?.id),
+      ),
     HoveredItem: ($, { index }) =>
-      index === $.model.activeIndex ? $.model : $.evolve({ activeIndex: index }),
+      index === $.model.activeIndex
+        ? $.model
+        : $.evolve({ activeIndex: index, messageOrder: messageOrderNow($, true) }),
     PressedEnd: ($) => {
       const items = itemsOf($);
       const activeIndex = Math.max(0, items.length - 1);
-      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
+      return $.evolve({ activeIndex, messageOrder: messageOrderNow($, true) }).run(
+        ...revealRow(items[activeIndex]?.id),
+      );
     },
+    // This answer still ranks freely; once no machine is answering, the order holds.
+    AnsweredMessageSearch: ($) =>
+      $.evolve({
+        messageOrder: messageOrderNow($, !messageSearchOf(messageResultsOf($.queries)).pending),
+      }),
+    SettledMessageOrder: ($, { query }) =>
+      $.model.query.trim() === query
+        ? $.evolve({ messageOrder: messageOrderNow($, true) })
+        : $.model,
     PressedEnter: ($, { primaryModifier }) => {
       // apps/web opens no match until the search answers, so Enter can't open a stale one.
       if (contentSearchBusy($.model)) return $.model;
@@ -2944,7 +3006,18 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     ReceivedWorkspaceMoves: ($, { environmentId, canMove }) =>
       $.evolve({ workspaceMoves: { environmentId, canMove } }),
   },
-  subscriptions: ({ props, model }) => [
+  subscriptions: ({ props, model, queries }) => [
+    // apps/web's settle window: once one machine answered, the order holds after a short wait
+    // even while another is still answering.
+    paletteSettling(model, queries) &&
+      Subscription.make("messageOrderSettle", model.query.trim(), (query) =>
+        Stream.fromEffect(
+          Effect.as(
+            Effect.sleep(Duration.millis(THREAD_SEARCH_SETTLE_MS)),
+            CommandPaletteMessage.SettledMessageOrder({ query }),
+          ),
+        ),
+      ),
     // Row ages, snooze presets and ranking read the time; it ticks only while the palette shows.
     props.open &&
       Subscription.make(

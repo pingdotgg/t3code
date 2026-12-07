@@ -643,4 +643,68 @@ describe("Sidebar", () => {
     );
     assert.isFalse(messageSearchFailed(messageSearchOf(s.queries)), "one machine still answered");
   });
+
+  it("holds message results in place once the arrow keys move, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const remoteThread = {
+      ...threads[1]!,
+      ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+    };
+    const start = () => {
+      const s = Story.start(SidebarNoDeps, {
+        ...props,
+        projects: [
+          ...projects,
+          sidebarProjectOf({ ...project("remote-project", "infra"), environmentId: remote }),
+        ],
+        threads: [...threads, remoteThread],
+      })
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, NOW)
+        .shared(StoredSidebarWidth, 256)
+        .shared(StoredSettledShelf, false)
+        .shared(StoredSnoozedShelf, false)
+        .shared(StoredWorkingShelf, false)
+        .shared(StoredSearchHistory, searchHistoryFile([]))
+        .keepPending("config")
+        .keepPending("configs")
+        .send(SidebarMessage.UpdatedSearch({ value: "zebra" }))
+        // This machine is still answering while the user moves through the results.
+        .keepPending("messageSearchAcross");
+      const asked = searchArgs(s);
+      // The remote answers first, with a match inside a word.
+      s.loaded(
+        "messageSearchAcross",
+        asked.find((args) => args.environmentId === remote)!,
+        {
+          matches: [
+            { thread: remoteThread.ref, snippet: "zebras", source: "user" as const, quality: 0.3 },
+          ],
+          threads: [],
+        },
+      );
+      return { s, own: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
+    };
+    // This machine's whole-word match is better.
+    const better = {
+      matches: [{ thread: first!.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
+      threads: [],
+    };
+    const shown = (s: ReturnType<typeof start>["s"]) =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.messageResults.map((result) => result.thread.ref.threadId);
+
+    // Untouched, the late better match ranks first.
+    const free = start();
+    free.s.loaded("messageSearchAcross", free.own, better);
+    assert.deepStrictEqual(shown(free.s), [first!.ref.threadId, remoteThread.ref.threadId]);
+
+    // Once the arrow keys move, the rows already shown keep their places.
+    const held = start();
+    held.s.send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }));
+    held.s.loaded("messageSearchAcross", held.own, better);
+    assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
+  });
 });

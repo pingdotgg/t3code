@@ -71,6 +71,7 @@ export const SidebarDef = Html.component({
     messageSearch: {
       queryMany: SearchThreadMessages,
       debounce: THREAD_SEARCH_DEBOUNCE,
+      onChange: () => SidebarMessage.AnsweredMessageSearch(),
       args: ({ model, props }) => {
         const args = messageSearchArgs(props, model);
         return args.length === 1 ? args : [];
@@ -79,6 +80,7 @@ export const SidebarDef = Html.component({
     messageSearchAcross: {
       queryMany: SearchThreadMessages,
       debounce: THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+      onChange: () => SidebarMessage.AnsweredMessageSearch(),
       args: ({ model, props }) => {
         const args = messageSearchArgs(props, model);
         return args.length > 1 ? args : [];

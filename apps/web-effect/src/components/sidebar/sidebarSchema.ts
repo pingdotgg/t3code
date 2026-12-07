@@ -14,6 +14,7 @@ import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
 import { HiddenNavigationEntries } from "../../domain/settings/CoreSettingsDomain.ts";
 import { OlderSettledCut } from "../../model.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
+import { MessageOrder } from "./messageOrder.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
 
 export const NavigateTarget = Schema.Literals([
@@ -159,6 +160,10 @@ export const ThreadMessageMatch = Schema.Struct({
   source: Schema.optional(Schema.Literals(["user", "assistant"])),
   /** The message the snippet is from, where find opens; older servers omit it. */
   messageId: Schema.optional(Schema.String),
+  /** How well, how often and when the thread's messages match, which rank it; older servers omit them. */
+  quality: Schema.optional(Schema.Number),
+  hits: Schema.optional(Schema.Number),
+  messageCreatedAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
@@ -170,6 +175,8 @@ export const PaletteLinkedThreads = Schema.Array(
 export const SidebarModel = Schema.Struct({
   search: Schema.String,
   searchHighlight: Schema.Number,
+  /** The order message results show in, held once the arrow keys move or every machine answered. */
+  messageOrder: Schema.NullOr(MessageOrder),
   searchHistoryOpen: Schema.Boolean,
   /** The links this device hides from the footer, from its device preferences. */
   hiddenNavigationEntries: HiddenNavigationEntries,
@@ -311,6 +318,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
   PressedSearchKey: { key: Schema.String },
+  /** A machine answered the message search. */
+  AnsweredMessageSearch: {},
+  /** The settle window passed while a machine was still answering `query`. */
+  SettledMessageOrder: { query: Schema.String },
   OpenedSearchHistory: {},
   ClosedSearchHistory: {},
   /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */

@@ -1,5 +1,6 @@
 import {
   foldSearchQuery,
+  PALETTE_MESSAGE_LIMIT,
   rankSearchGroups,
   projectSearchPathTerm,
   scoreSearchTerms,
@@ -86,6 +87,7 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { findForMessageMatch } from "./messageFind.ts";
+import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -408,6 +410,8 @@ export interface PaletteGroup {
   readonly id: string;
   readonly label: string;
   readonly items: ReadonlyArray<PaletteItem>;
+  /** The "In messages" group's row order, which the palette keeps to hold the rows in place. */
+  readonly order?: MessageOrder;
 }
 
 export interface PaletteInput {
@@ -420,6 +424,8 @@ export interface PaletteInput {
   readonly query: string;
   readonly submenu: string | null;
   readonly messageMatches: ReadonlyArray<ThreadMessageMatch>;
+  /** The order the message rows showed in last, which holds them once locked. */
+  readonly messageOrder?: MessageOrder | null | undefined;
   /** Older settled threads the shell left out that the server matched for the query. */
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
@@ -1720,11 +1726,39 @@ function searchGroups(
   const listed = new Set(
     groups.flatMap((group) => group.items.flatMap((item) => (item.thread ? [item.thread] : []))),
   );
-  const messageItems = input.messageMatches.flatMap((match) => {
+  const candidates = input.messageMatches.flatMap((match) => {
     const thread = findThread(input, match.thread);
     if (!thread || !isSearchableThread(thread) || listed.has(thread)) return [];
     listed.add(thread);
-    const item = threadItem(input, thread, "message");
+    return [{ ...match, thread, item: threadItem(input, thread, "message") }];
+  });
+  // Ranked across machines as apps/web ranks them; shown rows hold once the order locks.
+  const candidateByKey = new Map(
+    candidates.map((candidate) => [threadKey(candidate.thread.ref), candidate]),
+  );
+  const rankedKeys = rankMessageKeys(
+    [...candidateByKey].map(([key, candidate]) => ({
+      key,
+      match: candidate,
+      subject: threadSearchSubjectOf(
+        candidate.thread,
+        candidate.item.searchProjectTitle ?? null,
+        candidate.item.searchEnvironmentLabel ?? null,
+      ),
+    })),
+    query,
+    nowMs,
+  );
+  const order = nextMessageOrder(
+    input.messageOrder ?? null,
+    input.query.trim(),
+    rankedKeys,
+    PALETTE_MESSAGE_LIMIT,
+  );
+  const messageItems = order.keys.slice(0, order.shown).flatMap((key) => {
+    const entry = candidateByKey.get(key);
+    if (entry === undefined) return [];
+    const { thread, item, ...match } = entry;
     return [
       {
         ...item,
@@ -1740,7 +1774,7 @@ function searchGroups(
   });
   return messageItems.length === 0
     ? groups
-    : [...groups, { id: "messages", label: m(msg("In messages")), items: messageItems }];
+    : [...groups, { id: "messages", label: m(msg("In messages")), items: messageItems, order }];
 }
 
 export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArray<PaletteItem> {

@@ -8,6 +8,7 @@ import {
   type ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -182,6 +183,9 @@ import {
   pressedEscape,
   pressedMenuItem,
   pressedSearchKey,
+  answered,
+  answeredMessageSearch,
+  settledMessageOrder,
   clearSearch,
   pickedSearchHistory,
   pressedShortcut,
@@ -215,6 +219,7 @@ import {
   messageSearchOf,
   messageSearchWaiting,
 } from "./sidebar/sidebarUpdate.ts";
+import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
@@ -751,6 +756,7 @@ export const SidebarNoDeps = SidebarDef.make({
     return {
       search: "",
       searchHighlight: 0,
+      messageOrder: null,
       searchHistoryOpen: false,
       hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
@@ -803,6 +809,8 @@ export const SidebarNoDeps = SidebarDef.make({
     UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: 0 }),
     PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
+    AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
+    SettledMessageOrder: ($, { query }) => $.combine(settledMessageOrder(query)),
     OpenedSearchHistory: ($) => $.evolve({ searchHistoryOpen: true }),
     ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
     PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
@@ -1220,7 +1228,25 @@ export const SidebarNoDeps = SidebarDef.make({
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
         ? null
         : (props.threads.find((thread) => sameThreadRef(thread.ref, intentRef)) ?? null);
+    // apps/web's settle window: once one machine answered, the order holds after a short wait
+    // even while another is still answering.
+    const searched = model.search.trim();
+    const search = messageSearchOf(queries);
+    const settling =
+      searched.length > 0 &&
+      !(model.messageOrder?.query === searched && model.messageOrder.locked) &&
+      answered(search) !== null &&
+      messageSearchWaiting(search);
     return [
+      settling &&
+        Subscription.make("messageOrderSettle", searched, (query) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(Duration.millis(THREAD_SEARCH_SETTLE_MS)),
+              SidebarMessage.SettledMessageOrder({ query }),
+            ),
+          ),
+        ),
       // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
       undoShown !== null &&
         Subscription.make("undoExpiry", undoShown.token, (token) =>
