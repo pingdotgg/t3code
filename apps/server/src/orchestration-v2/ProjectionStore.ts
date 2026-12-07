@@ -236,6 +236,17 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "snoozedUntil"
 >;
 
+/** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
+export interface ProjectionSeatMoveContext {
+  readonly failedInstanceId: ProviderInstanceId;
+  readonly currentModelSelection: OrchestrationV2ThreadShell["modelSelection"];
+  /** Instances a usage-limit failure of this thread reported limited until a reset still ahead. */
+  readonly limitedInstances: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly resetAt: string;
+  }>;
+}
+
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
@@ -803,7 +814,14 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    /** Also every failure whose reset is still ahead, armed or not, so a seat move can take it. */
+    readonly move?: boolean;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
+  readonly getSeatMoveContext: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly now: DateTime.Utc;
+  }) => Effect.Effect<ProjectionSeatMoveContext | null, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -6092,6 +6110,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                 )
               )
+              OR (
+                ${booleanInt(options.move ?? false)}
+                AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads parent
+                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                    AND (
+                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                      OR parent.deleted_at IS NOT NULL
+                    )
+                )
+              )
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
@@ -6125,6 +6157,57 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           });
         }
         return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
+      function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
+        const threadRows = yield* sql<{
+          readonly payload_json: string;
+          readonly failed_instance_id: string | null;
+        }>`
+          SELECT t.payload_json,
+            json_extract(r.payload_json, '$.providerInstanceId') AS failed_instance_id
+          FROM orchestration_v2_projection_threads t
+          INNER JOIN orchestration_v2_projection_runs r
+            ON r.run_id = ${input.runId} AND r.thread_id = t.thread_id
+          WHERE t.thread_id = ${input.threadId} AND t.deleted_at IS NULL
+        `;
+        const row = threadRows[0];
+        if (row === undefined || row.failed_instance_id === null) return null;
+        const thread = yield* decodeThreadPayload(row.payload_json);
+        const limitedRows = yield* sql<{
+          readonly instance_id: string | null;
+          readonly reset_at: string | null;
+        }>`
+          SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
+            json_extract(failure.payload_json, '$.failure.resetAt') AS reset_at
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND julianday(json_extract(failure.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(input.now)})
+        `;
+        const limitedInstances = limitedRows.flatMap((limited) =>
+          limited.instance_id === null || limited.reset_at === null
+            ? []
+            : [
+                {
+                  instanceId: ProviderInstanceId.make(limited.instance_id),
+                  resetAt: limited.reset_at,
+                },
+              ],
+        );
+        return {
+          failedInstanceId: ProviderInstanceId.make(row.failed_instance_id),
+          currentModelSelection: thread.modelSelection,
+          limitedInstances,
+        } satisfies ProjectionSeatMoveContext;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -12205,6 +12288,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getSeatMoveContext: readOnReader(getSeatMoveContext),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),

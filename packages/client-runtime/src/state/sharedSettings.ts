@@ -9,6 +9,7 @@ const SHARED_SERVER_SETTING_KEYS = [
   "sidebarAutoSettleAfterDays",
   "sidebarAutoSettleOnMerge",
   "autoResumeLimitedThreads",
+  "moveLimitedThreads",
   "snoozeLimitedThreads",
   "snoozePresets",
   "newWorktreesStartFromOrigin",

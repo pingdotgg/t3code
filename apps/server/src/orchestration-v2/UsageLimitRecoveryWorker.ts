@@ -1,9 +1,17 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -79,6 +87,138 @@ export function limitRecoveryCommand(
   };
 }
 
+const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
+  session: 0,
+  weekly: 1,
+  monthly: 2,
+  other: 3,
+};
+
+function shortestWindowFirst(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow) {
+  const aMins = a.windowDurationMins ?? Number.POSITIVE_INFINITY;
+  const bMins = b.windowDurationMins ?? Number.POSITIVE_INFINITY;
+  if (aMins !== bMins) return aMins - bMins;
+  return WINDOW_KIND_ORDER[a.kind] - WINDOW_KIND_ORDER[b.kind];
+}
+
+/**
+ * Percent left in the shortest window that applies to `model`, or null when the readings
+ * show no room or cannot tell: missing, unavailable, without windows, or any window full.
+ */
+export function seatRoom(provider: ServerProvider, model: string): number | null {
+  const limits = provider.usageLimits;
+  if (
+    limits === undefined ||
+    limits.unavailable !== undefined ||
+    limits.needsUsageAccess === true ||
+    limits.zeroSpendCap === true
+  )
+    return null;
+  const windows = limits.windows.filter(
+    (window) => window.modelIds === undefined || window.modelIds.includes(model),
+  );
+  if (windows.length === 0 || windows.some((window) => window.usedPercent >= 100)) return null;
+  const shortest = windows.toSorted(shortestWindowFirst)[0]!;
+  return 100 - shortest.usedPercent;
+}
+
+function seatModel(provider: ServerProvider, selection: ModelSelection): ModelSelection | null {
+  const same = provider.models.find(
+    (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
+  );
+  if (same !== undefined)
+    return {
+      instanceId: provider.instanceId,
+      model: same.slug,
+      ...(selection.options === undefined ? {} : { options: selection.options }),
+    };
+  const fallback = provider.models.find((model) => model.isDefault) ?? provider.models[0];
+  return fallback === undefined ? null : { instanceId: provider.instanceId, model: fallback.slug };
+}
+
+/**
+ * Moves a thread stopped by a usage limit to another enabled instance of the same driver
+ * whose readings show room, and continues it there. Returns the commands in dispatch order,
+ * or null when the thread waits for its reset instead.
+ */
+export function seatMoveCommands(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): ReadonlyArray<OrchestrationV2Command> | null {
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    !thread.usageLimitResetAt ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null
+  )
+    return null;
+  const resetMs = Date.parse(thread.usageLimitResetAt);
+  // A reset already passed is the plain resume's job.
+  if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+  const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
+  if (source === undefined) return null;
+  const limited = new Set(
+    context.limitedInstances
+      .filter((entry) => Date.parse(entry.resetAt) > nowMs)
+      .map((entry) => entry.instanceId),
+  );
+  limited.add(context.failedInstanceId);
+  const targets = providers.flatMap((provider) => {
+    if (
+      provider.driver !== source.driver ||
+      !provider.enabled ||
+      (provider.status !== "ready" && provider.status !== "warning") ||
+      provider.availability === "unavailable" ||
+      limited.has(provider.instanceId)
+    )
+      return [];
+    const selection = seatModel(provider, context.currentModelSelection);
+    if (selection === null) return [];
+    const room = seatRoom(provider, selection.model);
+    return room === null ? [] : [{ selection, room }];
+  });
+  const current = context.currentModelSelection.instanceId;
+  // The thread already left the failed seat (an earlier sweep whose continue did not
+  // land, or the user): continue there only when that seat has room, never move again.
+  const pick =
+    current !== context.failedInstanceId
+      ? targets.find((target) => target.selection.instanceId === current)
+      : targets.toSorted(
+          (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
+        )[0];
+  if (pick === undefined) return null;
+  const identity = `${thread.id}:${thread.latestRunId}`;
+  const resume: OrchestrationV2Command = {
+    type: "message.dispatch",
+    commandId: CommandId.make(`seat-move-resume:${identity}`),
+    messageId: MessageId.make(`seat-move-resume:${identity}`),
+    threadId: thread.id,
+    // The Resume button's continuation: the usage-limit one only fires on the same seat after
+    // an armed reset, and this one is refused once the failed run is no longer the latest.
+    manualContinuationOfRunId: thread.latestRunId,
+    text: "Continue where you left off.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+  if (current !== context.failedInstanceId) return [resume];
+  return [
+    {
+      type: "provider.switch",
+      commandId: CommandId.make(`seat-move:${identity}:${pick.selection.instanceId}`),
+      threadId: thread.id,
+      modelSelection: pick.selection,
+    },
+    resume,
+  ];
+}
+
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -93,6 +233,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -100,6 +241,45 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  // New usage readings can open a seat for a thread that waits on its reset.
+  yield* forkParked(
+    Stream.runForEach(providerRegistry.streamChanges, () =>
+      settings.getSettings.pipe(
+        Effect.flatMap((preferences) =>
+          preferences.moveLimitedThreads ? due.invalidate : Effect.void,
+        ),
+      ),
+    ),
+  );
+  /** True once the thread was handed to another seat; false leaves it to the reset path. */
+  const moveSeat = Effect.fn("UsageLimitRecoveryWorker.moveSeat")(
+    function* (
+      thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+      now: DateTime.Utc,
+      providers: ReadonlyArray<ServerProvider>,
+    ) {
+      if (thread.latestRunId === null) return false;
+      const context = yield* projections.getSeatMoveContext({
+        threadId: thread.id,
+        runId: thread.latestRunId,
+        now,
+      });
+      if (context === null) return false;
+      const commands = seatMoveCommands(thread, context, providers, DateTime.toEpochMillis(now));
+      if (commands === null) return false;
+      for (const command of commands) yield* threads.dispatch(command);
+      return true;
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-recovery.seat-move-failed", {
+            threadId: thread.id,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -110,9 +290,18 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      move: preferences.moveLimitedThreads,
     });
     let acted = false;
+    const providers =
+      preferences.moveLimitedThreads && candidates.length > 0
+        ? yield* providerRegistry.getProviders
+        : [];
     for (const thread of candidates) {
+      if (preferences.moveLimitedThreads && (yield* moveSeat(thread, now, providers))) {
+        acted = true;
+        continue;
+      }
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
