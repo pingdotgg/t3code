@@ -59,9 +59,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "quoted paths after an unclosed one",
-      `Note "~/a and "/My Projects/secret.txt" end\nSee '~/a and '/My Projects/b.txt' and \`~/c and \`/My Projects/d.txt\` end`,
+      `Note "~/a and "/My Projects/secret.txt" end\nopen "/home/alice"/Documents/"private folder"/secret.txt`,
       [],
-      `Note "[redacted]"[redacted]" end\nSee '[redacted]'[redacted]' and \`[redacted]\`[redacted]\` end`,
+      `Note "[redacted]\nopen "[redacted]`,
     ],
     [
       "only the lines that hold a path",

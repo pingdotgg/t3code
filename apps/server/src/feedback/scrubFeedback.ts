@@ -14,10 +14,9 @@ const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*
 const pathStart = (outside: string) =>
   String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
 // A path inside quotes, spaces included, up to the quote that opened it.
-// The closing quote is not consumed: after an unclosed path, it opens the next one.
 const QUOTED_PATH = new RegExp(
   ['"', "'", "\\x60"]
-    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*(?=${quote})`)
+    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*${quote}`)
     .join("|"),
   "gu",
 );
@@ -25,7 +24,8 @@ const QUOTED_PATH = new RegExp(
 // redacted known prefix followed by a separator. URLs, `3/10`, `and/or` and one-segment `/compact`
 // do not start one. The first segment cannot hold a space, or `/mcp /compact` would read as a path.
 const PATH_START = [
-  String.raw`\[redacted\](?=://|[\\/])(?:://)?`,
+  // A separator after a redacted quoted path continues it, since that quote may open the next one.
+  String.raw`\[redacted\]["'\x60]?(?=://|[\\/])(?:://)?`,
   String.raw`(?<![\w.:/~-])/[^\s/\\"'\x60<>(){},;:|]+/(?=\S)`,
   String.raw`(?<![\w~-])~[\\/]`,
   String.raw`\bfile://`,
@@ -113,7 +113,7 @@ export function scrubFeedbackText(
   ].map((value) => new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(value)}(?![A-Za-z0-9_])`, "gu"));
   // Secrets and known values on the original text, before either can break the other's match.
   scrubbed = redactAll(scrubbed, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL, ...known])
-    .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}`)
+    .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}${quoted[0]}`)
     .replaceAll(PATH, REDACTED)
     .replaceAll(LONG_RUN, (run) =>
       run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run,
