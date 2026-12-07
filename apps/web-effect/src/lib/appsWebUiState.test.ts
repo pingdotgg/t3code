@@ -1,58 +1,75 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
 import { lastMergeMethodStore } from "../components/pullRequest/PullRequestDetailHeader.ts";
 import { defaultEndpointKey } from "../components/settings/connections/pairingShare.ts";
 
 /** Runs `body` with `entries` in localStorage, as apps/web left them on this origin. */
-const withStorage = (entries: ReadonlyArray<readonly [string, string]>, body: () => void) => {
+const withStorage = (entries: ReadonlyArray<readonly [string, string]>) => {
   const values = new Map(entries);
-  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
-  try {
-    body();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    },
+  });
+  return values;
 };
 
 // As apps/web's uiStateStore persistState writes it.
-const uiState = JSON.stringify({
-  projectExpandedById: {},
-  projectOrder: [],
-  threadLastVisitedAtById: {},
+const uiState = {
+  projectExpandedById: { "env:/repo": false },
+  projectOrder: ["env:/repo"],
+  threadLastVisitedAtById: { "env:thread": "2026-12-01T00:00:00.000Z" },
   defaultAdvertisedEndpointKey: "tailscale:magicdns:https",
-  sidebarProjectScopeKeys: [],
-  sidebarProjectScopeKey: null,
+  sidebarProjectScopeKeys: ["env:/repo"],
+  sidebarProjectScopeKey: "env:/repo",
   pullRequestMergeMethod: "squash",
-});
+};
 
-describe("apps/web's UI state", () => {
-  it("gives the last merge method and the default endpoint until this app saves its own", () => {
-    withStorage([["t3code:ui-state:v1", uiState]], () => {
-      assert.strictEqual(lastMergeMethodStore.readOr("merge"), "squash");
-      assert.strictEqual(defaultEndpointKey.readOr(null), "tailscale:magicdns:https");
-    });
-    withStorage(
-      [
-        ["t3code:ui-state:v1", uiState],
-        ["t3code.pullRequestMergeMethod", "rebase"],
-        ["t3code:default-advertised-endpoint:v1", "null"],
-      ],
-      () => {
-        assert.strictEqual(lastMergeMethodStore.readOr("merge"), "rebase");
-        assert.isNull(defaultEndpointKey.readOr("unset"));
-      },
-    );
+describe("apps/web's UI state, shared", () => {
+  it("gives the last merge method and the default endpoint apps/web saved", () => {
+    withStorage([["t3code:ui-state:v1", JSON.stringify(uiState)]]);
+    try {
+      assert.strictEqual(lastMergeMethodStore.read(), "squash");
+      assert.strictEqual(defaultEndpointKey.read(), "tailscale:magicdns:https");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
-  it("is read from the renderer-state file an older apps/web left, and ignores junk", () => {
-    withStorage(
-      [["t3code:renderer-state:v8", JSON.stringify({ pullRequestMergeMethod: "rebase" })]],
-      () => assert.strictEqual(lastMergeMethodStore.readOr("merge"), "rebase"),
-    );
-    withStorage(
-      [["t3code:ui-state:v1", JSON.stringify({ pullRequestMergeMethod: "octopus" })]],
-      () => assert.strictEqual(lastMergeMethodStore.readOr("merge"), "merge"),
-    );
+  it("reads an older renderer-state file, and a junk merge method as apps/web's default", () => {
+    withStorage([
+      ["t3code:renderer-state:v8", JSON.stringify({ pullRequestMergeMethod: "rebase" })],
+    ]);
+    try {
+      assert.strictEqual(lastMergeMethodStore.read(), "rebase");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    withStorage([["t3code:ui-state:v1", JSON.stringify({ pullRequestMergeMethod: "octopus" })]]);
+    try {
+      assert.strictEqual(lastMergeMethodStore.read(), "merge");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
+
+  it.effect("saves as apps/web does: the whole file in its key, every other field kept", () =>
+    Effect.gen(function* () {
+      const values = withStorage([["t3code:renderer-state:v8", JSON.stringify(uiState)]]);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      yield* lastMergeMethodStore.save("rebase").effect;
+      yield* defaultEndpointKey.save(null).effect;
+      assert.deepStrictEqual(JSON.parse(values.get("t3code:ui-state:v1") ?? ""), {
+        ...uiState,
+        defaultAdvertisedEndpointKey: null,
+        pullRequestMergeMethod: "rebase",
+      });
+      // apps/web clears the older files once its own key holds their content.
+      assert.isFalse(values.has("t3code:renderer-state:v8"));
+    }).pipe(Effect.scoped),
+  );
 });

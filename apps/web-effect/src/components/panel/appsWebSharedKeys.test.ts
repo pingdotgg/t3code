@@ -68,7 +68,7 @@ describe("stores sharing apps/web's keys", () => {
         sort: "newest",
         labels: ["bug"],
       });
-      assert.deepStrictEqual(Option.getOrNull(issueListPreferencesStore.read()), {
+      assert.deepStrictEqual<unknown>(Option.getOrNull(issueListPreferencesStore.read()), {
         who: "assigned",
         status: "open",
         hideProjects: [["env-1", "project-1"]],

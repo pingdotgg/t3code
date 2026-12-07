@@ -406,7 +406,7 @@ export const DesktopNetworkAccessRows = Html.component({
       tailscaleSetup: null,
       expanded: false,
       // apps/web keeps the picked default in its UI state on this device.
-      defaultKey: defaultEndpointKey.readOr(null),
+      defaultKey: defaultEndpointKey.read(),
     }),
     subscriptions: () => [
       Subscription.make(

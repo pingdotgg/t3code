@@ -7,7 +7,7 @@ import { type ScopedProjectRef, SidebarProjectGroupingMode } from "@t3tools/cont
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { readAppsWebUiState } from "../../lib/appsWebUiState.ts";
+import { readUiStateText } from "../../lib/appsWebUiState.ts";
 import type { SidebarProject } from "./sidebarLogic.ts";
 
 const LEGACY_CWD_PREFIX = "legacy-project-cwd:";
@@ -84,7 +84,7 @@ export const sidebarLayoutFromAppsWeb = (raw: string): AppsWebSidebarLayout | nu
 
 /** apps/web's sidebar layout as it last saved it, under its current key or an older one. */
 export const readAppsWebSidebarLayout = (): AppsWebSidebarLayout | null => {
-  const raw = readAppsWebUiState();
+  const raw = readUiStateText();
   return raw === null ? null : sidebarLayoutFromAppsWeb(raw);
 };
 

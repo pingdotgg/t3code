@@ -66,6 +66,9 @@ const writeRaw = (key: string, value: string | null, area: Area = "local"): bool
 /** A key's raw text in localStorage, or null; for reading another app's saved state. */
 export const readStoredText = (key: string): string | null => readRaw(key);
 
+/** Writes a key's raw text, or removes it for null; answers whether storage took it. */
+export const writeStoredText = (key: string, value: string | null): boolean => writeRaw(key, value);
+
 export const PersistStoredValue = Command.make(
   "PersistStoredValue",
   {
@@ -137,23 +140,6 @@ export const storedString = <S extends Pure & { readonly Encoded: string }>(
   key: string,
   codec: S,
 ): StoredValue<S["Type"]> => make(key, codec);
-
-/**
- * `stored`, reading `fallback()` while it holds nothing: what apps/web kept on this origin, until
- * this app saves its own value.
- */
-export const withFallback = <A>(
-  stored: StoredValue<A>,
-  fallback: () => Option.Option<A>,
-): StoredValue<A> => {
-  const read = () => Option.orElse(stored.read(), fallback);
-  return {
-    ...stored,
-    read,
-    readOr: (value) => Option.getOrElse(read(), () => value),
-    get: Effect.sync(read),
-  };
-};
 
 /** A boolean stored as `"1"` / `"0"`. */
 export const BooleanFlag = Schema.Literals(["1", "0"]).pipe(
