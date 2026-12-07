@@ -35,6 +35,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readAloudController } from "../../speech/readAloud";
+import { Meter } from "../ui/meter";
 import {
   CheckIcon,
   DownloadIcon,
@@ -175,19 +176,12 @@ function LocalSpeechModel({
           )}
           {downloading && (
             <div className="mt-2">
-              <div
+              <Meter
                 role="progressbar"
                 aria-label={gt`${{ name: model.name }} download progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(progress)}
-                className="h-1 overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className="h-full bg-primary transition-[width] duration-200"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
+                value={Math.round(progress)}
+                max={100}
+              />
               <p className="mt-1 text-caption text-muted-foreground">
                 {install.state === "verifying"
                   ? gt`Verifying download…`
@@ -494,7 +488,7 @@ function LocalSpeechModelBrowser({
         onDownloadedOnly={setDownloadedOnly}
       />
       <div
-        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
+        className="mt-2 mb-2 max-h-96 divide-y divide-divider overflow-y-auto rounded-control surface-well"
         role="region"
         aria-label={gt`Read-aloud models`}
         tabIndex={0}

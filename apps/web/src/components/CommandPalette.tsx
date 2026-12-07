@@ -2225,7 +2225,7 @@ function OpenCommandPaletteDialog(props: {
                   ? changeAppearanceItem.groups
                   : currentView?.groups[0]?.value === "app-icons"
                     ? changeAppIconItem.groups
-                  : (currentView?.groups ?? rootGroups);
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

@@ -1377,18 +1377,14 @@ function AgentRow({
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
   const detail =
-    state === "install"
-      ? isInstallableDriver(provider.driver)
-        ? null
-        : gt`Not installed`
-      : compact || state === "ready" || state === "checking"
-        ? null
-        : state === "attention"
-          ? (provider.unavailableReason ??
-            brokenMessage ??
-            provider.message ??
-            getProviderSummary(provider, messages).headline)
-          : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+    compact || state === "ready" || state === "checking"
+      ? null
+      : state === "attention"
+        ? (provider.unavailableReason ??
+          brokenMessage ??
+          provider.message ??
+          getProviderSummary(provider, messages).headline)
+        : (brokenMessage ?? getProviderSummary(provider, messages).headline);
   if (!compact)
     return (
       <OnboardingAgentRow

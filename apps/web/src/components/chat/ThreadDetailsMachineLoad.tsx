@@ -123,7 +123,7 @@ function DiskTooltip({
       <div
         className={
           hasWarning
-            ? "mt-1.5 flex flex-col gap-0.5 border-t border-border/60 pt-1.5"
+            ? "mt-1.5 flex flex-col gap-0.5 border-t border-divider pt-1.5"
             : "flex flex-col gap-0.5"
         }
       >
@@ -131,7 +131,7 @@ function DiskTooltip({
         <span className="text-muted-foreground">{summaryDetail}</span>
       </div>
       {showDiskBreakdown ? (
-        <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-0.5 border-t border-border/60 pt-1.5 tabular-nums">
+        <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-0.5 border-t border-divider pt-1.5 tabular-nums">
           {storage.disks.map((disk) => (
             <div key={disk.mount} className="col-span-3 grid grid-cols-subgrid items-baseline">
               <span className="flex min-w-0 items-baseline gap-1.5">

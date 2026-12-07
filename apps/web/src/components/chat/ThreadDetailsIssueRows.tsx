@@ -219,7 +219,7 @@ export function ThreadDetailsIssueRows({
   /** Runs the open itself, for a caller that must show the thread first. */
   openWith?: (open: () => void) => void;
 }) {
-  const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
+  const expanded = useThreadDetailsExpanded(variant === "compact" ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
       key={threadIssueKeyOf(link)}

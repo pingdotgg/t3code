@@ -201,21 +201,11 @@ export function ThreadRouteView({
         return;
       }
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && environmentHasAnyThreads && !navigating) {
+      if (!background && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [
-    background,
-    bootstrapComplete,
-    environmentHasAnyThreads,
-    navigate,
-    navigating,
-    renderState,
-    shellLive,
-    tabId,
-    target,
-  ]);
+  }, [background, navigate, navigating, renderState, shellLive, tabId, target]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;

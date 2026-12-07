@@ -53,7 +53,6 @@ import {
   pullRequestTabUsesActivity,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
-  buildPullRequestTimeline,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,

@@ -78,7 +78,6 @@ export function useChatBannerLane(input: {
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const environmentLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
-  const [, setTrayNoticeDismissTick] = useState(0);
   const lowLimitSignal = resolveLowLimitSignal(
     activeProviderStatus,
     providerStatuses,

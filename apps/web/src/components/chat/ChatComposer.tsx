@@ -4452,10 +4452,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         </InComposerHost>
       ) : null}
       <ComposerBanner.Dock>
-        <ComposerBanner.Column>
-          <ComposerBannerStack items={shelfItems} />
-          <ReadAloudBar />
-        </ComposerBanner.Column>
+        <ComposerBannerStack items={shelfItems} />
+        <ReadAloudBar />
       </ComposerBanner.Dock>
       {showComposerAttachAction ? (
         <ComposerAttachInput

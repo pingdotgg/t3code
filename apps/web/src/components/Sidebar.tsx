@@ -1317,7 +1317,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     currentThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(currentThreadRef, threads));
-  const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;

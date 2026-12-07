@@ -110,14 +110,14 @@ function ModelPicker({
         empty={<T>No transcription model matches.</T>}
       />
       {delisted ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-body text-destructive" role="alert">
           <T>
             OpenRouter no longer lists <Var>{current}</Var>. Dictation stays off until you choose
             another model.
           </T>
         </p>
       ) : selected ? (
-        <p className="truncate text-xs text-muted-foreground">{selected.id}</p>
+        <p className="truncate text-meta text-muted-foreground">{selected.id}</p>
       ) : null}
     </div>
   );
@@ -158,7 +158,7 @@ export function OpenRouterDictationModel({
       <T>Retry loading models</T>
     </Button>
   ) : (
-    <p role="status" className="text-sm text-muted-foreground">
+    <p role="status" className="text-body text-muted-foreground">
       <T>Loading transcription models…</T>
     </p>
   );
@@ -325,15 +325,15 @@ export function CloudVoiceConfiguration({
         </div>
       </div>
       {draft.trim() && !credential ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-muted-foreground">
           {source?.invalidReferenceMessage ?? gt`Enter an API key, not a URL or secret reference.`}
         </p>
       ) : active && !routed ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-muted-foreground">
           {gt`Updating the key keeps dictation enabled.`}
         </p>
       ) : routed && saved ? (
-        <p className="text-sm text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
+        <p className="text-body text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
       ) : null}
     </>
   );
@@ -405,7 +405,7 @@ export function CloudVoiceConfiguration({
                     </T>
                   </p>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
+                  <p className="text-body text-muted-foreground">
                     <T>
                       Uses the API key saved on <Var>{environment.label}</Var>. This choice applies
                       only to this device.
@@ -431,7 +431,7 @@ export function CloudVoiceConfiguration({
                 </T>
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-body text-muted-foreground">
                 <T>This choice applies only to this device. Choose Off to stop sharing.</T>
               </p>
             )}

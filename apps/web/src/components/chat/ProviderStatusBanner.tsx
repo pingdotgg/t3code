@@ -192,7 +192,6 @@ export function providerStatusBannerItem({
     const computer = environmentLabel?.trim() || resolve(msg("this computer"));
     return {
       id: `provider-status:${bannerKey}`,
-      textSize: "body",
       variant: "info",
       icon: <InfoIcon />,
       title:

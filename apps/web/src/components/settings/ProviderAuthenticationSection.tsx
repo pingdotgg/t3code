@@ -896,7 +896,7 @@ export function ProviderAuthCredentialsForm({
   const [values, setValues] = useState<Record<string, string>>({});
   return (
     <form
-      className="grid gap-2 py-2 text-sm leading-normal"
+      className="grid gap-2 py-2 text-body leading-normal"
       onSubmit={(event) => {
         event.preventDefault();
         void onSubmit(values).then((sent) => {

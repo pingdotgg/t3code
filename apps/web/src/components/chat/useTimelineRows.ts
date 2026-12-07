@@ -20,27 +20,6 @@ import { shallow } from "zustand/vanilla/shallow";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
 
-function createHandoffRunsProjector() {
-  let source: ReadonlyArray<HandoffTimelineRun> | null = null;
-  let signature = "";
-  let value: ReadonlyArray<HandoffTimelineRun> = EMPTY_TIMELINE_RUNS;
-  return (runs: ReadonlyArray<HandoffTimelineRun>): ReadonlyArray<HandoffTimelineRun> => {
-    if (source === runs) return value;
-    const nextSignature = handoffRunsSignature(runs);
-    if (nextSignature !== signature) {
-      signature = nextSignature;
-      value = runs.map((run) => ({
-        id: run.id,
-        ordinal: run.ordinal,
-        providerInstanceId: run.providerInstanceId,
-        modelSelection: run.modelSelection,
-      }));
-    }
-    source = runs;
-    return value;
-  };
-}
-
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,
   timelineEntries: ReadonlyArray<TimelineEntry>,
