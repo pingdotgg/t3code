@@ -235,7 +235,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
-  const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
+  const [initialScrollOffset, setInitialScrollOffset] = useState(
+    () => workspace?.getScrollOffset("threads") ?? 0,
+  );
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
@@ -582,9 +584,16 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0);
+  // A remounted list starts from the offset recorded before it unmounted, not the first one.
+  const [lastListMounted, setLastListMounted] = useState(listMounted);
+  if (lastListMounted !== listMounted) {
+    setLastListMounted(listMounted);
+    if (listMounted) setInitialScrollOffset(workspace?.getScrollOffset("threads") ?? 0);
+  }
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
-    listMounted: hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0),
+    listMounted,
     estimatedItemSize: ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
