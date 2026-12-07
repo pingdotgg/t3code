@@ -2,8 +2,9 @@
 import * as NodeSqlite from "node:sqlite";
 
 import {
+  Iter8Box,
   Iter8Intent,
-  type Iter8Note as Iter8ReviewNote,
+  Iter8Note as Iter8ReviewNote,
   type Iter8NoteStatus,
   type Iter8Page,
   type Iter8ReviewSnapshot,
@@ -14,6 +15,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import type { Iter8InstanceHome } from "../../iter8/iter8Instances.ts";
 
 export interface Iter8Anchor {
   readonly name: string | null;
@@ -61,6 +64,33 @@ type Row = Record<string, unknown>;
 const asCause = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
+const openReadOnly = <A>(dbPath: string, use: (db: NodeSqlite.DatabaseSync) => A) =>
+  Effect.acquireUseRelease(
+    Effect.try({
+      try: () => new NodeSqlite.DatabaseSync(dbPath, { readOnly: true }),
+      catch: asCause,
+    }),
+    (db) =>
+      Effect.try({
+        try: () => {
+          // Generation and drafts must come from the same SQLite snapshot.
+          db.exec("BEGIN");
+          return use(db);
+        },
+        catch: asCause,
+      }),
+    (db) => Effect.try({ try: () => db.close(), catch: asCause }).pipe(Effect.ignore),
+  );
+
+const readStore = <A>(dbPath: string, use: (db: NodeSqlite.DatabaseSync) => A) =>
+  openReadOnly(dbPath, use).pipe(
+    Effect.catch((reason) =>
+      Effect.logWarning("iter8 store could not be read", { path: dbPath, reason }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
 const anchorOf = (target: Option.Option<typeof TargetJson.Type>): Iter8Anchor | null => {
   if (Option.isNone(target)) return null;
   const { kind, anchor, anchors } = target.value;
@@ -102,37 +132,40 @@ export const readRound = Effect.fn("PluginCards.iter8.readRound")(function* (
   dbPath: string,
   roundId: string,
 ) {
-  const read = Effect.acquireUseRelease(
-    Effect.try({
-      try: () => new NodeSqlite.DatabaseSync(dbPath, { readOnly: true }),
-      catch: asCause,
-    }),
-    (db) =>
-      Effect.try({
-        try: () => {
-          const round = db.prepare("SELECT id, page_id FROM rounds WHERE id = ?").get(roundId);
-          if (round === undefined || typeof round.page_id !== "string") return null;
-          const page = db.prepare("SELECT port FROM pages WHERE id = ?").get(round.page_id);
-          if (page === undefined || typeof page.port !== "number") return null;
-          const rows = db
-            .prepare(
-              "SELECT id, body, author_json, target_json, capture_json, resolution_json FROM notes WHERE round_id = ? ORDER BY ordinal",
-            )
-            .all(roundId);
-          return { id: roundId, pageId: round.page_id, port: page.port, rows };
-        },
-        catch: asCause,
-      }),
-    (db) => Effect.try({ try: () => db.close(), catch: asCause }).pipe(Effect.ignore),
-  );
+  return yield* readCardRound(dbPath, { roundId });
+});
 
-  const found = yield* read.pipe(
-    Effect.catch((reason) =>
-      Effect.logWarning("iter8 store could not be read", { path: dbPath, reason }).pipe(
-        Effect.as(null),
-      ),
-    ),
-  );
+export const readRoundForNote = Effect.fn("PluginCards.iter8.readRoundForNote")(function* (
+  dbPath: string,
+  noteId: string,
+) {
+  return yield* readCardRound(dbPath, { noteId });
+});
+
+// The public readers already trace this lookup.
+const readCardRound = Effect.fnUntraced(function* (
+  dbPath: string,
+  lookup: { readonly roundId: string } | { readonly noteId: string },
+) {
+  const found = yield* readStore(dbPath, (db) => {
+    const roundId =
+      "roundId" in lookup
+        ? lookup.roundId
+        : db
+            .prepare("SELECT round_id FROM notes WHERE id = ? AND kind <> 'draft'")
+            .get(lookup.noteId)?.round_id;
+    if (typeof roundId !== "string") return null;
+    const round = db.prepare("SELECT id, page_id FROM rounds WHERE id = ?").get(roundId);
+    if (round === undefined || typeof round.page_id !== "string") return null;
+    const page = db.prepare("SELECT port FROM pages WHERE id = ?").get(round.page_id);
+    if (page === undefined || typeof page.port !== "number") return null;
+    const rows = db
+      .prepare(
+        "SELECT id, body, author_json, target_json, capture_json, resolution_json FROM notes WHERE round_id = ? ORDER BY ordinal",
+      )
+      .all(roundId);
+    return { id: roundId, pageId: round.page_id, port: page.port, rows };
+  });
   if (found === null) return null;
 
   const notes: Array<Iter8Note> = [];
@@ -158,16 +191,6 @@ export const resolveIter8DbPath = (
     ? join(home, ".iter8", "iter8.db")
     : join(iter8Home, "iter8.db");
 
-const openReadOnly = <A>(dbPath: string, use: (db: NodeSqlite.DatabaseSync) => A) =>
-  Effect.acquireUseRelease(
-    Effect.try({
-      try: () => new NodeSqlite.DatabaseSync(dbPath, { readOnly: true }),
-      catch: asCause,
-    }),
-    (db) => Effect.try({ try: () => use(db), catch: asCause }),
-    (db) => Effect.try({ try: () => db.close(), catch: asCause }).pipe(Effect.ignore),
-  );
-
 const SnapshotAuthorJson = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   Schema.Struct({ kind: Schema.Literal("agent"), name: Schema.String }),
@@ -175,6 +198,9 @@ const SnapshotAuthorJson = Schema.Union([
 const SnapshotAnchorJson = Schema.Struct({
   name: optionalText,
   selector: Schema.optionalKey(Schema.Array(Schema.String)),
+  role: Schema.optionalKey(Schema.Unknown),
+  text: Schema.optionalKey(Schema.Unknown),
+  box: Schema.optionalKey(Schema.Unknown),
 });
 const SnapshotTargetJson = Schema.Struct({
   kind: Schema.String,
@@ -195,8 +221,12 @@ const decodeSnapshotResolution = Schema.decodeUnknownOption(
 );
 const decodeRoundState = Schema.decodeUnknownOption(Schema.fromJsonString(RoundStateJson));
 const decodeIntent = Schema.decodeUnknownOption(Iter8Intent);
+const isBox = Schema.is(Iter8Box);
+const isTargetKind = Schema.is(Iter8ReviewNote.fields.targetKind);
 
 const UNAVAILABLE: Iter8ReviewSnapshot = { available: false, sessions: [], pages: [] };
+const NOTE_COLUMNS =
+  "id, page_id, round_id, kind, ordinal, author_json, intent, body, target_json, capture_json, resolution_json, created_at";
 
 const elementAnchorOf = (target: typeof SnapshotTargetJson.Type) =>
   target.kind === "element"
@@ -246,6 +276,16 @@ const toSnapshotNote = (row: Row): Iter8ReviewNote | null => {
     typeof row.target_json === "string" ? decodeSnapshotTarget(row.target_json) : Option.none();
   const anchor = Option.isSome(target) ? elementAnchorOf(target.value) : undefined;
   const hops = anchor?.selector ?? [];
+  const targetKind = Option.isSome(target) ? target.value.kind : undefined;
+  const identity =
+    anchor === undefined
+      ? undefined
+      : {
+          ...(typeof anchor.role === "string" ? { role: anchor.role } : {}),
+          ...(typeof anchor.name === "string" ? { name: anchor.name } : {}),
+          ...(typeof anchor.text === "string" ? { text: anchor.text } : {}),
+          ...(isBox(anchor.box) ? { box: anchor.box } : {}),
+        };
   return {
     id,
     pageId: page_id,
@@ -255,6 +295,8 @@ const toSnapshotNote = (row: Row): Iter8ReviewNote | null => {
     body,
     selector: isAgent ? [] : hops,
     anchorLabel: nonEmpty(anchor?.name) ?? nonEmpty(hops.at(-1)),
+    ...(identity === undefined ? {} : { anchor: identity }),
+    ...(targetKind !== undefined && isTargetKind(targetKind) ? { targetKind } : {}),
     path: pathOf(row.capture_json),
     status: statusOf(resolution.value, round_id, isAgent),
     reply: resolution.value.status === "answered" ? resolution.value.reply : null,
@@ -262,45 +304,36 @@ const toSnapshotNote = (row: Row): Iter8ReviewNote | null => {
   };
 };
 
-const toSession = (row: Row, pageIds: ReadonlyArray<string>): Iter8Session | null => {
+const toSession = (
+  row: Row,
+  pageIds: ReadonlyArray<string>,
+  instanceId: string,
+): Iter8Session | null => {
   const { id, agent, label, cwd, busy, gone_reason } = row;
   if (typeof id !== "string" || typeof agent !== "string") return null;
   if (typeof label !== "string" || typeof cwd !== "string") return null;
   const state = gone_reason !== null ? "gone" : busy === 1 ? "busy" : "live";
-  return { ownerId: id, agent, label, cwd, state, pageIds };
+  return { ownerId: id, agent, label, cwd, state, pageIds, instanceId };
 };
 
-/**
- * Reads every iter8 session, page, round and note, opening the store read-only and closing it
- * after. Unavailable, with one warning, when the file, a table or a column the reader uses is missing.
- */
-export const readReviewSnapshot = Effect.fn("PluginCards.iter8.readReviewSnapshot")(function* (
-  dbPath: string,
+export const readInstanceSnapshot = Effect.fn("PluginCards.iter8.readInstanceSnapshot")(function* (
+  instance: Iter8InstanceHome,
 ) {
-  const found = yield* openReadOnly(dbPath, (db) => ({
+  const { dbPath, id: instanceId } = instance;
+  const found = yield* readStore(dbPath, (db) => ({
     owners: db
       .prepare("SELECT id, agent, label, cwd, busy, gone_reason FROM owners ORDER BY rowid")
       .all(),
     pages: db
       .prepare(
-        "SELECT id, project_root, port, owner_id, created_at FROM pages ORDER BY created_at DESC, rowid DESC",
+        "SELECT id, project_root, port, owner_id, generation FROM pages ORDER BY created_at DESC, rowid DESC",
       )
       .all(),
     rounds: db
       .prepare("SELECT id, page_id, state_json, created_at FROM rounds ORDER BY created_at, rowid")
       .all(),
-    notes: db
-      .prepare(
-        "SELECT id, page_id, round_id, kind, ordinal, author_json, intent, body, target_json, capture_json, resolution_json, created_at FROM notes ORDER BY ordinal, rowid",
-      )
-      .all(),
-  })).pipe(
-    Effect.catch((reason) =>
-      Effect.logWarning("iter8 store could not be read", { path: dbPath, reason }).pipe(
-        Effect.as(null),
-      ),
-    ),
-  );
+    notes: db.prepare(`SELECT ${NOTE_COLUMNS} FROM notes ORDER BY ordinal, rowid`).all(),
+  }));
   if (found === null) return UNAVAILABLE;
 
   const notesByPage = new Map<string, Array<Iter8ReviewNote>>();
@@ -345,11 +378,12 @@ export const readReviewSnapshot = Effect.fn("PluginCards.iter8.readReviewSnapsho
 
   const pages: Array<Iter8Page> = [];
   for (const row of found.pages) {
-    const { id, project_root, port, owner_id } = row;
+    const { id, project_root, port, owner_id, generation } = row;
     if (
       typeof id !== "string" ||
       typeof project_root !== "string" ||
       typeof port !== "number" ||
+      typeof generation !== "number" ||
       (owner_id !== null && typeof owner_id !== "string")
     ) {
       yield* Effect.logWarning("iter8 page skipped: unreadable record", {
@@ -365,13 +399,15 @@ export const readReviewSnapshot = Effect.fn("PluginCards.iter8.readReviewSnapsho
       ownerId: owner_id,
       rounds: roundsByPage.get(id) ?? [],
       notes: notesByPage.get(id) ?? [],
+      instanceId,
+      generation,
     });
   }
 
   const sessions: Array<Iter8Session> = [];
   for (const row of found.owners) {
     const pageIds = pages.flatMap((page) => (page.ownerId === row.id ? [page.id] : []));
-    const session = toSession(row, pageIds);
+    const session = toSession(row, pageIds, instanceId);
     if (session === null) {
       yield* Effect.logWarning("iter8 session skipped: unreadable record", {
         path: dbPath,
@@ -394,24 +430,57 @@ export interface Iter8PageAccess {
 }
 
 /** The page's port, token and pairing generation; null when the page or the store is unreadable. */
-export const readPageAccess = Effect.fn("PluginCards.iter8.readPageAccess")(function* (
+export const readInstancePageAccess = Effect.fn("PluginCards.iter8.readInstancePageAccess")(
+  function* (instance: Iter8InstanceHome, pageId: string) {
+    const row = yield* readStore(instance.dbPath, (db) =>
+      db
+        .prepare("SELECT id, port, token, generation, owner_id FROM pages WHERE id = ?")
+        .get(pageId),
+    );
+    if (row == null) return null;
+    const { port, token, generation, owner_id } = row;
+    if (typeof port !== "number" || typeof token !== "string" || typeof generation !== "number") {
+      return null;
+    }
+    if (owner_id !== null && typeof owner_id !== "string") return null;
+    return { pageId, port, token, generation, ownerId: owner_id } satisfies Iter8PageAccess;
+  },
+);
+
+export const readPageCard = Effect.fn("PluginCards.iter8.readPageCard")(function* (
   dbPath: string,
   pageId: string,
+  port: number,
 ) {
-  const row = yield* openReadOnly(dbPath, (db) =>
-    db.prepare("SELECT id, port, token, generation, owner_id FROM pages WHERE id = ?").get(pageId),
-  ).pipe(
-    Effect.catch((reason) =>
-      Effect.logWarning("iter8 store could not be read", { path: dbPath, reason }).pipe(
-        Effect.as(undefined),
-      ),
-    ),
-  );
-  if (row === undefined) return null;
-  const { port, token, generation, owner_id } = row;
-  if (typeof port !== "number" || typeof token !== "string" || typeof generation !== "number") {
-    return null;
-  }
-  if (owner_id !== null && typeof owner_id !== "string") return null;
-  return { pageId, port, token, generation, ownerId: owner_id } satisfies Iter8PageAccess;
+  const found = yield* readStore(dbPath, (db) => {
+    const page = db.prepare("SELECT id FROM pages WHERE id = ? AND port = ?").get(pageId, port);
+    if (page === undefined) return null;
+
+    const hasMeta =
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !==
+      undefined;
+    const roundSeq = hasMeta
+      ? Number(db.prepare("SELECT value FROM meta WHERE key = 'round_seq'").get()?.value)
+      : Number.NaN;
+    const nextRound = Number.isSafeInteger(roundSeq)
+      ? roundSeq + 1
+      : db
+          .prepare(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1 AS number FROM rounds",
+          )
+          .get()?.number;
+    if (typeof nextRound !== "number") return null;
+    const rows = db
+      .prepare(
+        `SELECT ${NOTE_COLUMNS} FROM notes WHERE page_id = ? AND round_id IS NULL AND kind = 'draft' ORDER BY ordinal, rowid`,
+      )
+      .all(pageId);
+    return { nextRound, rows };
+  });
+  if (found === null) return null;
+  const drafts = found.rows.flatMap((row) => {
+    const note = toSnapshotNote(row);
+    return note?.status === "draft" ? [note] : [];
+  });
+  return { nextRound: found.nextRound, drafts };
 });

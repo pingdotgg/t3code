@@ -3,16 +3,20 @@ import type {
   EnvironmentId,
   PreviewUrlResolution,
 } from "@t3tools/contracts";
-import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
+import { isLoopbackHost, iter8PageAddress, normalizePreviewUrl } from "@t3tools/shared/preview";
 import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
-
-import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
+import {
+  findPortForward,
+  forwardedUrl,
+  readPortForwards,
+  tunnelsEnvironmentLoopback,
+} from "~/state/portForwards";
 import { readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+export { tunnelsEnvironmentLoopback };
 
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
@@ -58,15 +62,6 @@ const resolveEnvironmentPortTarget = (
   };
 };
 
-// Loopback servers on the desktop's own primary and WSL backends answer on this machine's localhost.
-const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
-  isElectron &&
-  (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target));
-
-/** Desktop carries every other environment's loopback traffic through the preview tunnel. */
-export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
-  isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
-
 const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,
@@ -76,7 +71,7 @@ const resolveLoopbackUrlOrThrow = (
   const parsed = new URL(normalizedUrl);
   if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
-  if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
+  if (isElectron && !tunnelsEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
     environmentId,
     {
@@ -116,3 +111,26 @@ export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
 ): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+
+export type ExternalPageRoute =
+  | { readonly kind: "open"; readonly url: string }
+  | { readonly kind: "unavailable"; readonly reason: "no-forward" | "unreachable" };
+
+export function resolveIter8PageExternalUrl(
+  environmentId: EnvironmentId,
+  url: string,
+): ExternalPageRoute {
+  const connection = readPreparedConnection(environmentId);
+  const address = iter8PageAddress(url);
+  if (!connection || !address) return { kind: "unavailable", reason: "unreachable" };
+  if (!isElectron) {
+    return isLocalLoopbackHost(readEnvironmentUrl(environmentId).hostname)
+      ? { kind: "open", url }
+      : { kind: "unavailable", reason: "unreachable" };
+  }
+  if (!tunnelsEnvironmentLoopback(connection.target)) return { kind: "open", url };
+  const forward = findPortForward(readPortForwards(), environmentId, address.port);
+  return forward
+    ? { kind: "open", url: forwardedUrl(forward, url) }
+    : { kind: "unavailable", reason: "no-forward" };
+}

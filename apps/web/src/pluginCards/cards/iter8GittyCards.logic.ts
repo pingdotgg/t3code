@@ -1,4 +1,9 @@
-import type { GittyPushCardData, Iter8RoundCardData } from "@t3tools/contracts";
+import {
+  parseIter8OpenCardKey,
+  type GittyPushCardData,
+  type Iter8RoundCardData,
+  type PluginCard,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -35,6 +40,40 @@ export function pageUrl(page: string, pagePath: string | null): string {
   const origin = page.replace(/\/+$/, "");
   if (pagePath === null || pagePath === "") return `${origin}/`;
   return pagePath.startsWith("/") ? `${origin}${pagePath}` : `${origin}/${pagePath}`;
+}
+
+const ROUND_CARD_ID_PREFIX = "iter8.round:";
+const PAGE_OPEN_FRESH_MS = 120_000;
+const autoOpenedCardIds = new Set<string>();
+
+/** A card an `iter8 open` command produced: it follows the page, not a round. */
+export function isPageOpenedCard(card: Pick<PluginCard, "id" | "kind">): boolean {
+  return (
+    card.kind === "iter8.round" &&
+    card.id.startsWith(ROUND_CARD_ID_PREFIX) &&
+    parseIter8OpenCardKey(card.id.slice(ROUND_CARD_ID_PREFIX.length)) !== null
+  );
+}
+
+/**
+ * True once per card id per page load, and only for a page-opened card whose timeline row is under
+ * two minutes old, so reloading a thread never reopens its history. `updatedAt` is no stand-in: the
+ * server stamps it in memory, so a restart makes every old card look new.
+ */
+export function claimPageAutoOpen(
+  card: Pick<PluginCard, "id" | "kind">,
+  createdAt: string | undefined,
+  now: number,
+): boolean {
+  if (!isPageOpenedCard(card) || autoOpenedCardIds.has(card.id)) return false;
+  const age = now - Date.parse(createdAt ?? "");
+  if (!(age >= 0 && age < PAGE_OPEN_FRESH_MS)) return false;
+  autoOpenedCardIds.add(card.id);
+  return true;
+}
+
+export function resetPageAutoOpenForTests(): void {
+  autoOpenedCardIds.clear();
 }
 
 export function pushSummary(

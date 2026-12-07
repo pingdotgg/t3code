@@ -11,6 +11,41 @@ const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegate
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
+const linkedTaskResult = {
+  taskId: "node-task-remote",
+  childThreadId: null,
+  remoteChild: { environmentId: "environment-remote", threadId: "thread-remote", label: "Remote" },
+  childRunId: null,
+  childNodeId: "node-task-remote",
+  status: "failed",
+  workState: "result_available",
+  hasPendingChildRuns: false,
+  latestTerminalRunId: null,
+  latestTerminalStatus: "failed",
+  latestTerminalSummary: null,
+  latestTerminalResultContextTransferId: null,
+  providerInstanceId: "claudeAgent",
+  model: "claude-sonnet-4-6",
+  summary: null,
+  resultContextTransferId: null,
+  hasPendingQuestion: false,
+  pendingApproval: null,
+  waitTimedOut: false,
+};
+
+const taskUsage = {
+  status: "partial",
+  inputTokens: 100,
+  cachedInputTokens: 30,
+  cacheCreationTokens: 20,
+  outputTokens: 15,
+  reasoningTokens: 4,
+  costUsd: null,
+  costSource: "unpriced",
+  models: ["claude-sonnet-4-6"],
+  turns: 1,
+};
+
 describe("orchestrator MCP contracts", () => {
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
@@ -50,6 +85,8 @@ describe("orchestrator MCP contracts", () => {
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("Workspace inspected.");
     expect(result.pendingApproval).toBeNull();
+    expect(result).not.toHaveProperty("usage");
+    expect(result).not.toHaveProperty("failure");
     const pendingApproval = {
       requestId: "request-approval-1",
       kind: "command",
@@ -67,6 +104,42 @@ describe("orchestrator MCP contracts", () => {
         pendingApproval: { ...pendingApproval, kind: "user_input" },
       }),
     ).toThrow();
+  });
+
+  it("decodes an older linked task result without usage or failure", () => {
+    expect(decodeDelegateTaskResult(linkedTaskResult)).toEqual(linkedTaskResult);
+  });
+
+  it("preserves usage and a structured failure on the wire", () => {
+    const payload = {
+      ...linkedTaskResult,
+      usage: taskUsage,
+      failure: {
+        class: "usage_limit",
+        message: "Usage limit reached.",
+        resetAt: "2026-10-03T12:00:00Z",
+      },
+    };
+    expect(decodeDelegateTaskResult(payload)).toEqual(payload);
+  });
+
+  it("accepts a null failure or a failure with no reset time", () => {
+    expect(decodeDelegateTaskResult({ ...linkedTaskResult, failure: null }).failure).toBeNull();
+    const failure = { class: "transport_error", message: "Provider disconnected." };
+    expect(decodeDelegateTaskResult({ ...linkedTaskResult, failure }).failure).toEqual(failure);
+  });
+
+  it.each([
+    { usage: { ...taskUsage, inputTokens: "100" } },
+    { usage: { ...taskUsage, models: ["claude-sonnet-4-6", 2] } },
+    { usage: { ...taskUsage, status: "unknown" } },
+    { usage: { ...taskUsage, costSource: "unknown" } },
+    { usage: {} },
+    { failure: { class: "rate_limit", message: "Usage limit reached." } },
+    { failure: { class: "usage_limit", message: "Usage limit reached.", resetAt: 100 } },
+    { failure: { class: "usage_limit" } },
+  ])("rejects malformed delegated task fields %#", (fields) => {
+    expect(() => decodeDelegateTaskResult({ ...linkedTaskResult, ...fields })).toThrow();
   });
 
   it("decodes a running-task next written by another version", () => {

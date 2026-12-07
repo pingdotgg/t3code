@@ -1479,7 +1479,41 @@ function startAnnotation(
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
+  // Pointer events over a frame go to the frame's own document, never this one, so each frame
+  // gets a transparent shield that lets a pick land on the frame element as a whole.
+  const frameShields = new Map<Element, HTMLElement>();
+  const syncFrameShields = (): void => {
+    if (!iter8 || inputLayer) return;
+    const frames = new Set(document.querySelectorAll("iframe, frame, embed, object"));
+    for (const [frame, shield] of frameShields) {
+      if (frames.has(frame)) continue;
+      shield.remove();
+      frameShields.delete(frame);
+    }
+    for (const frame of frames) {
+      const rect = visibleElementRect(frame);
+      let shield = frameShields.get(frame);
+      if (rect.width <= 0 || rect.height <= 0) {
+        shield?.remove();
+        frameShields.delete(frame);
+        continue;
+      }
+      if (!shield) {
+        shield = document.createElement("div");
+        shield.setAttribute(INPUT_LAYER_ATTRIBUTE, "");
+        shield.style.cssText = `position:fixed;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair`;
+        document.documentElement.appendChild(shield);
+        frameShields.set(frame, shield);
+      }
+      shield.style.left = `${rect.x}px`;
+      shield.style.top = `${rect.y}px`;
+      shield.style.width = `${rect.width}px`;
+      shield.style.height = `${rect.height}px`;
+    }
+  };
+
   const repaint = (): void => {
+    syncFrameShields();
     for (const target of selected.values()) updateSelectedVisual(target);
     queueEditorLayout();
   };
@@ -1716,6 +1750,7 @@ function startAnnotation(
   };
   // Removing an open dialog hides the overlay inside it without a toggle event.
   const detachObserver = new MutationObserver(() => {
+    syncFrameShields();
     if (!host.isConnected || !host.matches(":popover-open")) raiseOverlay();
   });
 
@@ -1776,6 +1811,8 @@ function startAnnotation(
       (sheet) => sheet !== cursorSheet,
     );
     inputLayer?.remove();
+    for (const shield of frameShields.values()) shield.remove();
+    frameShields.clear();
     host.remove();
     activeSession = null;
     if (notifyMain) ipcRenderer.send(ELEMENT_PICKED_CHANNEL, null);
@@ -1946,6 +1983,7 @@ function startAnnotation(
     document.documentElement.appendChild(inputLayer);
     inputLayer.focus({ preventScroll: true });
   }
+  syncFrameShields();
   raiseOverlay();
   window.addEventListener("toggle", onPageToggle, true);
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });

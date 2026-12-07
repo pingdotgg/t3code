@@ -236,6 +236,23 @@ export function buildIter8Target(
   };
 }
 
+export interface Iter8AnchorIdentity {
+  readonly role?: string;
+  readonly name?: string;
+  readonly text?: string;
+}
+
+/**
+ * Compares only the fields the identity carries. The element side is normalised as
+ * `buildIter8Anchor` does; stored values are compared as recorded, as iter8 compares them.
+ */
+export function matchesAnchorIdentity(element: Element, identity: Iter8AnchorIdentity): boolean {
+  if (identity.role !== undefined && roleOf(element) !== identity.role) return false;
+  if (identity.name !== undefined && accessibleName(element) !== identity.name) return false;
+  if (identity.text !== undefined && leadingText(element) !== identity.text) return false;
+  return true;
+}
+
 // A malformed selector (an agent-authored anchor, say) matches nothing rather than throwing.
 function matchFirst(root: ParentNode, selector: string): Element | null {
   try {

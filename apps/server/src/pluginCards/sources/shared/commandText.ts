@@ -4,6 +4,8 @@ import * as NodePathPosix from "node:path/posix";
 export interface CommandSegment {
   readonly words: ReadonlyArray<string>;
   readonly cwd: string;
+  /** The leading `NAME=value` words, unexpanded. */
+  readonly assignments: ReadonlyMap<string, string>;
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -132,16 +134,25 @@ function tokenize(command: string): Array<Array<string>> {
   return segments;
 }
 
-function programWords(raw: ReadonlyArray<string>): ReadonlyArray<string> {
-  let start = 0;
-  while (start < raw.length && ASSIGNMENT.test(raw[start]!)) start += 1;
+function programWords(raw: ReadonlyArray<string>) {
+  const assignments = new Map<string, string>();
+  const takeAssignments = (from: number) => {
+    let index = from;
+    while (index < raw.length && ASSIGNMENT.test(raw[index]!)) {
+      const word = raw[index]!;
+      const equals = word.indexOf("=");
+      assignments.set(word.slice(0, equals), word.slice(equals + 1));
+      index += 1;
+    }
+    return index;
+  };
+  let start = takeAssignments(0);
   const first = raw[start];
-  if (first === undefined || !WRAPPERS.has(basename(first))) return raw.slice(start);
-  start += 1;
-  if (basename(first) === "env") {
-    while (start < raw.length && ASSIGNMENT.test(raw[start]!)) start += 1;
+  if (first !== undefined && WRAPPERS.has(basename(first))) {
+    start += 1;
+    if (basename(first) === "env") start = takeAssignments(start);
   }
-  return raw.slice(start);
+  return { words: raw.slice(start), assignments };
 }
 
 /** A `cd` target that can be resolved without a shell: no `~`, `$`, `-` or backtick. */
@@ -152,9 +163,9 @@ export function commandSegments(command: string, cwd: string): ReadonlyArray<Com
   const segments: Array<CommandSegment> = [];
   let current = cwd;
   for (const raw of tokenize(command)) {
-    const words = programWords(raw);
+    const { words, assignments } = programWords(raw);
     if (words.length === 0) continue;
-    segments.push({ words, cwd: current });
+    segments.push({ words, cwd: current, assignments });
     const target = words[1];
     if (words[0] === "cd" && target !== undefined && isResolvableDirectory(target)) {
       current = resolvePath(current, target);

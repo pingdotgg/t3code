@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
 import type { DesktopPreviewAnnotationTheme, DesktopPreviewReviewPin } from "@t3tools/contracts";
 
-import { resolveIter8Selector } from "./Iter8Anchor.ts";
+import { matchesAnchorIdentity, resolveIter8Selector } from "./Iter8Anchor.ts";
 
 const PINS_ATTRIBUTE = "data-t3code-review-pins";
 // One below the annotation overlay, so an open note composer stays above the pins.
@@ -58,6 +58,14 @@ export interface ReviewPinsInput {
   readonly focusLabel: string | null;
 }
 
+function isAnchorIdentity(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const identity = value as Record<string, unknown>;
+  return ["role", "name", "text"].every(
+    (field) => identity[field] === undefined || typeof identity[field] === "string",
+  );
+}
+
 function isReviewPin(value: unknown): value is DesktopPreviewReviewPin {
   if (typeof value !== "object" || value === null) return false;
   const pin = value as Record<string, unknown>;
@@ -65,7 +73,8 @@ function isReviewPin(value: unknown): value is DesktopPreviewReviewPin {
     typeof pin["label"] === "string" &&
     typeof pin["resolved"] === "boolean" &&
     Array.isArray(pin["selector"]) &&
-    pin["selector"].every((hop) => typeof hop === "string")
+    pin["selector"].every((hop) => typeof hop === "string") &&
+    (pin["anchor"] === undefined || isAnchorIdentity(pin["anchor"]))
   );
 }
 
@@ -130,7 +139,13 @@ export function createReviewPins(win: Window): ReviewPins {
     for (const { pin, node } of state.drawn) {
       const element = resolveIter8Selector(pin.selector, doc);
       const rect = element?.getBoundingClientRect();
-      if (!element || !rect || (rect.width === 0 && rect.height === 0)) {
+      // A selector can drift to a different element after the page changes; a pin there would mislead.
+      if (
+        !element ||
+        !rect ||
+        (rect.width === 0 && rect.height === 0) ||
+        (pin.anchor !== undefined && !matchesAnchorIdentity(element, pin.anchor))
+      ) {
         node.style.display = "none";
         continue;
       }

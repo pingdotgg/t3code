@@ -344,6 +344,57 @@ describe("revealServerTabs", () => {
     // A user action moves keyboard focus into the panel; an agent reveal must not.
     expect(useRightPanelStore.getState().getUserActionRevision(ref)).toBe(userActionRevision);
   });
+
+  describe("an iter8 page", () => {
+    const page = (tabId: string): PreviewSessionSnapshot => ({
+      ...tab(tabId),
+      navStatus: { _tag: "Loading", url: "http://abc123.localhost:3990/page.html", title: "" },
+    });
+    const panel = () => useRightPanelStore.getState().byThreadKey[threadKey];
+
+    it.each([false, true])(
+      "docks a new tab in the panel instead of floating it, with floating previews %s",
+      (autoShowFloatingPreview) => {
+        setup();
+        revealServerTabs(ref, [page("tab_iter8")], { autoShowFloatingPreview });
+        expect(floatingTabId()).toBeNull();
+        expect(panel()?.isOpen).toBe(true);
+        expect(panel()?.activeSurfaceId).toBe("browser:tab_iter8");
+      },
+    );
+
+    it.each([false, true])(
+      "reveals a tab already in the panel without floating it, with floating previews %s",
+      (autoShowFloatingPreview) => {
+        setup();
+        useRightPanelStore.getState().openBrowser(ref, "tab_iter8");
+        useRightPanelStore.getState().open(ref, "diff");
+        revealServerTabs(ref, [page("tab_iter8")], { autoShowFloatingPreview });
+        expect(floatingTabId()).toBeNull();
+        expect(panel()?.activeSurfaceId).toBe("browser:tab_iter8");
+      },
+    );
+
+    it("still floats an ordinary tab opened beside it", () => {
+      setup();
+      revealServerTabs(ref, [page("tab_iter8"), tab("tab_plain")], {
+        autoShowFloatingPreview: true,
+      });
+      expect(floatingTabId()).toBe("tab_plain");
+      expect(panel()?.activeSurfaceId).toBe("browser:tab_iter8");
+    });
+
+    it("floats a tab on an ordinary .localhost host", () => {
+      setup();
+      const ordinary = {
+        ...tab("tab_other"),
+        navStatus: { _tag: "Loading", url: "http://app.localhost/", title: "" },
+      } satisfies PreviewSessionSnapshot;
+      revealServerTabs(ref, [ordinary], { autoShowFloatingPreview: true });
+      expect(floatingTabId()).toBe("tab_other");
+      expect(panel()).toBeUndefined();
+    });
+  });
 });
 
 describe("followPreviewSessions", () => {

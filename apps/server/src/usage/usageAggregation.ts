@@ -77,6 +77,25 @@ export interface AggregateOptions {
   readonly untilTimeMs?: number;
 }
 
+type MappableRecord = Pick<UsageRecord, "model" | "rateModel"> & {
+  readonly provider: UsageRecord["provider"] | undefined;
+};
+
+// Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
+export function mapUsageRecordModel<R extends MappableRecord>(
+  record: R,
+  options: Pick<AggregateOptions, "rates" | "modelAliases" | "rateModel">,
+): R {
+  const model = options.modelAliases?.get(record.model);
+  if (model === undefined) return record;
+  const { rateModel: _rateModel, ...rest } = record;
+  const rateModel =
+    record.provider === undefined || lookupRate(options.rates, model) !== null
+      ? undefined
+      : options.rateModel?.(record.provider, model);
+  return (rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel }) as R;
+}
+
 export function usageTimestampFilter(
   options: Pick<
     AggregateOptions,
@@ -274,7 +293,7 @@ export class UsageAggregator {
 
   add(input: UsageRecord, sourcePath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
-    const record = this.#mapModel(input);
+    const record = mapUsageRecordModel(input, this.#options);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
@@ -366,18 +385,6 @@ export class UsageAggregator {
         record.totals.outputTokens;
     }
     if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
-  }
-
-  // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
-  #mapModel(record: UsageRecord): UsageRecord {
-    const model = this.#options.modelAliases?.get(record.model);
-    if (model === undefined) return record;
-    const { rateModel: _rateModel, ...rest } = record;
-    const rateModel =
-      lookupRate(this.#options.rates, model) === null
-        ? this.#options.rateModel?.(record.provider, model)
-        : undefined;
-    return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
   }
 
   // Time-ordered records usually reuse the previous bucket; avoid rebuilding its key.
