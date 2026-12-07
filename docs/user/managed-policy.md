@@ -141,13 +141,15 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 {
   "ui": {
     "hidden": ["git", "dev"],
-    "settingsSections": ["/settings/general", "/settings/appearance"]
+    "settingsSections": ["/settings/general", "/settings/appearance"],
+    "hiddenSettings": ["chatWidth"]
   }
 }
 ```
 
 - `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
+- `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings the Plana policy admin page offers can be hidden.
 - `shell`: `"plana"` shows Plana's property navigation; `"default"` (used when `shell` is left out) shows the T3 Code thread sidebar. A new policy drafted on the admin page starts with `"plana"` selected.
 
 ## Client settings

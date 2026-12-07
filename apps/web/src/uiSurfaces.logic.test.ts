@@ -20,6 +20,14 @@ describe("resolveUiSurfaces", () => {
     expect(ui.settingsSectionVisible("/settings/providers")).toBe(true);
   });
 
+  it("hides the Settings rows of the settings a policy hides", () => {
+    const ui = resolveUiSurfaces({ hiddenSettings: ["chatWidth", "defaultRuntimeMode"] });
+    expect(ui.settingRowVisible("chat-width")).toBe(false);
+    expect(ui.settingRowVisible("default-permissions")).toBe(false);
+    expect(ui.settingRowVisible("language")).toBe(true);
+    expect(ui.settingRowVisible(undefined)).toBe(true);
+  });
+
   it("lets a policy override Plana defaults with an explicit empty hidden list", () => {
     const ui = resolveUiSurfaces({ shell: "plana", hidden: [] });
     expect(ui.shell).toBe("plana");

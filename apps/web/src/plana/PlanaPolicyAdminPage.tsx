@@ -13,6 +13,8 @@ import {
 import {
   CheckIcon,
   CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
   KeyRoundIcon,
   LockIcon,
   LockOpenIcon,
@@ -48,6 +50,7 @@ import {
   saveControlPlaneSecret,
   validatePolicyDraft,
   withDraftSetting,
+  withSettingHidden,
   type ManagedSettingRow,
   type PolicyAdminDraft,
   type PolicyAdminScope,
@@ -67,6 +70,9 @@ function ManagedSettingRowView(props: {
   /** Org scope only: set or clear the org rule. */
   readonly onOrgChange: ((entry: ManagedPolicySetting | undefined) => void) | undefined;
   readonly onUserReset: (() => void) | undefined;
+  /** Org scope only, for rows with a Settings row to hide. */
+  readonly hidden: boolean;
+  readonly onHiddenChange: ((hidden: boolean) => void) | undefined;
 }): ReactNode {
   const { row, entry, currentValue, disabled } = props;
   const control = row.control;
@@ -84,6 +90,11 @@ function ManagedSettingRowView(props: {
               Inherited
             </Badge>
           )}
+          {props.hidden ? (
+            <Badge size="sm" variant="warning">
+              Hidden from users
+            </Badge>
+          ) : null}
         </div>
         <span className="text-xs text-muted-foreground">{row.description}</span>
       </div>
@@ -140,6 +151,19 @@ function ManagedSettingRowView(props: {
               <RotateCcwIcon className="size-3" />
             </Button>
           </>
+        ) : null}
+
+        {props.onHiddenChange ? (
+          <Button
+            aria-label={`${props.hidden ? "Show" : "Hide"} ${row.label}`}
+            onClick={() => props.onHiddenChange?.(!props.hidden)}
+            size="xs"
+            type="button"
+            variant={props.hidden ? "secondary" : "outline"}
+          >
+            {props.hidden ? <EyeOffIcon className="size-3" /> : <EyeIcon className="size-3" />}
+            {props.hidden ? "Hidden" : "Shown"}
+          </Button>
         ) : null}
 
         {props.onUserReset ? (
@@ -388,6 +412,14 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const updateOrgSetting = (row: ManagedSettingRow, entry: ManagedPolicySetting | undefined) => {
     setDraft((prev) => withDraftSetting(prev, row, entry));
   };
+
+  const hiddenProps = (row: ManagedSettingRow) => ({
+    hidden: draft.hiddenSettings.includes(row.key),
+    onHiddenChange:
+      scope === "org" && row.rowId !== null
+        ? (hidden: boolean) => setDraft((prev) => withSettingHidden(prev, row.key, hidden))
+        : undefined,
+  });
 
   return (
     <SettingsPageContainer>
@@ -698,6 +730,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                             : undefined
                         }
                         row={row}
+                        {...hiddenProps(row)}
                       />
                     );
                   })}
@@ -739,6 +772,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                           }
                           onUserReset={undefined}
                           row={row}
+                          {...hiddenProps(row)}
                         />
                       );
                     })}

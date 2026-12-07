@@ -47,6 +47,7 @@ export interface ManagedSettingRow {
   readonly key: string;
   readonly label: string;
   readonly description: string;
+  readonly rowId: string | null;
   readonly control: ManagedSettingControl;
 }
 
@@ -126,6 +127,8 @@ export interface PolicyAdminDraft {
   readonly supportUrl: string;
   readonly shell: UiShell;
   readonly hidden: ReadonlyArray<UiSurface>;
+  /** Setting keys whose Settings rows users do not see. */
+  readonly hiddenSettings: ReadonlyArray<string>;
   readonly maxRuntimeMode: RuntimeMode | "";
   readonly telemetryAllowed: boolean;
   readonly connectAllowed: boolean;
@@ -145,6 +148,7 @@ export function createInitialPolicyDraft(
     supportUrl: activePolicy?.supportUrl ?? "",
     shell: resolveUiShell(ui),
     hidden: [...effectiveHiddenSurfaces(ui)],
+    hiddenSettings: [...(activePolicy?.ui?.hiddenSettings ?? [])],
     maxRuntimeMode: activePolicy?.limits?.maxRuntimeMode ?? "",
     telemetryAllowed: activePolicy?.limits?.telemetry !== false,
     connectAllowed: activePolicy?.limits?.connect !== false,
@@ -153,6 +157,15 @@ export function createInitialPolicyDraft(
     settings:
       activePolicy === undefined ? { defaultTheme: { value: PLANA_THEME.id, locked: false } } : {},
   };
+}
+
+export function withSettingHidden(
+  draft: PolicyAdminDraft,
+  key: string,
+  hidden: boolean,
+): PolicyAdminDraft {
+  const rest = draft.hiddenSettings.filter((candidate) => candidate !== key);
+  return { ...draft, hiddenSettings: hidden ? [...rest, key] : rest };
 }
 
 /** Sets or, with `undefined`, clears the org rule for one setting row. */
@@ -204,6 +217,7 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
         : {}),
       shell: draft.shell,
       hidden: [...draft.hidden],
+      ...(draft.hiddenSettings.length > 0 ? { hiddenSettings: [...draft.hiddenSettings] } : {}),
     },
     ...(hasClientSettings ? { clientSettings: clientEntries } : {}),
     ...(hasLimits ? { limits: mergedLimits } : {}),
@@ -302,6 +316,7 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
     supportUrl: document.supportUrl ?? "",
     shell,
     hidden: [...effectiveHiddenSurfaces(document.ui)],
+    hiddenSettings: [...(document.ui?.hiddenSettings ?? [])],
     maxRuntimeMode: document.limits?.maxRuntimeMode ?? "",
     telemetryAllowed: document.limits?.telemetry !== false,
     connectAllowed: document.limits?.connect !== false,

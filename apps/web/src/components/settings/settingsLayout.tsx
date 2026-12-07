@@ -11,13 +11,20 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
   usePrimarySettingsAvailable,
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -317,7 +324,13 @@ function projectOverrides(
   });
 }
 
-export function SettingsRow({
+/** Rows the organization's policy hides render nothing, like their search entries. */
+export function SettingsRow(props: ComponentProps<typeof VisibleSettingsRow>) {
+  const { settingRowVisible } = usePrimaryUiSurfaces();
+  return settingRowVisible(props.id) ? <VisibleSettingsRow {...props} /> : null;
+}
+
+function VisibleSettingsRow({
   title,
   description,
   status,

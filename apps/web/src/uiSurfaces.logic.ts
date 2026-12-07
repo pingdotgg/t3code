@@ -10,21 +10,27 @@ import {
   type UiSurface,
 } from "@t3tools/contracts";
 
+import { hiddenSettingRowIds } from "./plana/policyAdminSettings";
+
 export { effectiveHiddenSurfaces, PLANA_DEFAULT_HIDDEN_SURFACES };
 
 export interface UiSurfaces {
   readonly shell: UiShell;
   readonly visible: (surface: UiSurface) => boolean;
   readonly settingsSectionVisible: (pathname: string) => boolean;
+  /** Whether a Settings row, by its search id, survives the policy's hidden settings. */
+  readonly settingRowVisible: (rowId: string | undefined) => boolean;
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
   const shell = resolveUiShell(ui);
   const hidden = effectiveHiddenSurfaces(ui);
+  const hiddenRows = hiddenSettingRowIds(ui?.hiddenSettings ?? []);
   return {
     shell,
     visible: (surface) => !hidden.includes(surface),
     settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),
+    settingRowVisible: (rowId) => rowId === undefined || !hiddenRows.has(rowId),
   };
 }
 

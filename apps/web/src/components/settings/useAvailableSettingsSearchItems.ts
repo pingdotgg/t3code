@@ -88,7 +88,7 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
-  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const { settingsSectionVisible, settingRowVisible } = usePrimaryUiSurfaces();
   return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
@@ -105,5 +105,5 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
-  }).filter((item) => settingsSectionVisible(item.to));
+  }).filter((item) => settingsSectionVisible(item.to) && settingRowVisible(item.id));
 }

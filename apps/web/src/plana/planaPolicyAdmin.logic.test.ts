@@ -8,6 +8,7 @@ import {
   policyDocumentToDraft,
   resolvePreviewRows,
   validatePolicyDraft,
+  withSettingHidden,
 } from "./planaPolicyAdmin.logic";
 
 describe("planaPolicyAdmin.logic", () => {
@@ -98,6 +99,16 @@ describe("planaPolicyAdmin.logic", () => {
       const edited = draftToPolicyDocument({ ...policyDocumentToDraft(themed), supportUrl: "x" });
       expect(edited.settings).toEqual(themed.settings);
     }
+  });
+
+  it("publishes and reloads the settings an admin hides", () => {
+    const draft = withSettingHidden(createInitialPolicyDraft(undefined), "chatWidth", true);
+    expect(validatePolicyDraft(draft)).toBeUndefined();
+    const doc = draftToPolicyDocument(draft);
+    expect(doc.ui?.hiddenSettings).toEqual(["chatWidth"]);
+    expect(policyDocumentToDraft(doc).hiddenSettings).toEqual(["chatWidth"]);
+    const shown = draftToPolicyDocument(withSettingHidden(draft, "chatWidth", false));
+    expect(shown.ui?.hiddenSettings).toBeUndefined();
   });
 
   it("offers only values the policy validators accept", () => {

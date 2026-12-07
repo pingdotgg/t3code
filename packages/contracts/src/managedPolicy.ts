@@ -117,6 +117,8 @@ export const ManagedPolicyUi = Schema.Struct({
   hidden: Schema.optionalKey(Schema.Array(UiSurface)),
   /** Only these Settings paths (e.g. `"/settings/appearance"`) are shown and reachable. */
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
+  /** Setting keys, such as `"chatWidth"`, whose Settings row and search entry are hidden. */
+  hiddenSettings: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 
