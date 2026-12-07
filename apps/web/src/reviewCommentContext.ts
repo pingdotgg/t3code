@@ -501,7 +501,7 @@ export function buildDiffReviewComment(input: {
 }
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
     return "";
   }
   if (comment.diff.trim().length === 0) {
