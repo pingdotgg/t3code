@@ -987,7 +987,7 @@ const make = Effect.gen(function* () {
           shells.filter(
             (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
           ),
-          (shell) => settle(shell.id),
+          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
         yield* threads.streamDomainEvents.pipe(
@@ -1004,7 +1004,8 @@ const make = Effect.gen(function* () {
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
             ),
           ),
-          Stream.runForEach(settle),
+          // Each thread settles on its own fiber: one stalled move must not hold up the others.
+          Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
         );
       }).pipe(Effect.ignoreCause({ log: true })),
     );
