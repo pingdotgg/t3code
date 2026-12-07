@@ -36,6 +36,7 @@ import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
+  type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
   withPullRequestUrlHost,

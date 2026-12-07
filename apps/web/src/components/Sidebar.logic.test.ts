@@ -1,6 +1,9 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  isThreadWorking as isSidebarThreadWorking,
+  sortInboxThreadsByReturn,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
@@ -17,7 +20,6 @@ import {
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
-  sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
@@ -660,8 +662,7 @@ describe("Working shelf (beta)", () => {
           activeOrder: originalOrder,
           pinnedKeysById: keysById,
           activeKeysById: keysById,
-          reorderableKeys: writable.draggableThreadKeys,
-          activeReorderableKeys: writable.activeReorderableThreadKeys,
+          reorderableKeys: writable,
         });
         const assignments =
           plan.kind === "move-active" || plan.kind === "reorder-pinned"
@@ -695,41 +696,19 @@ describe("Working shelf (beta)", () => {
         expect(result.assignments.map(({ id }) => id)).toEqual([keyOf(moved)]);
         expect(result.actualOrder).toEqual(result.targetOrder);
       });
-    });
 
-    it("only changes lifecycle when the inbox is time-ordered", () => {
-      const base = {
-        pinnedOrder: ["p1"],
-        pinnedKeysById: new Map([["p1", "m"]]),
-        activeOrder: ["a1", "a2"],
-        activeKeysById: new Map([
-          ["a1", "f"],
-          ["a2", "t"],
-        ]),
-        activeTimeOrdered: true,
-      };
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "a1",
-          activeSection: "active",
-          target: { section: "active", pinnedOrder: ["p1"], activeOrder: ["a2", "a1"] },
-        }),
-      ).toEqual({ kind: "none" });
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "p1",
-          activeSection: "pinned",
-          target: { section: "active", pinnedOrder: [], activeOrder: ["a1", "p1", "a2"] },
-        }),
-      ).toEqual({
-        kind: "move-active",
-        order: null,
-        assignments: [],
-        unpin: true,
-        unsettle: false,
-        unsnooze: false,
+      it("splits matching pin keys without writing to the offline environment", () => {
+        const offline = thread("a", offlineEnvironmentId, "m");
+        const online = thread("b", onlineEnvironmentId, "m");
+        const moved = thread("c", onlineEnvironmentId, "z");
+        const result = planDrop({
+          section: "pinned",
+          rows: [offline, online, moved],
+          moved,
+          order: [offline, moved, online],
+        });
+        expect(result.assignments.map(({ id }) => id)).toEqual([keyOf(moved), keyOf(online)]);
+        expect(result.actualOrder).toEqual(result.targetOrder);
       });
     });
   });

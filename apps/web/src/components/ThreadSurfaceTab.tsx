@@ -128,7 +128,12 @@ import {
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
 } from "./pullRequest/pullRequestDetail.logic";
-import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
+import { trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
+import {
+  loadIssueDetailPanel,
+  loadPullRequestDetailPanel,
+  loadThreadPullRequestsPanel,
+} from "./chat/rightPanelSurfacePreload";
 import { RightPanelTabs } from "./RightPanelTabs";
 import {
   PersistentThreadTerminalDrawer,
@@ -153,14 +158,9 @@ const DevicePanel = lazy(() =>
   import("./device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("./files/FilePreviewPanel"));
-const PullRequestDetailPanel = lazy(() =>
-  import("./pullRequest/PullRequestDetailPanel").then((module) => ({
-    default: module.PullRequestDetailPanel,
-  })),
-);
-const IssueDetailPanel = lazy(() =>
-  import("./issue/IssueDetailPanel").then((module) => ({ default: module.IssueDetailPanel })),
-);
+const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
+const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
+const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 const EMPTY_PENDING: ReadonlySet<string> = new Set();
 const noop = () => undefined;
@@ -622,6 +622,7 @@ function ThreadSurfacePane({
         }
       }}
       onCloseSurface={close}
+      onKeepFile={(relativePath) => useRightPanelStore.getState().keepFile(threadRef, relativePath)}
       onCloseSelectedSurfaces={noop}
       onOpenInMainView={openInMainView}
       onRenameDevice={(id, title) =>
@@ -959,7 +960,11 @@ function ThreadSurfaceContent({
       );
 
     case "pull-requests":
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
     case "device":
       return (
         <Suspense fallback={null}>
@@ -1007,8 +1012,8 @@ function ThreadSurfaceContent({
             {...(attachment ? { attachment } : {})}
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-            onOpenFile={(relativePath) =>
-              useRightPanelStore.getState().openFile(threadRef, relativePath)
+            onOpenFile={(relativePath, tabMode) =>
+              useRightPanelStore.getState().openFile(threadRef, relativePath, undefined, tabMode)
             }
             onAttachFile={bridge?.attachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>

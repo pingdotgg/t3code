@@ -40,6 +40,7 @@ import {
   type ToolGroupSummaryKind,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
+  workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -269,6 +270,7 @@ export function liveWorkEntryLabel(
   workspaceRoot: string | undefined,
   active: boolean,
   resolve: MessageResolver = m,
+  windowsHost = false,
 ) {
   const status = liveActivityToolStatus(entry.toolLifecycleStatus, active);
   if (entry.itemType === "reasoning") {
@@ -285,7 +287,7 @@ export function liveWorkEntryLabel(
   if (toolPresentation) return toolPresentation.displayName;
   const command = entry.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    const program = commandProgramName(command, windowsHost);
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
     }
@@ -1291,25 +1293,6 @@ function failedTimelineRunIds(
   return failed;
 }
 
-/** Usage-limit pauses keep their tool groups; any other failure itemizes the run's work. */
-function itemizedFailedRunIds(
-  entries: ReadonlyArray<TimelineEntry>,
-  failedRunIds: ReadonlySet<RunId>,
-  usageLimitRunId: RunId | null,
-) {
-  const usageLimited = new Set<RunId>(usageLimitRunId ? [usageLimitRunId] : []);
-  const otherFailures = new Set<RunId>();
-  for (const entry of entries) {
-    const item = timelineEntryFailedItem(entry);
-    if (item?.runId) {
-      (item.failure.class === "usage_limit" ? usageLimited : otherFailures).add(item.runId);
-    }
-  }
-  return new Set(
-    [...failedRunIds].filter((runId) => !usageLimited.has(runId) || otherFailures.has(runId)),
-  );
-}
-
 function isBlankSettledReply(message: ChatMessage): boolean {
   return (
     message.role === "assistant" &&
@@ -1369,25 +1352,49 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
   return turnItemFoldReplyEntry(entry.kind === "event" ? entry.projectedItem.item : undefined);
 }
 
+interface TurnGroup {
+  entries: Array<TimelineEntry>;
+  /** An imported V1 turn, keyed by its prompt instead of a run. */
+  runless: boolean;
+  // Entry timestamps omit startup and can collapse steered turns to an instant.
+  startBoundary: string | null;
+  anchorEntryId: string;
+  /**
+   * Each steer after the turn has produced output starts a new segment at
+   * this index into `entries`, so the steer sits between the work it split.
+   */
+  steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
+}
+
 /**
- * Replies the shared fold rules keep visible in settled turns. Pass the entries
- * before tool visibility filtering: hidden tools still count as work.
+ * Groups each turn's output under the run it folds with. `foldRunId` picks the
+ * entries that take part. Also returns the last prompt's runless key.
  */
-function deriveFoldRetainedAssistantEntryIds(
+function groupTimelineEntriesByTurn(
   timelineEntries: ReadonlyArray<TimelineEntry>,
-): ReadonlySet<string> {
+  foldRunId: (
+    entry: TimelineEntry,
+    runlessKey: RunId | null,
+    responseKey: RunId | null,
+  ) => RunId | null = timelineEntryFoldRunId,
+): { groupsByRunId: Map<RunId, TurnGroup>; runlessKey: RunId | null } {
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of timelineEntries.entries()) {
     if (!timelineEntryStartsResponse(entry)) continue;
     const runId = responseBoundaryRunId(entry);
     if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
   }
-  // Each turn's entries in order; a steer that splits output is kept as a marker between them.
-  const groupsByRunId = new Map<RunId, { entries: TimelineEntry[]; steerStarts: number[] }>();
+  const groupsByRunId = new Map<RunId, TurnGroup>();
+  // Key runless responses per prompt to prevent V2 runs unfolding imported turns.
   let runlessKey: RunId | null = null;
   let responseKey: RunId | null = null;
+  let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   for (const [index, entry] of timelineEntries.entries()) {
     if (timelineEntryStartsResponse(entry)) {
+      const nextEntry = timelineEntries[index + 1];
+      pendingBoundary = nextEntry
+        ? { createdAt: entry.createdAt, anchorEntryId: nextEntry.id }
+        : null;
       const boundaryRunId = responseBoundaryRunId(entry);
       runlessKey = boundaryRunId == null ? runlessTurnFoldRunId(entry.id) : null;
       responseKey = boundaryRunId ?? runlessKey;
@@ -1398,16 +1405,17 @@ function deriveFoldRetainedAssistantEntryIds(
       const group = steerRunId === null ? undefined : groupsByRunId.get(steerRunId);
       if (group !== undefined && group.entries.length > 0) {
         // Back-to-back steers split once, after the last of them.
-        if (group.steerStarts.at(-1) === group.entries.length) group.steerStarts.pop();
-        group.steerStarts.push(group.entries.length);
+        if (group.steerSegments.at(-1)?.startIndex === group.entries.length) {
+          group.steerSegments.pop();
+        }
+        group.steerSegments.push({ startIndex: group.entries.length, steer: entry });
       }
       continue;
     }
-    // Cards and events that never fold are still work in the response they sit in.
-    const ownRunId =
-      timelineEntryFoldRunId(entry, runlessKey) ??
-      (entry.kind === "work" || entry.kind === "message" ? null : responseKey);
-    if (!ownRunId) continue;
+    const ownRunId = foldRunId(entry, runlessKey, responseKey);
+    if (!ownRunId) {
+      continue;
+    }
     // Resumed subagents keep their position and fold with their original turn.
     const runId =
       responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
@@ -1415,20 +1423,46 @@ function deriveFoldRetainedAssistantEntryIds(
         : ownRunId;
     let group = groupsByRunId.get(runId);
     if (!group) {
-      group = { entries: [], steerStarts: [] };
+      group = {
+        entries: [],
+        runless: runId === runlessKey,
+        startBoundary: pendingBoundary?.createdAt ?? null,
+        anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
+        steerSegments: [],
+      };
+      pendingBoundary = null;
       groupsByRunId.set(runId, group);
     }
     group.entries.push(entry);
   }
+  return { groupsByRunId, runlessKey };
+}
+
+function turnGroupIsStreaming(group: TurnGroup): boolean {
+  return group.entries.some((entry) => entry.kind === "message" && entry.message.streaming);
+}
+
+/**
+ * Replies the shared fold rules keep visible in settled turns. Pass the entries
+ * before tool visibility filtering: hidden tools still count as work.
+ */
+function deriveFoldRetainedAssistantEntryIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlySet<string> {
+  // Cards and events that never fold are still work in the response they sit in.
+  const { groupsByRunId } = groupTimelineEntriesByTurn(
+    timelineEntries,
+    (entry, runlessKey, responseKey) =>
+      timelineEntryFoldRunId(entry, runlessKey) ??
+      (entry.kind === "work" || entry.kind === "message" ? null : responseKey),
+  );
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {
-    if (group.entries.some((entry) => entry.kind === "message" && entry.message.streaming)) {
-      continue;
-    }
-    const steerStarts = new Set(group.steerStarts);
+    if (turnGroupIsStreaming(group)) continue;
+    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
-      if (steerStarts.has(index)) replies.push({ kind: "steer" });
+      if (steerIndexes.has(index)) replies.push({ kind: "steer" });
       const entry = group.entries[index];
       const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
       if (reply !== null) replies.push(reply);
@@ -1805,8 +1839,42 @@ function deriveMainTurnFolds(input: {
  * and work still in progress stay visible. A stopped, failed or limited turn
  * folds the same way and names how it ended. A prompt without a run (a
  */
+function deriveStandaloneTrailingWorkEntryIds(input: {
+  turnGroups: ReturnType<typeof groupTimelineEntriesByTurn>;
+  terminalAssistantMessageIds: ReadonlySet<string>;
+  unfoldedRunIds: ReadonlySet<RunId>;
+  runlessWorkActive: boolean;
+}): ReadonlySet<string> {
+  const standaloneIds = new Set<string>();
+  for (const [runId, group] of input.turnGroups.groupsByRunId) {
+    if (
+      input.unfoldedRunIds.has(runId) ||
+      (input.runlessWorkActive && runId === input.turnGroups.runlessKey) ||
+      turnGroupIsStreaming(group)
+    ) {
+      continue;
+    }
+    const terminalEntryIndex = group.entries.findLastIndex(
+      (entry) =>
+        entry.kind === "message" && input.terminalAssistantMessageIds.has(entry.message.id),
+    );
+    if (terminalEntryIndex < 0) continue;
+    for (let index = terminalEntryIndex + 1; index < group.entries.length; index += 1) {
+      const entry = group.entries[index]!;
+      if (
+        entry.kind === "work" &&
+        !timelineEntryIsCompaction(entry) &&
+        !workEntryIsFoldableTrailingActivity(entry.entry)
+      ) {
+        standaloneIds.add(entry.id);
+      }
+    }
+  }
+  return standaloneIds;
+}
 function deriveTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
+  turnGroups?: ReturnType<typeof groupTimelineEntriesByTurn>;
   terminalAssistantMessageIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
   unfoldedRunIds: ReadonlySet<RunId>;
@@ -1994,9 +2062,7 @@ function deriveTurnFolds(input: {
       if (isInterruptResult && hasCompactionStop) continue;
       const isFoldableTrailingActivity =
         isInterruptResult ||
-        (entry.kind === "work" &&
-          entry.entry.toolLifecycleStatus !== "inProgress" &&
-          !workEntryDisplayIndicatesToolFailure(entry.entry));
+        (entry.kind === "work" && workEntryIsFoldableTrailingActivity(entry.entry));
       if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
         continue;
       }
@@ -2008,6 +2074,7 @@ function deriveTurnFolds(input: {
       ) {
         continue;
       }
+      if (timelineEntryFailedItem(entry) !== null) continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
       hiddenEntryIds.add(entry.id);
@@ -2630,8 +2697,8 @@ function deriveTimelineTurnFolds(
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
-  const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
+  const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
     timelineEntries,
     unsettledRunId,
@@ -2680,7 +2747,6 @@ export function deriveMessagesTimelineRows(
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     childApprovalThreadIds?: ReadonlySet<ThreadId>;
     latestRun?: TimelineLatestRun | null;
-    /** The usage-limited run whose failure row the recovery notice replaces. */
     usageLimitRunId?: RunId | null;
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
@@ -2740,11 +2806,6 @@ export function deriveMessagesTimelineRows(
   const nextRows: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
-  const itemizedRunIds = itemizedFailedRunIds(
-    timelineEntries,
-    failedRunIds,
-    input.usageLimitRunId ?? null,
-  );
   const stoppedRunIds = stoppedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   // A standalone `/compact` and the compaction its run reports are one row.
   const compactionByRunId = new Map<RunId, WorkLogEntry>();
@@ -2782,8 +2843,10 @@ export function deriveMessagesTimelineRows(
           ...retainedAssistantReplyIds,
           ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
         ]);
+  const turnGroups =
+    input.toolCallVisibility === "zen" ? null : groupTimelineEntriesByTurn(timelineEntries);
   const turnFolds =
-    input.toolCallVisibility === "zen"
+    turnGroups === null
       ? new Map<string, TurnFold>()
       : input.turnWorkFold !== true
         ? deriveMainTurnFolds({
@@ -2798,6 +2861,7 @@ export function deriveMessagesTimelineRows(
           })
         : deriveTurnFolds({
             timelineEntries: timelineEntries,
+            turnGroups,
             terminalAssistantMessageIds,
             latestRun: input.latestRun ?? null,
             unfoldedRunIds: activeVisualResponseRunIds,
@@ -2810,6 +2874,15 @@ export function deriveMessagesTimelineRows(
             durationRowForBareReply: input.toolCallVisibility !== "hideAll",
             resolve,
           });
+  const standaloneTrailingWorkEntryIds =
+    turnGroups === null
+      ? new Set<string>()
+      : deriveStandaloneTrailingWorkEntryIds({
+          turnGroups,
+          terminalAssistantMessageIds,
+          unfoldedRunIds: activeVisualResponseRunIds,
+          runlessWorkActive,
+        });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
   const turnFoldExpanded = (fold: TurnFold) =>
     (input.expandedRunIds?.has(fold.runId) ?? false) !== turnFoldStartsOpen(fold.ending);
@@ -3274,7 +3347,6 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "work") {
       if (
         isPendingApproval(timelineEntry.entry) ||
-        (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
@@ -3295,37 +3367,47 @@ export function deriveMessagesTimelineRows(
       }
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
-      while (cursor < rowEntries.length) {
-        const nextEntry = rowEntries[cursor];
-        if (
-          !nextEntry ||
-          nextEntry.kind !== "work" ||
-          isHiddenDeferredTurnAnchor(nextEntry.entry) ||
-          nextEntry.entry.sourceActivityKind === "context-compaction" ||
-          (nextEntry.entry.itemType === "error" &&
-            nextEntry.entry.toolLifecycleStatus === "failed") ||
-          nextEntry.entry.tone === "error" ||
-          nextEntry.entry.sourceActivityKind === "runtime.error" ||
-          nextEntry.entry.itemType === "system_notice" ||
-          nextEntry.entry.itemType === "notification" ||
-          nextEntry.entry.itemType === "todo_list" ||
-          nextEntry.entry.questionAnswer !== undefined ||
-          isPendingApproval(nextEntry.entry) ||
-          activeWorkEntryIds.has(nextEntry.id) ||
-          collapsedEntryIds.has(nextEntry.id) ||
-          collapsedSupersededEntryIds.has(nextEntry.id) ||
-          foldsByAnchorEntryId.has(nextEntry.id) ||
-          supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
-          (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
-          nextEntry.attempt?.id !== timelineEntry.attempt?.id
-        ) {
-          break;
+      if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
+        while (cursor < rowEntries.length) {
+          const nextEntry = rowEntries[cursor];
+          if (
+            !nextEntry ||
+            nextEntry.kind !== "work" ||
+            standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
+            isHiddenDeferredTurnAnchor(nextEntry.entry) ||
+            nextEntry.entry.sourceActivityKind === "context-compaction" ||
+            (nextEntry.entry.itemType === "error" &&
+              nextEntry.entry.toolLifecycleStatus === "failed") ||
+            nextEntry.entry.tone === "error" ||
+            nextEntry.entry.sourceActivityKind === "runtime.error" ||
+            nextEntry.entry.itemType === "system_notice" ||
+            nextEntry.entry.itemType === "notification" ||
+            nextEntry.entry.itemType === "todo_list" ||
+            nextEntry.entry.questionAnswer !== undefined ||
+            isPendingApproval(nextEntry.entry) ||
+            activeWorkEntryIds.has(nextEntry.id) ||
+            collapsedEntryIds.has(nextEntry.id) ||
+            collapsedSupersededEntryIds.has(nextEntry.id) ||
+            foldsByAnchorEntryId.has(nextEntry.id) ||
+            supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
+            (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
+            nextEntry.attempt?.id !== timelineEntry.attempt?.id
+          ) {
+            break;
+          }
+          groupedEntries.push(nextEntry.entry);
+          cursor += 1;
         }
-        groupedEntries.push(nextEntry.entry);
-        cursor += 1;
       }
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
-        workEntryIsVisibleInGroup(entry, workEntryIsInActiveRun(entry)),
+        workEntryIsVisibleInGroup(
+          entry,
+          workEntryIsInActiveRun(entry) ||
+            (entry.toolLifecycleStatus === "inProgress" &&
+              entry.runId != null &&
+              entry.runId !== unsettledRunId &&
+              failedRunIds.has(entry.runId)),
+        ),
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);

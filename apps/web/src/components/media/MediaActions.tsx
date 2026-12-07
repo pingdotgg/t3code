@@ -106,6 +106,12 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const copyImage = async () => {
     assertCanReadMedia();
+    const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+    if (desktop) {
+      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      return;
+    }
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
