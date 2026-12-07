@@ -242,13 +242,13 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
-/** Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised. */
+/** Auto is offered only where the session advertises agy's own Auto; omitted mode state leaves the last answer intact. */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
-): ReadonlyArray<RuntimeMode> {
-  return parseSessionModeState(sessionSetupResult)?.availableModes.some(
-    (mode) => mode.id === "auto",
-  )
+): ReadonlyArray<RuntimeMode> | undefined {
+  const modeState = parseSessionModeState(sessionSetupResult);
+  if (modeState === undefined) return undefined;
+  return modeState.availableModes.some((mode) => mode.id === "auto")
     ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
@@ -560,7 +560,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             defaultModel: defaultModelSlug,
             authoritative,
           }),
-          supportedRuntimeModes,
+          ...(supportedRuntimeModes !== undefined ? { supportedRuntimeModes } : {}),
           supportsTextGeneration,
           ...(cwd
             ? {
@@ -581,7 +581,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState;
       return [draft.supportedRuntimeModes, next] as const;
     });
-    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (supportedRuntimeModes !== undefined) {
+      yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    }
     if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
   });
 
