@@ -7,7 +7,9 @@ import * as Schema from "effect/Schema";
 
 import { AppNoDeps } from "../App.ts";
 import { ShellState } from "../../model.ts";
+import { loadLocale } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { memoryShell } from "../../services/T3Server.test-fixtures.ts";
 
@@ -99,4 +101,25 @@ it.effect("a link to another host's repository names its host and offers a clone
       }),
     ),
   ),
+);
+
+it.effect("the too-long prompt error uses the app language's thousands separator", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("Could not open the link")).toExist();
+    // The catalog is a lazy chunk; load it here so the switch does not race the import.
+    yield* loadLocale("de");
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ language: "de" });
+    yield* router.replace(AppRoute.NewThread({ search: { prompt: "x".repeat(8_001) } }));
+    yield* play
+      .expect(
+        Locator.text(
+          "Dieser Prompt ist länger als 8.000 Zeichen, daher hat T3 Code ihn nicht geöffnet.",
+        ),
+      )
+      .toExist();
+    yield* settings.updateClientSettings({ language: "en" });
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/new?pr=not-a-pull-request" }))),
 );

@@ -26,6 +26,7 @@ import {
   currentLocale,
   DEFAULT_LOCALE,
   loadLocale,
+  localeOf,
   messagesFor,
   resolveUiLocale,
 } from "../i18n/messages.ts";
@@ -332,10 +333,10 @@ const threadLinkPromptOf = (
 ): { readonly clean: AppRoute; readonly request: Partial<AppModel> } | null => {
   if (route._tag !== "EnvironmentThread" || route.search.prompt === undefined) return null;
   const clean = AppRoute.EnvironmentThread({ params: route.params, search: {} });
-  const parsed = parseThreadLinkPrompt(
-    promptLinkSearch({ prompt: route.search.prompt }),
-    messagesFor(model.locale),
-  );
+  const m = messagesFor(model.locale);
+  const parsed = parseThreadLinkPrompt(promptLinkSearch({ prompt: route.search.prompt }), m, {
+    locale: localeOf(m),
+  });
   const threadAsk = !parsed.ok
     ? ThreadAsk.LinkedPromptFailed({ message: parsed.error })
     : parsed.value === null

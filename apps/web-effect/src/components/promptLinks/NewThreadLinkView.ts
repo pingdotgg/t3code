@@ -29,7 +29,7 @@ import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { ProjectItem, ThreadItem } from "../../model.ts";
 import { AppRoute, DraftId, threadRoute } from "../../routes.ts";
@@ -655,7 +655,7 @@ const NewThreadLinkViewBase = Html.component({
   },
   view: (h, model) => {
     const m = messagesFor(h.props.locale);
-    const result = parseNewThreadLink(h.props.search, m);
+    const result = parseNewThreadLink(h.props.search, m, { locale: localeOf(m) });
     const couldNotOpen = m(msg("Could not open the link"));
     if (!result.ok) return linkPage(h, { title: couldNotOpen, description: result.error });
     const repository = repositoryName(model.repository);

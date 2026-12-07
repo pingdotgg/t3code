@@ -13,7 +13,7 @@ import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { currentLocale, messagesFor } from "../../i18n/messages.ts";
+import { currentLocale, localeOf, messagesFor } from "../../i18n/messages.ts";
 import {
   Alert,
   AlertDescription,
@@ -47,7 +47,7 @@ function summarize(
   };
   const url = new URL(appPath, "https://app.invalid");
   if (url.pathname !== "/new") {
-    const prompt = parseThreadLinkPrompt(url.search, m);
+    const prompt = parseThreadLinkPrompt(url.search, m, { locale: localeOf(m) });
     if (!prompt.ok) return prompt;
     return {
       ok: true,
@@ -68,7 +68,7 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, m);
+  const link = parseNewThreadLink(url.search, m, { locale: localeOf(m) });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
     const { repository, number } = link.value.pullRequest;
