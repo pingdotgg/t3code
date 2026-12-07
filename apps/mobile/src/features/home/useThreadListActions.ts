@@ -667,6 +667,8 @@ export function useThreadListActions(): {
   };
   const unpinThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not unpin thread")))) return false;
+    // Another client already unpinned it; an undo would pin a thread this action never changed.
+    if (thread.pinnedAt == null) return true;
     if (!environmentConfigLoaded(thread.environmentId)) {
       Dialog.alert(
         m(msg("Could not unpin thread")),
