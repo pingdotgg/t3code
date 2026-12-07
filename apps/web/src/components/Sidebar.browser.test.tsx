@@ -840,15 +840,15 @@ describe("sidebar thread card layout", () => {
           ],
           issues: [
             {
-              tracker: IssueTrackerKind.make("github"),
-              host: "github.com",
-              scope: "pingdotgg/t3code",
-              key: "123",
+              tracker: IssueTrackerKind.make("linear"),
+              host: "linear.app",
+              scope: "example",
+              key: "ABCDE-1234",
               projectId: shortProject.id,
-              url: "https://github.com/pingdotgg/t3code/issues/123",
+              url: "https://linear.app/example/issue/ABCDE-1234",
               source: "manual" as const,
               linkedAt: "2026-01-01T00:00:00.000Z",
-              displayKey: "#123",
+              displayKey: "ABCDE-1234",
               title: "Login redirect loops",
             },
           ],
@@ -908,6 +908,21 @@ describe("sidebar thread card layout", () => {
         ("reserved" in row ? row.reserved : heights)[index],
       );
       expect(overflowingParts(card), state).toEqual([]);
+      const issueKey = card.querySelector<HTMLElement>(
+        '[aria-label^="Issue ABCDE-1234"] span > span',
+      );
+      // The key shows in full unless every flexible item on its line is already at its minimum.
+      if (issueKey && issueKey.scrollWidth > issueKey.clientWidth) {
+        const line = issueKey.closest("button")!.parentElement!;
+        const roomLeft = [...line.children]
+          .filter((child) => child.classList.contains("basis-0"))
+          .map(
+            (child) =>
+              child.getBoundingClientRect().width / scale -
+              (Number.parseFloat(getComputedStyle(child).minWidth) || 0),
+          );
+        expect(Math.max(0, ...roomLeft), `${state}: issue key clipped`).toBeLessThan(0.5);
+      }
       if ("top" in layout && layout.top.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
         expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
