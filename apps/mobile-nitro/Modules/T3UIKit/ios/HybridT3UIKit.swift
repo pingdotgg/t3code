@@ -453,6 +453,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func preloadSymbols(symbols: [SymbolPreload]) throws {
+    MainActor.assumeIsolated { HybridSymbolIconView.preload(symbols) }
+  }
+
   func rasterizeSvg(svg: String, pixelSize: Double) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
