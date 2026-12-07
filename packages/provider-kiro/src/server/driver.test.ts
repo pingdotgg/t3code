@@ -10,7 +10,12 @@ describe("KiroDriver", () => {
     });
     assert.deepEqual(
       kiroAuthFromWhoami({ code: 0, stdout: '{"accountType":"ApiKey","email":null}\n' }, {}),
-      { status: "authenticated", type: "api_key", label: "Kiro API key" },
+      {
+        status: "authenticated",
+        type: "api_key",
+        label: "Kiro API key",
+        emailUnavailable: "A Kiro API key names no account email.",
+      },
     );
     assert.deepEqual(
       kiroAuthFromWhoami(

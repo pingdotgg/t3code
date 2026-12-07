@@ -195,12 +195,19 @@ export function kiroAuthFromWhoami(
   const firstLine = output.stdout.trimStart().split("\n", 1)[0] ?? "";
   const account = Option.getOrUndefined(decodeKiroWhoami(firstLine.trim()));
   if (account?.accountType === "ApiKey" || environment[KIRO_API_KEY_ENV]?.trim()) {
-    return { status: "authenticated", type: "api_key", label: "Kiro API key" };
+    return {
+      status: "authenticated",
+      type: "api_key",
+      label: "Kiro API key",
+      emailUnavailable: "A Kiro API key names no account email.",
+    };
   }
   return {
     status: "authenticated",
     label: "Kiro account",
-    ...(account?.email ? { email: account.email } : {}),
+    ...(account?.email
+      ? { email: account.email }
+      : { emailUnavailable: "kiro-cli whoami names no email for this sign-in." }),
   };
 }
 
