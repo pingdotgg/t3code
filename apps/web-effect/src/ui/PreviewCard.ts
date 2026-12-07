@@ -92,6 +92,7 @@ export const Root = Html.component({
         TrackHoverIntent({
           trigger: attrSelector("id", trigger),
           group: "data-preview-card-trigger",
+          submenu: false,
         }).pipe(Mount.map(fromHoverIntent)),
       ),
     );

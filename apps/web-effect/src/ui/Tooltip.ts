@@ -237,6 +237,7 @@ export const Root = Html.component({
         TrackHoverIntent({
           trigger: attrSelector("data-hover-intent-trigger", tripId),
           group: null,
+          submenu: false,
         }).pipe(Mount.map(fromHoverIntent)),
       ),
     );
