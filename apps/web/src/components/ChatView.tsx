@@ -94,6 +94,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
+  type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -186,10 +187,10 @@ import {
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestTaskList,
-  findRevertCheckpoint,
   isLatestRunSettled,
   type TimelineEntry,
 } from "../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
@@ -210,10 +211,8 @@ import {
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
-import {
-  ThreadPreviewMiniPlayer,
-  useThreadPreviewCanvasSource,
-} from "./preview/ThreadPreviewMiniPlayer";
+import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
+import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
 import {
   createChatCanvasStore,
   resolveChatCanvasModel,
@@ -234,7 +233,6 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
-import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
@@ -686,11 +684,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const hasDeferredTurnWork = serverVisibleTurnItems.some(
+    (row) => row.item.deferredWork?.deferredTurn === true,
+  );
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
-      (!shouldShowLoadEarlierControl(serverThreadHistory) && historyGaps.length === 0)
+      (!shouldShowLoadEarlierControl(serverThreadHistory) &&
+        historyGaps.length === 0 &&
+        !hasDeferredTurnWork)
     ) {
       return undefined;
     }
@@ -699,13 +702,14 @@ export default function ChatView(props: ChatViewProps) {
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       gaps: historyGaps,
-      onLoadEarlier: (throughEntryId) => {
+      onLoadEarlier: (throughEntryId, runId) => {
         void loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
           input: {
             threadId: routeThreadDetailRef.threadId,
             // This timeline draws gaps, so a target far back loads as the page around it.
             ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
+            ...(runId === undefined ? {} : { runId }),
           },
         });
       },
@@ -1222,11 +1226,6 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
-  // The run whose limit rows client-runtime hides (deriveUsageLimitNoticeRows).
-  const usageLimitRunId =
-    serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
-      ? (serverLatestRun?.runId ?? null)
-      : null;
   const timelineThreadError =
     limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
       ? null
@@ -1833,12 +1832,17 @@ export default function ChatView(props: ChatViewProps) {
           plans: serverProjection.plans,
         }),
   };
-  // The structure has no assistant or reasoning text, so those rows stay out of
-  // ChatView's own entries (anchoring, rewind, prompt history); ThreadTimeline
-  // renders every row from the live turn items.
-  const serverTimelineRows = serverVisibleTurnItems.filter(isCompleteTurnItemRow);
-  const hasStreamedTimelineRows =
-    isServerThread && serverTimelineRows.length !== serverVisibleTurnItems.length;
+  const needsChatViewWorkEntries =
+    timelineAnchorMessageId !== null || anchoredTimelineMessages.length > 0;
+  // ThreadTimeline derives the full work log. ChatView only needs work rows for scroll
+  // anchoring and feedback placement; otherwise keep user messages and question cards (for answer folding).
+  const serverTimelineRows = serverVisibleTurnItems.filter(
+    (row): row is OrchestrationV2ProjectedTurnItem =>
+      isCompleteTurnItemRow(row) &&
+      (needsChatViewWorkEntries ||
+        row.item.type === "user_message" ||
+        row.item.type === "user_input_request"),
+  );
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...timelineEntriesInput,
     visibleTurnItems: serverTimelineRows,
@@ -1861,7 +1865,6 @@ export default function ChatView(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
-  const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const {
@@ -1891,7 +1894,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
   const isDraftHeroState = resolveDraftHeroState({
     isLocalDraftThread,
-    hasTimelineEntries: !timelineEmpty,
+    hasTimelineEntries: draftTimelineEntries.length > 0,
     isWorking,
     draftHeroDockRequested,
     backgroundSubmissionPending,
@@ -1935,11 +1938,11 @@ export default function ChatView(props: ChatViewProps) {
       !threadRuntimeIsActive(serverThreadShell?.runtime),
     mutationId: workspaceMutationId,
   });
-  // Per thread: opening a thread with workspace changes reads a cached status again.
+  // Keyed by environment and checkout so threads sharing a checkout do not resubscribe status.
   const gitStatusRevision =
-    workspaceRevision.revision === null
+    workspaceRevision.revision === null || gitStatusCwd === null
       ? undefined
-      : `${activeThreadKey ?? ""}\u0000${workspaceRevision.revision}`;
+      : `${environmentId}\u0000${gitStatusCwd}\u0000${workspaceRevision.revision}`;
   const gitStatusQuery = {
     data: useAtomValue(
       gitStatusAtom
@@ -2258,8 +2261,9 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
+  const detailsCardThread = embedded ? null : activeThreadRef;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, activeThreadRef, "inline"),
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
@@ -2269,7 +2273,7 @@ export default function ChatView(props: ChatViewProps) {
       resolveChatCanvasModel({
         measurements: selectCanvasMeasurements(state, rightPanelOpen),
         detailsCardMeasurement: state.detailsCardMeasurement,
-        threadRef: activeThreadRef,
+        threadRef: detailsCardThread,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
       }).detailsCardMode,
@@ -2291,9 +2295,6 @@ export default function ChatView(props: ChatViewProps) {
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
-  const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(
-    activeThreadRef?.environmentId ?? null,
-  );
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
   const activeProjectRepository = sourceControlClients.repositorySelector(
@@ -2707,6 +2708,7 @@ export default function ChatView(props: ChatViewProps) {
     createBrowserSurface,
     createBrowserSurfaceStable,
     duplicateBrowserSurfaceStable,
+    keepFileSurfaceStable,
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
@@ -2720,8 +2722,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeRightPanelSurface,
     activePreviewState,
-    deviceState,
-    deviceStateLoaded,
+    serverSettings: serverConfig?.settings ?? null,
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
@@ -3827,11 +3828,7 @@ export default function ChatView(props: ChatViewProps) {
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {embedded ? null : (
-        <DeviceSetupDialogHost
-          threadKey={activeThreadKey}
-          threadRef={activeThreadRef}
-          state={deviceState}
-        />
+        <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
@@ -3879,7 +3876,11 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
-              activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              activeThreadLinkOrigin={
+                activeThreadShell?.linkOrigin == null
+                  ? null
+                  : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
+              }
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
@@ -3898,12 +3899,14 @@ export default function ChatView(props: ChatViewProps) {
             findOptions={{
               skills: timelineSkills,
               progressive: serverConfig?.threadFindProgressive === true,
+              serverSkills: serverConfig?.threadFindServerSkills === true,
+              providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
-            threadRef={activeThreadRef}
+            threadRef={detailsCardThread}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
@@ -4002,7 +4005,6 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
-                  usageLimitRunId={usageLimitRunId}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
@@ -4414,7 +4416,7 @@ export default function ChatView(props: ChatViewProps) {
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
-              <ThreadPreviewMiniPlayer
+              <ThreadPreviewMiniPlayerHost
                 key={`${activeThreadKey}:${previewMiniPlayerSourceKey(shownPreviewMiniPlayer.source)}`}
                 threadRef={activeThreadRef}
                 miniPlayer={shownPreviewMiniPlayer}
@@ -4568,6 +4570,7 @@ export default function ChatView(props: ChatViewProps) {
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
           terminalLabelsById={activeTerminalLabelsById}
           onActivate={activateRightPanelSurfaceStable}
+          onKeepFile={keepFileSurfaceStable}
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}

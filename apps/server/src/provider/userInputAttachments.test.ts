@@ -2307,6 +2307,39 @@ describe("question answer paths", () => {
           exact: "## Slide 1\nVisible slide text\nScreen-only text\nLayout layer\nForeign display",
         },
         {
+          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
+          ext: "odp",
+          parts: {
+            "content.xml":
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:presentation>' +
+              '<draw:page draw:name="One"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              '<draw:page draw:name="Two"><draw:frame><draw:text-box><text:p>Slide <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:text-box></draw:frame></draw:page>' +
+              "</office:presentation></office:body></office:document-content>",
+          },
+          expected: [],
+          exact: "## Slide 1\nSlide 1\n\n## Slide 2\nSlide 2",
+        },
+        {
+          // LibreOffice saves a slide number field in a PPTX shape with the same "<number>" text.
+          ext: "pptx",
+          parts: {
+            "ppt/presentation.xml":
+              '<presentation><sldIdLst><sldId r:id="a"/><sldId r:id="b"/></sldIdLst></presentation>',
+            "ppt/_rels/presentation.xml.rels":
+              '<Relationships><Relationship Id="a" Target="slides/a.xml"/><Relationship Id="b" Target="slides/b.xml"/></Relationships>',
+            "ppt/slides/a.xml":
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' +
+              '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Number"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Slide </a:t></a:r><a:fld id="{1}" type="slidenum"><a:t>&lt;number&gt;</a:t></a:fld></a:p></p:txBody></p:sp>' +
+              "</p:spTree></p:cSld></p:sld>",
+            "ppt/slides/b.xml":
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' +
+              '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Number"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Slide </a:t></a:r><a:fld id="{1}" type="slidenum"><a:t>7</a:t></a:fld></a:p></p:txBody></p:sp>' +
+              "</p:spTree></p:cSld></p:sld>",
+          },
+          expected: ["## Slide 1\nSlide 1", "## Slide 2\nSlide 7"],
+          absent: ["<number>"],
+        },
+        {
           ext: "ods",
           bounded: true,
           parts: {

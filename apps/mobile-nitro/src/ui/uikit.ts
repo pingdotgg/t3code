@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -262,7 +262,7 @@ export function confirmAction(input: {
 
 /** Puts `text` on the clipboard with apps/mobile's success haptic. */
 export function copyText(text: string): void {
-  t3Platform().copyText(text);
+  copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

@@ -188,7 +188,7 @@ const asksParent = (thread: OrchestrationV2ThreadShell) =>
  * environment's threads delegated to linked environments, with what each one, or its
  * own subagents, asks.
  */
-function pendingSubagentRequestsByThread(
+export function pendingSubagentRequestsByThread(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   delegated: ReadonlyArray<{
     readonly parentThreadId: ThreadId;
@@ -311,17 +311,22 @@ function sameQuietThreadShell(
   previous: EnvironmentThreadShell,
   next: EnvironmentThreadShell,
 ): boolean {
-  if (
-    previous.environmentId !== next.environmentId ||
-    previous.connectionPhase !== next.connectionPhase ||
-    previous.pendingSubagentRequest !== next.pendingSubagentRequest ||
-    previous.remoteWorking !== next.remoteWorking
-  ) {
-    return false;
-  }
-  const before = previous.source;
-  const after = next.source;
-  if (!threadRuntimeIsActive(next.runtime)) {
+  return (
+    previous.environmentId === next.environmentId &&
+    previous.connectionPhase === next.connectionPhase &&
+    previous.pendingSubagentRequest === next.pendingSubagentRequest &&
+    previous.remoteWorking === next.remoteWorking &&
+    sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime))
+  );
+}
+
+/** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
+export function sameQuietThread(
+  before: OrchestrationV2ThreadShell,
+  after: OrchestrationV2ThreadShell,
+  running: boolean,
+): boolean {
+  if (!running) {
     return sameData({ ...before, opens: after.opens }, after);
   }
   return (
