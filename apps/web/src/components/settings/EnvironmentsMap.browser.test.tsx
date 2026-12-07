@@ -269,6 +269,23 @@ function cutText(scene: Element): string[] {
   return cut;
 }
 
+/** Words the map breaks across lines inside a piece, where no space or hyphen allows it. */
+function brokenWords(scene: Element): string[] {
+  const broken: string[] = [];
+  const walker = document.createTreeWalker(scene, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? "";
+    for (const match of text.matchAll(/[^\s-]+-?/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+      if (tops.size > 1) broken.push(match[0]);
+    }
+  }
+  return broken;
+}
+
 describe("EnvironmentsMap text", () => {
   it.each([390, 1100, 1680])(
     "shows every name whole and names the hub a forwarded route goes through, at %ipx",
@@ -295,6 +312,7 @@ describe("EnvironmentsMap text", () => {
       await screen.getByRole("button", { name: "Show each machine on the map" }).click();
       await vi.waitFor(() => expect(scene.textContent).toContain("nasx1-ci-runner-wsl-06"));
       expect(cutText(scene)).toEqual([]);
+      expect(brokenWords(scene)).toEqual([]);
       const legend = screen.getByRole("list", { name: "How to read the lines" }).element();
       expect(legend.scrollWidth).toBeLessThanOrEqual(legend.clientWidth);
     },

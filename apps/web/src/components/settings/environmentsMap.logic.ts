@@ -983,8 +983,6 @@ const CHIP_GAP = 6;
 const FRAME_PAD = 8;
 /** Between a stack's card and the tray it opens. */
 const TRAY_GAP = 4;
-/** Narrower than this a machine's name no longer reads, so a tray gives up a column instead. */
-const CHIP_MIN_WIDTH = 60;
 const GROUP_GAP = 28;
 const BAY_GAP = 12;
 const LANE_STEP = 14;
@@ -1466,8 +1464,17 @@ function layoutFleetGraphAt(
       return { columns, width: Math.max(closedWidth, trayWidth(columns)) };
     }
     const width = Math.max(closedWidth, Math.min(room.width, trayWidth(2)));
+    // Two columns only while every name breaks at its spaces and hyphens, never inside a piece.
+    const widestPiece = Math.max(
+      0,
+      ...stack.shownIds.flatMap((id) =>
+        labelOf(id)
+          .split(/ |(?<=-)/)
+          .map((piece) => fleetTextWidth(piece, 11)),
+      ),
+    );
     return {
-      columns: (width - FRAME_PAD * 2 - CHIP_GAP) / 2 < CHIP_MIN_WIDTH ? 1 : 2,
+      columns: (width - FRAME_PAD * 2 - CHIP_GAP) / 2 - CHIP.text < widestPiece ? 1 : 2,
       width,
     };
   };
