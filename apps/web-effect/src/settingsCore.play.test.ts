@@ -282,6 +282,16 @@ it.effect("appearance follows the system, imports a theme file and uses it for o
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a new theme's name field suggests Rosewood, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    yield* play
+      .expect(HtmlLocator.label("Theme name"))
+      .toHaveAttribute("placeholder", "e.g. Rosewood");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice tells an unchosen destination apart from a saved Off", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));

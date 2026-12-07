@@ -621,7 +621,7 @@ function ThemeImportDialog(
                   label: m(msg("Theme JSON")),
                   placeholder:
                     // oxlint-disable-next-line t3code/no-untranslated-copy -- a JSON example
-                    '{\n  "version": 1,\n  "name": "Aurora",\n  "appearance": "light",\n  "colors": { ... }\n}',
+                    '{\n  "version": 1,\n  "name": "Rosewood",\n  "appearance": "light",\n  "colors": { ... }\n}',
                   value: dialog.text,
                   onInput: (value) => CoreFormMessage.UpdatedThemeImportText({ value }),
                 }),
@@ -681,6 +681,10 @@ function ThemeEditorDialog(
                     onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
                   })
                     .attr("aria-label", m(msg("Theme name")))
+                    .attr(
+                      "placeholder",
+                      dialog.editingId === null ? m(msg("e.g. Rosewood")) : m(msg("Theme name")),
+                    )
                     .attr("maxlength", "48"),
                 ),
                 h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
