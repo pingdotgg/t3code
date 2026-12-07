@@ -65,7 +65,8 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
-import { Icon } from "../../ui/Icon.tsx";
+import { Icon, preloadIcons } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
@@ -190,6 +191,22 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const SELECTION_WRAP_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 12,
+};
+const SELECTION_CHECKBOX_WRAP_LAYOUT = {
+  height: TITLE_LINE_HEIGHT,
+  justifyContent: "center" as const,
+};
+const SELECTION_CHECKBOX_LAYOUT = {
+  width: 22,
+  height: 22,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const FADE_OPACITY = 0.55;
@@ -285,6 +302,10 @@ export interface ThreadRowContext {
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly selected: boolean;
+  readonly selectionMode: boolean;
+  readonly multiSelected: boolean;
+  readonly onStartMultiSelect: (thread: EnvironmentThreadShell) => void;
+  readonly onToggleMultiSelect: (thread: EnvironmentThreadShell) => void;
   /** The list is the sidebar of an expanded split view, on the drawer surface. */
   readonly sidebarPane: boolean;
 }
@@ -317,7 +338,7 @@ export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string>
   "mac-studio": "macstudio",
 };
 
-const TRIAGE_ACTION_IDS = new Set(["settle", "snooze", "unsettle", "unsnooze"]);
+const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
@@ -423,6 +444,37 @@ const DONE_STATUS: StatusEntry = {
   color: (theme) => theme.done,
 };
 
+const preloadedTones = new WeakSet<ThreadRowTone>();
+
+/** Draws every symbol a row can show in `tone` once, before a row needs one inside its bind. */
+function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
+  if (preloadedTones.has(tone)) return;
+  preloadedTones.add(tone);
+  const attention = tone.status ?? theme.warningForeground;
+  preloadIcons([
+    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
+      name: entry.icon,
+      size: 13,
+      color: tone.status ?? entry.color(theme),
+    })),
+    { name: "alarm", size: 13, color: attention },
+    { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
+    { name: "exclamationmark.triangle", size: 11, color: attention },
+    { name: "tray.and.arrow.up", size: 12, color: tone.muted },
+    { name: "pin", size: 11, color: tone.muted },
+    ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
+      name: "square.3.layers.3d",
+      size: 12,
+      color,
+    })),
+    ...Object.values(ENVIRONMENT_MACHINE_SYMBOLS).map((name) => ({
+      name,
+      size: 13,
+      color: tone.tertiary,
+    })),
+  ]);
+}
+
 type StatusThread = Parameters<typeof resolveThreadListV2RowStatus>[0] &
   Pick<EnvironmentThreadShell, "goal" | "runtime">;
 
@@ -502,6 +554,8 @@ function SearchMatchExcerpt(props: {
         fontWeight="medium"
         color={isUser ? tone.secondary : (tone.status ?? theme.online)}
         numberOfLines={1}
+        // The segments of a snippet meet at spaces, and core-text gives a trailing space no width.
+        iosRenderer="label"
         layout={{ flexShrink: 0 }}
         style={props.style}
       >
@@ -516,6 +570,7 @@ function SearchMatchExcerpt(props: {
           fontWeight={part.highlighted ? "bold" : "regular"}
           color={part.highlighted ? tone.foreground : (tone.status ?? tone.muted)}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flexShrink: part.highlighted ? 0 : 1 }}
           style={props.style}
         >
@@ -938,6 +993,7 @@ function defaultThreadCard(
             fontSize={13}
             color={error.color}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_ONE_LAYOUT}
             style={fadeStyle}
           >
@@ -957,6 +1013,7 @@ function defaultThreadCard(
               fontSize={13}
               color={tone.tertiary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
               style={fadeStyle}
             >
@@ -1013,6 +1070,7 @@ function defaultThreadCard(
                 fontSize={12}
                 color={tone.tertiary}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 ellipsizeMode="tail"
                 layout={PROVIDER_NAME_LAYOUT}
                 style={fadeStyle}
@@ -1084,6 +1142,9 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const handleAction = (id: string): void | Promise<boolean> => {
     switch (id) {
+      case "select":
+        context.onStartMultiSelect(thread);
+        return;
       case "new-thread-on-branch":
         beginNewChat();
         updateNewChat({
@@ -1243,6 +1304,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const canSwipe =
     canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
+    if (!canSwipe) return [];
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
     const primary = PRIMARY_SWIPE[swipeActions.primary];
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
@@ -1268,6 +1330,21 @@ function ThreadListRowView(props: ThreadRowData) {
         : []),
     ];
   };
+
+  const selectionMode = context.selectionMode;
+  const multiSelected = selectionMode && context.multiSelected;
+  const selectionCheckbox = selectionMode ? (
+    <View
+      layout={SELECTION_CHECKBOX_LAYOUT}
+      style={{
+        cornerRadius: 11,
+        background: multiSelected ? theme.primary : undefined,
+        borderColor: multiSelected ? theme.primary : theme.muted,
+      }}
+    >
+      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+    </View>
+  ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
@@ -1303,6 +1380,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const live: ThreadCardLive = {
     hostPressure,
     onOpenPullRequest: (pr) => {
+      if (selectionMode) return;
       if (pr.opensList) {
         navigation.push("ThreadPullRequests", {
           environmentId: thread.environmentId,
@@ -1319,15 +1397,19 @@ function ThreadListRowView(props: ThreadRowData) {
         });
       }
     },
-    onOpenIssues: openIssues,
-    onAcknowledgeWoke: () => Actions.acknowledgeWoke(thread, item.item.wokeAt ?? ""),
+    onOpenIssues: selectionMode ? undefined : openIssues,
+    onAcknowledgeWoke: () => {
+      if (!selectionMode) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+    },
   };
   const sidebarPane = context.sidebarPane;
+  const rowSelected = context.selected || multiSelected;
   const tone = !sidebarPane
     ? rowStyles.screenTone
-    : context.selected
+    : rowSelected
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
+  preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context.selected) : null;
   const usesCustomLayout =
@@ -1339,7 +1421,7 @@ function ThreadListRowView(props: ThreadRowData) {
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const body =
     variant === "card" ? (
-      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+      <>
         {(usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
@@ -1354,7 +1436,7 @@ function ThreadListRowView(props: ThreadRowData) {
           theme,
           m,
         )}
-      </View>
+      </>
     ) : (
       <View
         layout={
@@ -1367,6 +1449,7 @@ function ThreadListRowView(props: ThreadRowData) {
               : SLIM_CONTAINER_LAYOUT
         }
       >
+        {selectionCheckbox}
         {inFolder || project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
@@ -1388,6 +1471,7 @@ function ThreadListRowView(props: ThreadRowData) {
             fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
             color={tone.status ?? (inFolder ? tone.foreground : tone.muted)}
             numberOfLines={1}
+            iosRenderer="core-text"
             style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {thread.title}
@@ -1447,49 +1531,77 @@ function ThreadListRowView(props: ThreadRowData) {
       </View>
     );
 
-  const row = (
-    <Pressable
-      onPress={openThread}
-      style={
-        sidebarPane
-          ? context.selected
-            ? rowStyles.sidebarSelectedBg
-            : rowStyles.sidebarBg
-          : context.selected
-            ? rowStyles.selectedBg
-            : rowStyles.screenBg
-      }
-    >
-      {body}
+  const bodyWithSelection =
+    selectionMode && variant === "card" ? (
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+        <View layout={SELECTION_WRAP_LAYOUT}>
+          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
+        </View>
+      </View>
+    ) : variant === "card" ? (
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+        {body}
+      </View>
+    ) : (
+      body
+    );
+
+  const background = sidebarPane
+    ? rowSelected
+      ? rowStyles.sidebarSelectedBg
+      : rowStyles.sidebarBg
+    : rowSelected
+      ? rowStyles.selectedBg
+      : rowStyles.screenBg;
+  const rowContent = (
+    <>
+      {bodyWithSelection}
       {variant === "card" && item.showTrailingDivider && !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
+    </>
+  );
+  if (selectionMode) {
+    return (
+      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+        <View isUserInteractionEnabled={false}>{rowContent}</View>
+        <MenuOverlay
+          items={[]}
+          onSelect={() => {}}
+          onPress={() => context.onToggleMultiSelect(thread)}
+          accessibilityTitle={
+            multiSelected
+              ? m(msg`${{ title: thread.title }} (selected)`)
+              : m(msg`${{ title: thread.title }} (not selected)`)
+          }
+        />
+      </View>
+    );
+  }
+  const row = (
+    <Pressable onPress={openThread} style={background}>
+      {rowContent}
     </Pressable>
   );
 
-  const withMenu = (
-    <ContextMenu
-      items={menuItems}
-      onSelect={(id) => void handleAction(id)}
-      {...(sidebarPane && !canSwipe ? { layout: SIDEBAR_ROW_LAYOUT } : {})}
-    >
-      {row}
-    </ContextMenu>
-  );
-  if (!canSwipe) return withMenu;
+  // The swipe view stays mounted while the row cannot swipe: swiping becomes available once the
+  // host answers, and a row whose root changed then would be built a second time.
   return (
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
       {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
       onAction={handleAction}
     >
-      {withMenu}
+      <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
+        {row}
+      </ContextMenu>
     </SwipeActions>
   );
 }
@@ -1554,6 +1666,11 @@ function threadRowMenu(input: {
     image: "archivebox",
   };
   const direct: RowMenuAction[] = [
+    {
+      id: "select",
+      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+      image: "checkmark.circle",
+    },
     ...(thread.branch
       ? [
           {

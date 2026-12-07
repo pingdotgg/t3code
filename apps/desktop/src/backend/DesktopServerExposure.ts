@@ -595,7 +595,8 @@ export const make = Effect.gen(function* () {
 
       return {
         state: toContractState(nextState),
-        requiresRelaunch: result.changed,
+        // Serve runs at startup, so re-enabling an already-saved setting must still relaunch to retry.
+        requiresRelaunch: result.changed || nextState.tailscaleServeEnabled,
       };
     },
     changePermit.withPermit,
