@@ -297,11 +297,19 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           const moduleDir = path.join(laptop, "module");
           yield* sh(moduleDir, ["pull", "--quiet", "origin", "main"]);
           const bumped = yield* sh(moduleDir, ["rev-parse", "HEAD"]);
+          yield* sh(moduleDir, ["config", "status.showStash", "true"]);
+          yield* fileSystem.writeFileString(path.join(moduleDir, "outer.ts"), "saved for later\n");
+          yield* sh(moduleDir, ["stash", "push", "--quiet"]);
 
           const boxConfigBefore = yield* fileSystem.readFileString(
             path.join(box, ".git", "config"),
           );
-          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "module", outDir });
+          const pack = yield* Effect.result(
+            handoff.pack({ cwd: laptop, handoffId: "module", outDir }),
+          );
+          assert.equal(pack._tag, "Success", pack._tag === "Failure" ? pack.failure.message : "");
+          if (pack._tag === "Failure") return;
+          const packed = pack.success;
           const worktree = path.join(root, "box-worktree");
           const applied = yield* handoff.apply({
             repoRoot: box,
