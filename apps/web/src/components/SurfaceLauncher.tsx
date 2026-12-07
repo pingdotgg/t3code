@@ -294,7 +294,7 @@ export function surfaceShortcutActionForKey<
  * (`contenteditable="false"`) to an editable host around them, matching
  * ComposerPendingUserInputPanel's typing guard.
  */
-export function surfaceShortcutTargetsTypingContext(
+function surfaceShortcutTargetsTypingContext(
   target: { closest(selectors: string): unknown } | null,
 ): boolean {
   return (

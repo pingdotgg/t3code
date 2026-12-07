@@ -57,6 +57,7 @@ import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
+import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { useEnvironmentQuery } from "~/state/query";
@@ -79,7 +80,7 @@ interface FileBrowserPanelProps {
    * at the row's foot and the tree scrolls under both.
    */
   underPaneHeader?: boolean;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
@@ -300,14 +301,22 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
-            ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(canOpenPreview
+              ? [{ id: "open-preview", label: gt`Open preview`, icon: "eye" }]
+              : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+              ? [
+                  {
+                    id: "download",
+                    label: gt({ context: "verb, saves a file" })`Download`,
+                    icon: "download",
+                  },
+                ]
               : []),
-            { id: "copy-path", label: gt`Copy path` },
-            { id: "copy-mention", label: gt`Copy mention` },
-            { id: "add-to-chat", label: gt`Add to chat` },
+            { id: "copy-path", label: gt`Copy path`, icon: "copy" },
+            { id: "copy-mention", label: gt`Copy mention`, icon: "at-sign" },
+            { id: "add-to-chat", label: gt`Add to chat`, icon: "message-square-plus" },
           ],
           position,
           pointerIsFresh ? pointer.source : undefined,
@@ -382,7 +391,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath));
+        onOpenFile(panelPath(selectedPath), "preview");
       }
     },
     paths: [],
@@ -894,7 +903,7 @@ export default function FileBrowserPanel({
               );
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;
-            onOpenFile(panelPath(path));
+            onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}
           style={pierreTreeStyle(resolvedTheme)}
           onPointerOver={titleClippedPierreTreeRow}

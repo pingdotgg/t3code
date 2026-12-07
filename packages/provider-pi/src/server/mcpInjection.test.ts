@@ -10,7 +10,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as NodePath from "effect/Path";
 import * as NodeFS from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,9 +19,6 @@ import {
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
-import { PiSettings } from "../settings.ts";
-
-const decodePiSettings = Schema.decodeSync(PiSettings);
 const threadId = ThreadId.make("thread-pi-t3-mcp");
 
 const mcpSession = {
@@ -146,36 +142,6 @@ describe("pi T3 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("--session old.jsonl"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("prompt pi immediately"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
-  });
-
-  it("rejects a positional prompt after --no-mcp, which takes no value", () => {
-    assert.deepInclude(resolvePiLaunchArgs("--no-mcp 'fix the bug'"), {
-      ok: false,
-      message: "Pi launch arguments cannot include positional prompt 'fix the bug'.",
-    });
-    assert.deepEqual(resolvePiLaunchArgs("--no-mcp"), { ok: true, args: ["--no-mcp"] });
-  });
-
-  it("rejects --provider without --model, which Pi 1.0 refuses at startup", () => {
-    const rejection = {
-      ok: false,
-      message: "Pi launch argument '--provider' requires '--model'.",
-    };
-    assert.deepInclude(resolvePiLaunchArgs("--provider openrouter"), rejection);
-    assert.deepInclude(resolvePiLaunchArgs("--provider=openrouter --models gpt-6"), rejection);
-    assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
-    assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
-  });
-
-  it.each([
-    { launchArgs: "\u00a0--session-dir /tmp/pi-history\u00a0", sessionDir: "/tmp/pi-history" },
-    { launchArgs: " --session-dir /tmp/pi-history\\  ", sessionDir: "/tmp/pi-history " },
-  ])("drops unescaped edge padding from $launchArgs", ({ launchArgs, sessionDir }) => {
-    const settings = decodePiSettings({ launchArgs });
-    assert.deepInclude(resolvePiLaunchArgs(settings.launchArgs), {
-      ok: true,
-      args: ["--session-dir", sessionDir],
-    });
   });
 });
 

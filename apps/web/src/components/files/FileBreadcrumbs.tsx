@@ -31,6 +31,7 @@ import {
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { TooltipPath } from "~/components/ui/tooltip";
 
 interface FileBreadcrumbsProps {
   readonly cwd: string;
@@ -66,7 +67,7 @@ function BreadcrumbLabel(props: {
           )}
         />
       }
-      label={props.pathLabel}
+      label={<TooltipPath>{props.pathLabel}</TooltipPath>}
     >
       {props.label}
     </SharedTooltipTrigger>
@@ -176,7 +177,7 @@ function BreadcrumbMenuContent(props: {
                         )}
                       />
                     }
-                    label={entry.path}
+                    label={<TooltipPath>{entry.path}</TooltipPath>}
                     side="right"
                   >
                     {entry.label}
@@ -306,7 +307,7 @@ function FolderBreadcrumb(props: {
           className="relative block max-w-40 text-left pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3"
         />
       }
-      label={props.crumb.path || props.projectName}
+      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
     >
       <span className="block truncate">{props.crumb.label}</span>
     </SharedTooltipTrigger>

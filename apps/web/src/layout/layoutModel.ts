@@ -26,7 +26,7 @@ export const THREAD_TERMINAL_SURFACE_ID = "thread-terminal";
  */
 export const LEGACY_PANEL_SURFACE_ID = "legacy-panel";
 
-/** What each kind shows, and whether it opens as a tab or a modal, lives in `pageRegistry.ts`. */
+/** Pull requests, Issues and Workflows always show as workspace tabs; Settings and Usage open as modals. */
 const LAYOUT_PAGE_KINDS = ["settings", "usage", "pull-requests", "issues", "workflows"] as const;
 export type LayoutPageKind = (typeof LAYOUT_PAGE_KINDS)[number];
 

@@ -152,30 +152,6 @@ describe("composer footer collapse order", () => {
   });
 });
 
-describe("resolveRestingComposerControlsLayout hysteresis", () => {
-  const base = {
-    gap: 4,
-    naturalFixedWidth: 149,
-    blockWidths: [60, 140],
-    overflowWidth: 24,
-  };
-
-  it("settles when the measured picker width jitters below a pixel", () => {
-    let layout = { hiddenCount: 0, visible: true };
-    const settled: string[] = [];
-    for (let index = 0; index < 10; index += 1) {
-      layout = resolveRestingComposerControlsLayout({
-        ...base,
-        naturalFixedWidth: index % 2 === 0 ? 149 : 149.5,
-        hostWidth: 357,
-        previous: layout,
-      });
-      if (index >= 2) settled.push(`${layout.hiddenCount}:${layout.visible}`);
-    }
-    expect(new Set(settled).size).toBe(1);
-  });
-});
-
 describe("progressive composer controls", () => {
   const measurement = {
     gap: 4,

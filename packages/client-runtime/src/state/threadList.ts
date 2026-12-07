@@ -408,10 +408,16 @@ export function deriveThreadListShelves<
   };
 }
 
+export interface ThreadListSearchOptions<T> {
+  readonly projectTitleOf?: (thread: T) => string | null | undefined;
+  readonly environmentLabelOf?: (thread: T) => string | null | undefined;
+  readonly titleLimit?: number;
+}
+
 /**
- * Thread list search results: title, branch, and pull request matches ranked as
- * the command palette ranks them, then threads listed only because their
- * messages match, in `contentMatchKeys` order.
+ * Thread list search results: title, branch, project, environment, and pull
+ * request matches ranked as the command palette ranks them, then threads listed
+ * only because their messages match, in `contentMatchKeys` order.
  */
 export function searchThreadList<
   T extends ThreadSearchShell & {
@@ -424,15 +430,30 @@ export function searchThreadList<
   contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
   // @effect-diagnostics-next-line globalDate:off -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
+  searchOptions?: ThreadListSearchOptions<T>,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
-  const titleMatches = rankSearchItems(threads, (thread, options) =>
-    scoreThreadSearch(normalizedQuery, threadSearchSubject(thread, null), now, {
-      ...options,
-      picks: false,
-    }),
+  const rankedTitles = rankSearchItems(threads, (thread, options) =>
+    scoreThreadSearch(
+      normalizedQuery,
+      threadSearchSubject(
+        thread,
+        searchOptions?.projectTitleOf?.(thread) ?? null,
+        searchOptions?.environmentLabelOf?.(thread),
+      ),
+      now,
+      {
+        ...options,
+        picks: false,
+      },
+    ),
   ).map(({ item }) => item);
+  // Apply any title cap before excluding title matches from contentMatches so overflow message hits stay reachable.
+  const titleMatches =
+    searchOptions?.titleLimit === undefined
+      ? rankedTitles
+      : rankedTitles.slice(0, searchOptions.titleLimit);
   const listed = new Set(titleMatches);
   // In the order the server ranked their messages, as the palette lists them.
   const threadByKey = new Map(
@@ -477,3 +498,5 @@ export function resolveOlderSettledScopes(input: {
     return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
   });
 }
+
+export * from "./threadListV2.ts";

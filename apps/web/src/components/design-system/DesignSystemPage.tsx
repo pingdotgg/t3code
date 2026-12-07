@@ -2,7 +2,6 @@
 import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts";
 import {
   ArchiveIcon,
-  ArrowRightLeftIcon,
   ArrowUpIcon,
   BellIcon,
   BotIcon,
@@ -21,6 +20,7 @@ import {
   ListTodoIcon,
   MaximizeIcon,
   MicIcon,
+  Minimize2Icon,
   MinusIcon,
   PaletteIcon,
   PaperclipIcon,
@@ -579,8 +579,6 @@ const ALL_SURFACE_UTILITIES = [
   ],
   ["surface-media-control", "size-7 rounded-full surface-media-control"],
   ["surface-search-separator", "h-0 w-full border-b surface-search-separator"],
-  ["surface-divider-rule", "h-px w-full surface-divider-rule"],
-  ["surface-divider-rule-danger", "h-px w-full surface-divider-rule-danger"],
   ["surface-command-input", "h-8 w-full rounded-control surface-command-input"],
   ["surface-command-footer", "h-8 w-full rounded-control surface-command-footer"],
   ["surface-composer", "h-8 w-full rounded-card surface-composer"],
@@ -2118,26 +2116,32 @@ function WorkLogSection() {
           </WorkLogBlock>
           <WorkLogBlock>
             <TimelineSystemDivider
-              placement="turn"
               label="Run interrupted"
               detail="Stopped by user"
               icon={CircleStopIcon}
               wrapDetail
             />
+            <TimelineSystemDivider
+              label="Forked from conversation"
+              icon={GitForkIcon}
+              actionLabel="Open source conversation"
+              onAction={() => {}}
+            />
+            <TimelineSystemDivider label="New session" icon={EraserIcon} />
+            <TimelineSystemDivider
+              label="Context compaction failed"
+              detail="Provider session timed out"
+              icon={CircleAlertIcon}
+              tone="danger"
+              wrapDetail
+            />
+            <TimelineSystemDivider label="Compacting context" icon={Minimize2Icon} active />
+            <TimelineSystemDivider
+              label="Context compacted 42K → 12K tokens"
+              icon={Minimize2Icon}
+              wrapDetail
+            />
           </WorkLogBlock>
-          <TimelineSystemDivider
-            label="Forked from conversation"
-            icon={GitForkIcon}
-            actionLabel="Open source conversation"
-            onAction={() => {}}
-          />
-          <TimelineSystemDivider label="New session" icon={EraserIcon} />
-          <TimelineSystemDivider
-            label="Context handoff"
-            detail="Claude → Codex"
-            icon={ArrowRightLeftIcon}
-            tone="danger"
-          />
         </Stage>
       </Specimen>
     </Section>

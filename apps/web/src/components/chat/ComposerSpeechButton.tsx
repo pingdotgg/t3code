@@ -200,8 +200,10 @@ export function ComposerSpeechButton(props: {
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
-        ...(isRecording ? ([{ id: "finish", label: gt`Finish voice input` }] as const) : []),
-        { id: "cancel", label: cancelLabel },
+        ...(isRecording
+          ? ([{ id: "finish", label: gt`Finish voice input`, icon: "check" }] as const)
+          : []),
+        { id: "cancel", label: cancelLabel, icon: "x" },
       ] as const,
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),

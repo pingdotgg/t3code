@@ -18,6 +18,7 @@ import {
   parseGoalCommand,
   type ChatAttachment as ContractChatAttachment,
   type EnvironmentId,
+  type KeybindingShortcut,
   type MessageId,
   type RunId,
   type ThreadId,
@@ -25,8 +26,8 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
+  ArrowUpIcon,
   GripVerticalIcon,
-  CornerUpRightIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -56,7 +57,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
+import { trimMessageText } from "@t3tools/shared/model";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { m } from "../../i18n/messages";
@@ -101,7 +105,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
-  readonly steerShortcutLabel?: string | null;
+  readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -122,6 +126,10 @@ export function QueuedRunsControl({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const steerShortcutLabel = props.steerShortcut ? formatShortcutLabel(props.steerShortcut) : null;
+  const steerShortcutKeyParts = props.steerShortcut
+    ? formatShortcutKeyParts(props.steerShortcut)
+    : null;
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
@@ -239,9 +247,15 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true)) return false;
-      // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)) return true;
+      if (!next) return optimisticQueued.length > 0;
+      // Keep the chord whenever a queued head exists, even if blocked or being edited,
+      // so it cannot fall through to submit the composer draft or insert a line break.
+      if (
+        next.run.id === props.editingRunId ||
+        !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)
+      ) {
+        return true;
+      }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -355,13 +369,19 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol ref={queueListRef} className="flex flex-col" id={queueListId}>
+      <ol
+        ref={queueListRef}
+        className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto"
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : composerFileLinksToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-              ).trim();
+            : trimMessageText(
+                composerFileLinksToPlainText(
+                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                ),
+              );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
@@ -375,7 +395,7 @@ export function QueuedRunsControl({
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
               className={cn(
-                "group/queued grid min-h-7 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
+                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
                 draggedRunId !== null && draggedRunId === item.runId && "bg-foreground/8 shadow-md",
               )}
               onDragOver={(event) => {
@@ -443,14 +463,14 @@ export function QueuedRunsControl({
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
                       label={
-                        item.serverIndex === 0 && props.steerShortcutLabel
+                        item.serverIndex === 0 && steerShortcutLabel
                           ? workflow?.canSendNow
-                            ? gt`Start a turn with this message (${{ shortcut: props.steerShortcutLabel }})`
+                            ? gt`Start a turn with this message (${{ shortcut: steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
-                              ? gt`Skip compaction and send this message (${{ shortcut: props.steerShortcutLabel }})`
+                              ? gt`Skip compaction and send this message (${{ shortcut: steerShortcutLabel }})`
                               : movesCommandFirst
-                                ? gt`Move this command to the front of the queue (${{ shortcut: props.steerShortcutLabel }})`
-                                : gt`Send into the current turn (${{ shortcut: props.steerShortcutLabel }})`
+                                ? gt`Move this command to the front of the queue (${{ shortcut: steerShortcutLabel }})`
+                                : gt`Send into the current turn (${{ shortcut: steerShortcutLabel }})`
                           : workflow?.canSendNow
                             ? gt`Start a turn with this message`
                             : workflow?.promoteSkipsCompaction
@@ -470,12 +490,21 @@ export function QueuedRunsControl({
                           }
                         }}
                       >
-                        <CornerUpRightIcon />
-                        {workflow?.canSendNow ? (
-                          <T>Send now</T>
-                        ) : (
-                          gt({ context: "verb, steers the running turn with this message" })`Steer`
-                        )}
+                        <ArrowUpIcon />
+                        <T>Send now</T>
+                        {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                          <span aria-hidden className="inline-flex pointer-coarse:hidden">
+                            <KbdGroup>
+                              {steerShortcutKeyParts.map((part, index) => (
+                                <Kbd
+                                  key={index === steerShortcutKeyParts.length - 1 ? "key" : part}
+                                >
+                                  {part === "Enter" ? "\u21b5" : part}
+                                </Kbd>
+                              ))}
+                            </KbdGroup>
+                          </span>
+                        ) : null}
                       </Button>
                     </SharedTooltipTrigger>
                   </>
@@ -718,7 +747,8 @@ function QueuedMessage(props: {
     <>
       <div
         className={cn(
-          "col-start-2 flex min-w-0 items-center gap-1.5 py-1",
+          "col-start-2 flex min-w-0 gap-1.5 py-1",
+          expanded ? "items-start" : "items-center",
           props.isEditing ? "text-foreground" : "text-muted-foreground",
         )}
       >
@@ -782,13 +812,49 @@ function QueuedMessage(props: {
             {props.previewText ? (
               <QueuedMessageText
                 text={props.previewText}
-                className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                className={
+                  expanded
+                    ? "min-w-0 whitespace-pre-wrap wrap-anywhere"
+                    : "truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                }
               />
             ) : null}
           </>
         )}
       </div>
       <div className="col-start-3 flex shrink-0 items-center gap-0.5 text-meta text-dim-foreground">
+        {!fold && props.previewText ? (
+          <SharedTooltipTrigger
+            render={
+              <span
+                className={cn(
+                  "flex shrink-0 transition-opacity",
+                  expanded
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+              />
+            }
+            label={expanded ? gt`Show less` : gt`Show more`}
+          >
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={expanded}
+              aria-label={expanded ? gt`Show less` : gt`Show more`}
+              data-scroll-anchor-ignore
+              onClick={() => setExpanded((value) => !value)}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "transition-transform duration-150 motion-reduce:transition-none",
+                  expanded && "rotate-180",
+                )}
+              />
+            </Button>
+          </SharedTooltipTrigger>
+        ) : null}
         {canOpenSender && senderRef ? (
           <SharedTooltipTrigger
             render={

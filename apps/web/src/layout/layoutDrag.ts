@@ -24,6 +24,7 @@ import {
   type LayoutDirection,
   type LayoutLauncherContent,
   type LayoutState,
+  type LayoutTab,
   type LayoutTabContent,
   type LayoutTabDestination,
   type LayoutTabLocation,
@@ -48,7 +49,7 @@ import {
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
 import type { WorkspaceTabPageKind } from "./pageRegistry";
-import { requestLayoutSurfacePlacement } from "./surfaceSync";
+import { keepLayoutPreviewFileTab, requestLayoutSurfacePlacement } from "./surfaceSync";
 
 export type LayoutDragSurface =
   | Exclude<RightPanelSurface, { kind: "diff" }>
@@ -517,8 +518,12 @@ export function commitLayoutDrop(
   }
   if (source.kind === "tab") {
     const tabIds = dragSourceTabIds(source);
+    const movedTabs = tabIds
+      .map((id) => findLayoutTab(store.layout, (tab) => tab.id === id)?.tab)
+      .filter((tab): tab is LayoutTab => tab !== undefined);
     if (tabIds.length > 1) store.moveTabs(tabIds, destination);
     else store.moveTab(source.tabId, destination);
+    for (const tab of movedTabs) keepLayoutPreviewFileTab(tab);
   } else if (
     source.kind === "new-tab" &&
     destination.kind === "column" &&

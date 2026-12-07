@@ -23,6 +23,7 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { Input } from "../ui/input";
@@ -213,7 +214,13 @@ function RetentionControl({
         event.preventDefault();
         event.stopPropagation();
         edited.current = false;
-        setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
+        const saved = String(value ?? DEFAULT_RETENTION_DAYS);
+        // The restored age is selected, so the next key replaces it.
+        if (input.current && event.target === input.current) {
+          input.current.value = saved;
+          input.current.select();
+        }
+        setDraft(saved);
         if (value === null) setCustomRequested(false);
       }}
     >
@@ -273,7 +280,8 @@ function RetentionControl({
         <InputGroup className="w-24">
           <InputGroupInput
             ref={input}
-            autoFocus
+            // Only a Custom the user just picked takes focus; a saved custom age leaves it where it is.
+            autoFocus={customRequested}
             size="settings"
             type="number"
             min={minimum}
@@ -343,6 +351,7 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -404,8 +413,8 @@ function CleanupResults({
                       {gt`${plural(
                         { count: entry.files },
                         {
-                          one: part`${{ formatted: entry.files.toLocaleString() }} file`,
-                          other: part`${{ formatted: entry.files.toLocaleString() }} files`,
+                          one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                          other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
                         },
                       )}`}
                     </span>
@@ -422,8 +431,8 @@ function CleanupResults({
           {gt`${plural(
             { omitted: report.omittedCount },
             {
-              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more result.`,
-              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more results.`,
+              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`,
+              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.`,
             },
           )}`}
         </p>

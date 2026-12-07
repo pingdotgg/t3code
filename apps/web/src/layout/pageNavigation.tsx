@@ -11,7 +11,7 @@ import {
 import { useLayoutStore } from "./layoutStore";
 import { WORKSPACE_PAGE_ROUTES, WORKSPACE_TAB_PAGE_KINDS, workspacePageRoute } from "./pageRoutes";
 
-/** The page tab a URL shows in the layout. Settings and Usage open as modals over the layout instead. */
+/** The page tab a URL shows in the layout. Settings and Usage open as modals over it instead. */
 export function layoutRoutePage(location: {
   pathname: string;
   href: string;

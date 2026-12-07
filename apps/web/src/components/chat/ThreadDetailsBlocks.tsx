@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import type { ThreadDetailsCutUnit } from "./threadDetailsCardLayout";
 import { THREAD_DETAILS_COMPOSER_CLASS_NAME } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
@@ -46,17 +45,6 @@ const BLOCK_SURFACES: Record<ThreadDetailsBlockId, "row" | "meter" | "card"> = {
   tasks: "card",
 };
 
-// The section a squeezed card drops each block with. Rows without one, and the branch row itself,
-// are never cut; the branch block marks its pull request rows itself.
-const BLOCK_CUT_UNITS: Partial<Record<ThreadDetailsBlockId, ThreadDetailsCutUnit>> = {
-  scripts: "scripts",
-  repositories: "repositories",
-  usage: "usage",
-  context: "usage",
-  machineLoad: "usage",
-};
-const NO_CUT: ReadonlySet<string> = new Set();
-
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
 const idsByKey = new Map<string, string[]>();
@@ -73,13 +61,7 @@ function sameIdsAsBefore(ids: string[]) {
 export function ThreadDetailsBlocks(props: {
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
-  readonly density?: "full" | "compact" | "essential";
-  /** Sections a squeezed card hides; each block carries its own, wherever the user moved it. */
-  readonly cut?: ReadonlySet<string>;
-  /** The row that shows or hides cut sections, last in the first workspace tray. */
-  readonly reveal?: ReactNode;
 }) {
-  const cut = props.cut ?? NO_CUT;
   const gt = useGT();
   const m = useMessages();
   const sensors = useSensors(
@@ -102,7 +84,6 @@ export function ThreadDetailsBlocks(props: {
     if (last && !card && BLOCK_SURFACES[last[0]!.id] !== "card") last.push(block);
     else runs.push([block]);
   }
-  const hasTray = runs.some((run) => BLOCK_SURFACES[run[0]!.id] !== "card");
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
   const syncHiddenBlocks = () => {
@@ -188,27 +169,15 @@ export function ThreadDetailsBlocks(props: {
         <div ref={listRef} className="contents">
           {runs.map((run, index) => {
             const blockElement = (block: Block) => {
-              // A part of meters is cut as one, so only rows carry their unit here; cards carry
-              // their own.
-              const ownUnit =
-                BLOCK_SURFACES[block.id] === "meter" ? undefined : BLOCK_CUT_UNITS[block.id];
+              const isCard = BLOCK_SURFACES[block.id] === "card";
               return (
                 // Plain DOM around the block: a wrapper component would re-render with every card render,
                 // since the block's content is a new element each time. Only the grip uses the drag state.
                 <div
                   key={block.id}
                   data-thread-details-block-id={block.id}
-                  data-thread-details-unit={ownUnit}
-                  // Without a tray there is no reveal row, so no card may be cut.
-                  data-thread-details-no-cut={
-                    (BLOCK_SURFACES[block.id] === "card" && !hasTray) || undefined
-                  }
-                  hidden={ownUnit !== undefined && cut.has(ownUnit)}
                   className={cn(
                     "group/block relative has-[>div:last-child:empty]:hidden has-[>span>button[data-dragging]]:opacity-40",
-                    // A block whose cards are all cut goes with them, stack gap and all.
-                    BLOCK_SURFACES[block.id] === "card" &&
-                      "has-[>[data-thread-details-block]>[hidden]]:not-has-[>[data-thread-details-block]>:not([hidden])]:hidden",
                     // Meters after a meter that shows sit under a hairline.
                     BLOCK_SURFACES[block.id] === "meter" &&
                       "border-divider [[data-thread-details-block-id]:has(>[data-thread-details-block]:not(:empty))~&]:border-t [[data-thread-details-block-id]:has(>[data-thread-details-block]:not(:empty))~&]:pt-1.5",
@@ -216,10 +185,15 @@ export function ThreadDetailsBlocks(props: {
                 >
                   <BlockGrip
                     block={block}
-                    inset={BLOCK_SURFACES[block.id] === "card" ? "section" : "row"}
+                    inset={isCard ? "section" : "row"}
                     disabled={hiddenWhileDragging.has(block.id)}
                   />
-                  <div data-thread-details-block>{props.blocks[block.id]}</div>
+                  <div
+                    data-thread-details-block
+                    className={isCard ? "flex flex-col gap-1.5" : undefined}
+                  >
+                    {props.blocks[block.id]}
+                  </div>
                 </div>
               );
             };
@@ -257,14 +231,11 @@ export function ThreadDetailsBlocks(props: {
                     <div
                       key={`meters-${parts.slice(0, partIndex).filter((other) => BLOCK_SURFACES[other[0]!.id] === "meter").length}`}
                       className="flex flex-col gap-1.5 px-0.5 pt-1.5 pb-0.5 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
-                      data-thread-details-unit="usage"
-                      hidden={cut.has("usage")}
                     >
                       {part.map(blockElement)}
                     </div>
                   ),
                 )}
-                {trays.length === 0 ? props.reveal : null}
               </section>
             );
           })}

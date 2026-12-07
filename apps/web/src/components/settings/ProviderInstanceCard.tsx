@@ -45,6 +45,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
+import { InlineCodeText } from "../InlineCodeText";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
@@ -191,7 +192,7 @@ function nextConfigBlobWithValue(
   return base;
 }
 
-export function deriveProviderModelsForDisplay(input: {
+function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
 }): ReadonlyArray<ServerProviderModel> {
@@ -274,7 +275,7 @@ function ProviderVersionUpdateAction(props: {
         <p
           aria-live="polite"
           className={cn(
-            "text-xs leading-snug [overflow-wrap:anywhere]",
+            "text-meta leading-snug [overflow-wrap:anywhere]",
             problem ? "text-warning" : "text-muted-foreground",
           )}
         >
@@ -703,19 +704,19 @@ function ProjectOverrideInheritance({
         <LayersIcon className="size-3 text-primary" />
       </SharedTooltipTrigger>
       <PopoverPopup align="end" width="md" padding="none">
-        <ol role="list" className="px-3 py-2.5 text-sm">
+        <ol role="list" className="px-3 py-2.5 text-body">
           {layers.map((layer) => (
             <li
               key={layer.key}
               className={cn(
-                "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
-                layer.effective && "bg-foreground/[0.06]",
+                "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-row px-2 py-1",
+                layer.effective && "surface-selected-soft",
               )}
             >
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
+                  layer.effective ? "text-label text-foreground" : "text-muted-foreground",
                 )}
               >
                 {layer.label}
@@ -1097,7 +1098,9 @@ export function ProviderInstanceCard({
         <span className="block">{authLabel ?? summary.authLabel}</span>
       ) : null}
       {hasCompatibilityWarning && needsAttention && summary.detail ? (
-        <span className="block">{summary.detail}</span>
+        <span className="block">
+          <InlineCodeText text={summary.detail} />
+        </span>
       ) : null}
     </>
   );
@@ -1124,7 +1127,9 @@ export function ProviderInstanceCard({
           </T>
         </span>
         {inlineStatusDetail ? (
-          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">
+            <InlineCodeText text={inlineStatusDetail} />
+          </span>
         ) : null}
       </>
     ) : (
@@ -1132,7 +1137,9 @@ export function ProviderInstanceCard({
         {statusDotNode}
         <span>{summary.headline}</span>
         {inlineStatusDetail ? (
-          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">
+            <InlineCodeText text={inlineStatusDetail} />
+          </span>
         ) : null}
       </>
     );
@@ -1168,18 +1175,18 @@ export function ProviderInstanceCard({
       <PopoverPopup side="bottom" align="end" width="md" aria-label={versionAdvisory.title}>
         <div className="grid min-w-0 gap-3">
           <div className="grid gap-0.5">
-            <p className="text-sm font-semibold leading-tight text-strong-foreground">
+            <Text variant="label" tone="strong" emphasis render={<p />}>
               {versionAdvisory.title}
-            </p>
+            </Text>
             <p
               className={cn(
-                "text-xs leading-snug [overflow-wrap:anywhere]",
+                "text-meta leading-snug [overflow-wrap:anywhere]",
                 versionAdvisory.emphasis === "strong"
                   ? "text-warning-foreground"
                   : "text-muted-foreground",
               )}
             >
-              {versionAdvisory.detail}
+              <InlineCodeText text={versionAdvisory.detail} />
             </p>
           </div>
           {onRunVersionAction ? (
@@ -1194,15 +1201,15 @@ export function ProviderInstanceCard({
             />
           ) : null}
           {onRunVersionAction && updateCommand ? (
-            <div className="flex items-center gap-2 text-3xs font-medium text-muted-foreground">
-              <span aria-hidden className="h-px flex-1 bg-border" />
+            <div className="flex items-center gap-2 text-caption text-muted-foreground">
+              <span aria-hidden className="h-px flex-1 bg-divider" />
               <T>or, update manually using</T>
-              <span aria-hidden className="h-px flex-1 bg-border" />
+              <span aria-hidden className="h-px flex-1 bg-divider" />
             </div>
           ) : null}
           {updateCommand ? (
             <div className="flex min-w-0 items-center gap-1 rounded-control surface-well py-0.5 pr-0.5 pl-2">
-              <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
+              <code className="min-w-0 flex-1 truncate font-mono text-caption text-foreground">
                 {updateCommand}
               </code>
               <SharedTooltipTrigger
@@ -1232,27 +1239,26 @@ export function ProviderInstanceCard({
   ) : null;
 
   if (mode === "list") {
-    const statusLine = updateProgress ? (
-      <span aria-live="polite" className="line-clamp-2 [overflow-wrap:anywhere]">
-        <span>{gt`Updating`}</span>
-        <span className="block">{updateProgress}</span>
-      </span>
-    ) : isAuthenticated && authEmail ? (
-      <span className="min-w-0 max-w-full">
-        <T>
-          Authenticated as{" "}
-          <Var>
-            <ProviderAuthEmail email={authEmail} />
-          </Var>
-        </T>
-      </span>
-    ) : (
-      <span className="line-clamp-2 [overflow-wrap:anywhere]">
-        {enabled ? summary.headline : gt({ context: "provider status" })`Disabled`}
-        {enabled && needsAttention && inlineStatusDetail ? (
-          <span className="block">{inlineStatusDetail}</span>
+    const statusHeadline = updateProgress
+      ? gt`Updating…`
+      : enabled
+        ? summary.headline
+        : gt({ context: "provider status" })`Disabled`;
+    const listStatusDiagnostic = (
+      <>
+        {isAuthenticated && authEmail ? <span className="block">{authEmail}</span> : null}
+        {statusDiagnostic}
+        {enabled && !hasCompatibilityWarning && summary.detail ? (
+          <span className="block">
+            <InlineCodeText text={summary.detail} />
+          </span>
         ) : null}
-      </span>
+      </>
+    );
+    const hasListDiagnostic = Boolean(
+      (isAuthenticated && authEmail) ||
+      hasStatusDiagnostic ||
+      (enabled && !hasCompatibilityWarning && summary.detail),
     );
     return (
       <div
@@ -1267,11 +1273,11 @@ export function ProviderInstanceCard({
           }
         }}
         className={cn(
-          "relative flex items-start gap-2.5 rounded-row p-2.5",
+          "relative flex items-center gap-2.5 rounded-row px-2.5 py-2 transition-colors",
           selected ? "surface-selected-soft" : "hover:surface-ghost-hover",
         )}
       >
-        {/* The overlay avoids nesting the email and enable controls inside a button. */}
+        {/* The overlay avoids nesting the switch and advisory controls inside a button. */}
         <button
           type="button"
           className="absolute inset-0 cursor-pointer rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -1281,7 +1287,7 @@ export function ProviderInstanceCard({
         />
         <span
           className={cn(
-            "pointer-events-none relative mt-px flex h-4.5 shrink-0 items-center",
+            "pointer-events-none relative flex size-5 shrink-0 items-center justify-center",
             !enabled && "opacity-64",
           )}
         >
@@ -1290,35 +1296,23 @@ export function ProviderInstanceCard({
         <div
           className={cn("pointer-events-none relative min-w-0 flex-1", !enabled && "opacity-64")}
         >
-          {/* Wraps instead of shrinking, so the name keeps its width and the
-              version and chips move to the next line in a narrow column. */}
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <Text variant="label" truncate>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Text variant="label" tone={selected ? "strong" : "default"} truncate>
               {displayName}
             </Text>
-            {enabled && !updateProgress ? statusDotNode : null}
-            {versionLabel ? (
-              <code className="shrink-0 font-mono text-meta text-dim-foreground">
-                {versionLabel}
-              </code>
-            ) : null}
             {enabled ? versionAdvisoryNode : null}
-            {driverOption?.badgeLabel ? (
-              <Badge variant="warning" size="sm">
-                {driverOption.badgeLabel}
-              </Badge>
-            ) : null}
-          </span>
-          <ProviderStatusDiagnostic detail={hasStatusDiagnostic ? statusDiagnostic : null}>
+          </div>
+          <ProviderStatusDiagnostic detail={hasListDiagnostic ? listStatusDiagnostic : null}>
             <span
               className={cn(
-                "mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-meta leading-normal text-muted-foreground",
-                hasStatusDiagnostic &&
-                  "pointer-events-auto rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground",
+                hasListDiagnostic &&
+                  "pointer-events-auto rounded-kbd outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               )}
-              tabIndex={hasStatusDiagnostic ? 0 : undefined}
+              tabIndex={hasListDiagnostic ? 0 : undefined}
             >
-              {statusLine}
+              {enabled && !updateProgress ? statusDotNode : null}
+              <span className="min-w-0 truncate">{statusHeadline}</span>
             </span>
           </ProviderStatusDiagnostic>
         </div>
@@ -1397,26 +1391,15 @@ export function ProviderInstanceCard({
         </div>
       </ProviderStatusDiagnostic>
       {restartNotice ? (
-        <p aria-live="polite" className="text-xs leading-snug [overflow-wrap:anywhere]">
+        <p aria-live="polite" className="text-meta leading-snug [overflow-wrap:anywhere]">
           {restartNotice}
         </p>
       ) : null}
-      {versionAdvisory && onRunVersionAction ? (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <ProviderVersionUpdateAction
-            advisory={versionAdvisory}
-            isReinstall={isReinstall}
-            isUpdating={isUpdating}
-            progress={updateProgress}
-            problem={updateProblem}
-            stretch={false}
-            onRun={onRunVersionAction}
-          />
-        </div>
-      ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-meta">
-          <p>{urlAuthAction.message}</p>
+          <p>
+            <InlineCodeText text={urlAuthAction.message} />
+          </p>
           <code className="break-all text-caption">{urlAuthAction.url}</code>
           <Button
             render={
@@ -1471,11 +1454,13 @@ export function ProviderInstanceCard({
 
   return (
     <>
-      <div className="space-y-4">
-        <div className="flex min-h-7 items-center justify-between gap-2">
-          <h2 className="flex min-w-0 items-center gap-2">
-            {titleIconNode}
-            <Text variant="label" truncate>
+      <div className="space-y-3">
+        <div className="flex min-h-8 items-center justify-between gap-3">
+          <h2 className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex size-6 shrink-0 items-center justify-center">
+              {titleIconNode}
+            </span>
+            <Text variant="title" tone="strong" truncate>
               {displayName}
             </Text>
           </h2>
@@ -1483,8 +1468,26 @@ export function ProviderInstanceCard({
         </div>
         <SettingsGroup>
           <SettingsRow
-            title={gt`Display name`}
+            title={gt`Status`}
             status={statusContent}
+            control={
+              versionAdvisory && onRunVersionAction ? (
+                <div className="flex flex-col items-end gap-1">
+                  <ProviderVersionUpdateAction
+                    advisory={versionAdvisory}
+                    isReinstall={isReinstall}
+                    isUpdating={isUpdating}
+                    progress={updateProgress}
+                    problem={updateProblem}
+                    stretch={false}
+                    onRun={onRunVersionAction}
+                  />
+                </div>
+              ) : undefined
+            }
+          />
+          <SettingsRow
+            title={gt`Display name`}
             control={
               <div
                 inert={readOnly}

@@ -23,12 +23,10 @@ interface WorkspacePageCommon {
   searchTerms: readonly string[];
 }
 
-/** Settings and Usage open as modals over the layout; their tabs only point at the modal. */
 interface WorkspaceModalPage extends WorkspacePageCommon {
   opensAs: "modal";
 }
 
-/** A list page that lives in a workspace tab and reads its own URL. */
 interface WorkspaceTabPage extends WorkspacePageCommon {
   opensAs: "tab";
   Page: LazyExoticComponent<ComponentType>;

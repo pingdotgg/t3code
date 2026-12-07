@@ -41,6 +41,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
@@ -410,7 +411,13 @@ function LinkedPullRequestRow({
     PAGE_ROW_PRESS_CLASS,
   );
   return onSelect ? (
-    <button type="button" className={className} onClick={onSelect}>
+    <button
+      type="button"
+      className={className}
+      onPointerEnter={preloadPullRequestDetailPanel}
+      onFocus={preloadPullRequestDetailPanel}
+      onClick={onSelect}
+    >
       {body}
     </button>
   ) : (
@@ -440,6 +447,8 @@ function IssueEventText({
       <InlineButton
         tone="muted"
         render={<a href={source.url} target="_blank" rel="noopener noreferrer" />}
+        onPointerEnter={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
+        onFocus={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onClick={(click) => {
           if (!click.metaKey && !click.ctrlKey && onOpen(source)) click.preventDefault();
         }}
@@ -512,6 +521,9 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  // Returns focus to Edit title once a saved title closes the editor.
+  const closeTitleEditorRef = useRef<(() => void) | null>(null);
+  const titleSaveFocusRef = useRef<Element | null>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
@@ -613,7 +625,13 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    if (patch.title !== undefined) setTitleDraft(null);
+    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
+    const active = document.activeElement;
+    const focusHeld = active === document.body || active === titleSaveFocusRef.current;
+    if (patch.title !== undefined) {
+      if (focusHeld && closeTitleEditorRef.current) closeTitleEditorRef.current();
+      else setTitleDraft(null);
+    }
     if (patch.body !== undefined) setEditingBody(false);
   };
 
@@ -766,10 +784,12 @@ export function IssueDetailPanel({
             onDraftChange={setTitleDraft}
             saving={saving}
             label={gt`Issue title`}
-            onSave={(next) => {
+            onSave={(next, closeTitleEditor) => {
               const title = next.trim();
+              closeTitleEditorRef.current = closeTitleEditor;
+              titleSaveFocusRef.current = document.activeElement;
               if (title.length > 0 && title !== detail.title) void save({ title });
-              else setTitleDraft(null);
+              else closeTitleEditor();
             }}
           />
           <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">

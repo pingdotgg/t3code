@@ -43,7 +43,7 @@ function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
-export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
+function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
   const trimmed = assistantCitationsToPlainText(
     composerFileLinksToPlainText(
       replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
@@ -198,7 +198,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       onRestore(highlightedEntry);
       return;
     }
-    if (event.key === "Backspace" && (event.metaKey || event.ctrlKey)) {
+    if (
+      event.key === "Backspace" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();

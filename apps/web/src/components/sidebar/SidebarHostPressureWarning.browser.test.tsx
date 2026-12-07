@@ -1,10 +1,9 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
@@ -69,84 +68,39 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
   );
 }
 
+function renderWarning(key?: string) {
+  return (
+    <SidebarProvider>
+      <SidebarMenu>
+        <SidebarHostPressureWarning key={key} />
+      </SidebarMenu>
+    </SidebarProvider>
+  );
+}
+
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
+  it("renders a footer icon button with full label and opens details in a popover", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(renderWarning());
+    const trigger = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]");
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
-  });
+    expect(trigger?.getAttribute("aria-label")).toBe("cups is low on memory");
 
-  it("reveals a truncated warning on hover and opens its details on click", async () => {
-    const label = "Build MacBook Pro for the integration team";
-    const warning = `${label} is overloaded`;
-    setup({ [label]: { cpu: "severe" } });
-    await using screen = await render(
-      <SharedTooltipProvider>
-        <div className="w-44">
-          <SidebarHostPressureWarning />
-        </div>
-      </SharedTooltipProvider>,
-    );
-    const title = screen.getByText(warning, { exact: true }).element();
-    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
-
-    const trigger = screen.getByRole("button", { name: warning });
-    await userEvent.hover(trigger);
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent).toBe(
-        warning,
-      ),
-    );
-
-    await userEvent.click(trigger);
-    await expect.element(page.getByRole("dialog")).toBeVisible();
-  });
-
-  it("collapses strained machines into one notice listing each", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" }, vps: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    const pills = screen.container.querySelectorAll<HTMLButtonElement>("[data-host-pressure]");
-    expect(pills).toHaveLength(1);
-    expect(pills[0]!.textContent).toBe("Memory is slowing agents on 2 machines");
-
-    await act(() => pills[0]!.click());
+    await act(() => trigger!.click());
     await vi.waitFor(() => {
-      const popup = document.querySelector('[data-slot="popover-popup"]');
-      expect(popup?.textContent).toContain("cups");
-      expect(popup?.textContent).toContain("nucbox");
-      expect(popup?.textContent).not.toContain("vps");
+      expect(document.body.textContent).toContain("cups is low on memory");
     });
-  });
-
-  it("falls back to a generic title when machines are strained differently", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { disk: "severe", diskFreeBytes: 1_000_000 } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("2 machines need attention");
-  });
-
-  it("names overload once when a machine is short on both CPU and I/O", async () => {
-    setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
-    );
-    const popup = await vi.waitFor(() => {
-      const element = document.querySelector('[data-slot="popover-popup"]');
-      expect(element?.textContent).toContain("Work waits on disk reads and writes");
-      return element!;
-    });
-    const machineA = [...popup.querySelectorAll("section")].find(
-      (section) => section.querySelector("p")?.textContent === "A",
-    );
-    expect(machineA?.querySelector("ul")?.textContent).toBe("Machine overloaded");
-    expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(renderWarning());
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );
@@ -157,18 +111,17 @@ describe("SidebarHostPressureWarning", () => {
       expect(button).toBeDefined();
       return button!;
     });
+    expect(document.body.textContent).toContain("cups is overloaded");
     await act(() => untilClear.click());
-    expect(screen.container.textContent).toBe("");
+    expect(screen.container.querySelector("[data-host-pressure]")).toBeNull();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
-    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
-  });
-
-  it("leaves out a disconnected machine's last reading", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
-    await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    await screen.rerender(renderWarning("returned"));
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
   });
 });

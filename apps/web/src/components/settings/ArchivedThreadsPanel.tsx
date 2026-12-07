@@ -286,6 +286,7 @@ export function ArchivedThreadsPanel() {
         ARCHIVE_ACTIONS.map(({ action, label }) => ({
           id: action,
           label: m(label),
+          icon: action === "unarchive" ? "archive-restore" : "trash",
           destructive: action === "delete",
         })),
         position,

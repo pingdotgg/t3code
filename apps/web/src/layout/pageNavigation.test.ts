@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { layoutPageHref, layoutRoutePage, parseLayoutPageLocation } from "./pageNavigation";
+import { layoutRoutePage, parseLayoutPageLocation } from "./pageNavigation";
 import { WORKSPACE_TAB_PAGE_KINDS } from "./pageRoutes";
 
 describe("layoutRoutePage", () => {
@@ -24,20 +24,5 @@ describe("layoutRoutePage", () => {
     for (const pathname of ["/settings/general", "/usage"]) {
       expect(layoutRoutePage({ pathname, href: pathname })).toBeNull();
     }
-  });
-});
-
-describe("layoutPageHref", () => {
-  it("keeps the pane param only on pages that own it", () => {
-    expect(layoutPageHref({ kind: "workflows", href: "/workflows?pane=runs" })).toBe(
-      "/workflows?pane=runs",
-    );
-    expect(layoutPageHref({ kind: "pull-requests", href: "/pull-requests?pane=runs" })).toBe(
-      "/pull-requests",
-    );
-    expect(layoutPageHref({ kind: "issues", href: "/issues?pane=runs&state=open" })).toBe(
-      "/issues?state=open",
-    );
-    expect(layoutPageHref({ kind: "usage", href: "/usage?pane=runs" })).toBe("/usage");
   });
 });

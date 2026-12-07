@@ -134,7 +134,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-edge-right: env(safe-area-inset-right);
   --workspace-topbar-height: var(--workspace-chrome-row-height);
   --workspace-controls-top: var(--workspace-chrome-controls-top);
-  --workspace-controls-left: calc(env(safe-area-inset-left) + 0.75rem);
+  --workspace-titlebar-control-size: 2rem;
+  --workspace-titlebar-control-gap: 0.75rem;
+  /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
+  --workspace-controls-left-inset: calc(
+    var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
+  );
+  --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
   /* The inset content pane on the chrome (pen mSaSF) is centered on the chrome
@@ -156,8 +162,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      full-bleed, those match the window's. */
   --workspace-pane-local-controls-top: var(--workspace-controls-top);
   --workspace-pane-local-controls-right: var(--workspace-controls-right);
-  --workspace-titlebar-control-size: 1.75rem;
-  --workspace-titlebar-control-gap: 0.75rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 45rem;
   --html-preview-max-width: var(--chat-content-max-width);
@@ -188,6 +192,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant sm {
     --workspace-gutter: 1.25rem;
+    --workspace-titlebar-control-size: 1.75rem;
     --type-title: 1.375rem;
     --type-prompt: 0.875rem;
     --type-label: 0.875rem;
@@ -212,7 +217,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-edge-right: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
   );
-  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + 0.75rem);
+  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-native-controls-inset: calc(var(--workspace-controls-edge-right) + 0.75rem);
   /* The caption buttons already reach past the pane's right edge. */
   --workspace-pane-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
@@ -875,7 +880,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
   --color-destructive-foreground: var(--destructive-foreground);
-  --color-ring: var(--ring);
+  --color-ring: var(--contrast-ring);
   --color-input: var(--contrast-input);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
@@ -883,7 +888,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-color-destructive: var(--destructive-text, var(--destructive));
   --color-destructive-fill-foreground: var(--destructive-fill-foreground);
   --color-accent-foreground: var(--contrast-accent-foreground);
-  --color-accent: var(--accent);
+  --color-accent: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --color-muted-foreground: var(--contrast-muted-foreground);
   /* Text tiers around muted: strong for titles and the current item, dim for
      meta, captions, section labels and chevrons. */
@@ -925,16 +934,48 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-merged-tint: var(--merged-tint);
   --color-skeleton: var(--skeleton-fill);
   --color-badge-neutral: var(--badge-neutral);
-  --color-hairline: var(--hairline);
+  --color-hairline: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--hairline) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --color-composer-icon: var(--composer-icon);
-  --color-selection-neutral: var(--selection-neutral);
-  --color-selection-subtle: var(--selection-subtle);
+  --color-selection-neutral: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--selection-neutral) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --color-selection-subtle: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--selection-subtle) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --color-provider-mark: var(--provider-mark);
   --color-diff-modified: var(--diff-modified);
   --color-sidebar-toggle: var(--sidebar-toggle);
-  --color-divider: var(--divider);
-  --color-sidebar-row-hover: var(--sidebar-row-hover);
-  --color-sidebar-row-active: var(--sidebar-row-active);
+  --color-divider: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--divider) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  /* Contrast strengthens a current row through its rim, never its fill: in light the
+     current row is a white lift a foreground overlay would grey. Hover takes a tenth
+     of the boost so it stays under the current row. */
+  --color-sidebar-row-hover: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-hover) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10)
+  );
+  --color-sidebar-row-active: color-mix(
+    in srgb,
+    var(--sidebar-row-active) var(--appearance-contrast-base),
+    transparent
+  );
+  --color-sidebar-contrast-rim: color-mix(
+    in srgb,
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --color-sidebar-border: var(--contrast-sidebar-border);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -1283,7 +1324,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 @utility surface-ghost-field-focus {
   background: var(--ghost-hover-fill);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 48%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--contrast-ring) 48%, transparent);
 }
 /* The unchecked switch track, a shade deeper than a well. */
 @utility surface-well-switch {
@@ -1301,8 +1342,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* States of a rimmed field: focus trades the rim for a 1.5px ring stroke,
    invalid for a 1px error stroke. */
 @utility surface-focus {
-  --surface-rim: linear-gradient(var(--ring), var(--ring));
-  --surface-shadow: inset 0 0 0 0.5px var(--ring), var(--surface-base-shadow);
+  --surface-rim: linear-gradient(var(--contrast-ring), var(--contrast-ring));
+  --surface-shadow: inset 0 0 0 0.5px var(--contrast-ring), var(--surface-base-shadow);
 }
 @utility surface-invalid {
   --surface-rim: linear-gradient(var(--error), var(--error));
@@ -1502,7 +1543,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* The composer: tray around it, text box inside, and the user's prompt. */
 @utility surface-tray {
-  border: 1px solid var(--tray-stroke);
+  /* The rim, with Appearance Contrast; the composer draws it on its own ::after. */
+  --tray-rim: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tray-stroke) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  border: 1px solid var(--tray-rim);
   background: var(--tray-fill) var(--tray-background-clip, padding-box);
   box-shadow: var(--tray-shadow);
 }
@@ -1581,13 +1628,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in oklab, var(--contrast-border) 70%, transparent)
   );
 }
-/* Inline divider hairlines, in neutral or danger tone. */
-@utility surface-divider-rule {
-  background-color: var(--divider-rule, var(--contrast-border));
-}
-@utility surface-divider-rule-danger {
-  background-color: var(--divider-rule-danger, color-mix(in srgb, var(--error) 30%, transparent));
-}
 @utility surface-floating-hover {
   background: var(--floating-hover-background, var(--floating-fill, var(--background)));
   border-color: var(--floating-hover-border, var(--floating-stroke, var(--contrast-border)));
@@ -1661,12 +1701,30 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility surface-ghost-hover {
   background: var(--ghost-hover-fill);
 }
+/* Styles whose selection is a raised face move the contrast boost from its fill to a rim. */
 @utility surface-selected {
-  background: var(--selected-fill);
-  box-shadow: var(--selected-shadow, none);
+  --selected-boost: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
+  background:
+    linear-gradient(
+      var(--selected-boost-fill, var(--selected-boost)),
+      var(--selected-boost-fill, var(--selected-boost))
+    ),
+    var(--selected-fill);
+  box-shadow:
+    inset 0 0 0 1px var(--selected-boost-rim, transparent),
+    var(--selected-shadow, none);
 }
 @utility surface-selected-soft {
-  background: var(--selected-soft-fill);
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--foreground) var(--appearance-contrast-border-boost), transparent),
+      color-mix(in srgb, var(--foreground) var(--appearance-contrast-border-boost), transparent)
+    ),
+    var(--selected-soft-fill);
 }
 @utility surface-pane-tab {
   background: var(--pane-tab-fill, transparent);
@@ -1676,14 +1734,46 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Glossy fills with a hard split at half height: checked controls, the
    switch thumb when on, and the switch thumb when off. */
 @utility surface-sidebar-row-hover {
-  background: var(--sidebar-style-hover, var(--sidebar-row-hover));
+  background:
+    linear-gradient(
+      color-mix(
+        in srgb,
+        var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10),
+        transparent
+      ),
+      color-mix(
+        in srgb,
+        var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10),
+        transparent
+      )
+    ),
+    var(--sidebar-style-hover, var(--sidebar-row-hover));
 }
 @utility surface-sidebar-row-selected {
   background: var(--sidebar-row-selected-fill);
-  box-shadow: var(--sidebar-selected-shadow, inset 0 0 0 1px var(--sidebar-row-selected-rim));
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(
+        in srgb,
+        var(--sidebar-foreground) var(--appearance-contrast-border-boost),
+        transparent
+      ),
+    var(
+      --sidebar-selected-shadow,
+      inset 0 0 0 1px
+        color-mix(
+          in srgb,
+          var(--sidebar-row-selected-rim) var(--appearance-contrast-base),
+          transparent
+        )
+    );
 }
 @utility surface-sidebar-row-active {
-  background: var(--sidebar-row-active);
+  background: color-mix(
+    in srgb,
+    var(--sidebar-row-active) var(--appearance-contrast-base),
+    transparent
+  );
 }
 @utility surface-timeline-divider {
   background: var(--timeline-divider-fill);
@@ -1722,6 +1812,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --app-theme-search-match-active-background,
     oklch(0.774202 0.151946 74.331)
   );
+}
+
+/* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
+   The tokens carry the theme because a highlight selector cannot take the dark variant. */
+::highlight(t3-read-aloud-block) {
+  background-color: var(--read-aloud-block);
+}
+
+::highlight(t3-read-aloud-word) {
+  background-color: var(--read-aloud-word);
+}
+
+/* Formulas take the read-aloud tint whole; a text highlight through their SVG hides glyphs. */
+[data-read-aloud="block"] {
+  background-color: var(--read-aloud-block);
+}
+[data-read-aloud="word"] {
+  background-color: var(--read-aloud-word);
+}
+
+/* The word a click reads from while a reply is read aloud. */
+::highlight(t3-read-aloud-hover) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--read-aloud-word);
 }
 
 /* The modal scrim: flat black, no blur. */
@@ -2576,13 +2691,13 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   .settings-slider:focus-visible::-webkit-slider-thumb {
     box-shadow:
       inset 0 0 0 1px var(--background),
-      inset 0 0 0 3px var(--ring);
+      inset 0 0 0 3px var(--contrast-ring);
   }
 
   .settings-slider:focus-visible::-moz-range-thumb {
     box-shadow:
       inset 0 0 0 1px var(--background),
-      inset 0 0 0 3px var(--ring);
+      inset 0 0 0 3px var(--contrast-ring);
   }
 
   @media (forced-colors: active) {
@@ -2733,6 +2848,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --ring: #8aa4ff;
   --info: #8aa4ff;
   --info-foreground: #002dcc;
+  /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
+  --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   --success: #3fb950;
   --success-foreground: #349842;
   --warning: #d29922;
@@ -2901,6 +3019,8 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --border: #ffffff14;
   --input: #ffffff19;
   --info-foreground: #8aa4ff;
+  --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
   --guest-foreground: var(--color-fuchsia-300);
   --success-foreground: #3fb950;
   --warning-foreground: #d29922;
@@ -3927,6 +4047,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --popover-fill: initial;
   --card-shadow: initial;
   --selected-shadow: initial;
+  --selected-boost-fill: initial;
+  --selected-boost-rim: initial;
   --sidebar-selected-shadow: initial;
   --badge-background: initial;
   --badge-shadow: initial;
@@ -4160,13 +4282,13 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   :root[data-surface-style="flat"] .settings-slider:focus-visible::-webkit-slider-thumb {
     box-shadow:
       0 0 0 3px var(--background),
-      0 0 0 5px var(--ring);
+      0 0 0 5px var(--contrast-ring);
   }
 
   :root[data-surface-style="flat"] .settings-slider:focus-visible::-moz-range-thumb {
     box-shadow:
       0 0 0 3px var(--background),
-      0 0 0 5px var(--ring);
+      0 0 0 5px var(--contrast-ring);
   }
 }
 
@@ -4339,11 +4461,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-rim: var(--ss-none) !important;
   --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.122) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.015) c h),
-    oklch(from var(--ss-background) calc(l + 0.015) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
   ) !important;
   --tray-stroke: rgb(0 0 0 / 0.031) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082) !important;
 }
 
@@ -4399,11 +4522,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-rim: var(--ss-none) !important;
   --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.6) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.026) c h),
-    oklch(from var(--ss-background) calc(l + 0.026) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
   ) !important;
   --tray-stroke: rgb(255 255 255 / 0.051) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4) !important;
 }
 
@@ -4463,11 +4587,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-foreground: rgb(255 255 255) !important;
   --pill-icon: rgb(255 255 255) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.015) c h),
-    oklch(from var(--ss-background) calc(l + 0.015) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
   ) !important;
   --tray-stroke: rgb(0 0 0 / 0.031) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082) !important;
 }
 
@@ -4527,11 +4652,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-foreground: rgb(255 255 255) !important;
   --pill-icon: rgb(255 255 255) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.026) c h),
-    oklch(from var(--ss-background) calc(l + 0.026) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
   ) !important;
   --tray-stroke: rgb(255 255 255 / 0.051) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4) !important;
 }
 
@@ -5065,6 +5191,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
@@ -5092,9 +5224,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --thumb-shadow: 0 0 #0000;
   --well-switch-fill: var(--raised-fill) !important;
-  --well-fill: var(--raised-fill) !important;
-  --bubble-fill: var(--well-fill) !important;
-  --composer-fill: var(--well-fill) !important;
+  --bubble-fill: var(--style-container-fill) !important;
+  --composer-fill: var(--style-container-fill) !important;
   --kbd-on-destructive-foreground: #fff !important;
   --popover-rim: var(--ss-none) !important;
   --card-rim: var(--ss-none) !important;
@@ -5112,6 +5243,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
@@ -5139,9 +5276,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --thumb-shadow: 0 0 #0000;
   --well-switch-fill: var(--raised-fill) !important;
-  --well-fill: var(--raised-fill) !important;
-  --bubble-fill: var(--well-fill) !important;
-  --composer-fill: var(--well-fill) !important;
+  --bubble-fill: var(--style-container-fill) !important;
+  --composer-fill: var(--style-container-fill) !important;
   --kbd-on-destructive-foreground: #fff !important;
   --kbd-lit-foreground: #fff !important;
   --kbd-lit-fill: #00000026 !important;
@@ -5163,13 +5299,19 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
   --sidebar-row-selected-rim: transparent !important;
 }
 
-/* The hard split belongs to controls; containers carry a quieter two-stop face. */
+/* The hard split belongs to single-line controls; multi-row containers and wells carry a smooth vertical sheen with a soft top rim. */
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"]) > body,
 [data-surface-preview="aqua-gloss-full"],
 [data-surface-preview="aqua-blue"],
@@ -5195,6 +5337,45 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --command-footer-fill: var(--style-container-fill);
   --table-header-fill: var(--style-container-fill);
   --bubble-fill: var(--style-container-fill) !important;
+  --composer-banner-fill: var(--style-container-fill) !important;
+  --well-fill: linear-gradient(
+    180deg in srgb,
+    light-dark(
+        oklch(from var(--ss-background) calc(l - 0.012) c h),
+        oklch(from var(--ss-background) calc(l + 0.048) c h)
+      )
+      0%,
+    light-dark(
+        oklch(from var(--ss-background) calc(l - 0.032) c h),
+        oklch(from var(--ss-background) calc(l + 0.024) c h)
+      )
+      100%
+  ) !important;
+  --well-rim: linear-gradient(
+    180deg in srgb,
+    light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09)),
+    light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.04))
+  ) !important;
+  --well-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.65), rgb(255 255 255 / 0.07)), var(--raised-shadow) !important;
+}
+
+/* Single-line picker triggers keep the Aqua split while multi-row wells and inputs stay smooth. */
+:root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well:not([data-surface-preview] *),
+:is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well {
+  --well-fill: var(--raised-fill);
+  --well-rim: var(--raised-rim);
+  --well-shadow: var(--raised-shadow);
 }
 
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
@@ -5226,7 +5407,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --composer-fill: var(--ss-default-composer-fill) !important;
 }
 
-/* On the near-black sidebar the well's split sits close to the chrome, or its top half glares. */
+/* On the near-black sidebar the well keeps a gentle vertical sheen instead of glaring. */
 /* The sidebar is a [data-chrome-scope], so the dark variant also covers light, black chrome. */
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
   [data-app-sidebar] {
@@ -5235,9 +5416,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     --well-fill: linear-gradient(
       180deg in srgb,
       oklch(from var(--ss-background) calc(l + 0.045) c h) 0%,
-      oklch(from var(--ss-background) calc(l + 0.03) c h) 50%,
-      oklch(from var(--ss-background) calc(l - 0.01) c h) 50%,
-      oklch(from var(--ss-background) calc(l + 0.005) c h) 100%
+      oklch(from var(--ss-background) calc(l + 0.015) c h) 100%
     ) !important;
   }
 }
@@ -5276,6 +5455,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     inset 0 -1px color-mix(in srgb, var(--foreground) 2%, transparent) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--kbd-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
   --sidebar-row-selected-rim: transparent !important;
@@ -5431,6 +5616,21 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
+  --contrast-ring: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--ring) var(--appearance-contrast-base), var(--background)),
+    var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
+  );
+  --contrast-command-selected: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--contrast-foreground) 6%, transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-command-highlight: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--contrast-foreground) 9%, transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --contrast-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--border) var(--appearance-contrast-base), transparent),
@@ -5512,6 +5712,21 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --contrast-sidebar-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-border) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-hover: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-hover) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-active: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent),
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+  );
+  --contrast-sidebar-row-selected: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--sidebar-row-selected) var(--appearance-contrast-base), transparent),
     var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
 }
@@ -5874,7 +6089,7 @@ body {
 /* Spaces a user typed at the start of a line, which Markdown would otherwise drop. pre-wrap, not
    pre, so an indent wider than the bubble wraps instead of pushing the line's text out of view.
    Not selectable, so a selection, a drag or a copy carries the text as it did before. */
-.chat-markdown.user-message-markdown [data-leading-whitespace] {
+.chat-markdown [data-leading-whitespace] {
   white-space: pre-wrap;
   user-select: none;
 }
@@ -5913,6 +6128,13 @@ body {
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .chat-markdown-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 
 .chat-markdown-file-link > :is(svg, img) {
@@ -6646,6 +6868,11 @@ body {
   visibility: hidden;
 }
 
+/* Touch-only devices have no Tab key, so let the suggestion button wrap instead of hiding. */
+.composer-prompt-body[data-composer-suffix-wrap] [data-composer-placeholder-suffix] {
+  width: auto;
+}
+
 .composer-tiptap p {
   margin: 0;
 }
@@ -6679,7 +6906,7 @@ body {
 
 /* Selected chips (node selection from arrowing into or clicking a chip). */
 .composer-tiptap .ProseMirror-selectednode {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
   border-radius: 6px;
 }
@@ -6746,6 +6973,14 @@ body {
 }
 
 @layer components {
+  .chat-composer-backdrop {
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--background) min(28%, 2.25rem),
+      var(--background) 100%
+    );
+  }
   .chat-composer-lane {
     padding-inline-start: calc(
       env(safe-area-inset-left) + 0.75rem + var(--chat-lane-inset-start, 0px)
@@ -6800,7 +7035,7 @@ body {
 [data-workspace-area="conversation"]:has(
   .messages-timeline-scroll[data-workspace-keyboard-focus]:focus
 ) {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
 
