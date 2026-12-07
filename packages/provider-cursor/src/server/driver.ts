@@ -1,4 +1,5 @@
 import {
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderSetupError,
   type ServerProviderModel,
@@ -75,11 +76,25 @@ export const CursorDriver: ProviderDriver<
     kind: "scan",
     provider: "cursor",
     rateModel: cursorRateModel,
-    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh, fromMemory, maxStaleMs }) =>
+    scan: ({
+      instances,
+      settings,
+      windowStartMs,
+      retentionCutoffMs,
+      awaitRefresh,
+      fromMemory,
+      maxStaleMs,
+    }) =>
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
             instances,
+            everyInstanceAllowed: [
+              defaultInstanceIdForDriver(DRIVER_KIND),
+              ...Object.entries(settings.providerInstances).flatMap(([id, instance]) =>
+                instance.driver === DRIVER_KIND ? [id] : [],
+              ),
+            ].every((id) => instances.some((instance) => instance.instanceId === id)),
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,

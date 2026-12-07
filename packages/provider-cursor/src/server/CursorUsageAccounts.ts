@@ -51,6 +51,8 @@ export class CursorUsageAccounts extends Context.Service<
       readonly awaitRefresh: boolean;
       readonly fromMemory?: boolean;
       readonly maxStaleMs?: number;
+      /** Every Cursor instance on this server is in `instances`, so none is denied usage access. */
+      readonly everyInstanceAllowed: boolean;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
   }
@@ -285,6 +287,7 @@ const make = Effect.gen(function* () {
       awaitRefresh,
       fromMemory,
       maxStaleMs,
+      everyInstanceAllowed,
     }) {
       if (instances.length === 0) return [];
       const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
@@ -333,18 +336,37 @@ const make = Effect.gen(function* () {
       }
 
       // The shared SDK worker inherits the server's environment, so every instance's runs land in
-      // the server home's store. Only remote records actually returned may offset them.
-      const localSource = yield* localSdkUsage.scan({
+      // the server home's store without an account. Read it only when all of them belong to one
+      // allowed account whose history was read, and publish the remainder inside that account's
+      // source: it has one fingerprint on every server, so environments never sum both copies.
+      const [account] = remoteSources;
+      if (
+        !everyInstanceAllowed ||
+        remoteSources.length !== 1 ||
+        account === undefined ||
+        account.status !== "ok" ||
+        account.files === null ||
+        apiKeys.some((apiKey) => apiKey !== uniqueApiKeys[0])
+      ) {
+        return remoteSources;
+      }
+      const local = yield* localSdkUsage.scan({
         projectsDir: path.join(home, ".cursor", "projects"),
-        remoteRecords: remoteSources.flatMap((source) =>
-          (source.files ?? []).flatMap((file) => file.records),
-        ),
+        remoteRecords: account.files.flatMap((file) => file.records),
         windowStartMs,
         retentionCutoffMs,
         ...(fromMemory === undefined ? {} : { fromMemory }),
         ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
       });
-      return localSource === null ? remoteSources : [...remoteSources, localSource];
+      if (local === null || local.files === null) return remoteSources;
+      return [
+        {
+          ...account,
+          files: [...account.files, ...local.files],
+          ...(local.status === "partial" ? { status: "partial", message: local.message } : {}),
+          ...(local.refreshing ? { refreshing: true } : {}),
+        },
+      ];
     },
   );
 

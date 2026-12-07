@@ -1626,8 +1626,7 @@ describe("UsageService", () => {
         const emptyRemote = makeFakeCursor();
         const fromLocalOnly = yield* Effect.gen(function* () {
           const service = yield* makeWithCursor(emptyRemote.read);
-          // Cold provisional read still reads local SDK history instead of dropping it.
-          return yield* service.readSummary({ ...WINDOW, provisional: true });
+          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
         }).pipe(
           Effect.provide(
             layerService({
@@ -1675,8 +1674,7 @@ describe("UsageService", () => {
         const mergedGrokBuckets = mergedSummary.buckets.filter(
           (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
         );
-        // Remote and local sources form separate buckets; sum them to verify zero double-counting.
-        assert.strictEqual(mergedGrokBuckets.length, 2);
+        // Local remainders join the account's own source; sum its buckets to verify no double-counting.
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
           2_000,
@@ -1689,11 +1687,6 @@ describe("UsageService", () => {
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
           630,
         );
-        assert.strictEqual(
-          mergedGrokBuckets.find((bucket) => !bucket.sourcePath?.startsWith("cursor-account:"))
-            ?.totals.outputTokens,
-          613,
-        );
         // The Auto ("default") run keeps its usage: the grok-4.7 runs claimed that remote event.
         assert.strictEqual(
           mergedSummary.buckets.find(
@@ -1705,6 +1698,114 @@ describe("UsageService", () => {
           (bucket) => bucket.provider === "cursor" && bucket.model === "claude-fable-5",
         );
         assert.strictEqual(remoteClaudeBucket?.totals.outputTokens, 29);
+      }),
+  );
+
+  it.effect(
+    "keeps local Cursor SDK runs to one allowed account and counts them once across environments",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        yield* TestClock.setTime(CURSOR_NOW);
+        const runMs = CURSOR_NOW - HOUR_MS;
+        const seedRun = (cursorHome: string) =>
+          Effect.promise(async () => {
+            const dir = NodePath.join(
+              cursorHome,
+              ".cursor",
+              "projects",
+              "workspace",
+              "sdk-agent-store",
+              "store-hash",
+            );
+            await NodeFSP.mkdir(dir, { recursive: true });
+            const store = new NodeSqlite.DatabaseSync(NodePath.join(dir, "index.db"));
+            try {
+              store.exec(
+                "CREATE TABLE runs (run_id TEXT, agent_id TEXT, model TEXT, usage_json TEXT, started_at TEXT, finished_at TEXT, updated_at TEXT)",
+              );
+              const at = DateTime.formatIso(DateTime.makeUnsafe(runMs));
+              store
+                .prepare("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .run(
+                  "run-1",
+                  "agent-1",
+                  "grok-4.7",
+                  encodeUnknownJsonString({ inputTokens: 0, outputTokens: 100 }),
+                  at,
+                  at,
+                  at,
+                );
+            } finally {
+              store.close();
+            }
+          });
+        const grokOutput = (summary: UsageSummary) =>
+          summary.buckets
+            .filter((bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7")
+            .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
+        const read = (
+          prefix: string,
+          cursorHome: string,
+          cursor: ReturnType<typeof makeFakeCursor>,
+          instances: Parameters<typeof ServerSettings.layerTest>[0] = withDefaultInstances(
+            settings,
+            "cursor",
+          ),
+        ) =>
+          Effect.gen(function* () {
+            const service = yield* makeWithCursor(cursor.read);
+            return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          }).pipe(
+            Effect.provide(
+              layerService({
+                prefix,
+                home: cursorHome,
+                settings: instances,
+                environment: { CURSOR_API_KEY: "live-cursor-key" },
+              }),
+            ),
+          );
+        yield* seedRun(home);
+        const emptyRemote = makeFakeCursor();
+
+        // A denied instance's runs share the store, so allowing another one must not expose it.
+        const withDenied = withDefaultInstances(settings, "cursor");
+        const denied = yield* read("usage-service-cursor-local-denied", home, emptyRemote, {
+          ...withDenied,
+          providerInstances: {
+            ...withDenied.providerInstances,
+            [ProviderInstanceId.make("cursor-b")]: {
+              driver: ProviderDriverKind.make("cursor"),
+              usageAccess: "denied" as const,
+            },
+          },
+        });
+        assert.strictEqual(grokOutput(denied), 0);
+
+        // Server B reads the run from the shared account history; it has no local store.
+        const otherHome = NodePath.join(home, "other-machine");
+        const remoteHasRun = makeFakeCursor();
+        remoteHasRun.state.events = [{ timestampMs: runMs, outputTokens: 100, model: "grok-4.7" }];
+        const serverB = yield* read("usage-service-cursor-env-b", otherHome, remoteHasRun);
+        assert.strictEqual(grokOutput(serverB), 100);
+
+        const failedRemote = makeFakeCursor();
+        failedRemote.state.error = "Cursor is unreachable";
+        for (const [prefix, cursor] of [
+          ["usage-service-cursor-env-a-failed", failedRemote],
+          ["usage-service-cursor-env-a-lagging", emptyRemote],
+        ] as const) {
+          const serverA = yield* read(prefix, home, cursor);
+          const merged = mergeUsage(
+            [
+              { environmentId: EnvironmentId.make("server-a"), label: "A", summary: serverA },
+              { environmentId: EnvironmentId.make("server-b"), label: "B", summary: serverB },
+            ],
+            serverB.contractVersion,
+          );
+          assert.strictEqual(merged.outputTokens, 100, prefix);
+        }
       }),
   );
 
