@@ -44,6 +44,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
+  const canRefresh = Atom.make(true);
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -64,6 +65,11 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       ...labelled,
+      refreshProviders: {
+        ...actual.serverEnvironment.refreshProviders,
+        label: "refresh",
+        permissionAtom: () => canRefresh,
+      },
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
       providersValueAtom: (() => providers) as never,
@@ -169,6 +175,10 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+} from "../../providerInstances";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
@@ -249,6 +259,46 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("offers Claude in the new-thread model picker after a recheck updates Settings", async () => {
+    await setup();
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const { versionAdvisory: _, ...base } = provider();
+    const signedIn: ServerProvider = {
+      ...base,
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      version: "2.1.339",
+    };
+    await setProviders([
+      {
+        ...signedIn,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        message: "Sign in to Claude Code on Mac-Fixture.",
+      },
+    ]);
+    const pickerReady = () => {
+      const [entry] = deriveProviderInstanceEntries(appAtomRegistry.get(state.providers));
+      return entry !== undefined && isProviderInstancePickerReady(entry);
+    };
+    state.refresh.mockImplementationOnce(async () => {
+      await setProviders([signedIn]);
+      return AsyncResult.success(undefined);
+    });
+
+    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+    await expect.element(page.getByText("Sign in to Claude Code on Mac-Fixture.")).toBeVisible();
+    expect(pickerReady()).toBe(false);
+
+    await userEvent.click(page.getByRole("button", { name: "Recheck authentication" }));
+    expect(state.refresh).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, fresh: true },
+    });
+    await expect.element(page.getByText("Authenticated", { exact: true }).first()).toBeVisible();
+    expect(pickerReady()).toBe(true);
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -74,6 +75,12 @@ export function ClaudeAccount({
   const gt = useGT();
   const [editing, setEditing] = useState(false);
   const { run, pending, error } = useProviderInstanceMutation(environment);
+  const canRefresh = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environment.environmentId),
+  );
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders);
+  const [rechecking, setRechecking] = useState(false);
+  const recheckingRef = useRef(false);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
@@ -93,6 +100,9 @@ export function ClaudeAccount({
       `providerInstances.${provider.instanceId}`,
     );
   const actions: MenuAction[] = [
+    ...(canRefresh && provider.enabled && provider.installed
+      ? [{ id: "recheck", title: gt`Recheck authentication`, image: "arrow.clockwise" }]
+      : []),
     { id: "edit", title: gt`Edit`, image: "pencil" },
     ...(removable
       ? [
@@ -105,6 +115,17 @@ export function ClaudeAccount({
         ]
       : []),
   ];
+  async function recheck() {
+    if (!canRefresh || recheckingRef.current) return;
+    recheckingRef.current = true;
+    setRechecking(true);
+    await refresh({
+      environmentId: environment.environmentId,
+      input: { instanceId: provider.instanceId, fresh: true },
+    });
+    recheckingRef.current = false;
+    setRechecking(false);
+  }
   function remove() {
     Dialog.alert(
       gt`Remove ${{ account: name }}?`,
@@ -140,19 +161,28 @@ export function ClaudeAccount({
             title={name}
             actions={actions}
             onPressAction={({ nativeEvent }) => {
-              if (pending) return;
-              if (nativeEvent.event === "edit") setEditing(true);
+              if (pending || recheckingRef.current) return;
+              if (nativeEvent.event === "recheck") void recheck();
+              else if (nativeEvent.event === "edit") setEditing(true);
               else if (nativeEvent.event === "remove") remove();
             }}
           >
             <ControlPill
               icon="ellipsis"
               accessibilityLabel={gt`${{ account: name }} options`}
-              disabled={pending}
+              disabled={pending || rechecking}
             />
           </Menu>
         )}
       </View>
+      {provider.enabled &&
+      provider.installed &&
+      provider.auth.status !== "authenticated" &&
+      provider.message ? (
+        <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
+          {provider.message}
+        </Text>
+      ) : null}
       {editing ? (
         <ClaudeAccountForm
           environment={environment}

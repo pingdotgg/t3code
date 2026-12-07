@@ -238,6 +238,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
+import { FreshProviderCheck } from "@t3tools/provider-core/server/managedProvider";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -3356,7 +3357,9 @@ export const layerWsRpc = (
               : input.reloadSecrets === true
                 ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
                 : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
+                  ? providerRegistry
+                      .refreshInstance(input.instanceId)
+                      .pipe(Effect.provideService(FreshProviderCheck, input.fresh === true))
                   : providerRegistry.refresh();
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;

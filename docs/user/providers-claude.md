@@ -11,6 +11,12 @@ Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in
 - **Sign-in method**: Choose **Claude subscription** or **Anthropic Console**.
 - You can still run `claude auth login` yourself, or choose **Do it in a terminal instead**. See [provider setup](./install.md#providers).
 
+### Recheck a host sign-in
+
+If you use T3 Code from another device, sign in to Claude Code on the host named in the provider status. Run `claude auth login` there under the account that runs T3 Code. Use the executable and `CLAUDE_CONFIG_DIR` configured for that provider, or use the provider's built-in sign-in action, which launches Claude Code on the host. Then select **Recheck authentication** in the provider's settings.
+
+On macOS, Terminal and the T3 background service can have different settings or Keychain access even under the same account. If `claude auth status` works in Terminal and the T3 check still fails, compare the configured executable and config directory, then try the provider's sign-in action. If the mismatch persists, run `claude doctor` on the host and follow [Claude Code's Keychain recovery steps](https://code.claude.com/docs/en/troubleshoot-install#not-logged-in-or-token-expired). Claude Code manages the Keychain entry and fallback file. Its sign-out command can affect other sessions and saved integrations that use that login.
+
 ## Multiple accounts and presets
 
 Isolate separate Claude accounts or router presets with distinct `CLAUDE_CONFIG_DIR` directories:

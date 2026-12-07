@@ -1297,6 +1297,35 @@ interface ProviderInstanceRowActions {
 
 const NO_MODELS: ReadonlyArray<string> = [];
 
+function ClaudeAuthenticationRecheck({
+  environmentId,
+  instanceId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+
+  async function recheck() {
+    if (!canRefresh || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    await refresh({ environmentId, input: { instanceId, fresh: true } });
+    pendingRef.current = false;
+    setPending(false);
+  }
+
+  return (
+    <Button size="sm" variant="outline" disabled={!canRefresh || pending} onClick={recheck}>
+      <RefreshIcon refreshing={pending} />
+      <T>Recheck authentication</T>
+    </Button>
+  );
+}
+
 /** Stable props let this boundary return cached cards even when settings rebuild parent row elements. */
 function ProviderInstanceRow({
   environmentId,
@@ -1398,6 +1427,18 @@ function ProviderInstanceRow({
       selected={selected}
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
       readOnly={readOnly}
+      statusAction={
+        mode === "editor" &&
+        driver === "claudeAgent" &&
+        liveProvider?.enabled &&
+        liveProvider.installed ? (
+          <ClaudeAuthenticationRecheck
+            key={`${environmentId}:${instanceId}`}
+            environmentId={environmentId}
+            instanceId={instanceId}
+          />
+        ) : undefined
+      }
       runtime={
         mode === "editor" && codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields
