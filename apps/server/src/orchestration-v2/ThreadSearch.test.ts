@@ -851,6 +851,15 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "Use bold and code here",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Call __init__ first", 0), "Call __init__ first");
+    // Stars that cannot be emphasis, in a glob or between spaces, stay as the thread shows them.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Lint `src/**/*.ts` and **/*.tsx files", 0),
+      "Lint src/**/*.ts and **/*.tsx files",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Why is `2 ** 10` slow", 0),
+      "Why is 2 ** 10 slow",
+    );
     // Short text still moves a late match into view.
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),
