@@ -224,6 +224,25 @@ it("says iter8 is not running in the bar and disables adding and sending", async
   await expect.element(screen.getByRole("button", { name: "Send round" })).toBeDisabled();
 });
 
+it("keeps the open note form closable from the bar while iter8 is not running", async () => {
+  const { ui, props } = bar({
+    addNoteMode: "compose",
+    picking: true,
+    writeBlocked: "iter8 is not running",
+  });
+  await using screen = await render(ui);
+  const toggle = screen.getByRole("button", { name: "Add note" });
+  await expect.element(toggle).toBeEnabled();
+  await toggle.click();
+  expect(props.onAddNote).toHaveBeenCalledOnce();
+});
+
+it("does not open the note form from the bar while iter8 is not running", async () => {
+  const { ui } = bar({ addNoteMode: "compose", writeBlocked: "iter8 is not running" });
+  await using screen = await render(ui);
+  await expect.element(screen.getByRole("button", { name: "Add note" })).toBeDisabled();
+});
+
 it("shows the write notice with a Retry that calls onRetry, and none without it", async () => {
   const onRetry = vi.fn<() => void>();
   await using blocked = await render(

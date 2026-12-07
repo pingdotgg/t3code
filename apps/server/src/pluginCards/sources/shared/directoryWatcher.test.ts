@@ -441,3 +441,48 @@ it.live("skips registration with watch until the caller retries an existing dire
     yield* Queue.take(seen);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+const takeUntil = Effect.fnUntraced(function* (queue: Queue.Queue<string>, target: string) {
+  while ((yield* Queue.take(queue)) !== target) {
+    // Intermediate watches on ancestors are expected while the path is rebuilt.
+  }
+});
+
+it.live("finds the target after the watched ancestor is deleted and the path is recreated", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const ancestor = path.join(root, "ancestor");
+    const dir = path.join(ancestor, "missing", "review");
+    yield* fs.makeDirectory(ancestor);
+    const { fileSystem, opened } = yield* recordWatches();
+    const { watcher, seen } = yield* collectChanges({ debounce: "1 millis" }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
+    yield* watcher.watchWhenPresent(dir);
+    expect(yield* Queue.take(opened)).toBe(ancestor);
+    yield* fs.remove(ancestor, { recursive: true });
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* takeUntil(opened, dir).pipe(Effect.timeout("3 seconds"));
+    yield* Queue.take(seen);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("starts one OS watch for concurrent watch calls on one directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const { fileSystem, opened } = yield* recordWatches();
+    const { watcher } = yield* collectChanges({ debounce: "1 millis" }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
+    yield* Effect.all([watcher.watch(root), watcher.watch(root), watcher.watch(root)], {
+      concurrency: "unbounded",
+    });
+    expect(yield* Queue.take(opened)).toBe(root);
+    expect(yield* pending(opened)).toBe(0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

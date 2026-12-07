@@ -207,6 +207,7 @@ export function Iter8ReviewBar({
   const status = writeBlocked || notice || roundLabel;
   const statusNotice = blocked || Boolean(notice);
   const showOpen = onAddNote === null || addNoteMode === "compose";
+  const closesComposer = addNoteMode === "compose" && picking;
   return (
     <>
       <div
@@ -224,7 +225,7 @@ export function Iter8ReviewBar({
                   variant="ghost"
                   aria-pressed={picking}
                   data-pressed={picking ? "" : undefined}
-                  disabled={addNoteDisabled || blocked}
+                  disabled={addNoteDisabled || (blocked && !closesComposer)}
                   onClick={onAddNote}
                 />
               }

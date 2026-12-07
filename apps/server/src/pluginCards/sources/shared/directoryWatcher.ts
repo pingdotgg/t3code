@@ -40,7 +40,7 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
 
     const watch = Effect.fn("PluginCards.watchDirectory")(function* (dir: string) {
       if (watched.has(dir)) return;
-      const ready = yield* Deferred.make<boolean>();
+      const ready = Deferred.makeUnsafe<boolean>();
       watched.set(dir, ready);
       if (!(yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false)))) {
         watched.delete(dir);
@@ -81,12 +81,20 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
     ) {
       const ready = yield* Deferred.make<boolean>();
       const segment = path.basename(child);
+      const ancestorName = path.basename(ancestor);
+      let ancestorGone = false;
       const events = yield* fs
         .watch(ancestor, {
           onReady: () => Deferred.doneUnsafe(ready, Effect.succeed(true)),
         })
         .pipe(
-          Stream.filter((event) => path.basename(event.path) === segment),
+          Stream.map((event) => path.basename(event.path)),
+          Stream.filter((name) => name === segment || name === ancestorName),
+          Stream.tap((name) =>
+            Effect.sync(() => {
+              if (name === ancestorName) ancestorGone = true;
+            }),
+          ),
           Stream.as(undefined),
           Stream.ignoreCause({ log: true }),
           Stream.ensuring(Deferred.succeed(ready, false)),
@@ -98,6 +106,8 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
       // Check after installation because creation before onReady cannot be in the queue.
       while (!(yield* isDirectory(child))) {
         if (Option.isNone(yield* Queue.take(events).pipe(Effect.option))) return false;
+        // The ancestor's own removal arrives under its own name and leaves this watch on a dead inode.
+        if (ancestorGone) return false;
       }
       return true;
     });
