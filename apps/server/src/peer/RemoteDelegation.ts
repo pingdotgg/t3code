@@ -22,7 +22,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -951,29 +950,26 @@ const make = Effect.gen(function* () {
       return yield* settled(parentThreadId, taskId);
     }
     if (!isTerminal(waited.status)) return false;
-    // A later run's answer there may be another open follow-up's, or its restart, which no run id
-    // here names; concurrent sends may record here out of their order there. Then this task's
-    // answer is its own run's latest restart, the one waited on.
-    const sharedThread =
-      waited.resultRun !== undefined &&
-      waited.resultRun.runId !== waited.runId &&
+    // The thread there names the run that answers for this one, leaving out runs other sends
+    // started. An older peer may still name another follow-up's run; then this task's answer is
+    // its own run's latest restart, the one waited on.
+    const resultRunId = waited.resultRun?.runId;
+    const anotherTasks =
+      resultRunId !== undefined &&
+      resultRunId !== waited.runId &&
       (yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-        Effect.map(({ subagents }) => {
-          const recordedAt = subagents.find((task) => task.id === taskId)?.startedAt ?? null;
-          return subagents.some(
+        Effect.map(({ subagents }) =>
+          subagents.some(
             (other) =>
               other.id !== taskId &&
               other.remoteChild?.environmentId === remote.environmentId &&
               other.remoteChild.threadId === remote.threadId &&
-              // One that settled before this was recorded ran before it there.
-              (recordedAt === null ||
-                other.completedAt === null ||
-                DateTime.isGreaterThan(other.completedAt, recordedAt)),
-          );
-        }),
+              other.remoteChild.runId === resultRunId,
+          ),
+        ),
       ));
     const resultRun =
-      waited.resultRun !== undefined && !sharedThread
+      waited.resultRun !== undefined && !anotherTasks
         ? waited.resultRun
         : { runId: waited.runId, status: waited.status };
     const result = yield* lastReply(
