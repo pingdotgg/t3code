@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a19ee0281 100644
+index 8611e51..85feb1b 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -119,17 +119,23 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
  final class HybridLabel: HybridLabelSpec {
    typealias AllowedChildrenType = Never
  
-@@ -9,20 +119,21 @@ final class HybridLabel: HybridLabelSpec {
+@@ -9,24 +119,38 @@ final class HybridLabel: HybridLabelSpec {
    let layoutNode: LayoutNode
    var parentReference: (any HybridViewSpec)?
    var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 +  private let measureCache = LabelMeasureCache()
  
-   override init() throws {
+   /// How the label measures and draws its text. It is fixed when the label is created.
+   let iosRenderer: IOSTextRenderer
+ 
+   init(iosRenderer: IOSTextRenderer?) throws {
+-    self.iosRenderer = iosRenderer ?? .label
++    let renderer = iosRenderer ?? .label
++    self.iosRenderer = renderer
      let label = LabelView()
 +    let cache = measureCache
      view = label
-     
+ 
      layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in
 -      let availableWidth = widthMode == NLMeasureUndefined
 -        ? CGFloat.greatestFiniteMagnitude
@@ -138,18 +144,30 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
 -        ? CGFloat.greatestFiniteMagnitude
 -        : CGFloat(height)
 -      let availableSize = CGSize(width: availableWidth, height: availableHeight)
--      let measuredSize = label.sizeThatFits(availableSize)
-+      let measuredSize = cache.measure(
-+        label: label,
-+        width: width,
-+        widthMode: widthMode,
-+        height: height,
-+        heightMode: heightMode
-+      )
+-      let measuredSize = label.textSize(fitting: availableSize)
++      let measuredSize: CGSize
++      if renderer == .coreText {
++        // The line knows its own size; the cache only describes the UILabel renderer.
++        let availableWidth = widthMode == NLMeasureUndefined
++          ? CGFloat.greatestFiniteMagnitude
++          : CGFloat(width)
++        let availableHeight = heightMode == NLMeasureUndefined
++          ? CGFloat.greatestFiniteMagnitude
++          : CGFloat(height)
++        measuredSize = label.textSize(fitting: CGSize(width: availableWidth, height: availableHeight))
++      } else {
++        measuredSize = cache.measure(
++          label: label,
++          width: width,
++          widthMode: widthMode,
++          height: height,
++          heightMode: heightMode
++        )
++      }
        var measuredWidth = Float(measuredSize.width)
        var measuredHeight = Float(measuredSize.height)
  
-@@ -46,82 +157,170 @@ final class HybridLabel: HybridLabelSpec {
+@@ -50,58 +174,105 @@ final class HybridLabel: HybridLabelSpec {
    func setFrame(frame: Frame) throws {
      // setFrame gets called when we are done calculating the layout
      // For the text content we have to consider any insets, which we are applying here
@@ -173,19 +191,41 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
  
 +  private var _text: String?
    private var needsTextUpdate = true
+-  private var content: String?
 +  private var needsStyleUpdate = true
 +  private var appliedAttributed = false
 +  private var cachedAttributes: [NSAttributedString.Key: Any]?
+   /// The style of the line the `core-text` renderer shows, kept so a text change can reuse it.
+   private var lineStyle: TextLine.Style?
+   /// The size the layout last measured for the line. Layout only needs to run again when it changes.
+   private var lineSize: CGSize?
  
    var text: String? {
--    get { view.text }
+-    get { content }
 +    get { _text }
      set {
--      guard view.text != newValue else { return }
--      view.text = newValue
+-      guard content != newValue else { return }
+-      content = newValue
+-      switch iosRenderer {
+-      case .label:
+-        view.text = newValue
 +      guard _text != newValue else { return }
 +      _text = newValue
-+      needsTextUpdate = true
++      guard iosRenderer == .coreText, let lineStyle else {
++        // The label renderer, and the first core-text line, apply in afterUpdate().
+         needsTextUpdate = true
+-        NLMarkDirty(layoutNode.ref)
+-      case .coreText:
+-        guard let lineStyle else {
+-          // The first afterUpdate() creates the style and shows the line.
+-          needsTextUpdate = true
+-          return
+-        }
+-        // Applies at once like the label renderer, so setting only the text needs no afterUpdate().
+-        showLine(style: lineStyle)
++        return
+       }
++      showLine(style: lineStyle)
 +    }
 +  }
 +  var color: Double = 0x000000ff {
@@ -220,8 +260,7 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
 +    didSet {
 +      guard lineHeight != oldValue else { return }
 +      needsStyleUpdate = true
-       needsTextUpdate = true
--      NLMarkDirty(layoutNode.ref)
++      needsTextUpdate = true
      }
    }
 -  var color: Double = 0x000000ff { didSet { needsTextUpdate = true } }
@@ -235,65 +274,96 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
 +      guard view.paragraphAlignment != newValue else { return }
        view.paragraphAlignment = newValue
 +      needsStyleUpdate = true
-       needsTextUpdate = true
-     }
-   }
--  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
--  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
--
--  func afterUpdate() throws {
--    guard needsTextUpdate else { return }
--    guard fontSize.isFinite && fontSize > 0 else {
--      throw RuntimeError("fontSize must be a positive, finite number.")
--    }
--    guard let lines = Int(exactly: numberOfLines), lines >= 0 else {
--      throw RuntimeError("numberOfLines must be a nonnegative integer.")
++      needsTextUpdate = true
++    }
++  }
 +  var numberOfLines: Double = 0 {
 +    didSet {
 +      guard numberOfLines != oldValue else { return }
 +      needsStyleUpdate = true
 +      needsTextUpdate = true
-     }
--    guard let rgba = UInt32(exactly: color) else {
--      throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
++    }
 +  }
 +  var ellipsizeMode: EllipsizeMode = .tail {
 +    didSet {
 +      guard ellipsizeMode != oldValue else { return }
 +      needsStyleUpdate = true
-+      needsTextUpdate = true
+       needsTextUpdate = true
      }
--    if let lineHeight {
--      guard lineHeight.isFinite && lineHeight > 0 else {
--        throw RuntimeError("lineHeight must be a positive, finite number.")
-+  }
+   }
+-  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
+-  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
 +
+   var lineCount: Double { Double(view.countLines()) }
+ 
+-  func afterUpdate() throws {
+-    guard needsTextUpdate else { return }
++  private func resolvedStyle() throws -> (font: UIFont, color: UIColor, lines: Int) {
+     guard fontSize.isFinite && fontSize > 0 else {
+       throw RuntimeError("fontSize must be a positive, finite number.")
+     }
+@@ -116,12 +287,6 @@ final class HybridLabel: HybridLabelSpec {
+         throw RuntimeError("lineHeight must be a positive, finite number.")
+       }
+     }
+-    if iosRenderer == .coreText {
+-      guard lines == 1 else {
+-        throw RuntimeError("iosRenderer \"core-text\" draws a single line. Set numberOfLines to 1 or use the \"label\" renderer.")
+-      }
+-    }
+-
+     let resolvedFont: UIFont
+     if let font {
+       resolvedFont = try AssetFonts.load(name: font, size: fontSize)
+@@ -129,30 +294,16 @@ final class HybridLabel: HybridLabelSpec {
+       let weight = fontWeight.toUIFontWeight()
+       resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
+     }
+-    let textColor = UIColor(rgba: rgba)
++    return (resolvedFont, UIColor(rgba: rgba), lines)
++  }
+ 
+-    switch iosRenderer {
+-    case .label:
+-      let paragraph = NSMutableParagraphStyle()
+-      paragraph.alignment = view.resolvedParagraphAlignment
+-      paragraph.lineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
+-      if let lineHeight {
+-        paragraph.minimumLineHeight = lineHeight
+-        paragraph.maximumLineHeight = lineHeight
 +  func afterUpdate() throws {
 +    guard needsTextUpdate || needsStyleUpdate else { return }
-+    if needsStyleUpdate {
-+      guard fontSize.isFinite && fontSize > 0 else {
-+        throw RuntimeError("fontSize must be a positive, finite number.")
-+      }
-+      guard let lines = Int(exactly: numberOfLines), lines >= 0 else {
-+        throw RuntimeError("numberOfLines must be a nonnegative integer.")
-+      }
-+      guard let rgba = UInt32(exactly: color) else {
-+        throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
-+      }
-+      if let lineHeight {
-+        guard lineHeight.isFinite && lineHeight > 0 else {
-+          throw RuntimeError("lineHeight must be a positive, finite number.")
-+        }
++    if iosRenderer == .coreText {
++      let (resolvedFont, textColor, lines) = try resolvedStyle()
++      guard lines == 1 else {
++        throw RuntimeError("iosRenderer \"core-text\" draws a single line. Set numberOfLines to 1 or use the \"label\" renderer.")
        }
-+
-+      let resolvedFont: UIFont
-+      if let font {
-+        resolvedFont = try AssetFonts.load(name: font, size: fontSize)
-+      } else {
-+        let weight = fontWeight.toUIFontWeight()
-+        resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
-+      }
-+      let textColor = UIColor(rgba: rgba)
+-      let attributes: [NSAttributedString.Key: Any] = [
+-        .font: resolvedFont,
+-        .foregroundColor: textColor,
+-        .paragraphStyle: paragraph,
+-      ]
+-      let attributedText = NSAttributedString(string: content ?? "", attributes: attributes)
+-      view.font = resolvedFont
+-      view.textColor = textColor
+-      view.numberOfLines = lines
+-      view.lineBreakMode = paragraph.lineBreakMode
+-      view.attributedText = attributedText
+-      NLMarkDirty(layoutNode.ref)
+-    case .coreText:
+       let style = TextLine.Style(font: resolvedFont,
+                                  color: textColor.cgColor,
+                                  alignment: view.paragraphAlignment,
+@@ -160,13 +311,70 @@ final class HybridLabel: HybridLabelSpec {
+                                  lineHeight: lineHeight.map { CGFloat($0) })
+       lineStyle = style
+       showLine(style: style)
++      needsStyleUpdate = false
++      needsTextUpdate = false
++      return
++    }
++    if needsStyleUpdate {
++      let (resolvedFont, textColor, lines) = try resolvedStyle()
 +      let alignment = view.resolvedParagraphAlignment
 +      let lineBreakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
 +
@@ -335,47 +405,30 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
 +      }
 +      needsStyleUpdate = false
      }
- 
--    let resolvedFont: UIFont
--    if let font {
--      resolvedFont = try AssetFonts.load(name: font, size: fontSize)
++
 +    let content = _text ?? ""
 +    measureCache.content = content
 +    measureCache.hasNewline = content.utf8.contains(UInt8(ascii: "\n"))
 +    if let cachedAttributes {
 +      view.attributedText = NSAttributedString(string: content, attributes: cachedAttributes)
-     } else {
--      let weight = fontWeight.toUIFontWeight()
--      resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
--    }
--    let textColor = UIColor(rgba: rgba)
--    let paragraph = NSMutableParagraphStyle()
--    paragraph.alignment = view.resolvedParagraphAlignment
--    paragraph.lineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
--    if let lineHeight {
--      paragraph.minimumLineHeight = lineHeight
--      paragraph.maximumLineHeight = lineHeight
--    }
--    let attributes: [NSAttributedString.Key: Any] = [
--      .font: resolvedFont,
--      .foregroundColor: textColor,
--      .paragraphStyle: paragraph,
--    ]
--    let content = text ?? ""
--    let attributedText = NSAttributedString(string: content, attributes: attributes)
--    view.font = resolvedFont
--    view.textColor = textColor
--    view.numberOfLines = lines
--    view.lineBreakMode = paragraph.lineBreakMode
--    view.attributedText = attributedText
++    } else {
 +      view.text = content
 +    }
 +    measureCache.invalidate()
-     NLMarkDirty(layoutNode.ref)
++    NLMarkDirty(layoutNode.ref)
      needsTextUpdate = false
    }
+ 
+-  /// Shows `content` as the `core-text` line and requests layout when the line's size changed.
++  /// Shows the text as the `core-text` line and requests layout when the line's size changed.
+   private func showLine(style: TextLine.Style) {
+-    let line = TextLine(text: content, style: style, reusing: view.line)
++    let line = TextLine(text: _text, style: style, reusing: view.line)
+     view.line = line
+     let size = line?.size(displayScale: view.displayScale) ?? .zero
+     guard size != lineSize else { return }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3ec905ff4 100644
+index de9299d..4e8c459 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -396,15 +449,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3
    }
  
    // UIKit reads this getter to draw, so it returns the image as shown.
-@@ -17,6 +26,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
-       return super.image
-     }
-     set {
-+      guard source !== newValue else { return }
-       source = newValue
-       showImage()
-     }
-@@ -77,6 +87,8 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -78,6 +87,8 @@ final class CustomImageView: UIImageView, ShadowContentHost {
  
    init() {
      super.init(image: nil)
@@ -413,7 +458,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3
    }
  
    required init?(coder: NSCoder) {
-@@ -102,7 +114,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -103,7 +114,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
  
    override func layoutSubviews() {
      super.layoutSubviews()
@@ -422,7 +467,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3
      attachedSize = bounds.size
      do {
        try delegate?.layoutSizeDidChange()
-@@ -114,7 +126,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -115,7 +126,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
      super.traitCollectionDidChange(previousTraitCollection)
      if traitCollection.displayScale != previousTraitCollection?.displayScale { updateShadowRasterizationScale() }
@@ -435,7 +480,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3
      do {
        try delegate?.displayTraitsDidChange()
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
-index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7150d4599 100644
+index a9f3627..9a0bb77 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 @@ -6,9 +6,23 @@
@@ -462,17 +507,22 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
  final class HybridImageLoader: HybridImageLoaderSpec {
    typealias LoadFunc = any Callback<(), any Promise<ImageSource>>
  
-@@ -16,7 +30,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+@@ -16,12 +30,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
    private let allowCaching: Bool
    let decodeOnLoad: Bool
    private var sourceTask: Task<ImageLoaderSource, Error>?
--  private var cached: (target: ImageDecodeTarget?, traits: UITraitCollection, result: any Promise<any HybridImageSpec>)?
+-  private var cached: (
+-    target: ImageDecodeTarget?,
+-    traits: UITraitCollection,
+-    result: any Promise<any HybridImageSpec>,
+-    image: (any HybridImageSpec)?
+-  )?
 +  private var promiseCache: [ImageCacheKey: any Promise<any HybridImageSpec>] = [:]
 +  private var decodedCache: [ImageCacheKey: UIImage] = [:]
    private var cacheToken = ImageRequestToken()
    private let requests = NSMapTable<UIImageView, ImageRequestToken>.weakToStrongObjects()
  
-@@ -62,7 +77,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+@@ -67,7 +77,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
      cacheToken = ImageRequestToken()
      requests.removeAllObjects()
      sourceTask = nil
@@ -482,7 +532,7 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
    }
  
    func loadImage() throws -> any Promise<any HybridImageSpec> {
-@@ -74,25 +90,24 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+@@ -79,28 +90,35 @@ final class HybridImageLoader: HybridImageLoaderSpec {
  
    @MainActor
    private func image(for target: ImageDecodeTarget?, traits: UITraitCollection) -> any Promise<any HybridImageSpec> {
@@ -497,37 +547,12 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
      let result: any Promise<any HybridImageSpec> = .async { @MainActor [weak self] in
        do {
          let source = try await input.value
-+        let resolved: any HybridImageSpec
-         switch source {
-         case .image(let image):
-           // Keep the selected representation of a caller-supplied image.
-           if self?.cacheToken === token { self?.sourceTask = nil }
--          if prepare { return try await Self.decode(image, for: traits) }
--          return image
-+          resolved = prepare ? try await Self.decode(image, for: traits) : image
-         case .encoded(let data):
-           let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
-           let image = try HybridImage(uiImage: decoded.image)
--          if prepare && !decoded.isThumbnail { return try await Self.decode(image, for: traits) }
--          return image
-+          resolved = (prepare && !decoded.isThumbnail) ? try await Self.decode(image, for: traits) : image
-         case .resource(let name):
-           let variant = try await Self.resource(named: name, traits: traits)
-           if let target, let size = target.thumbnailSize(for: variant) {
-@@ -100,21 +115,30 @@ final class HybridImageLoader: HybridImageLoaderSpec {
-               throw RuntimeError("Could not decode the image resource at the requested size.")
-             }
-             let image = thumbnail.withRenderingMode(variant.renderingMode)
--            return try HybridImage(uiImage: image)
-+            resolved = try HybridImage(uiImage: image)
-+          } else {
-+            let image = try HybridImage(uiImage: variant)
-+            resolved = prepare ? try await Self.decode(image, for: traits) : image
-           }
--          let image = try HybridImage(uiImage: variant)
--          if prepare { return try await Self.decode(image, for: traits) }
--          return image
-         }
+         // Keep the selected representation of a caller-supplied image.
+         if case .image = source, self?.cacheToken === token { self?.sourceTask = nil }
+-        let image = try await Self.decode(source, target: target, traits: traits, prepare: prepare)
+-        if self?.cacheToken === token { self?.cached?.image = image }
+-        return image
++        let resolved = try await Self.decode(source, target: target, traits: traits, prepare: prepare)
 +        if let self, self.allowCaching, self.cacheToken === token {
 +          if self.decodedCache.count >= 8 { self.decodedCache.removeAll(keepingCapacity: true) }
 +          self.decodedCache[key] = resolved.uiImage
@@ -545,7 +570,7 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
          throw error
        }
      }
--    if allowCaching { cached = (target, traits, result) }
+-    if allowCaching { cached = (target, traits, result, nil) }
 +    if allowCaching {
 +      if promiseCache.count >= 8 { promiseCache.removeAll(keepingCapacity: true) }
 +      promiseCache[key] = result
@@ -553,7 +578,7 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
      return result
    }
  
-@@ -145,27 +169,71 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+@@ -159,28 +177,41 @@ final class HybridImageLoader: HybridImageLoaderSpec {
      return try HybridImage(uiImage: prepared)
    }
  
@@ -570,59 +595,45 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
 +    return (true, nil)
 +  }
 +
-+  /// Applies a cached decoded bitmap synchronously during cell recycle so recycled images never flash blank.
-+  func applyCachedImageIfAvailable(forView view: any HybridImageViewSpec) -> Bool {
-+    guard allowCaching else { return false }
-+    let (valid, target) = decodeTarget(for: view)
-+    guard valid else { return false }
-+    let imageView = view.view
-+    let key = ImageCacheKey(target: target, traits: imageView.traitCollection)
-+    guard let cachedImage = decodedCache[key] else { return false }
-+    let request = ImageRequestToken()
-+    requests.setObject(request, forKey: imageView)
-+    CATransaction.begin()
-+    CATransaction.setDisableActions(true)
-+    if imageView.image !== cachedImage {
-+      imageView.image = cachedImage
-+    }
-+    CATransaction.commit()
-+    return true
-+  }
-+
-+  /// Cancels any pending load for `view` without blanking its current bitmap (caller will replace or clear).
-+  func cancelRequest(forView view: any HybridImageViewSpec) {
-+    requests.removeObject(forKey: view.view)
-+  }
-+
    func requestImage(forView view: any HybridImageViewSpec) throws {
-     let imageView = view.view
-     let request = ImageRequestToken()
-     requests.setObject(request, forKey: imageView)
+     requestImage(forView: view, clearOnMiss: false)
+   }
  
+   func requestImage(forView view: any HybridImageViewSpec, clearOnMiss: Bool) {
+     let imageView = view.view
 -    var target: ImageDecodeTarget?
 -    if view.decodeSize != .original && view.resizeMode != .center {
--      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else { return }
+-      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else {
+-        cancelRequest(forView: view)
+-        if clearOnMiss { imageView.image = nil }
+-        return
+-      }
 -      let scale = imageView.traitCollection.displayScale
 -      let width = ceil(imageView.bounds.width * scale)
 -      let height = ceil(imageView.bounds.height * scale)
 -      target = ImageDecodeTarget(width: width, height: height, contain: view.resizeMode == .contain)
--    }
 +    let (valid, target) = decodeTarget(for: view)
-+    guard valid else { return }
++    guard valid else {
++      cancelRequest(forView: view)
++      if clearOnMiss { imageView.image = nil }
++      return
+     }
      let traits = imageView.traitCollection
+-    if let cached, cached.target == target, cached.traits == traits, let image = cached.image {
 +    let key = ImageCacheKey(target: target, traits: traits)
 +    if allowCaching, let cachedImage = decodedCache[key] {
+       cancelRequest(forView: view)
+-      imageView.image = image.uiImage
 +      CATransaction.begin()
 +      CATransaction.setDisableActions(true)
 +      if imageView.image !== cachedImage {
 +        imageView.image = cachedImage
 +      }
 +      CATransaction.commit()
-+      return
-+    }
-     Task { @MainActor [weak self, weak imageView] in
-       let isCurrent = { imageView.map { self?.requests.object(forKey: $0) === request } == true }
-       do {
+       return
+     }
+     if clearOnMiss { imageView.image = nil }
+@@ -192,7 +223,10 @@ final class HybridImageLoader: HybridImageLoaderSpec {
          guard isCurrent(), let promise = self?.image(for: target, traits: traits) else { return }
          let image = try await promise.await()
          guard isCurrent() else { return }
@@ -634,7 +645,7 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
-index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a319258967ed29 100644
+index 3e87cc4..d224c1e 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 @@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
@@ -658,57 +669,24 @@ index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a31925
      imageView.tint = UIColor(rgba: rgba)
    }
  
-@@ -89,24 +95,39 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
-   }
- 
-   private func updateImage() throws {
--    if let previousLoader = imageLoader {
--      imageLoader = nil
--      try previousLoader.dropImage(forView: self)
--    }
--    if resetImageBeforeLoad {
--      view.image = nil
--      resetImageBeforeLoad = false
--    }
-+    let previousLoader = imageLoader
-+    imageLoader = nil
-+    let shouldClear = resetImageBeforeLoad
-+    resetImageBeforeLoad = false
- 
-     switch image {
-     case .first(let image):
-+      if let previousNative = previousLoader as? HybridImageLoader {
-+        previousNative.cancelRequest(forView: self)
-+      } else {
-+        try previousLoader?.dropImage(forView: self)
-+      }
+@@ -107,12 +113,13 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
        view.image = image.uiImage
      case .second(let loader):
        imageLoader = loader
--      if view.window != nil {
+-      if let loader = loader as? HybridImageLoader, view.window != nil {
 +      let attached = view.window != nil || view.layer.superlayer != nil
-+      if let previousNative = previousLoader as? HybridImageLoader {
-+        previousNative.cancelRequest(forView: self)
-+      } else {
-+        try previousLoader?.dropImage(forView: self)
-+      }
-+      if let nativeLoader = loader as? HybridImageLoader,
-+         nativeLoader.applyCachedImageIfAvailable(forView: self) {
-+        return
-+      }
-+      if previousLoader != nil || shouldClear {
-+        view.image = nil
-+      }
++      if let loader = loader as? HybridImageLoader, attached {
+         loader.requestImage(forView: self, clearOnMiss: clearOnMiss)
+         return
+       }
+       if clearOnMiss { view.image = nil }
+-      if view.window != nil {
 +      if attached {
          try loader.requestImage(forView: self)
        }
      case nil:
-+      try previousLoader?.dropImage(forView: self)
-       view.image = nil
-     }
-   }
 diff --git a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
-index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10e16ec12c 100644
+index ac64704..55d4c5f 100644
 --- a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 @@ -2,7 +2,7 @@ internal import ImageIO
@@ -721,7 +699,7 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
-index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
+index 7a200d3..6d091ee 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -769,7 +747,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b12c012d44 100644
+index e892cf6..2d74e34 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,88 @@
@@ -871,12 +849,13 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -19,22 +99,36 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -19,23 +99,37 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
    private var hasScheduledLayoutInvalidation = false
 +  private var resizedCells: [NativeListCell] = []
    private(set) var crossAxisSize: CGFloat = 0
+   var onScroll: (any Callback<ScrollEvent, Void>)?
  
    init() {
 -    let layout = UICollectionViewFlowLayout()
@@ -911,7 +890,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -65,8 +159,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,8 +165,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -921,7 +900,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
      guard let anchorId, bounds.width > 0, bounds.height > 0,
            let indexPath = diffableDataSource.indexPath(for: anchorId),
            let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
-@@ -134,6 +227,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -140,6 +233,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -934,7 +913,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -173,15 +272,276 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -179,15 +278,276 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = nil
        onApplied = nil
        renderableIds.removeAll()
@@ -1211,7 +1190,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
    }
  
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -199,13 +559,41 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,13 +565,41 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1254,7 +1233,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
      }
    }
  
-@@ -215,9 +603,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -221,9 +609,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1268,7 +1247,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
      }
      let completion = onApplied
      onApplied = nil
-@@ -255,14 +647,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -261,14 +653,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1438,7 +1417,7 @@ index fd36617..3729208 100644
      return onBeforeTextChange?(range, string) ?? true
    }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
-index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2cbead026 100644
+index a33af57..bd7020f 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
 +++ b/Sources/NitroUIRenderer/Components/View.swift
 @@ -247,9 +247,14 @@ public extension View {
@@ -1482,7 +1461,7 @@ index d8a4378..1b78780 100644
      guard let listener = onKeyPressedListeners[command] else { return }
      listener()
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb12a875a69 100644
+index 67be641..cad71d7 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 @@ -22,9 +22,8 @@ private constructor(
@@ -1543,55 +1522,18 @@ index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb1
              source = null
            }
          }
-@@ -113,15 +109,42 @@ private constructor(
-     return result
-   }
- 
-+  private fun decodeTarget(forView: HybridImageViewSpec): Pair<Boolean, ImageDecodeTarget?> {
-+    if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
-+      val view = forView.nativeState.view
-+      if (view.width <= 0 || view.height <= 0) return false to null
-+      return true to ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN)
-+    }
-+    return true to null
-+  }
-+
-+  internal fun applyCachedImageIfAvailable(forView: HybridImageViewSpec): Boolean {
-+    if (!allowCaching) return false
-+    val (valid, size) = decodeTarget(forView)
-+    if (!valid) return false
-+    val cachedImage = decodedCache[size] ?: return false
-+    requests[forView] = Any()
-+    forView.setLoadedImage(cachedImage)
-+    return true
-+  }
-+
-+  internal fun cancelRequest(forView: HybridImageViewSpec) {
-+    requests.remove(forView)
-+  }
-+
-   override fun requestImage(forView: HybridImageViewSpec) {
-     val token = Any()
-     requests[forView] = token
-+    val (valid, size) = decodeTarget(forView)
-+    if (!valid) return
-+    if (allowCaching) {
-+      val cachedImage = decodedCache[size]
-+      if (cachedImage != null) {
-+        forView.setLoadedImage(cachedImage)
-+        return
-+      }
-+    }
-     val target = WeakReference(forView)
--    val size = if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
--      val view = forView.nativeState.view
--      if (view.width <= 0 || view.height <= 0) return
--      ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN)
--    } else null
-     val result = loadImage(size)
-     result.then { image ->
-       onMain {
-@@ -151,8 +174,8 @@ private constructor(
+@@ -128,8 +124,8 @@ private constructor(
+       val hardware = forView.androidEnableHardwareBitmap == true
+       ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN, hardware)
+     } else null
+-    if (RuntimeResources.isActive && allowCaching && cachedTarget == size) {
+-      val image = cached
++    if (RuntimeResources.isActive && allowCaching) {
++      val image = decodedCache[size]
+       if (image != null) {
+         cancelRequest(forView)
+         forView.setLoadedImage(image)
+@@ -173,8 +169,8 @@ private constructor(
      RuntimeResources.unregister(this)
      generation = Any()
      requests.clear()
@@ -1603,14 +1545,13 @@ index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb1
      load = null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 0893ec187eb029a354988ef627f38031374ca5ef..587edbb87248206f1a32e901c7f6763bf12b6bac 100644
+index 510d7fc..172d911 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-@@ -11,26 +11,39 @@ class HybridImageView
- private constructor(private val imageView: VisibleImageView, override val nativeState: ViewState) :
+@@ -12,12 +12,15 @@ private constructor(private val imageView: VisibleImageView, override val native
    HybridImageViewSpec(), ViewOperations by nativeState {
    private var loader: HybridImageLoaderSpec? = null
-+  private var loadedImage: HybridImageSpec? = null
+   private var loadedImage: HybridImageSpec? = null
 +  private var tintColorValue: Double? = null
    private var visible = false
    private var needsUpdate = false
@@ -1623,32 +1564,7 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..587edbb87248206f1a32e901c7f6763b
      imageView.scaleType = ImageView.ScaleType.CENTER_CROP
      imageView.onSizeChange = ::requestSizedImage
      imageView.onVisibility = { next ->
-       visible = next
-       val current = loader
-       if (current != null) {
--        if (next) current.requestImage(this) else current.dropImage(this)
-+        if (next) {
-+          if (current !is HybridImageLoader || !current.applyCachedImageIfAvailable(this)) {
-+            current.requestImage(this)
-+          }
-+        } else {
-+          current.dropImage(this)
-+        }
-       }
-     }
-   }
- 
-   private fun requestSizedImage() {
-     val current = loader
--    if (visible && decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER) current?.requestImage(this)
-+    if (visible && decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER) {
-+      if (current is HybridImageLoader && current.applyCachedImageIfAvailable(this)) return
-+      current?.requestImage(this)
-+    }
-   }
- 
-   override var image: Variant_HybridImageSpec_HybridImageLoaderSpec? = null
-@@ -75,11 +88,15 @@ private constructor(private val imageView: VisibleImageView, override val native
+@@ -84,6 +87,8 @@ private constructor(private val imageView: VisibleImageView, override val native
    }
  
    override fun setTintColor(color: Double?) {
@@ -1657,61 +1573,8 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..587edbb87248206f1a32e901c7f6763b
      if (color == null) imageView.clearColorFilter()
      else imageView.setColorFilter(ViewState.colorToArgb(color), PorterDuff.Mode.SRC_IN)
    }
- 
-   override fun setLoadedImage(image: HybridImageSpec?) {
-+    if (loadedImage === image) return
-+    loadedImage = image
-     if (image == null) imageView.setImageDrawable(null)
-     else {
-       val drawable = image.makeDrawable()
-@@ -93,24 +110,38 @@ private constructor(private val imageView: VisibleImageView, override val native
-     needsUpdate = false
-     val previous = loader
-     loader = null
--    previous?.dropImage(this)
--    if (clearBeforeLoad) {
--      imageView.setImageDrawable(null)
--      clearBeforeLoad = false
--    }
-+    val shouldClear = clearBeforeLoad
-+    clearBeforeLoad = false
-     when (val source = image) {
--      is Variant_HybridImageSpec_HybridImageLoaderSpec.First -> setLoadedImage(source.value)
-+      is Variant_HybridImageSpec_HybridImageLoaderSpec.First -> {
-+        if (previous is HybridImageLoader) previous.cancelRequest(this)
-+        else previous?.dropImage(this)
-+        setLoadedImage(source.value)
-+      }
-       is Variant_HybridImageSpec_HybridImageLoaderSpec.Second -> {
-         loader = source.value
-+        if (previous is HybridImageLoader) previous.cancelRequest(this)
-+        else previous?.dropImage(this)
-+        val nativeLoader = source.value as? HybridImageLoader
-+        if (nativeLoader != null && nativeLoader.applyCachedImageIfAvailable(this)) {
-+          return
-+        }
-+        if (previous != null || shouldClear) {
-+          setLoadedImage(null)
-+        }
-         if (visible) source.value.requestImage(this)
-       }
--      null -> imageView.setImageDrawable(null)
-+      null -> {
-+        previous?.dropImage(this)
-+        setLoadedImage(null)
-+      }
-     }
-   }
- 
-   override fun dispose() {
-     loader?.dropImage(this)
-     loader = null
-+    loadedImage = null
-     image = null
-     imageView.onSizeChange = null
-     imageView.onVisibility = null
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
-index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41d54b7861 100644
+index 00e7b1a..0f2e551 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 @@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
@@ -1722,21 +1585,18 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
  import android.text.Layout
  import android.text.SpannableString
  import android.text.Spanned
-@@ -14,8 +15,11 @@ import android.widget.TextView
- import kotlin.math.ceil
- 
- class HybridLabel
--private constructor(private val label: ParagraphTextView, override val nativeState: ViewState) :
+@@ -19,8 +20,8 @@ private constructor(
+   override val nativeState: ViewState,
+   // Only iOS uses this.
+   override val iosRenderer: IOSTextRenderer,
+-) :
 -  HybridLabelSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
-+private constructor(
-+  private val label: ParagraphTextView,
-+  override val nativeState: ViewState,
 +  private val measureCache: LabelMeasureCache,
 +) : HybridLabelSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    init {
      nativeState.bind(this)
      AndroidHost.register(this)
-@@ -28,6 +32,7 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -33,6 +34,7 @@ private constructor(
      updateLineHeight()
      if (label.textSize == pixels) return
      label.setTextSize(TypedValue.COMPLEX_UNIT_PX, pixels)
@@ -1744,7 +1604,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
      nativeState.layoutNode.markDirty()
    }
  
-@@ -35,6 +40,7 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -40,6 +42,7 @@ private constructor(
  
    override var color: Double = 0x000000ff.toDouble()
      set(value) {
@@ -1752,7 +1612,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
        val nativeColor = ViewState.colorToArgb(value)
        field = value
        label.setTextColor(nativeColor)
-@@ -42,9 +48,11 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -47,9 +50,11 @@ private constructor(
  
    override var fontSize: Double = 17.0
      set(value) {
@@ -1764,7 +1624,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
        nativeState.layoutNode.markDirty()
      }
  
-@@ -52,18 +60,21 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -57,18 +62,21 @@ private constructor(
  
    override var fontWeight: FontWeight = FontWeight.REGULAR
      set(value) {
@@ -1786,7 +1646,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
        if (value != null) {
          require(value.isFinite() && value > 0) { "lineHeight must be positive and finite." }
        }
-@@ -73,22 +84,29 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -78,22 +86,29 @@ private constructor(
  
    override var textAlign: TextAlignment?
      get() = label.paragraphAlignment
@@ -1817,7 +1677,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
        nativeState.layoutNode.markDirty()
      }
  
-@@ -97,10 +115,23 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -113,10 +128,23 @@ private constructor(
      if (needsFontUpdate) {
        applyFont()
        needsFontUpdate = false
@@ -1841,7 +1701,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
    private fun applyFont() {
      val asset = font
      if (asset != null) {
-@@ -111,19 +142,14 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -127,19 +155,14 @@ private constructor(
        label.typeface = Typeface.DEFAULT
        return
      }
@@ -1864,7 +1724,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
  
    private fun updateLineHeight() {
      val height = lineHeight
-@@ -134,7 +160,8 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -150,7 +173,8 @@ private constructor(
      }
      if (heightSpan?.pixels == pixels) return
      heightSpan = pixels?.let(::TextLineHeightSpan)
@@ -1874,7 +1734,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
      nativeState.layoutNode.markDirty()
    }
  
-@@ -150,23 +177,55 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+@@ -166,23 +190,55 @@ private constructor(
    }
  
    override var text: String?
@@ -1919,7 +1779,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
 +      return created
 +    }
 +
-     override fun constructor(): HybridLabel {
+     override fun constructor(iosRenderer: IOSTextRenderer?): HybridLabel {
        val label = ParagraphTextView(AndroidHost.context)
        label.setTextColor(Color.BLACK)
        label.textSize = 17f
@@ -1929,13 +1789,13 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
 +      val cache = LabelMeasureCache()
 +      val measure = textMeasure(label, cache)
        val state = ViewState(label, measure)
--      return HybridLabel(label, state)
-+      return HybridLabel(label, state, cache)
+-      return HybridLabel(label, state, iosRenderer ?: IOSTextRenderer.LABEL)
++      return HybridLabel(label, state, iosRenderer ?: IOSTextRenderer.LABEL, cache)
      }
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da83185973 100644
+index 9450810..a439712 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2001,7 +1861,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
    private val recyclerView = RecyclerView(shell.context)
    private val layoutManager = LinearLayoutManager(shell.context)
    private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
-@@ -36,6 +71,8 @@ class HybridListView private constructor(
+@@ -42,6 +77,8 @@ class HybridListView private constructor(
    private var snapshotCompletion: Callback<() -> Unit>? = null
    private var snapshotGeneration = 0L
    private var appliedFrame: Frame? = null
@@ -2010,7 +1870,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -46,18 +83,145 @@ class HybridListView private constructor(
+@@ -52,21 +89,145 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -2145,8 +2005,10 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
          anchorId = null
          anchorPosition = RecyclerView.NO_POSITION
        }
-+
+ 
+-      override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
 +      override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+         updateScrollOffset(dx, dy)
 +        if (_anchorsToEnd && dy != 0) {
 +          val dist = computeDistanceFromEndPx()
 +          if (userDragging || recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
@@ -2154,11 +2016,10 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
 +          }
 +          distanceFromEndListener?.invoke(dist)
 +        }
-+      }
+       }
      })
      recyclerView.clipToPadding = false
-     recyclerView.isVerticalScrollBarEnabled = true
-@@ -82,7 +246,9 @@ class HybridListView private constructor(
+@@ -173,7 +334,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -2169,7 +2030,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -109,6 +275,8 @@ class HybridListView private constructor(
+@@ -200,6 +363,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -2178,7 +2039,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      scheduleApply()
      return control
    }
-@@ -122,6 +290,8 @@ class HybridListView private constructor(
+@@ -213,6 +378,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -2187,7 +2048,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      scheduleApply()
    }
  
-@@ -169,6 +339,7 @@ class HybridListView private constructor(
+@@ -260,6 +427,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -2195,7 +2056,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -217,25 +388,30 @@ class HybridListView private constructor(
+@@ -308,25 +476,30 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -2234,7 +2095,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -246,20 +422,42 @@ class HybridListView private constructor(
+@@ -337,22 +510,44 @@ class HybridListView private constructor(
        appliedCrossAxisSize = crossAxisSize
        val snapshot = pendingSnapshot
        pendingSnapshot = null
@@ -2270,22 +2131,24 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
 +        }
 +        content.measure(widthSpec, heightSpec)
 +        content.layout(0, 0, width, height)
-+      }
-+      if (hasAnchor) {
-+        positionMeasuredAnchor()
-+      } else if (_anchorsToEnd && pinnedToEnd && !horizontal && items.isNotEmpty() && snapshot != null) {
-+        scrollToEndNow()
        }
 -      val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
 -      val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
 -      val content = refreshLayout ?: recyclerView
 -      content.measure(widthSpec, heightSpec)
 -      content.layout(0, 0, width, height)
+       // Take in what the layout moved before aligning the anchor, which scrolls from there.
+       updateScrollOffset(0, 0)
 -      if (hasAnchor) positionMeasuredAnchor()
++      if (hasAnchor) {
++        positionMeasuredAnchor()
++      } else if (_anchorsToEnd && pinnedToEnd && !horizontal && items.isNotEmpty() && snapshot != null) {
++        scrollToEndNow()
++      }
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -267,6 +465,7 @@ class HybridListView private constructor(
+@@ -360,6 +555,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -2293,7 +2156,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
        }
      } finally {
        isApplying = false
-@@ -276,6 +475,7 @@ class HybridListView private constructor(
+@@ -369,6 +565,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -2301,7 +2164,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -294,7 +494,11 @@ class HybridListView private constructor(
+@@ -387,7 +584,11 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2314,10 +2177,10 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -334,7 +538,10 @@ class HybridListView private constructor(
-   override fun close() {
-     if (isClosed) return
-     isClosed = true
+@@ -430,7 +631,10 @@ class HybridListView private constructor(
+     onScroll = null
+     trackedFirst.holder = null
+     trackedLast.holder = null
 +    ListScrollActivity.setScrolling(recyclerView, false)
      shell.onLayoutRequested = null
 +    // The runtime drops an update it was holding for reattachment, and the cleanup has to be scheduled anew.
@@ -2325,48 +2188,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -377,13 +584,20 @@ class HybridListView private constructor(
-       val availableHeight = if (horizontal) appliedCrossAxisSize else null
-       val width = descriptor.width ?: availableWidth
-       val height = descriptor.height ?: availableHeight
--      val layoutWidth = width?.toFloat() ?: Float.NaN
--      val layoutHeight = height?.toFloat() ?: Float.NaN
--      content.layoutNode.setLayoutConstraints(layoutWidth, layoutHeight)
--      val frameWidth = width ?: content.layoutFrame.width
--      val frameHeight = height ?: content.layoutFrame.height
--      val frame = Frame(0.0, 0.0, frameWidth, frameHeight)
--      content.setFrame(frame)
-+      if (!holder.hasConstraints || holder.constrainedWidth != width || holder.constrainedHeight != height) {
-+        holder.hasConstraints = true
-+        holder.constrainedWidth = width
-+        holder.constrainedHeight = height
-+        val layoutWidth = width?.toFloat() ?: Float.NaN
-+        val layoutHeight = height?.toFloat() ?: Float.NaN
-+        content.layoutNode.setLayoutConstraints(layoutWidth, layoutHeight)
-+        val frameWidth = width ?: content.layoutFrame.width
-+        val frameHeight = height ?: content.layoutFrame.height
-+        val frame = Frame(0.0, 0.0, frameWidth, frameHeight)
-+        if (content.layoutFrame != frame) {
-+          content.setFrame(frame)
-+        }
-+      }
-       renderer.callSync(cellId, holder.container, descriptor.id, index)
-     }
-   }
-@@ -405,7 +619,11 @@ class HybridListView private constructor(
-     view: CellView,
-     val container: HybridView,
-     val cellId: Int,
--  ) : RecyclerView.ViewHolder(view)
-+  ) : RecyclerView.ViewHolder(view) {
-+    var hasConstraints = false
-+    var constrainedWidth: Double? = null
-+    var constrainedHeight: Double? = null
-+  }
- 
-   private class CellView(context: Context, private val content: ViewState) : ViewGroup(context) {
-     init {
-@@ -432,9 +650,12 @@ class HybridListView private constructor(
+@@ -543,9 +747,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2380,7 +2202,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -443,8 +664,16 @@ class HybridListView private constructor(
+@@ -554,8 +761,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -2399,29 +2221,8 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da
      }
    }
  
-diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
-index af9c2606c0fcecf35d4631ece96585a928b5faf7..47626001c40d9ba8781a287f669b7d5c2b6e8f9f 100644
---- a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
-+++ b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
-@@ -30,12 +30,14 @@ private constructor(
-     if (isSplashScreenHeld) return true
-     val view = controller.rootState.view
-     if (view.isAttachedToWindow == false || view.isLaidOut == false) return true
--    return hasPendingLayout(view)
-+    // A layout request the window will run has reached the root. Setting a frame clears a view's
-+    // request but not its descendants', so one below a view without a request never runs, and
-+    // waiting for it left a recreated Activity blank.
-+    return view.isLayoutRequested || hasPendingLayout(view)
-   }
- 
-   private fun hasPendingLayout(view: View): Boolean {
-     if (view.visibility == View.GONE) return false
--    if (view.isLayoutRequested) return true
-     if (view is NitroViewGroup && view.hasPendingLayout) return true
-     if (view is ViewGroup) {
-       for (index in 0 until view.childCount) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index 2fce484c7c009b127135e2fa33ce62a3fbb423a4..1d261377aee7ab73278fbccfdac331ea4dfd254f 100644
+index 2fce484..1d26137 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -2440,8 +2241,29 @@ index 2fce484c7c009b127135e2fa33ce62a3fbb423a4..1d261377aee7ab73278fbccfdac331ea
        editor.textSize = 17f
        editor.includeFontPadding = false
        editor.minWidth = 0
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+index 1f9ceeb..c8c2cfc 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+@@ -32,12 +32,14 @@ private constructor(
+     if (isSplashScreenHeld) return true
+     val view = controller.rootState.view
+     if (view.isAttachedToWindow == false || view.isLaidOut == false) return true
+-    return hasPendingLayout(view)
++    // A layout request the window will run has reached the root. Setting a frame clears a view's
++    // request but not its descendants', so one below a view without a request never runs, and
++    // waiting for it left a recreated Activity blank.
++    return view.isLayoutRequested || hasPendingLayout(view)
+   }
+ 
+   private fun hasPendingLayout(view: View): Boolean {
+     if (view.visibility == View.GONE) return false
+-    if (view.isLayoutRequested) return true
+     if (view is NitroViewGroup && view.hasPendingLayout) return true
+     if (view is ViewGroup) {
+       for (index in 0 until view.childCount) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
+index dddd9ca..d8c3819 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,6 +1,8 @@
@@ -2541,7 +2363,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  
    val markedRange: TextRange?
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
-index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
+index d465380..db95a4d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 @@ -2,34 +2,192 @@ package com.margelo.nitro.renderer
@@ -2755,10 +2577,10 @@ index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de083
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c1607717346862815f5ff 100644
+index fb2723d..7e33911 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-@@ -95,6 +95,7 @@ class ViewState(
+@@ -102,6 +102,7 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -2766,7 +2588,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
      val argb = color?.let(::colorToArgb)
      HybridAnimator.record(this)
      backgroundColorValue = color
-@@ -126,16 +127,20 @@ class ViewState(
+@@ -133,16 +134,20 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -2789,7 +2611,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
        HybridAnimator.record(this)
        field = value
        updateBorder()
-@@ -146,6 +151,7 @@ class ViewState(
+@@ -153,6 +158,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -2797,7 +2619,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -160,6 +166,7 @@ class ViewState(
+@@ -167,6 +173,7 @@ class ViewState(
  
    override var cornerRadius = 0.0
      set(value) {
@@ -2805,7 +2627,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
        HybridAnimator.record(this)
        field = value
        updateCorners()
-@@ -167,6 +174,7 @@ class ViewState(
+@@ -174,6 +181,7 @@ class ViewState(
  
    override var maskedCorners = Corner.entries.toTypedArray()
      set(value) {
@@ -2813,74 +2635,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
        HybridAnimator.record(this)
        field = value
        updateCorners()
-@@ -278,33 +286,53 @@ class ViewState(
-   }
- 
-   override fun setFrame(frame: Frame) {
--    HybridAnimator.record(this)
--    this.layoutFrame = frame
-     val left = (frame.x * density).roundToInt()
-     val top = (frame.y * density).roundToInt()
-     val pixelWidth = (frame.width * density).roundToInt()
-     val pixelHeight = (frame.height * density).roundToInt()
-     val width = pixelWidth.coerceAtLeast(0)
-     val height = pixelHeight.coerceAtLeast(0)
--    val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
--    val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
--    val group = view as? NitroViewGroup
--    group?.measuresChildren = false
--    try {
--      view.measure(widthSpec, heightSpec)
--    } finally {
--      group?.measuresChildren = true
-+    val sizeChanged = view.width != width || view.height != height
-+    val boundsChanged = sizeChanged || view.left != left || view.top != top
-+    val frameChanged = this.layoutFrame != frame
-+    if (frameChanged) {
-+      HybridAnimator.record(this)
-+      this.layoutFrame = frame
-+    }
-+    if (boundsChanged || view.isLayoutRequested) {
-+      val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-+      val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-+      val group = view as? NitroViewGroup
-+      group?.measuresChildren = false
-+      try {
-+        view.measure(widthSpec, heightSpec)
-+      } finally {
-+        group?.measuresChildren = true
-+      }
-+      view.layout(left, top, left + width, top + height)
-     }
--    view.layout(left, top, left + width, top + height)
-     if (textInsets != null) {
-       layoutNode.readInsets(textInsets)
-       val insetLeft = (textInsets[3] * density).roundToInt()
-       val insetTop = (textInsets[0] * density).roundToInt()
-       val insetRight = (textInsets[1] * density).roundToInt()
-       val insetBottom = (textInsets[2] * density).roundToInt()
--      view.setPadding(insetLeft, insetTop, insetRight, insetBottom)
-+      if (
-+        view.paddingLeft != insetLeft ||
-+          view.paddingTop != insetTop ||
-+          view.paddingRight != insetRight ||
-+          view.paddingBottom != insetBottom
-+      ) {
-+        view.setPadding(insetLeft, insetTop, insetRight, insetBottom)
-+      }
-+    }
-+    // Only propagate requestLayout up when hosted by a non-NitroViewGroup container (e.g. a
-+    // self-sizing RecyclerView CellView or ScrollView) whose size actually changed. Calling
-+    // requestLayout() on inner NitroViewGroup children cascades into full-window traversals
-+    // on every recycled cell bind.
-+    if (sizeChanged && view.parent !is NitroViewGroup) {
-+      view.requestLayout()
-     }
--    view.requestLayout()
-   }
- 
-   override fun appendChild(child: HybridViewSpec) {
-@@ -345,7 +373,9 @@ class ViewState(
+@@ -376,7 +384,9 @@ class ViewState(
        view.invalidate()
      }
  
@@ -2891,13 +2646,9 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -353,15 +383,22 @@ class ViewState(
-       is VisibleImageView -> view.hasDropShadows
-       else -> false
-     }
--    view.clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
-+    val nextClip = clipsToBounds && cornerRadius > 0 && !paintsOutside
-+    if (view.clipToOutline != nextClip) view.clipToOutline = nextClip
+@@ -387,13 +397,19 @@ class ViewState(
+     val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
+     if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
 -    if (view is ViewGroup && view !is NitroViewGroup && view !is NitroScrollView) {
 +    if (
@@ -2917,7 +2668,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
        view.isEnabled = value
      }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14cb57a106 100644
+index 4f2fbcc..a56379d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 @@ -8,6 +8,7 @@ import android.view.View
@@ -3035,20 +2786,20 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
    }
  
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a8e9f92ce 100644
+index 9f864a2..8bda028 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
-@@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
+@@ -40,7 +40,8 @@ export function createNitroRenderer(rootView: View) {
    const mountedViews = new Map<NLNodeRef, View>();
    const layoutRootNode = getViewLayoutNode(rootView);
    mountedViews.set(layoutRootNode, rootView);
 -  const portalRoots = new Set<ReactRoot>();
 +  const portalRoots = new Map<ReactRoot, NLNodeRef>();
 +  let activePortalFlush: ReactRoot | null = null;
+   const textRendererHint = createTextRendererHint();
  
    const HostConfig: NitroUIReconcilerHostConfig = {
-     // As react is running on the UI thread, we can use mutation mode directly!
-@@ -94,7 +95,10 @@ export function createNitroRenderer(rootView: View) {
+@@ -99,7 +100,10 @@ export function createNitroRenderer(rootView: View) {
        appendChild(container.rootView, child);
        mountedViews.set(getViewLayoutNode(child), child);
        if (container.rootView !== rootView) {
@@ -3060,7 +2811,7 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
        }
      },
  
-@@ -104,7 +108,10 @@ export function createNitroRenderer(rootView: View) {
+@@ -109,7 +113,10 @@ export function createNitroRenderer(rootView: View) {
        insertBefore(container.rootView, child, beforeChild);
        mountedViews.set(getViewLayoutNode(child), child);
        if (container.rootView !== rootView) {
@@ -3072,7 +2823,7 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
        }
      },
  
-@@ -180,9 +187,18 @@ export function createNitroRenderer(rootView: View) {
+@@ -185,9 +192,19 @@ export function createNitroRenderer(rootView: View) {
        return null;
      },
      resetAfterCommit() {
@@ -3082,6 +2833,7 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
 +        const node = portalRoots.get(scoped);
 +        if (node !== undefined) {
 +          performPortalNodeLayout(node);
++          textRendererHint?.report();
 +          return;
 +        }
 +      }
@@ -3091,9 +2843,9 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
 +      for (const node of portalRoots.values()) {
 +        performPortalNodeLayout(node);
        }
+       textRendererHint?.report();
      },
-     commitUpdate(instance, type, prevProps, nextProps) {
-@@ -293,25 +309,28 @@ export function createNitroRenderer(rootView: View) {
+@@ -302,25 +319,28 @@ export function createNitroRenderer(rootView: View) {
      queueMicrotask(() => {
        if (isLayoutPending) {
          performLayout();
@@ -3129,7 +2881,7 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -323,18 +342,27 @@ export function createNitroRenderer(rootView: View) {
+@@ -332,18 +352,27 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -3162,7 +2914,7 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
      });
    }
  
-@@ -343,6 +371,7 @@ export function createNitroRenderer(rootView: View) {
+@@ -352,6 +381,7 @@ export function createNitroRenderer(rootView: View) {
      requestLayout: requestLayout,
      createPortal: createPortal,
      flushSync: flushSync,
@@ -3170,44 +2922,17 @@ index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a
      requestPortalLayout: requestPortalLayout,
    };
  }
-@@ -376,6 +405,7 @@ const updatePropsOnView = ((
-   prevProps?: ReconcilerProps,
- ) => {
-   const propSetters = reconcilerViewRegistry.propSetters[type]
-+  let didUpdate = prevProps == null
- 
-   // Check if a prop has been removed
-   if (prevProps != null) {
-@@ -390,6 +420,7 @@ const updatePropsOnView = ((
-       const propSetter = propSetters?.[key]
-       if (propSetter != null) {
-         propSetter(view, undefined, prevProps[key])
-+        didUpdate = true
-       }
-     }
-   }
-@@ -415,6 +446,9 @@ const updatePropsOnView = ((
-       }
-     }
-     propSetter(view, propValue, previousPropValue)
-+    didUpdate = true
-+  }
-+  if (didUpdate) {
-+    view.afterUpdate();
-   }
--  view.afterUpdate();
- });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca117365af9 100644
+index 24c35c2..4d0066f 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
 -import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 +import { memo, useCallback, useContext, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
+ import { useOnScroll } from '../../hooks/useOnScroll'
+ import type { ScrollEvent } from '../../specs/ScrollEvent'
  import { RendererContext } from '../../contexts/RendererContext'
- import { RootLayoutContext } from '../../contexts/RootLayoutContext'
- import type { RefreshControl } from '../RefreshControl'
-@@ -9,12 +9,34 @@ import type { SharedViewProps } from '../View'
+@@ -11,12 +11,34 @@ import type { SharedViewProps } from '../View'
  import type { ListDataSource, ListDataSourceEntry, ListDataSourceSnapshot, ListItem } from './ListDataSource'
  import { ListHost } from './ListHost'
  
@@ -3246,7 +2971,7 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
  }
  
  /** Renderers for {@linkcode List}. Component state belongs to the recycled cell. */
-@@ -74,14 +96,22 @@ function renderItem<Types, Type extends keyof Types & string>(
+@@ -78,14 +100,22 @@ function renderItem<Types, Type extends keyof Types & string>(
    return render({ item: item, index: index })
  }
  
@@ -3274,7 +2999,7 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -151,25 +181,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -199,25 +229,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -3311,28 +3036,18 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
          if (__DEV__ && warnedTypes !== undefined) {
            const elapsed = performance.now() - start
            const type = entry.item.type
-@@ -197,12 +225,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
-             entries.delete(id)
-           }
-         }
-+        let removedSlot = false
+@@ -240,7 +268,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+         outgoing = undefined
+         let removedSlot = false
          for (const [cellId, slot] of slots) {
--          if (retainedIds.has(slot.entry.id) === false) {
-+          if (retainedIds.has(slot.getBinding().entry.id) === false) {
+-          if (entries.has(slot.entry.id) === false) {
++          if (entries.has(slot.getBinding().entry.id) === false) {
              slots.delete(cellId)
-+            removedSlot = true
+             removedSlot = true
            }
-         }
--        setRevision((revision) => revision + 1)
-+        if (removedSlot) {
-+          setRevision((revision) => revision + 1)
-+        }
-         applying = false
-         const next = pending
-         pending = undefined
-@@ -227,14 +259,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -273,14 +301,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
-   const portals = []
+   const portals: ReactNode[] = []
    for (const slot of slots.values()) {
 -    const content = (
 -      <RootLayoutContext.Provider value={slot.requestLayout}>
@@ -3347,12 +3062,12 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
  
    return (
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
-index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb76007402b1bcffd 100644
+index 0cbb79d..171b2a3 100644
 --- a/src/components/Text.tsx
 +++ b/src/components/Text.tsx
-@@ -18,9 +18,65 @@ export type TextProps = Omit<SharedViewProps, "children"> &
+@@ -42,9 +42,65 @@ export type TextProps = Omit<SharedViewProps, "children"> &
      font?: FontAsset;
-   };
+   } & (LabelRendererProps | CoreTextRendererProps);
  
 +/** The faces a {@linkcode Text} without a `font` uses, by weight. Empty slots use the system font. */
 +export type DefaultTextFonts = {
@@ -3406,9 +3121,9 @@ index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb7600740
 +
  export const Text = registerView(
    "Text",
--  () => new Label(),
-+  () => {
-+    const label = new Label();
+-  (props) => new Label(props.iosRenderer),
++  (props) => {
++    const label = new Label(props.iosRenderer);
 +    if (defaultFonts.regular !== undefined) label.font = defaultFonts.regular;
 +    defaultLabels.push(new WeakRef(label));
 +    if (defaultLabels.length > defaultLabelsPruneAt) liveDefaultLabels();
@@ -3417,7 +3132,7 @@ index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb7600740
    {
      ...viewPropsSetters,
      text: (view, newText) => {
-@@ -35,8 +91,15 @@ export const Text = registerView(
+@@ -59,8 +115,15 @@ export const Text = registerView(
      },
      color(view, value) { view.color = value === undefined ? 0x000000ff : processColor(value); },
      fontSize(view, value) { view.fontSize = value ?? 17; },
@@ -3436,10 +3151,10 @@ index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb7600740
      lineHeight(view, value) { view.lineHeight = value; },
      numberOfLines(view, value) { view.numberOfLines = value ?? 0; },
 diff --git a/src/index.ts b/src/index.ts
-index a1df5fbf1dc6e8eb646bf99688fe3f9867627632..ec0907611f66cf77e29f5971c9b5270f321c47d9 100644
+index 8c03c25..acafb16 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -29,6 +29,7 @@ export {
+@@ -30,6 +30,7 @@ export {
    type ListItem,
  } from './components/List/ListDataSource'
  export * from './getViewLayoutNode'
