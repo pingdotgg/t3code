@@ -447,6 +447,49 @@ it.live("finds plain whole-word phrase hits past the line preview", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds non-ASCII capitals as typed with match case off", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "notes.md"),
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\n",
+    );
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "words.md"),
+      `${"Überall\n".repeat(150)}Über\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string, wholeWord = false) =>
+      searchIndex
+        .searchContents({ query, limit: 10, caseSensitive: false, wholeWord, useRegex: false })
+        .pipe(
+          Effect.map((result) =>
+            result.matches
+              .filter((match) => wholeWord || match.path === "notes.md")
+              .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
+          ),
+        );
+
+    const ueber = [
+      ["notes.md", 1, [{ start: 0, end: 4 }]],
+      ["notes.md", 2, [{ start: 0, end: 4 }]],
+    ];
+    expect(yield* search("Über")).toEqual(ueber);
+    expect(yield* search("ÜBER")).toEqual(ueber);
+    // A lowered capital still finds the lowercase letter, final sigma included, as before.
+    expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
+    expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
+    // A whole word is still found past 100 lines that hold it inside longer words.
+    expect(yield* search("Über", true)).toEqual([
+      ...ueber,
+      ["words.md", 151, [{ start: 0, end: 4 }]],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
