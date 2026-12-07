@@ -665,7 +665,7 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
   top: Flag.Int("top").pipe(
     Flag.withSchema(PositiveInt),
     Flag.withDescription(
-      "With --all, only the conversations with the most messages you typed, this many per project and per new folder, the more recent first on a tie; with --dry-run, lists them.",
+      "With --all, only the conversations with the most messages you typed, this many per project and per new folder, the more recent first on a tie, arriving with the active threads (other imports arrive settled); with --dry-run, lists them.",
     ),
     Flag.optional,
   ),

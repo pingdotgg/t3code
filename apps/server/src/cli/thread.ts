@@ -5,9 +5,11 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  OrchestrationV2DispatchCommandResult,
   ProjectId,
   RunId,
   ThreadId,
+  ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
@@ -1235,6 +1237,60 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const threadRenameCommand = Command.make("rename", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  title: Argument.String("title").pipe(Argument.withDescription("The thread's new title.")),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Rename a thread."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const title = yield* decodeTitle(flags.title).pipe(
+        Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+      );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.rename")(function* (tools) {
+          const renamed = yield* tools.call(
+            "t3_thread_update",
+            { threadId, action: "rename", title },
+            ThreadMetadataMcpUpdateResult,
+          );
+          yield* flags.json ? printJson(renamed) : Console.log(renamed.title);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadUnsettleCommand = Command.make("unsettle", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Move a settled thread back to the active threads."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.unsettle")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_thread_organize",
+            { threadId, action: "unsettle" },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log("Unsettled.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1242,5 +1298,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadRenameCommand,
+    threadUnsettleCommand,
   ]),
 );

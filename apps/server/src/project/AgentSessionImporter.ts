@@ -44,6 +44,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as PaseoAgentTitles from "./PaseoAgentTitles.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const isProjectionStoreThreadNotFoundError = Schema.is(
@@ -213,6 +214,10 @@ const make = Effect.gen(function* () {
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const readPaseoAgentTitles = PaseoAgentTitles.readPaseoAgentTitles().pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
   // Copies through a staged name, so a resume never reads a half copy; an existing target is
   // never replaced.
   const placeCopy = Effect.fnUntraced(function* (from: string, to: string) {
@@ -411,6 +416,11 @@ const make = Effect.gen(function* () {
       return yield* countImportable(folders, completedSources, input.includeOlder, input.top);
     }
     const projectRoot = normalizeProjectPathForComparison(project.workspaceRoot);
+    // Read once, and only when a thread is created.
+    const paseoTitles = yield* Effect.cached(readPaseoAgentTitles);
+    // A session picked by `top` is one the user means to work in, so it arrives active; any
+    // other import brings back history the user did not pick, so it arrives settled.
+    const arrivesSettled = input.top === undefined;
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -549,12 +559,15 @@ const make = Effect.gen(function* () {
         });
         const createdAt = dateTime(thread.createdAt);
         const updatedAt = dateTime(thread.updatedAt);
+        const title =
+          (yield* paseoTitles).get(thread.providerSessionId) ??
+          PaseoAgentTitles.withoutForkSuffix(thread.title);
         const appThread: OrchestrationV2AppThread = {
           createdBy: "system",
           creationSource: "server",
           id: threadId,
           projectId: input.projectId,
-          title: thread.title.trim() === "" ? "Untitled thread" : thread.title,
+          title: title === "" ? "Untitled thread" : title,
           providerInstanceId: thread.providerInstanceId,
           modelSelection: { instanceId: thread.providerInstanceId, model },
           runtimeMode,
@@ -574,8 +587,8 @@ const make = Effect.gen(function* () {
           createdAt,
           updatedAt,
           archivedAt: null,
-          settledOverride: "settled",
-          settledAt: updatedAt,
+          settledOverride: arrivesSettled ? "settled" : null,
+          settledAt: arrivesSettled ? updatedAt : null,
           unsettledAt: null,
           snoozedUntil: null,
           snoozedAt: null,

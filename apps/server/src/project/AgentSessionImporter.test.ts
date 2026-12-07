@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -53,6 +54,8 @@ import * as ProjectService from "./ProjectService.ts";
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
 const now = DateTime.makeUnsafe(timestamp);
+// Keeps the host's own Paseo agents out of every import a test runs.
+const NO_PASEO_HOME = "/nonexistent/t3code-test-paseo";
 const stores = Layer.mergeAll(
   EventStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
@@ -292,10 +295,16 @@ const makeImporter = Effect.fn(function* (
     ),
   );
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
+  const runWith = (
+    input: Omit<AgentSessionImportInput, "projectId">,
+    paseoHome: string = NO_PASEO_HOME,
+  ) =>
+    importer
+      .importRecentAgentThreads({ projectId, ...input })
+      .pipe(Effect.provideService(HostProcess.Environment, { PASEO_HOME: paseoHome }));
   return {
-    run: importer.importRecentAgentThreads({ projectId }),
-    runWith: (input: Omit<AgentSessionImportInput, "projectId">) =>
-      importer.importRecentAgentThreads({ projectId, ...input }),
+    run: runWith({}),
+    runWith,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -385,6 +394,7 @@ it.effect(
           expect(notices).toEqual([]);
         }
         expect(records.thread.historyOrigin).toBe("v1_import");
+        expect(records.thread.settledOverride).toBe("settled");
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
@@ -533,6 +543,11 @@ it.effect(
           ),
         ),
       ).toEqual(new Set([importId(most)]));
+      // The person picked it to work in, so it arrives with the active threads.
+      expect(
+        (yield* (yield* ProjectionStore.ProjectionStoreV2).getThread(importId(most)))
+          .settledOverride,
+      ).toBeNull();
 
       // The project holds its one conversation, so asking again imports none.
       const again = yield* makeImporter([
@@ -546,6 +561,41 @@ it.effect(
         ranked: [],
       });
     }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("titles an import after its Paseo agent, and drops fork suffixes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const paseoHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-paseo-" });
+    const named = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "1bb4aa6c-8cac-4156-a140-3a75a19dc4e2",
+      "claudeAgent",
+    );
+    named.thread.title = "Backlog item T-233a3409 (fork) (fork)";
+    const forked = candidate(CODEX_MODEL_SELECTION, "forked");
+    forked.thread.title = "continue (fork) (fork)";
+    const workspace = path.join(paseoHome, "agents", "home-me-project");
+    yield* fileSystem.makeDirectory(workspace, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(workspace, "d2195be7-590d-405a-97d0-e6f0970652f8.json"),
+      JSON.stringify({
+        id: "d2195be7-590d-405a-97d0-e6f0970652f8",
+        provider: "claude",
+        title: "Dealer (fork)",
+        runtimeInfo: { provider: "claude", sessionId: null },
+        persistence: { provider: "claude", sessionId: named.source.providerSessionId },
+      }),
+    );
+    yield* fileSystem.writeFileString(path.join(workspace, "torn.json"), '{"title": "Half');
+
+    const importer = yield* makeImporter([named, forked]);
+    expect(yield* importer.runWith({}, paseoHome)).toEqual({ importedCount: 2, skippedCount: 0 });
+    expect((yield* projections.getThread(importId(named))).title).toBe("Dealer");
+    expect((yield* projections.getThread(importId(forked))).title).toBe("continue");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(persistence, NodeServices.layer))),
 );
 
 it.effect("a checkout of the project's repository imports into it, working in that checkout", () =>
