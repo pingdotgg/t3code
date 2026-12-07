@@ -232,6 +232,10 @@ describe("cli", () => {
     write("leak.ts", "fetch('https://relay.t3.codes')\n");
     git("add", "leak.ts");
     expect(run().status).toBe(1);
+    expect(run("--allow-domains").status).toBe(0);
+    expect(NodeFS.readFileSync(NodePath.join(root, "leak.ts"), "utf8")).toBe(
+      "fetch('https://relay.t3.codes')\n",
+    );
     NodeFS.rmSync(root, { recursive: true, force: true });
   });
 });

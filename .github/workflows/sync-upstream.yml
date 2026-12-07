@@ -1,0 +1,82 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "17 5 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'luinbytes/l3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      # Pushes made with the default token do not trigger CI on the PR; a luinbytes token does.
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+    steps:
+      - name: Checkout main with full history
+        # Fetch the public repo without the action's submodule credential cleanup, as ci.yml does.
+        run: |
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch --quiet --no-tags origin \
+            +refs/heads/main:refs/remotes/origin/main \
+            +refs/heads/l3/stack:refs/remotes/origin/l3/stack
+          git fetch --quiet --no-tags upstream +refs/heads/main:refs/remotes/upstream/main
+          git checkout --quiet --detach origin/main
+          git config user.name luinbytes
+          git config user.email 42706009+luinbytes@users.noreply.github.com
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          run-install: false
+      - uses: pnpm/action-setup@078e9d416474b29c0c387560859308974f7e9c53 # v6.0.1
+      - name: Install system dependencies for tests and the desktop build
+        run: |
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y binutils imagemagick libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libsecret-1-dev patchelf pkg-config xauth xvfb
+      - name: Sync
+        id: sync
+        env:
+          SYNC_PNPM: >-
+            pnpm install --no-frozen-lockfile &&
+            vp run --filter @l3tools/desktop ensure:electron &&
+            node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+        run: |
+          date_stamp=$(date -u +%Y%m%d)
+          echo "branch=sync/upstream-$date_stamp" >> "$GITHUB_OUTPUT"
+          status=0
+          scripts/sync/sync-upstream.sh sync --no-fetch --date "$date_stamp" \
+            --report "$RUNNER_TEMP/sync-report.md" || status=$?
+          if [[ -f "$RUNNER_TEMP/sync-report.md" ]]; then
+            cat "$RUNNER_TEMP/sync-report.md"
+            cat "$RUNNER_TEMP/sync-report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - name: Push and open the PR
+        env:
+          BRANCH: ${{ steps.sync.outputs.branch }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push --force origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
+            --json number --jq '.[0].number // empty')
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/sync-report.md"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "chore(sync): adopt upstream ${BRANCH#sync/upstream-}" \
+              --body-file "$RUNNER_TEMP/sync-report.md"
+          fi

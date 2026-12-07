@@ -29,6 +29,8 @@ com\.t3tools\.
 ^\.agents/skills/
 # The rebrand plan, decisions and codemod name the T3 spellings they replace.
 ^scripts/rebrand/
+# The upstream sync tooling greps for the same T3 domains.
+^scripts/sync/
 # Legal entity name, kept verbatim (LICENSE and attribution lines).
 T3 Tools,? Inc
 # T3 Chat is another product; its name, domain and the t3-chat theme ids stay.

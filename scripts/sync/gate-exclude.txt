@@ -1,0 +1,3 @@
+# Paths the tree-match gate ignores: files main has on purpose that the codemod plus
+# l3/stack do not reproduce, as marked intentionally dropped in AUDIT.md.
+# One git pathspec per line; the gate excludes each one. Lines starting with # are comments.
