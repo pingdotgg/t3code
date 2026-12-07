@@ -13700,5 +13700,12 @@
     ]
   ],
   "172bd168010e1783": "Ningún modelo de voz coincide.",
-  "15cf1e5f6faf65ee": "Ninguna voz coincide."
+  "15cf1e5f6faf65ee": "Ninguna voz coincide.",
+  "15a3399ee28b3c83": "Could not load view",
+  "3d0ded384d11a892": "The view could not be opened.",
+  "54c4767309663f9f": ["This environment has no linked view “", ["viewId"], "”."],
+  "9f4b2a70f4b2e1da": "The environment could not read its settings.",
+  "f0c81d811f467545": "View unavailable",
+  "8b9cbfb326ba6911": "The view could not be loaded.",
+  "a92556ddbe5a005d": "The view stopped unexpectedly."
 }

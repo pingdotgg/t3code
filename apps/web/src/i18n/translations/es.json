@@ -23025,5 +23025,13 @@
   "15cf1e5f6faf65ee": "Ninguna voz coincide.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
-  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
+  "ca39f0bd33ed16e8": "This view is no longer in the server's settings",
+  "0293884be8013348": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be opened"
+  ]
 }

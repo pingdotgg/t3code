@@ -1,8 +1,10 @@
 import type { LinkedView } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useRef } from "react";
+import { T, Var } from "gt-react";
+import { useRef, useState } from "react";
 
+import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
@@ -10,7 +12,11 @@ import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePrimaryEnvironment } from "~/state/environments";
 import { primaryServerSettingsAtom } from "~/state/server";
+import { Button } from "../ui/button";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
+import { Spinner } from "../ui/spinner";
+import { LinkedViewIcon } from "./LinkedViewIcon";
 
 // The theme a view reads to look like T3; it gets these again whenever its frame loads.
 const THEME_TOKENS = [
@@ -44,10 +50,24 @@ export function LinkedViewPage() {
     (candidate: LinkedView) => candidate.id === viewId,
   );
   const environmentId = usePrimaryEnvironment()?.environmentId ?? null;
-  const url = useLongLivedAssetUrl(view === undefined ? null : environmentId, {
+  // The frame keeps the first URL it loads for this view, so later mints do not reload the page.
+  const [loaded, setLoaded] = useState<{ viewId: string; src: string } | null>(null);
+  const adopted = loaded?.viewId === viewId ? loaded.src : null;
+  const url = useLongLivedAssetUrl(view === undefined || adopted !== null ? null : environmentId, {
     _tag: "linked-view",
     viewId,
   });
+  if (adopted === null && url._tag === "Success") setLoaded({ viewId, src: url.url });
+  const resource = { _tag: "linked-view" as const, viewId };
+  const refresh = useAssetUrlRefresh(environmentId, resource);
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void refresh()
+      .then((src) => src !== null && setLoaded({ viewId, src }))
+      .catch(() => undefined)
+      .finally(() => setRetrying(false));
+  };
   const frame = useRef<HTMLIFrameElement>(null);
   const navigate = useNavigate();
 
@@ -82,7 +102,7 @@ export function LinkedViewPage() {
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
       </WorkspacePageHeader>
-      {url._tag === "Success" ? (
+      {adopted !== null ? (
         <iframe
           ref={(element) => {
             frame.current = element;
@@ -93,14 +113,42 @@ export function LinkedViewPage() {
           }}
           className="min-h-0 w-full flex-1 border-0 bg-background"
           title={view?.label ?? viewId}
-          src={url.url}
+          src={adopted}
           onLoad={sendTheme}
           // Without allow-same-origin the view gets an opaque origin, its own process in
           // Chromium, and no access to T3's storage or credentials.
           sandbox="allow-scripts allow-forms allow-popups"
           referrerPolicy="no-referrer"
         />
-      ) : null}
+      ) : view !== undefined && url._tag !== "Failure" ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          <Spinner />
+        </div>
+      ) : (
+        <Empty>
+          <EmptyMedia variant="icon">
+            <LinkedViewIcon name={view?.icon ?? ""} />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>
+              {view === undefined ? (
+                <T>This view is no longer in the server's settings</T>
+              ) : (
+                <T>
+                  <Var>{view.label}</Var> could not be opened
+                </T>
+              )}
+            </EmptyTitle>
+          </EmptyHeader>
+          {view !== undefined ? (
+            <EmptyContent>
+              <Button variant="outline" disabled={retrying} onClick={retry}>
+                <T>Try again</T>
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
+      )}
     </SidebarInset>
   );
 }

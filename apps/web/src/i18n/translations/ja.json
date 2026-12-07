@@ -22015,5 +22015,13 @@
   "15cf1e5f6faf65ee": "一致する音声はありません。",
   "466fedece1f482ae": "モデル",
   "b04d07a7e53f477b": "音声入力を文字起こしする OpenRouter のモデル。",
-  "e7099a2abf7a2773": "tts 音声合成 読み上げ 音声 再生 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 音声合成 読み上げ 音声 再生 Grok OpenRouter ElevenLabs",
+  "ca39f0bd33ed16e8": "This view is no longer in the server's settings",
+  "0293884be8013348": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be opened"
+  ]
 }
