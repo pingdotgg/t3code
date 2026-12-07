@@ -5,6 +5,7 @@ import {
   connectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
+  routeForwarder,
   routeHttpBaseUrl,
 } from "@t3tools/client-runtime/connection";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
@@ -65,7 +66,11 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
-import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
+import {
+  preparedConnectionsAtom,
+  useEnvironmentsDenyingScope,
+  useEnvironmentsWithScope,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { connectionPhaseDotClassName } from "../ConnectionStatusDot";
@@ -118,6 +123,7 @@ import {
   layoutFleetGraph,
   linkNeedsAttention,
   linkTroubleRank,
+  withFleetText,
   worseLinkHealth,
   zoomFleetView,
   nextFleetNode,
@@ -294,6 +300,7 @@ function useFleetGraph() {
     ),
   );
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const linksHidden = useEnvironmentsDenyingScope(environments, AuthAccessReadScope);
   const { machines: connect, problem: connectProblem } = useConnectMachines();
   const machines = linkableMachines({
     environments,
@@ -308,20 +315,29 @@ function useFleetGraph() {
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
+    const others = environments.filter(
+      (other) => other.environmentId !== environment.environmentId,
+    );
     return {
       environmentId: environment.environmentId,
       label: environment.label,
       machine: machineById.get(environment.environmentId)?.machine ?? null,
       phase: environment.connection.phase,
       enabled: environment.entry.enabled,
-      routes: connectionRoutes(environment.entry).map((route) => ({
-        id: connectionRouteId(route.target),
-        kind: connectionRouteKind(route),
-        ...(connectionRouteKind(route) === "tailnet" &&
-        routeHttpBaseUrl(route)?.startsWith("https:") === true
-          ? { label: connectionRouteLabelText(route, m) }
-          : {}),
-      })),
+      routes: connectionRoutes(environment.entry).map((route) => {
+        const kind = connectionRouteKind(route);
+        const forward = routeForwarder(route, others);
+        return {
+          id: connectionRouteId(route.target),
+          kind,
+          label:
+            forward !== null ||
+            (kind === "tailnet" && routeHttpBaseUrl(route)?.startsWith("https:") === true)
+              ? connectionRouteLabelText(route, m, forward?.via ?? null)
+              : routeKindLabel(kind, gt),
+          ...(forward === null ? {} : { via: forward.via }),
+        };
+      }),
       activeRouteId: active === null ? null : connectionRouteId(active.target),
       refusedRouteIds: environment.refusedRouteIds,
       offersLinks,
@@ -329,7 +345,16 @@ function useFleetGraph() {
       hasLinkAddress: (machineById.get(environment.environmentId)?.urls.length ?? 0) > 0,
       outgoing:
         list === undefined
-          ? { state: connected && !offersLinks ? "off" : "unknown" }
+          ? {
+              state: !connected
+                ? "unknown"
+                : !offersLinks
+                  ? "off"
+                  : linksHidden.has(environment.environmentId)
+                    ? "hidden"
+                    : // Connected and offering links, but its access there not answered yet.
+                      "loading",
+            }
           : list._tag === "Success"
             ? { state: "loaded", links: list.value.links }
             : list._tag === "Failure"
@@ -337,7 +362,7 @@ function useFleetGraph() {
               : { state: "loading" },
     };
   });
-  const graph = buildFleetGraph({
+  const built = buildFleetGraph({
     clientLabel: isElectron ? gt`This device` : gt`This browser`,
     environments: inputs,
     connectMachines: machines
@@ -349,6 +374,28 @@ function useFleetGraph() {
         availability: connect.get(machine.environmentId)?.availability ?? "checking",
       })),
     now: DateTime.makeUnsafe(nowMinute),
+  });
+  const presentationById = new Map(
+    environments.map((environment) => [
+      fleetEnvironmentNodeId(environment.environmentId),
+      environment,
+    ]),
+  );
+  const graph = withFleetText(built, {
+    status: (node) => {
+      if (node.kind === "connect") {
+        return `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
+      }
+      const routes = built.edges.filter(isRouteEdge).filter((edge) => edge.to === node.id);
+      return environmentStatusText(
+        node,
+        presentationById.get(node.id),
+        routes,
+        built.edges.filter(isLinkEdge).filter((edge) => edge.from === node.id).length,
+        gt,
+      );
+    },
+    access: (access) => m(accessConfig[access].label),
   });
   return { graph, environments, connectProblem };
 }
@@ -1119,7 +1166,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   return (
     <ul
       aria-label={gt`How to read the lines`}
-      className="flex min-w-0 items-center gap-x-3 overflow-clip text-2xs whitespace-nowrap text-muted-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs whitespace-nowrap text-muted-foreground"
     >
       <li className="flex items-center gap-1.5">
         {sample("in-use")}
@@ -1186,11 +1233,14 @@ function connectionStateText(
 function environmentStatusText(
   node: FleetEnvironmentNode,
   environment: EnvironmentPresentation | undefined,
-  refused: boolean,
+  routes: ReadonlyArray<FleetRouteEdge>,
   linkCount: number,
   gt: GT,
 ): string {
-  if (node.phase !== "connected") return connectionStateText(node, environment, refused, gt);
+  if (node.phase !== "connected") {
+    const refused = routes.length > 0 && routes.every((edge) => edge.state === "refused");
+    return connectionStateText(node, environment, refused, gt);
+  }
   switch (node.outgoing) {
     case "loading":
       return gt`Loading links…`;
@@ -1198,8 +1248,14 @@ function environmentStatusText(
       return gt`Links could not be loaded`;
     case "off":
       return gt`Linked environments is off`;
+    case "hidden": {
+      const via = (routes.find((edge) => edge.state === "in-use") ?? routes[0])?.via;
+      return typeof via === "string"
+        ? gt`Links not shared through ${{ via }}`
+        : gt`Links not shared with this app`;
+    }
     case "unknown":
-      return gt`Links not readable from here`;
+      return gt`Links unknown`;
     case "loaded":
       return gt`${plural(
         { count: linkCount },
@@ -1756,18 +1812,16 @@ const FleetScene = memo(function FleetScene({
           <span
             key={edge.id}
             aria-hidden
-            style={{ left: pill.x, top: pill.y, width: pill.width, height: pill.height }}
+            style={{ left: pill.x, top: pill.y, minWidth: pill.width, height: pill.height }}
             className={cn(
-              "absolute flex items-center justify-center rounded-full border bg-background px-1.5 text-2xs leading-none text-muted-foreground",
+              "absolute flex items-center justify-center rounded-full border bg-background px-1.5 text-2xs leading-none whitespace-nowrap text-muted-foreground",
               routeLit(edge) && ROUTE_STYLES[edge.state].pill,
               // Lit routes sit over the others, whose wires pass beside them on the way in.
               routeLit(edge) && "z-1",
               fadeName(!routeLit(edge)),
             )}
           >
-            <span className="truncate">
-              {edge.routeLabel ?? routeKindLabel(edge.routeKind, gt)}
-            </span>
+            {edge.routeLabel ?? routeKindLabel(edge.routeKind, gt)}
           </span>
         );
       })}
@@ -1797,7 +1851,6 @@ const FleetScene = memo(function FleetScene({
             style={{
               top: badge.y,
               height: badge.height,
-              maxWidth: badge.width,
               ...(badge.side === 1
                 ? { left: badge.x }
                 : { right: layout.width - badge.x - badge.width }),
@@ -1820,7 +1873,9 @@ const FleetScene = memo(function FleetScene({
               access={edge.link.access}
               className={cn(lit !== null && !lit.edges.has(edge.id) && "opacity-45")}
             />
-            <span className="truncate">{m(accessConfig[edge.link.access].label)}</span>
+            <span className="whitespace-nowrap">
+              {edge.accessLabel ?? m(accessConfig[edge.link.access].label)}
+            </span>
           </button>
         );
       })}
@@ -2125,7 +2180,8 @@ const FleetScene = memo(function FleetScene({
           );
         }
         if (node.kind === "connect") {
-          const status = `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
+          const status =
+            node.status ?? `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
           return (
             <button
               key={node.id}
@@ -2140,26 +2196,26 @@ const FleetScene = memo(function FleetScene({
               )}
             >
               <CloudIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs leading-4 font-semibold text-foreground">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="block text-xs leading-4 font-semibold text-foreground">
                   {node.label}
                 </span>
-                <span className="block truncate text-2xs leading-4 text-muted-foreground">
-                  {status}
-                </span>
+                <span className="block text-2xs leading-4 text-muted-foreground">{status}</span>
               </span>
             </button>
           );
         }
         const environment = environmentById.get(node.id);
         const routes = routeEdges.filter((edge) => edge.to === node.id);
-        const status = environmentStatusText(
-          node,
-          environment,
-          routes.length > 0 && routes.every((edge) => edge.state === "refused"),
-          links.filter((edge) => edge.from === node.id).length,
-          gt,
-        );
+        const status =
+          node.status ??
+          environmentStatusText(
+            node,
+            environment,
+            routes,
+            links.filter((edge) => edge.from === node.id).length,
+            gt,
+          );
         // The card's state is short; the name carries the reason and what it leaves unknown.
         const spoken =
           node.phase === "connected"
@@ -2207,13 +2263,16 @@ const FleetScene = memo(function FleetScene({
                   )}
                 />
               </span>
-              <span className={cn("min-w-0 flex-1 pr-1.5", dimmed && "opacity-70")}>
-                <span className="line-clamp-2 text-xs leading-4 font-semibold [overflow-wrap:anywhere]">
-                  {node.label}
-                </span>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 pr-1.5 [overflow-wrap:anywhere]",
+                  dimmed && "opacity-70",
+                )}
+              >
+                <span className="block text-xs leading-4 font-semibold">{node.label}</span>
                 <span
                   className={cn(
-                    "block truncate text-2xs leading-4",
+                    "block text-2xs leading-4",
                     node.outgoing === "error" && node.phase === "connected"
                       ? "text-destructive"
                       : "text-muted-foreground",

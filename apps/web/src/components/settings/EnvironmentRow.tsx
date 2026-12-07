@@ -1,8 +1,10 @@
 import {
   type ConnectionTarget,
   connectionRouteId,
+  type ConnectionRoute,
   connectionRouteLabelText,
   connectionRoutes,
+  routeForwarder,
 } from "@t3tools/client-runtime/connection";
 import type { DesktopSshEnvironmentTarget, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -10,7 +12,7 @@ import { msg, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import type { EnvironmentPresentation } from "~/state/environments";
+import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -25,12 +27,16 @@ export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): str
   return target.port ? `${authority}:${target.port}` : authority;
 }
 
+/** `others` are the client's other environments, one of which may forward this one's routes. */
 export function environmentTransportLabel(
   environment: EnvironmentPresentation,
   activeTarget: ConnectionTarget | null = null,
   resolve: MessageResolver = m,
+  others: ReadonlyArray<EnvironmentPresentation> = [],
 ): string {
   const { entry } = environment;
+  const routeLabel = (route: ConnectionRoute) =>
+    connectionRouteLabelText(route, resolve, routeForwarder(route, others)?.via ?? null);
   if (entry.target._tag === "PrimaryConnectionTarget") return resolve(msg("This machine"));
   const routes = connectionRoutes(entry);
   if (routes.length > 1) {
@@ -41,8 +47,8 @@ export function environmentTransportLabel(
             (route) => connectionRouteId(route.target) === connectionRouteId(activeTarget),
           );
     return active === undefined
-      ? connectionRouteLabelText(routes[0]!, resolve)
-      : resolve(msg`via ${{ route: connectionRouteLabelText(active, resolve) }}`);
+      ? routeLabel(routes[0]!)
+      : resolve(msg`via ${{ route: routeLabel(active) }}`);
   }
   if (environment.relayManaged) return T3_CONNECT_NAME;
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
@@ -59,12 +65,14 @@ export function environmentTransportLabel(
 export function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
   const prepared = usePreparedConnection(environment.environmentId);
   const resolve = useMessages();
+  const { environments } = useEnvironments();
   return environmentTransportLabel(
     environment,
     environment.connection.phase === "connected" && prepared._tag === "Some"
       ? prepared.value.target
       : null,
     resolve,
+    environments,
   );
 }
 

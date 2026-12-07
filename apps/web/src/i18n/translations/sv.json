@@ -16896,7 +16896,6 @@
   "f72516a40690ca9b": "Läser in länkar…",
   "d3f32dede5097df3": "Länkarna kunde inte läsas in",
   "f35cf967407cad8c": "Länkade miljöer är avstängt",
-  "106b99257587dee9": "Länkarna kan inte läsas härifrån",
   "eea985e0ba09609c": [
     [
       "count",
@@ -17039,7 +17038,6 @@
     ["label"],
     " för att länka därifrån."
   ],
-  "c1bca9ffd214ed5b": ["Den här appen får inte läsa länkarna som ", ["label"], " har."],
   "33eebd6e0005965c": ["Kunde inte läsa in länkarna som ", ["label"], " har: ", ["error"]],
   "e0817800dcff657b": "Läser in länkade miljöer…",
   "795a90347cecb382": "Har gått ut. Länka den igen med en ny parkopplingskod.",
@@ -22918,11 +22916,41 @@
   "ad4f257083dbe757": ["Push till den här enheten från ", ["label"]],
   "68e52f9bd0565c5b": "Trådaviseringar på den här enheten medan T3 Code är stängt.",
   "8c3407d306fdf4f0": "Aviseringar att pusha",
-  "e955755ca81779ed": ["Senaste push misslyckades: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Senaste push misslyckades: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Input behövs",
   "cfc3e0a08d83fb25": "Tråden slutfördes",
   "207e779a50f7f7fd": "avisering push telefon mobil webbpush bakgrund stängd",
   "cc457355cf6b28e8": "Andra enheter",
   "6009cf0928c3a321": ["Sluta pusha till ", ["label"]],
-  "7888632a130a083d": ["Senaste push ", { "i": 1, "v": "rt" }]
+  "7888632a130a083d": [
+    "Senaste push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "9f9747252f83ad90": "Vidarebefordrad",
+  "f02186ac429d0a25": ["Via ", ["environment"]],
+  "d00ca0d727c9190c": ["Länkar delas inte via ", ["via"]],
+  "45138e01497975fb": "Länkar delas inte med den här appen",
+  "dc37334bb12421a4": "Länkar okända",
+  "57f3f4d4732ebc15": [
+    "Den här appen parkopplades med ",
+    ["label"],
+    " utan åtkomst till dess länkar, så den kan inte visa vilka maskiner den är länkad till."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " gav ",
+    ["via"],
+    " åtkomst utan sina länkar, så den här appen, som når den via ",
+    ["via"],
+    ", kan inte visa vilka maskiner den är länkad till."
+  ]
 }

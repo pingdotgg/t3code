@@ -68,7 +68,11 @@ import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "..
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
-import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  useRelayEnvironmentDiscovery,
+} from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -171,6 +175,7 @@ export function SavedBackendListRow({
 }: SavedBackendListRowProps) {
   const messages = useMessages();
   const gt = useGT();
+  const { environments } = useEnvironments();
   const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
@@ -247,7 +252,7 @@ export function SavedBackendListRow({
   );
   const routeCount = connectionRoutes(environment.entry).length;
   const subtitleText = [
-    environmentTransportLabel(environment, connectedTarget, messages),
+    environmentTransportLabel(environment, connectedTarget, messages, environments),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
     enabled && versionMismatch ? serverVersion : null,

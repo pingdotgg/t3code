@@ -13566,5 +13566,7 @@
   "f0c81d811f467545": "View unavailable",
   "8b9cbfb326ba6911": "The view could not be loaded.",
   "b86919fb8519c5a5": "The service behind this view is not answering.",
-  "a92556ddbe5a005d": "The view stopped unexpectedly."
+  "a92556ddbe5a005d": "The view stopped unexpectedly.",
+  "9f9747252f83ad90": "Vidarebefordrad",
+  "f02186ac429d0a25": ["Via ", ["environment"]]
 }

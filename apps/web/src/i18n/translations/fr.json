@@ -17072,7 +17072,6 @@
   "f72516a40690ca9b": "Chargement des associations…",
   "d3f32dede5097df3": "Impossible de charger les associations",
   "f35cf967407cad8c": "Environnements associés est désactivé",
-  "106b99257587dee9": "Associations illisibles d’ici",
   "eea985e0ba09609c": [
     [
       "count",
@@ -17220,7 +17219,6 @@
     ["label"],
     ", activez Environnements associés dans ses réglages Labs."
   ],
-  "c1bca9ffd214ed5b": ["Cette app n’est pas autorisée à lire les associations de ", ["label"], "."],
   "33eebd6e0005965c": ["Impossible de charger les associations de ", ["label"], " : ", ["error"]],
   "e0817800dcff657b": "Chargement des environnements associés…",
   "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
@@ -23185,11 +23183,41 @@
   "ad4f257083dbe757": ["Notifications push sur cet appareil depuis ", ["label"]],
   "68e52f9bd0565c5b": "Alertes de fils sur cet appareil quand T3 Code est fermé.",
   "8c3407d306fdf4f0": "Alertes à envoyer",
-  "e955755ca81779ed": ["Échec du dernier push : ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Échec du dernier push : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Réponse requise",
   "cfc3e0a08d83fb25": "Fil terminé",
   "207e779a50f7f7fd": "notification push téléphone mobile web push arrière-plan fermé",
   "cc457355cf6b28e8": "Autres appareils",
   "6009cf0928c3a321": ["Arrêter le push vers ", ["label"]],
-  "7888632a130a083d": ["Dernier push ", { "i": 1, "v": "rt" }]
+  "7888632a130a083d": [
+    "Dernier push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "9f9747252f83ad90": "Transférée",
+  "f02186ac429d0a25": ["Via ", ["environment"]],
+  "d00ca0d727c9190c": ["Liens non partagés via ", ["via"]],
+  "45138e01497975fb": "Liens non partagés avec cette app",
+  "dc37334bb12421a4": "Liens inconnus",
+  "57f3f4d4732ebc15": [
+    "Cette app a été associée à ",
+    ["label"],
+    " sans accès à ses liens : elle ne peut donc pas montrer à quelles machines il est lié."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " a donné à ",
+    ["via"],
+    " un accès sans ses liens : cette app, qui l’atteint via ",
+    ["via"],
+    ", ne peut donc pas montrer à quelles machines il est lié."
+  ]
 }

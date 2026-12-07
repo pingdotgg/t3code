@@ -1,12 +1,25 @@
-import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  AuthAccessReadScope,
+  EnvironmentId,
+  type AuthEnvironmentScope,
+  type PeerLinkSummary,
+} from "@t3tools/contracts";
+import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+  type ConnectionTarget,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import { Option } from "effect";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
+import type { EnvironmentPresentation } from "~/state/environments";
 import { render } from "../../../test/render";
+import { EnvironmentsMap } from "./EnvironmentsMap";
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import {
   buildFleetGraph,
@@ -16,36 +29,116 @@ import {
 } from "./environmentsMap.logic";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-// One linked machine on the map, so a search can reach a node that is not this browser.
+// A browser on the hub's page, through a tunnel to localhost: the hub, a laptop it reaches
+// directly, and pc0, which the hub forwards with threads-only access.
+const HUB = EnvironmentId.make("nasx0");
+const LAPTOP = EnvironmentId.make("lwenb4004");
+const PC0 = EnvironmentId.make("pc0");
+const HUB_URL = "http://localhost:3773/";
+
+function bearer(environmentId: EnvironmentId, label: string, httpBaseUrl: string) {
+  const target = new BearerConnectionTarget({ environmentId, label, connectionId: label });
+  const profile = new BearerConnectionProfile({
+    connectionId: label,
+    environmentId,
+    label,
+    httpBaseUrl,
+    wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+  });
+  return { target, profile: Option.some(profile) };
+}
+
+function saved(
+  environmentId: EnvironmentId,
+  label: string,
+  route: { readonly target: ConnectionTarget; readonly profile: Option.Option<never> },
+): EnvironmentPresentation {
+  return {
+    environmentId,
+    label,
+    displayUrl: null,
+    relayManaged: false,
+    pinned: false,
+    entry: { ...route, enabled: true },
+    connection: { phase: "connected", error: null, traceId: null },
+    refusedRouteIds: [],
+    serverConfig: {
+      environment: { capabilities: { peerLinks: true }, platform: {} },
+      settings: { linkedEnvironmentsEnabled: true },
+    } as never,
+  };
+}
+
+const environments = [
+  saved(HUB, "nasx0", {
+    target: new PrimaryConnectionTarget({
+      environmentId: HUB,
+      label: "nasx0",
+      httpBaseUrl: HUB_URL,
+      wsBaseUrl: "ws://localhost:3773/ws",
+    }),
+    profile: Option.none(),
+  }),
+  saved(
+    LAPTOP,
+    "lwenb4004 WSL",
+    bearer(LAPTOP, "lwenb4004 WSL", "http://localhost:3774/") as never,
+  ),
+  saved(PC0, "pc0", bearer(PC0, "pc0", `${HUB_URL}peers/pc0/`) as never),
+];
+
+vi.mock(import("~/cloud/publicConfig"), async (original) => ({
+  ...(await original()),
+  hasCloudPublicConfig: () => false,
+}));
+vi.mock(import("~/hooks/useLiveRefresh"), async (original) => ({
+  ...(await original()),
+  useLiveRefresh: () => {},
+}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: () => ({
     isReady: true,
     networkStatus: "online" as const,
-    environments: [
-      {
-        environmentId: EnvironmentId.make("desk"),
-        label: "Desk",
-        displayUrl: "http://localhost:12345",
-        relayManaged: false,
-        pinned: false,
-        entry: {
-          target: new PrimaryConnectionTarget({
-            environmentId: EnvironmentId.make("desk"),
-            label: "Desk",
-            httpBaseUrl: "http://localhost:12345",
-            wsBaseUrl: "ws://localhost:12345/ws",
-          }),
-          profile: Option.none(),
-          enabled: true,
-        },
-        connection: { phase: "connected", error: null, traceId: null },
-        refusedRouteIds: [],
-        serverConfig: null,
-      },
-    ],
+    environments,
     presentationById: new Map(),
   }),
+}));
+// Mock factories run while the imports load, before this module's constants exist, so the
+// atoms are made on first use.
+function lazyAtom<A>(make: () => A) {
+  let atom: Atom.Writable<A> | undefined;
+  return () => (atom ??= Atom.make(make()));
+}
+vi.mock(import("~/state/peerLinks"), async (original) => ({
+  ...(await original()),
+  usePeerLinkHosts: () => environments.slice(0, 2),
+  peerLinkListsAtom: lazyAtom(() => [
+    AsyncResult.success({
+      links: [
+        { ...hubLinks[0]!, environmentId: PC0, label: "pc0" },
+        {
+          ...hubLinks[0]!,
+          environmentId: LAPTOP,
+          label: "lwenb4004 WSL",
+          access: "auto-accept-edits",
+        },
+      ],
+    }),
+    AsyncResult.success({
+      links: [{ ...hubLinks[0]!, environmentId: HUB, label: "nasx0", access: "auto-accept-edits" }],
+    }),
+  ]) as never,
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  preparedConnectionsAtom: lazyAtom(() =>
+    environments.map((environment) => Option.some({ target: environment.entry.target })),
+  ) as never,
+  useEnvironmentsWithScope: () => new Set([HUB, LAPTOP]),
+  // pc0's forward holds threads only, so this browser may not read its links.
+  useEnvironmentsDenyingScope: (_: unknown, scope: AuthEnvironmentScope) =>
+    new Set(scope === AuthAccessReadScope ? [PC0] : []),
 }));
 
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
@@ -120,4 +213,71 @@ describe("EnvironmentsMap", () => {
       host: "https://vm.example.ts.net",
     });
   });
+});
+
+/** Text the map draws that does not fit its box: cut off, or spilling out of its card or pill. */
+function cutText(scene: Element): string[] {
+  const cut: string[] = [];
+  for (const element of scene.querySelectorAll<HTMLElement>("*")) {
+    const own = [...element.childNodes]
+      .filter((child) => child.nodeType === Node.TEXT_NODE)
+      .map((child) => child.textContent ?? "")
+      .join("")
+      .trim();
+    if (own === "") continue;
+    // An inline box has no size of its own: the block it sits in, and the card, pill or name
+    // drawn at a place on the map, are what can cut it.
+    const boxes: HTMLElement[] = [];
+    let box: HTMLElement | null = element;
+    while (box !== null && box !== scene) {
+      const style = getComputedStyle(box);
+      if (style.display !== "inline" && boxes.length === 0) boxes.push(box);
+      if (style.position === "absolute") {
+        boxes.push(box);
+        break;
+      }
+      box = box.parentElement;
+    }
+    for (const holder of boxes) {
+      const style = getComputedStyle(holder);
+      if (
+        holder.scrollWidth > holder.clientWidth + 1 ||
+        holder.scrollHeight > holder.clientHeight + 1 ||
+        (style.textOverflow === "ellipsis" && holder.scrollWidth > holder.clientWidth) ||
+        style.webkitLineClamp !== "none"
+      ) {
+        cut.push(own);
+        break;
+      }
+    }
+  }
+  return cut;
+}
+
+describe("EnvironmentsMap text", () => {
+  it.each([390, 1100, 1680])(
+    "shows every name whole and names the hub a forwarded route goes through, at %ipx",
+    async (width) => {
+      await page.viewport(width, 900);
+      await using screen = await render(
+        <EnvironmentsMap
+          renderSavedEnvironment={() => null}
+          renderConnectMachine={() => null}
+          onAddEnvironment={() => {}}
+        />,
+      );
+      const scene = await vi.waitFor(() => {
+        const found = screen.container.querySelector("[data-fleet-scene]");
+        expect(found?.textContent).toContain("Through nasx0");
+        return found!;
+      });
+      expect(scene.textContent).toContain("Links not shared through nasx0");
+      expect(scene.textContent).toContain("Auto-accept edits");
+      // pc0 is reached at the hub's address, so its route names the hub and not localhost.
+      expect(scene.textContent?.match(/localhost/g)).toHaveLength(2);
+      expect(cutText(scene)).toEqual([]);
+      const legend = screen.getByRole("list", { name: "How to read the lines" }).element();
+      expect(legend.scrollWidth).toBeLessThanOrEqual(legend.clientWidth);
+    },
+  );
 });

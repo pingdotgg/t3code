@@ -19,6 +19,7 @@ import {
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
+  routeForwarder,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -94,6 +95,41 @@ describe("connection routes", () => {
     expect(
       connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
     ).toBe("Tailscale");
+  });
+
+  it("names a forwarded route after the environment forwarding it, never its address", () => {
+    // A browser on the hub's own page through a tunnel: the hub, a laptop, and pc0 forwarded.
+    const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      enabled: true,
+    });
+    const saved = [
+      { label: "nasx0", entry: entry(direct("hub", "http://localhost:3773/")) },
+      {
+        label: "lwenb4004 WSL",
+        entry: { ...entry(direct("lw", "http://localhost:3774/")), alternateRoutes: [PUBLIC] },
+      },
+    ];
+    const forwarded = direct("pc0", "http://localhost:3773/peers/pc0/");
+    expect(routeForwarder(forwarded, saved)).toEqual({ via: "nasx0" });
+    expect(connectionRouteLabelText(forwarded, mFallback, "nasx0")).toBe("Through nasx0");
+    expect(routeForwarder(direct("pc0", "https://desk.example.com/peers/pc0/"), saved)).toEqual({
+      via: "lwenb4004 WSL",
+    });
+    // A forward from an origin no saved environment sits at, or from another forward's path.
+    const unknown = direct("pc0", "http://localhost:9999/peers/pc0/");
+    expect(routeForwarder(unknown, saved)).toEqual({ via: null });
+    expect(
+      routeForwarder(forwarded, [
+        { label: "other", entry: entry(direct("o", "http://localhost:3773/peers/other/")) },
+      ]),
+    ).toEqual({ via: null });
+    expect(connectionRouteLabelText(unknown)).toBe("Forwarded");
+    // A route straight to its machine keeps the name of its kind.
+    expect(routeForwarder(direct("hub", "http://localhost:3773/"), saved)).toBeNull();
+    expect(routeForwarder(RELAY, saved)).toBeNull();
+    expect(connectionRouteLabelText(LAN, mFallback, "nasx0")).toBe("LAN");
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {

@@ -25,6 +25,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  routeForwarder,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -33,7 +34,7 @@ import { useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
-import type { EnvironmentPresentation } from "~/state/environments";
+import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -58,6 +59,11 @@ export function EnvironmentRoutesList({
 
   const gt = useGT();
   const messages = useMessages();
+  const others = useEnvironments().environments.filter(
+    (other) => other.environmentId !== environment.environmentId,
+  );
+  const labelOf = (route: ConnectionRoute) =>
+    connectionRouteLabelText(route, messages, routeForwarder(route, others)?.via ?? null);
   const prepared = usePreparedConnection(environment.environmentId);
   const activeRouteId =
     prepared._tag === "Some" && environment.connection.phase === "connected"
@@ -74,8 +80,8 @@ export function EnvironmentRoutesList({
     const address = connectionRouteAddress(route);
     const confirmed = await requestConfirmDialog(
       address === null
-        ? gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?`
-        : gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?
+        ? gt`Remove ${{ route: labelOf(route) }} route?`
+        : gt`Remove ${{ route: labelOf(route) }} route?
 ${{ address }}`,
       { variant: "destructive" },
     );
@@ -113,6 +119,7 @@ ${{ address }}`,
               <SortableRouteRow
                 key={connectionRouteId(route.target)}
                 route={route}
+                label={labelOf(route)}
                 position={index + 1}
                 inUse={connectionRouteId(route.target) === activeRouteId}
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
@@ -135,6 +142,7 @@ ${{ address }}`,
 
 function SortableRouteRow({
   route,
+  label,
   position,
   inUse,
   refused,
@@ -142,6 +150,7 @@ function SortableRouteRow({
   onRemove,
 }: {
   readonly route: ConnectionRoute;
+  readonly label: string;
   readonly position: number;
   readonly inUse: boolean;
   readonly refused: boolean;
@@ -149,9 +158,7 @@ function SortableRouteRow({
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const id = connectionRouteId(route.target);
-  const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
   const {
     attributes,

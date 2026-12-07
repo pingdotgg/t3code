@@ -18387,7 +18387,6 @@
   "f72516a40690ca9b": "Wczytywanie powiązań…",
   "d3f32dede5097df3": "Nie udało się wczytać powiązań",
   "f35cf967407cad8c": "Powiązane środowiska są wyłączone",
-  "106b99257587dee9": "Stąd nie można odczytać powiązań",
   "eea985e0ba09609c": [
     [
       "count",
@@ -18548,7 +18547,6 @@
     ["label"],
     ", włącz Powiązane środowiska w jego ustawieniach Laboratorium."
   ],
-  "c1bca9ffd214ed5b": ["Ta aplikacja może nie mieć prawa odczytać powiązań ", ["label"], "."],
   "33eebd6e0005965c": ["Nie udało się wczytać powiązań ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Wczytywanie powiązanych środowisk…",
   "795a90347cecb382": "Wygasło. Powiąż ponownie z nowym kodem parowania.",
@@ -24710,11 +24708,41 @@
   "ad4f257083dbe757": ["Push na to urządzenie z ", ["label"]],
   "68e52f9bd0565c5b": "Alerty wątków na tym urządzeniu, gdy T3 Code jest zamknięty.",
   "8c3407d306fdf4f0": "Wysyłane alerty",
-  "e955755ca81779ed": ["Ostatni push się nie powiódł: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Ostatni push się nie powiódł: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Wymagane dane",
   "cfc3e0a08d83fb25": "Wątek ukończony",
   "207e779a50f7f7fd": "powiadomienie push telefon mobilny web push tło zamknięty",
   "cc457355cf6b28e8": "Inne urządzenia",
   "6009cf0928c3a321": ["Zatrzymaj push na ", ["label"]],
-  "7888632a130a083d": ["Ostatni push ", { "i": 1, "v": "rt" }]
+  "7888632a130a083d": [
+    "Ostatni push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "9f9747252f83ad90": "Przekierowana",
+  "f02186ac429d0a25": ["Przez ", ["environment"]],
+  "d00ca0d727c9190c": ["Połączenia nie są udostępniane przez ", ["via"]],
+  "45138e01497975fb": "Połączenia nie są udostępniane tej aplikacji",
+  "dc37334bb12421a4": "Połączenia nieznane",
+  "57f3f4d4732ebc15": [
+    "Ta aplikacja została sparowana z ",
+    ["label"],
+    " bez dostępu do jego połączeń, więc nie może pokazać, z którymi maszynami jest połączony."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " dał ",
+    ["via"],
+    " dostęp bez swoich połączeń, więc ta aplikacja, która łączy się z nim przez ",
+    ["via"],
+    ", nie może pokazać, z którymi maszynami jest połączony."
+  ]
 }

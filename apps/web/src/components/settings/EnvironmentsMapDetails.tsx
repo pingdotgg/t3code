@@ -49,6 +49,7 @@ import {
   fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
+  isRouteEdge,
   linkNeedsAttention,
   linkTroubleRank,
 } from "./environmentsMap.logic";
@@ -643,15 +644,20 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
-function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
+/** `via` names the environment this client reaches the machine through, when it does. */
+function linksNote(node: FleetEnvironmentNode, via: string | null, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
   switch (node.outgoing) {
     case "off":
       return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
+    case "hidden":
+      return via === null
+        ? gt`This app was paired with ${{ label: node.label }} without access to its links, so it cannot show which machines it links to.`
+        : gt`${{ label: node.label }} gave ${{ via }} access without its links, so this app, which reaches it through ${{ via }}, cannot show which machines it links to.`;
     case "unknown":
-      return gt`This app may not read the links ${{ label: node.label }} holds.`;
+      return gt`Not connected, so its links are not shown.`;
     case "error":
       return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":
@@ -815,7 +821,9 @@ function NodeDetails({
   }
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
   const saved = environment ? renderSavedEnvironment(environment) : null;
-  const note = linksNote(node, gt);
+  const routes = graph.edges.filter(isRouteEdge).filter((edge) => edge.to === node.id);
+  const via = (routes.find((edge) => edge.state === "in-use") ?? routes[0])?.via;
+  const note = linksNote(node, typeof via === "string" ? via : null, gt);
   const loaded = node.outgoing === "loaded";
   return (
     <>

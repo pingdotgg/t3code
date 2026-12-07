@@ -227,8 +227,57 @@ function routeAddressKey(route: ConnectionRoute): string | null {
 
 const T3_CONNECT_NAME = "T3 Connect";
 
-/** @public */
-export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
+function parseUrl(value: string | null): URL | null {
+  if (value === null) return null;
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Set when `route` reaches its environment through another one's `/peers/<environmentId>/`
+ * forward: `via` names the environment saved at that origin's root, or is null. The origin's host
+ * (often localhost, a tunnel's end) says nothing about the machine the route reaches.
+ */
+export function routeForwarder(
+  route: ConnectionRoute,
+  environments: ReadonlyArray<{ readonly label: string; readonly entry: ConnectionCatalogEntry }>,
+): { readonly via: string | null } | null {
+  const url = parseUrl(routeHttpBaseUrl(route));
+  if (url === null || environmentBasePath(url.pathname) === "/") return null;
+  const forwarder = environments.find(({ entry }) =>
+    connectionRoutes(entry).some((candidate) => {
+      const root = parseUrl(routeHttpBaseUrl(candidate));
+      return (
+        root !== null && root.origin === url.origin && environmentBasePath(root.pathname) === "/"
+      );
+    }),
+  );
+  return { via: forwarder?.label ?? null };
+}
+
+/**
+ * `via` is the environment forwarding the route, from `routeForwarder`: a forwarded route is
+ * named after it, or as forwarded when the client does not know it.
+ *
+ * @public
+ */
+export function connectionRouteLabelText(
+  route: ConnectionRoute,
+  resolve: M = mFallback,
+  via: string | null = null,
+): string {
+  if (environmentBasePath(parseUrl(routeHttpBaseUrl(route))?.pathname ?? "/") !== "/") {
+    return via === null
+      ? resolve(
+          msg({
+            context: "network route reached through another environment that forwards it",
+          })`Forwarded`,
+        )
+      : resolve(msg`Through ${{ environment: via }}`);
+  }
   switch (connectionRouteKind(route)) {
     case "relay":
       return T3_CONNECT_NAME;

@@ -17023,7 +17023,6 @@
   "f72516a40690ca9b": "Carregando vínculos…",
   "d3f32dede5097df3": "Não foi possível carregar os vínculos",
   "f35cf967407cad8c": "Ambientes vinculados está desativado",
-  "106b99257587dee9": "Vínculos não legíveis daqui",
   "eea985e0ba09609c": [
     [
       "count",
@@ -17166,7 +17165,6 @@
     ["label"],
     ", ative Ambientes vinculados nos ajustes de Labs dessa máquina."
   ],
-  "c1bca9ffd214ed5b": ["Este app não tem permissão para ler os vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["Não foi possível carregar os vínculos de ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Carregando ambientes vinculados…",
   "795a90347cecb382": "Expirado. Vincule novamente com um novo código de pareamento.",
@@ -23085,11 +23083,41 @@
   "ad4f257083dbe757": ["Push para este dispositivo de ", ["label"]],
   "68e52f9bd0565c5b": "Alertas de threads neste dispositivo enquanto o T3 Code está fechado.",
   "8c3407d306fdf4f0": "Alertas a enviar",
-  "e955755ca81779ed": ["O último push falhou: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "O último push falhou: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Resposta necessária",
   "cfc3e0a08d83fb25": "Thread concluída",
   "207e779a50f7f7fd": "notificação push celular móvel web push segundo plano fechado",
   "cc457355cf6b28e8": "Outros dispositivos",
   "6009cf0928c3a321": ["Parar push para ", ["label"]],
-  "7888632a130a083d": ["Último push ", { "i": 1, "v": "rt" }]
+  "7888632a130a083d": [
+    "Último push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "9f9747252f83ad90": "Encaminhada",
+  "f02186ac429d0a25": ["Por meio de ", ["environment"]],
+  "d00ca0d727c9190c": ["Vínculos não compartilhados por meio de ", ["via"]],
+  "45138e01497975fb": "Vínculos não compartilhados com este app",
+  "dc37334bb12421a4": "Vínculos desconhecidos",
+  "57f3f4d4732ebc15": [
+    "Este app foi pareado com ",
+    ["label"],
+    " sem acesso aos vínculos dele, então não pode mostrar a quais máquinas ele está vinculado."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " deu a ",
+    ["via"],
+    " acesso sem os vínculos dele, então este app, que o alcança por meio de ",
+    ["via"],
+    ", não pode mostrar a quais máquinas ele está vinculado."
+  ]
 }

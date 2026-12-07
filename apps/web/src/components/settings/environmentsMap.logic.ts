@@ -21,14 +21,21 @@ export type FleetOutgoingLinks =
   | { readonly state: "error"; readonly message: string }
   /** Connected, but linked environments is off or unsupported there. */
   | { readonly state: "off" }
+  /** Connected, but the access this client holds there leaves out the links it holds. */
+  | { readonly state: "hidden" }
   /** Not connected, or not allowed to read: it may hold links this client cannot see. */
   | { readonly state: "unknown" };
 
 export interface FleetRouteInput {
   readonly id: string;
   readonly kind: ConnectionRouteKind;
-  /** The route's own label when it says more than its kind, such as "Tailscale HTTPS". */
+  /** The route's name as the map shows it, such as "Tailscale HTTPS" or "Through nasx0". */
   readonly label?: string;
+  /**
+   * Set when the route reaches its machine through another environment's forward: that
+   * environment's name, or null when this client has none saved at the forward's origin.
+   */
+  readonly via?: string | null;
 }
 
 export interface FleetEnvironmentInput {
@@ -97,6 +104,8 @@ export type FleetNode =
       readonly mintable: boolean;
       readonly canWriteAccess: boolean;
       readonly hasLinkAddress: boolean;
+      /** The line under its name, once `withFleetText` has set it. */
+      readonly status?: string;
     }
   | {
       readonly id: string;
@@ -105,6 +114,7 @@ export type FleetNode =
       readonly label: string;
       readonly machine: EnvironmentMachineKind | null;
       readonly availability: FleetConnectMachineInput["availability"];
+      readonly status?: string;
     }
   /** Seen only as another environment's link target; the client is not connected to it. */
   | {
@@ -117,6 +127,7 @@ export type FleetNode =
     };
 
 export type FleetEnvironmentNode = Extract<FleetNode, { kind: "environment" }>;
+export type FleetConnectNode = Extract<FleetNode, { kind: "connect" }>;
 
 export type FleetEdge =
   | {
@@ -127,6 +138,8 @@ export type FleetEdge =
       readonly routeId: string;
       readonly routeKind: ConnectionRouteKind;
       readonly routeLabel?: string;
+      /** See `FleetRouteInput.via`. */
+      readonly via?: string | null;
       readonly state: FleetRouteState;
     }
   | {
@@ -137,6 +150,8 @@ export type FleetEdge =
       readonly sourceEnvironmentId: EnvironmentId;
       readonly link: PeerLinkSummary;
       readonly health: PeerLinkHealth;
+      /** The access in words, once `withFleetText` has set it. */
+      readonly accessLabel?: string;
     };
 
 export type FleetRouteEdge = Extract<FleetEdge, { kind: "route" }>;
@@ -224,6 +239,7 @@ export function buildFleetGraph(input: {
         routeId: route.id,
         routeKind: route.kind,
         ...(route.label === undefined ? {} : { routeLabel: route.label }),
+        ...(route.via === undefined ? {} : { via: route.via }),
         state: routeState(environment, route.id),
       });
     }
@@ -277,6 +293,29 @@ export function buildFleetGraph(input: {
     }
   }
   return { nodes: [...nodes.values()], edges: [...edges.values()] };
+}
+
+/**
+ * The graph with the words its cards and link names show, which the layout sizes them by. Words
+ * come from the app's language, so the graph built from data carries none of its own.
+ */
+export function withFleetText(
+  graph: FleetGraph,
+  text: {
+    readonly status: (node: FleetEnvironmentNode | FleetConnectNode) => string;
+    readonly access: (access: AuthMcpClientAccess) => string;
+  },
+): FleetGraph {
+  return {
+    nodes: graph.nodes.map((node) =>
+      node.kind === "environment" || node.kind === "connect"
+        ? { ...node, status: text.status(node) }
+        : node,
+    ),
+    edges: graph.edges.map((edge) =>
+      edge.kind === "link" ? { ...edge, accessLabel: text.access(edge.link.access) } : edge,
+    ),
+  };
 }
 
 export const isLinkEdge = (edge: FleetEdge): edge is FleetLinkEdge => edge.kind === "link";
@@ -723,9 +762,14 @@ export const fleetStackPartial = (stack: FleetStack) =>
 /** Changes exactly when the layout would: membership, labels, routes, wiring and open stacks. */
 export function fleetShapeKey(graph: FleetGraph, stacks: ReadonlyArray<FleetStack>): string {
   return [
-    ...graph.nodes.map((node) => `${node.kind}\u0000${node.id}\u0000${node.label}`),
+    // A card's height follows the lines its words take, and a name's room its width.
+    ...graph.nodes.map(
+      (node) => `${node.kind}\u0000${node.id}\u0000${node.label}\u0000${cardTextLines(node)}`,
+    ),
     ...graph.edges.map((edge) =>
-      edge.kind === "link" ? `${edge.id}\u0000${edge.link.access}` : edge.id,
+      edge.kind === "link"
+        ? `${edge.id}\u0000${edge.link.access}\u0000${edge.accessLabel ?? ""}`
+        : `${edge.id}\u0000${edge.routeLabel ?? ""}`,
     ),
     // Which environments fold follows their state, which nothing above carries.
     ...stacks.map(
@@ -820,17 +864,22 @@ export interface FleetLayout {
 }
 
 const HEADER = 28;
-const CLIENT = { height: 44 };
-const PILL = { height: 18 };
+/** `inset` is the room beside this app's name: padding, border, its icon and a little to spare. */
+const CLIENT = { height: 44, inset: 58 };
+/** `inset` is the room around a route's name: padding, border and a little to spare. */
+const PILL = { height: 18, inset: 16 };
 /** How far apart route names sit in their column beside a card. */
 const FLEET_ROUTE_PITCH = 22;
 /** How far that column may reach into the gap above and below its card's place. */
 const PILL_OVERHANG = 9;
-/** `nameLine` is the most characters of a name the narrowest card sets on one line. */
-const CARD = { height: 56, twoLines: 68, nameLine: 13 };
+/**
+ * `text` is the width of a card's text beside its icon on the narrowest card, where a name and
+ * the line under it wrap; each line takes `line`, and `inset` is the room above and below.
+ */
+const CARD = { height: 56, text: 88, line: 16, inset: 20 };
 /** Routes enter a card as one bundle: this far apart, and never wider than `spread`. */
 const ROUTE_ENTRY = { pitch: 4, spread: 10 };
-const OFFER = { height: 44 };
+const OFFER = { height: 44, inset: 12 };
 const TARGET = { height: 44 };
 /** `partial` is the room a closed stack adds to say how many of its machines answer. */
 const STACK = { height: 50, partial: 20, lift: 8 };
@@ -934,7 +983,63 @@ const BETWEEN = { step: 14 };
  */
 const LINK_PORT = { first: 10, pitch: FLEET_LANE_PITCH, margin: 4 };
 const CORNER = 8;
-const BADGE = { width: 120, height: 20, overhang: 5, gap: 4 };
+/** `inset` is the room around a link's access in words: padding, border, its meter and gaps. */
+const BADGE = { width: 120, height: 20, overhang: 5, gap: 4, inset: 43, arrow: 18 };
+
+/**
+ * Text is sized by its characters, never measured, so nothing read from the page feeds back into
+ * where things go. Widths are fractions of the font size, wide enough for the widest common
+ * system sans (DejaVu Sans), so a narrower font only leaves room to spare.
+ */
+const CHAR_EMS: ReadonlyArray<readonly [string, number]> = [
+  ["ijlI.,:;'|!·", 0.3],
+  [" ", 0.33],
+  ["frt-()/[]", 0.42],
+  ["csz", 0.56],
+  ["ABCDGHKNOQRUVXYZ", 0.8],
+  ["mwMW…", 1],
+];
+const CHAR_EM = 0.64;
+const BOLD = 1.1;
+
+function charEm(char: string): number {
+  // CJK and other full-width scripts take a whole em.
+  if (char.codePointAt(0)! >= 0x2e80) return 1;
+  return CHAR_EMS.find(([chars]) => chars.includes(char))?.[1] ?? CHAR_EM;
+}
+
+/** How wide `text` sets at `size` pixels, a little over rather than under. */
+export function fleetTextWidth(text: string, size: number, bold = false): number {
+  let ems = 0;
+  for (const char of text) ems += charEm(char);
+  return Math.ceil(ems * size * (bold ? BOLD : 1));
+}
+
+/** How many lines `text` takes wrapped at spaces into `width`, a long word broken anywhere. */
+export function fleetTextLines(text: string, size: number, width: number, bold = false): number {
+  const space = fleetTextWidth(" ", size, bold);
+  let lines = 1;
+  let used = 0;
+  for (const word of text.split(" ").filter((part) => part !== "")) {
+    const wide = fleetTextWidth(word, size, bold);
+    if (used > 0 && used + space + wide <= width) {
+      used += space + wide;
+      continue;
+    }
+    if (used > 0) lines += 1;
+    lines += Math.ceil(wide / width) - 1;
+    used = wide % width === 0 ? width : wide % width;
+  }
+  return lines;
+}
+
+/** Lines a card's name (12px semibold) and the line under it (11px) take on the narrowest card. */
+function cardTextLines(node: FleetNode): number {
+  const status = node.kind === "environment" || node.kind === "connect" ? node.status : undefined;
+  return (
+    fleetTextLines(node.label, 12, CARD.text, true) + fleetTextLines(status ?? "", 11, CARD.text)
+  );
+}
 
 /** Horizontal, a vertical run at `viaX`, then horizontal again, with rounded turns. */
 function elbowPath(x0: number, y0: number, viaX: number, x1: number, y1: number): string {
@@ -1112,8 +1217,20 @@ function layoutFleetGraphAt(
   metrics: FleetMetrics,
   room: FleetTrayRoom = { width: Infinity, bayX: null },
 ): FleetLayout {
-  const CLIENT_SIZE = { width: metrics.app, height: CLIENT.height };
-  const PILL_SIZE = { width: metrics.pill, height: PILL.height };
+  const clientLabel = graph.nodes.find((node) => node.kind === "client")?.label ?? "";
+  // This app's name whole, beside its icon.
+  const appWidth = Math.max(metrics.app, fleetTextWidth(clientLabel, 12, true) + CLIENT.inset);
+  const CLIENT_SIZE = { width: appWidth, height: CLIENT.height };
+  // Every route's name whole: the column takes the widest of them.
+  const pillWidth = Math.max(
+    metrics.pill,
+    ...graph.edges.map((edge) =>
+      edge.kind === "route" && edge.routeLabel !== undefined
+        ? fleetTextWidth(edge.routeLabel, 11) + PILL.inset
+        : 0,
+    ),
+  );
+  const PILL_SIZE = { width: pillWidth, height: PILL.height };
   const nodes = new Map<string, FleetRect>();
   const stackGeometry = new Map<string, FleetStackGeometry>();
   const routes = new Map<string, FleetRouteGeometry>();
@@ -1255,14 +1372,12 @@ function layoutFleetGraphAt(
     ports.sort((left, right) => betweenLane.get(right.id)! - betweenLane.get(left.id)!);
   }
   const routesInto = (hostId: string) => routesOf.get(hostId)?.length ?? 0;
-  // A card's size follows its name alone, so what attaches to it never stretches it. The name
-  // is measured in characters against the narrowest card, so no height changes with the width.
+  // A card's size follows its own words alone, so what attaches to it never stretches it. They
+  // are set against the narrowest card, so no height changes with the width.
   const cardHeight = (host: FleetNode) =>
     host.kind === "connect"
-      ? OFFER.height
-      : host.label.length > CARD.nameLine
-        ? CARD.twoLines
-        : CARD.height;
+      ? Math.max(OFFER.height, OFFER.inset + cardTextLines(host) * CARD.line)
+      : Math.max(CARD.height, CARD.inset + cardTextLines(host) * CARD.line);
   const routeEntryPitch = (hostId: string) =>
     routesInto(hostId) < 2
       ? 0
@@ -1360,10 +1475,10 @@ function layoutFleetGraphAt(
     };
   };
 
-  const pillX = metrics.app + metrics.wire;
+  const pillX = appWidth + metrics.wire;
   const cardX =
     pillX +
-    metrics.pill +
+    pillWidth +
     metrics.pillGap +
     (betweenLanes.length === 0
       ? 0
@@ -1608,7 +1723,7 @@ function layoutFleetGraphAt(
       });
     },
   );
-  const pillRight = pillX + metrics.pill;
+  const pillRight = pillX + pillWidth;
   const closeX = pillRight + metrics.pillGap;
   const pillColumns: FleetRect[] = [];
   const fan = Math.min(CLIENT.height - 20, (wires.length - 1) * 4);
@@ -1619,7 +1734,7 @@ function layoutFleetGraphAt(
       wire.entryY === wire.portY
         ? ""
         : `H${pillRight}C${pillRight + metrics.pillGap / 2} ${wire.portY} ${closeX - metrics.pillGap / 2} ${wire.entryY} ${closeX} ${wire.entryY}`;
-    const d = `${sCurve(metrics.app, startY, pillX, wire.portY)}${close}H${cardX}`;
+    const d = `${sCurve(appWidth, startY, pillX, wire.portY)}${close}H${cardX}`;
     if (wire.edge === null) {
       const geometry = stackGeometry.get(wire.entry.id)!;
       stackGeometry.set(wire.entry.id, {
@@ -1655,10 +1770,14 @@ function layoutFleetGraphAt(
       gaps.push(above.y + above.height + GROUP_GAP / 2, below.y - GROUP_GAP / 2);
     }
     if (!down) gaps.reverse();
+    const badgeWidth =
+      link.accessLabel === undefined
+        ? BADGE.width
+        : fleetTextWidth(link.accessLabel, 11) + BADGE.inset + (twoWay(link) ? BADGE.arrow : 0);
     const place = (at: number, side: 1 | -1): FleetLinkBadge => ({
-      x: side === 1 ? x - BADGE.overhang : x + BADGE.overhang - BADGE.width,
+      x: side === 1 ? x - BADGE.overhang : x + BADGE.overhang - badgeWidth,
       y: at - BADGE.height / 2,
-      width: BADGE.width,
+      width: badgeWidth,
       height: BADGE.height,
       side,
       onDemand: false,

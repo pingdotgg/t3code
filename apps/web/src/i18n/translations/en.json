@@ -16784,7 +16784,6 @@
   "f72516a40690ca9b": "Loading links…",
   "d3f32dede5097df3": "Links could not be loaded",
   "f35cf967407cad8c": "Linked environments is off",
-  "106b99257587dee9": "Links not readable from here",
   "eea985e0ba09609c": [
     [
       "count",
@@ -16924,7 +16923,6 @@
     ["label"],
     ", turn on Linked environments in its Labs settings."
   ],
-  "c1bca9ffd214ed5b": ["This app may not read the links ", ["label"], " holds."],
   "33eebd6e0005965c": ["Could not load the links ", ["label"], " holds: ", ["error"]],
   "e0817800dcff657b": "Loading linked environments…",
   "795a90347cecb382": "Expired. Link it again with a new pairing code.",
@@ -22780,11 +22778,41 @@
   "ad4f257083dbe757": ["Push to this device from ", ["label"]],
   "68e52f9bd0565c5b": "Thread alerts on this device while T3 Code is closed.",
   "8c3407d306fdf4f0": "Alerts to push",
-  "e955755ca81779ed": ["Last push failed: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Last push failed: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Input needed",
   "cfc3e0a08d83fb25": "Thread completed",
   "207e779a50f7f7fd": "notification push phone mobile web push background closed",
   "cc457355cf6b28e8": "Other devices",
   "6009cf0928c3a321": ["Stop pushing to ", ["label"]],
-  "7888632a130a083d": ["Last push ", { "i": 1, "v": "rt" }]
+  "7888632a130a083d": [
+    "Last push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "9f9747252f83ad90": "Forwarded",
+  "f02186ac429d0a25": ["Through ", ["environment"]],
+  "d00ca0d727c9190c": ["Links not shared through ", ["via"]],
+  "45138e01497975fb": "Links not shared with this app",
+  "dc37334bb12421a4": "Links unknown",
+  "57f3f4d4732ebc15": [
+    "This app was paired with ",
+    ["label"],
+    " without access to its links, so it cannot show which machines it links to."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " gave ",
+    ["via"],
+    " access without its links, so this app, which reaches it through ",
+    ["via"],
+    ", cannot show which machines it links to."
+  ]
 }
