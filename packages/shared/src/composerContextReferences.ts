@@ -1,6 +1,6 @@
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
-  type ComposerContextId,
+  ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
   type ElementContextDetails,
@@ -15,7 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
+import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
@@ -130,7 +130,7 @@ export function threadLinkContextReferences(
         const known = title(ref);
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
-      threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+      threadContextRecord(candidates[0]!, (label && threadLinkLabelText(label).trim()) || "Thread");
     // Threads on two machines can share an id, as an imported provider session does.
     const owner = `${found.environmentId}/${found.threadId}`;
     let chipId = found.contextId;
@@ -582,5 +582,39 @@ export function remapComposerContextAttachments(
         ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
         : record,
     ),
+  };
+}
+
+/** Imports with fresh identities so a pasted record cannot overwrite an existing snapshot. */
+export function reidentifyComposerContext(
+  text: string,
+  records: readonly ComposerContextRecord[],
+  createId: () => string,
+) {
+  const ids = new Map(
+    records.map((record) => [record.contextId, ComposerContextId.make(createId())]),
+  );
+  return {
+    text: replaceComposerContextReferences(text, (ref) =>
+      formatComposerContextReference({
+        ...ref,
+        contextId: ids.get(ref.contextId) ?? ref.contextId,
+      }),
+    ),
+    context: {
+      version: 1 as const,
+      records: records.map((record) => ({
+        ...record,
+        contextId: ids.get(record.contextId)!,
+        ...(record.kind === "preview-annotation" &&
+        "screenshotContextId" in record &&
+        record.screenshotContextId
+          ? {
+              screenshotContextId:
+                ids.get(record.screenshotContextId) ?? record.screenshotContextId,
+            }
+          : {}),
+      })),
+    },
   };
 }
