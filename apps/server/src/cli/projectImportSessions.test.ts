@@ -26,6 +26,7 @@ function makeServer() {
     "/work/app": 1,
     "/work/notes": 2,
     "/work/scripts": 0,
+    "/tmp/stay-seated-repo-qvcz5S": 3,
   };
   const roots = new Map([["project-app", "/work/app"]]);
   const answer = (tool: string, args: Record<string, unknown>): unknown => {
@@ -37,6 +38,8 @@ function makeServer() {
             folder("/work/app", "app", "project-app"),
             folder("/work/notes", "notes"),
             folder("/work/scripts", "scripts"),
+            // A test's scratch clone: conversations, but in a temporary directory.
+            folder("/tmp/stay-seated-repo-qvcz5S", "stay-seated-repo-qvcz5S"),
           ],
         };
       case "t3_project_create": {
@@ -64,40 +67,42 @@ function makeServer() {
   return { tools: { call } as unknown as Pick<ThreadTools, "call">, calls, imported };
 }
 
-it.effect("--all brings folders without a project in, and only those holding conversations", () =>
-  Effect.gen(function* () {
-    const server = makeServer();
-    const targets = [
-      { id: ProjectId.make("project-app"), title: "app", workspaceRoot: "/work/app" },
-    ];
-    const run = Effect.fnUntraced(function* (dryRun: boolean) {
-      const lines: Array<string> = [];
-      yield* importSessions({
-        tools: server.tools,
-        targets,
-        scanFolders: true,
-        all: true,
-        dryRun,
-        log: (line) => Effect.sync(() => void lines.push(line)),
+it.effect(
+  "--all brings folders without a project in, only those holding conversations outside temporary directories",
+  () =>
+    Effect.gen(function* () {
+      const server = makeServer();
+      const targets = [
+        { id: ProjectId.make("project-app"), title: "app", workspaceRoot: "/work/app" },
+      ];
+      const run = Effect.fnUntraced(function* (dryRun: boolean) {
+        const lines: Array<string> = [];
+        yield* importSessions({
+          tools: server.tools,
+          targets,
+          scanFolders: true,
+          all: true,
+          dryRun,
+          log: (line) => Effect.sync(() => void lines.push(line)),
+        });
+        return lines;
       });
-      return lines;
-    });
 
-    assert.deepStrictEqual(yield* run(true), [
-      "1\tapp\t/work/app",
-      "2\tnotes\t/work/notes\tnew",
-      "3 sessions would be imported.",
-    ]);
-    assert.isFalse(server.calls.some((call) => call.tool === "t3_project_create"));
+      assert.deepStrictEqual(yield* run(true), [
+        "1\tapp\t/work/app",
+        "2\tnotes\t/work/notes\tnew",
+        "3 sessions would be imported.",
+      ]);
+      assert.isFalse(server.calls.some((call) => call.tool === "t3_project_create"));
 
-    assert.deepStrictEqual(yield* run(false), [
-      "Imported 1 sessions into app, skipped 0.",
-      "Imported 2 sessions into notes (new project), skipped 0.",
-    ]);
-    assert.deepStrictEqual(
-      server.calls.filter((call) => call.tool === "t3_project_create").map((call) => call.args),
-      [{ title: "notes", workspaceRoot: "/work/notes", createWorkspaceRootIfMissing: false }],
-    );
-    assert.strictEqual(server.imported.get("/work/notes"), 2);
-  }),
+      assert.deepStrictEqual(yield* run(false), [
+        "Imported 1 sessions into app, skipped 0.",
+        "Imported 2 sessions into notes (new project), skipped 0.",
+      ]);
+      assert.deepStrictEqual(
+        server.calls.filter((call) => call.tool === "t3_project_create").map((call) => call.args),
+        [{ title: "notes", workspaceRoot: "/work/notes", createWorkspaceRootIfMissing: false }],
+      );
+      assert.strictEqual(server.imported.get("/work/notes"), 2);
+    }),
 );

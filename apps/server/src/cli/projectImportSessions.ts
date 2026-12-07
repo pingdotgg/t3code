@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the temporary directory is the host's.
+import * as NodeOS from "node:os";
+
 import { AgentSessionImportResult, AgentSessionScanResult, ProjectId } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
@@ -6,6 +9,14 @@ import * as Schema from "effect/Schema";
 import type { ThreadTools } from "./thread.ts";
 
 const MAX_IMPORT_BATCHES = 500;
+
+// A folder under a temporary directory held a throwaway run (a test, a tool, a scratch clone),
+// so it never becomes a project of its own; one the user made a project still imports.
+const TEMPORARY_ROOTS = [NodeOS.tmpdir(), "/tmp", "/private/tmp", "/var/tmp"].map(
+  (root) => `${root.replace(/\/+$/, "")}/`,
+);
+const isTemporaryFolder = (folder: string) =>
+  TEMPORARY_ROOTS.some((root) => `${folder.replace(/\/+$/, "")}/`.startsWith(root));
 
 const CreatedProject = Schema.Struct({ id: ProjectId });
 
@@ -36,6 +47,7 @@ export const importSessions = Effect.fn("cli.project.importSessions.run")(functi
     ? (yield* tools.call("t3_project_scan_sessions", {}, AgentSessionScanResult)).candidates.filter(
         (candidate) =>
           candidate.projectId === undefined &&
+          !isTemporaryFolder(candidate.path) &&
           !known.has(normalizeProjectPathForComparison(candidate.path)),
       )
     : [];
