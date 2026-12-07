@@ -127,6 +127,22 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps written list numbers in replies unless the list is shorthand or a sequence", () => {
+    const values = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
+      [...wordsHtml(markdown, options).matchAll(/<li(?: value="(\d+)")?>/g)].map((m) => m[1]);
+    expect(values("8. sınıf etüdü tamamlandı.\n\n6. sınıf görsel aşaması da bitti.")).toEqual([
+      undefined,
+      "6",
+    ]);
+    expect(values("3. first\n5. second")).toEqual([undefined, "5"]);
+    expect(values("1. one\n1. two\n1. three")).toEqual([undefined, undefined, undefined]);
+    expect(values("4. four\n5. five")).toEqual([undefined, undefined]);
+    expect(values("1. one\n1. two", { extensions: { userMessage: true } })).toEqual([
+      undefined,
+      "1",
+    ]);
+  });
+
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
     const markdown = "é [a](u)\n\n- [ ] task\n\n```sh\nls\n```\n\n-      [b](./b.ts)";
