@@ -25,6 +25,12 @@ A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's ag
 by signing in to the target's `/mcp` as an ordinary OAuth client (`t3code-peer-link`). The receiving
 side lists and revokes it in Sharing & access like any other session, and owns its expiry/renewal.
 
+- **The receiving side owns the link's level.** A link's token is never reissued, so the level it
+  was paired at sits in the session row as well as the token's claims, and the row wins: changing
+  it in Sharing & access (or `t3 auth session access`) takes effect on the link's next request. The
+  linking side keeps a copy only to show and to skip calls the peer would refuse; it refreshes it
+  from `T3-Link-Access` on every `/mcp` answer and from the link's own session when listing.
+  Threads a link already started keep the `linkOrigin` level they were stamped with.
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `T3-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
   access.

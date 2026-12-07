@@ -4,10 +4,9 @@ import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 
 /**
- * A link from this environment to another one (the peer). This environment
- * signed in to the peer's `/mcp` as an outside agent, with a pairing code from
- * the peer, so its agents can work there. The peer enforces the access chosen
- * at linking, and revokes the link from its own Connections.
+ * A link from this environment to another one (the peer), signed in to the
+ * peer's `/mcp` as an outside agent so its agents can work there. The peer
+ * owns `access`: it changes in the peer's Settings, and listing reads it there.
  */
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
@@ -297,6 +296,10 @@ export const PeerLinkClientPairingCredential = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
 });
 export type PeerLinkClientPairingCredential = typeof PeerLinkClientPairingCredential.Type;
+
+/** What a linked environment grants the link now, as it reads the link's own session. */
+export const PeerLinkAccessResult = Schema.Struct({ access: AuthMcpClientAccess });
+export type PeerLinkAccessResult = typeof PeerLinkAccessResult.Type;
 
 /**
  * The user's answer to an agent asking to link an environment. The pairing

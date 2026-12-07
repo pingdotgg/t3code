@@ -98,6 +98,7 @@ Link two T3 Code machines (beta) so agents on one can launch, message, delegate 
 3. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Changing access**: The target machine decides the level. To raise or lower it without pairing again, open **Settings → Sharing & access** on the target and pick a level on the link's row under **Authorized clients** (or run `t3 auth session access <session-id> <level>` there; `t3 auth session list` shows the id). The link's next request uses the new level; the source machine's Linked environments list shows it.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
 ### Read a linked machine's threads

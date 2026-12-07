@@ -222,6 +222,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
     const statuses = [200, 202, 404, 200, 202, 200, 200, 200];
     const outcomes: Array<string | null> = [];
     const expiries: Array<string> = [];
+    const accessLevels: Array<string> = [];
     const http = HttpClient.make((request) =>
       Effect.sync(() => {
         const index = sessionHeaders.length;
@@ -247,6 +248,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
                   ? {
                       "mcp-session-id": "old",
                       [McpInvocationContext.LINK_EXPIRES_AT_HEADER]: "1970-01-02T00:00:00.000Z",
+                      [McpInvocationContext.LINK_ACCESS_HEADER]: "full-access",
                     }
                   : index === 3
                     ? { "mcp-session-id": "renewed" }
@@ -283,6 +285,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
               recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
               recordExpiry: (_, expiresAt) =>
                 Effect.sync(() => expiries.push(DateTime.formatIso(expiresAt))),
+              recordAccess: (_, access) => Effect.sync(() => accessLevels.push(access)),
             }),
           ),
         ),
@@ -313,6 +316,8 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
     expect(outcomes).toEqual([null, null, empty.message]);
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
+    // The peer's Settings raised the link after linking; the handshake says so.
+    expect(accessLevels).toEqual(["full-access"]);
     expect(sessionHeaders).toEqual([
       undefined,
       "old",

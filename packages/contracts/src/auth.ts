@@ -276,6 +276,9 @@ export const AuthMcpClientAccess = Schema.Literals([
 ]);
 export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
 
+/** The subject of every session an outside agent or a linked environment signs in with. */
+export const AuthMcpClientSubject = "mcp-client" as const;
+
 /** The scopes an agent session gets for an access level, and a pairing code must carry. */
 export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<AuthGrantScope> =>
   access === "read-only"
@@ -399,6 +402,12 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  /**
+   * What an agent client (an outside app or a linked environment) may do here; null when this
+   * server cannot tell until the client signs in again. Absent for every other client, and from
+   * older servers.
+   */
+  agentAccess: Schema.optionalKey(Schema.NullOr(AuthMcpClientAccess)),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 
@@ -490,6 +499,18 @@ export const AuthRevokeClientSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
 });
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
+
+export const AuthSetClientAccessInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  access: AuthMcpClientAccess,
+});
+export type AuthSetClientAccessInput = typeof AuthSetClientAccessInput.Type;
+
+export const AuthSetClientAccessResult = Schema.Struct({
+  /** False when no active agent client has that session. */
+  changed: Schema.Boolean,
+});
+export type AuthSetClientAccessResult = typeof AuthSetClientAccessResult.Type;
 
 export const AuthApproveConnectDeviceInput = Schema.Struct({
   pairingLinkId: TrimmedNonEmptyString,

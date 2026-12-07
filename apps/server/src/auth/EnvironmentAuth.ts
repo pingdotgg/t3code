@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
+  AuthMcpClientSubject,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
@@ -11,7 +12,7 @@ import {
   type AuthClientSession,
   type AuthConnectDevice,
   type AuthCreatePairingCredentialInput,
-  type AuthEnvironmentScope,
+  AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AuthSessionId,
@@ -84,7 +85,7 @@ export interface IssuedBearerSession {
 }
 
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
-const MCP_CLIENT_SUBJECT = "mcp-client";
+const MCP_CLIENT_SUBJECT = AuthMcpClientSubject;
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 // A peer link's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
@@ -221,6 +222,17 @@ export class ServerAuthSessionsListError extends Schema.TaggedError<ServerAuthSe
 ) {
   override get message(): string {
     return "Failed to list sessions.";
+  }
+}
+
+export class ServerAuthAgentAccessChangeError extends Schema.TaggedError<ServerAuthAgentAccessChangeError>()(
+  "ServerAuthAgentAccessChangeError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change an agent client's access.";
   }
 }
 
@@ -383,6 +395,7 @@ export const ServerAuthInternalError = Schema.Union([
   ServerAuthSessionTokenIssueError,
   ServerAuthSessionsListError,
   ServerAuthSessionRevocationError,
+  ServerAuthAgentAccessChangeError,
   ServerAuthOtherSessionsRevocationError,
   ServerAuthWebSocketTokenIssueError,
   ServerAuthDpopReplayStateRecordError,
@@ -444,6 +457,16 @@ export class ServerAuthInvalidScopeError extends Schema.TaggedError<ServerAuthIn
 ) {
   override get message(): string {
     return "The requested authentication scope is invalid.";
+  }
+}
+
+/** Handing an agent client a level takes holding every scope the level carries, and access:write. */
+export class ServerAuthClientAccessScopeRequiredError extends Schema.TaggedError<ServerAuthClientAccessScopeRequiredError>()(
+  "ServerAuthClientAccessScopeRequiredError",
+  { requiredScope: AuthEnvironmentScope },
+) {
+  override get message(): string {
+    return `Changing a client's access needs ${this.requiredScope}.`;
   }
 }
 
@@ -625,6 +648,16 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /**
+     * Changes what an agent client (an outside app or a linked environment's link) may do here.
+     * Its next request runs at the new level. False when no active agent client has that session.
+     * The caller must hold access:write and every scope of the level, lowering included.
+     */
+    readonly setClientAccess: (
+      callerScopes: Iterable<AuthEnvironmentScope>,
+      sessionId: AuthSessionId,
+      access: AuthMcpClientAccess,
+    ) => Effect.Effect<boolean, ServerAuthClientAccessScopeRequiredError | ServerAuthInternalError>;
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
@@ -641,6 +674,8 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<string, ServerAuthInternalError>;
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
+      /** False reads a peer link without counting as use, so its session is not renewed. */
+      options?: { readonly renew?: boolean },
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
     /** Ends the MCP client session `token` belongs to. False when it is no live MCP client token. */
     readonly revokeMcpClientToken: (
@@ -1520,6 +1555,27 @@ export const make = Effect.gen(function* () {
     return yield* revokeClient(targetSessionId);
   });
 
+  const setClientAccess: EnvironmentAuth["Service"]["setClientAccess"] = Effect.fn(
+    "EnvironmentAuth.setClientAccess",
+  )(function* (callerScopes, sessionId, access) {
+    const held = new Set(callerScopes);
+    const missing = [AuthAccessWriteScope, ...mcpClientScopes(access)].find(
+      (scope) => !held.has(scope),
+    );
+    if (missing !== undefined) {
+      return yield* new ServerAuthClientAccessScopeRequiredError({ requiredScope: missing });
+    }
+    const target = (yield* sessions
+      .listActive()
+      .pipe(Effect.mapError((cause) => new ServerAuthAgentAccessChangeError({ cause })))).find(
+      (session) => session.sessionId === sessionId,
+    );
+    if (target === undefined || target.subject !== MCP_CLIENT_SUBJECT) return false;
+    return yield* sessions
+      .setAgentAccess(sessionId, { access, scopes: mcpClientScopes(access), onlyIfUnset: false })
+      .pipe(Effect.mapError((cause) => new ServerAuthAgentAccessChangeError({ cause })));
+  });
+
   const revokeOtherClientSessions: EnvironmentAuth["Service"]["revokeOtherClientSessions"] =
     Effect.fn("EnvironmentAuth.revokeOtherClientSessions")(function* (currentSessionId) {
       const currentProofKey = yield* sessions
@@ -1659,7 +1715,10 @@ export const make = Effect.gen(function* () {
     return current.value;
   });
 
-  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
+  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (
+    request,
+    options,
+  ) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
@@ -1679,7 +1738,23 @@ export const make = Effect.gen(function* () {
               : "read-only",
             peerLink: session.peerLink === true,
           } satisfies McpClientSession;
-          if (session.peerLink !== true || session.expiresAt === undefined) return client;
+          // A row from before levels were kept learns its level from the token, once.
+          if (session.agentAccess === undefined) {
+            yield* sessions
+              .setAgentAccess(session.sessionId, {
+                access: client.access,
+                scopes: session.scopes,
+                onlyIfUnset: true,
+              })
+              .pipe(Effect.ignoreCause({ log: true }));
+          }
+          if (
+            session.peerLink !== true ||
+            session.expiresAt === undefined ||
+            options?.renew === false
+          ) {
+            return client;
+          }
           return {
             ...client,
             linkExpiresAt: yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
@@ -1716,6 +1791,7 @@ export const make = Effect.gen(function* () {
         scopes: mcpClientScopes(input.access),
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
+        agentAccess: input.access,
         peerLink: input.peerLink,
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
@@ -1789,6 +1865,7 @@ export const make = Effect.gen(function* () {
     listClientSessions,
     revokeClient,
     revokeClientSession,
+    setClientAccess,
     revokeOtherClientSessions,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,

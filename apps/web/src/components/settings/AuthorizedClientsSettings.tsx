@@ -8,7 +8,12 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   AuthAccessWriteScope,
   AuthDiagnosticsReadScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+  mcpClientScopes,
+  type AuthMcpClientAccess,
   AuthFilesystemReadScope,
   AuthRelayConfigureScope,
   AuthStandardClientScopes,
@@ -59,7 +64,9 @@ import {
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
-import { readEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { AccessLevelSelect } from "./LinkAccessPicker";
+import { Spinner } from "../ui/spinner";
 import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ManagedControl } from "../ManagedPolicy";
@@ -495,7 +502,91 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
+type PendingAccessChange = {
+  readonly access: AuthMcpClientAccess;
+  /** The level the row showed when the change was picked; the change shows until the row moves on. */
+  readonly from: AuthMcpClientAccess | null;
+  readonly saving: boolean;
+};
+
+/** What an agent client may do here, changed in place: its next request runs at the new level. */
+function ClientAgentAccessSelect({
+  environmentId,
+  sessionId,
+  agentAccess,
+  clientName,
+  canChange,
+  onRefusal,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly sessionId: ServerClientSessionRecord["sessionId"];
+  readonly agentAccess: AuthMcpClientAccess | null;
+  readonly clientName: string;
+  readonly canChange: boolean;
+  /** Why the last change did not happen, or null once a new one starts. */
+  readonly onRefusal: (message: string | null) => void;
+}) {
+  const gt = useGT();
+  const setClientAccess = useAtomCommand(authEnvironment.setClientAccess, {
+    reportFailure: false,
+  });
+  // Handing a level out takes holding its scopes; the server checks the same.
+  const holdsRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const holdsOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const holdsSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const holdsSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const held = new Set<AuthEnvironmentScope>([
+    ...(holdsRead ? [AuthOrchestrationReadScope] : []),
+    ...(holdsOperate ? [AuthOrchestrationOperateScope] : []),
+    ...(holdsSettings ? [AuthSettingsWriteScope] : []),
+    ...(holdsSourceControl ? [AuthSourceControlWriteScope] : []),
+  ]);
+  const [pending, setPending] = useState<PendingAccessChange | null>(null);
+  const shown = pending !== null && agentAccess === pending.from ? pending.access : agentAccess;
+
+  const change = async (access: AuthMcpClientAccess) => {
+    if (environmentId === null) return;
+    const from = agentAccess;
+    setPending({ access, from, saving: true });
+    onRefusal(null);
+    const result = await setClientAccess({
+      environmentId,
+      input: { sessionId, access },
+    });
+    if (result._tag === "Success" && result.value) {
+      setPending({ access, from, saving: false });
+      return;
+    }
+    setPending(null);
+    if (result._tag === "Success") {
+      onRefusal(gt`This client is no longer signed in here.`);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      onRefusal(
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : gt`The access could not be changed.`,
+      );
+    }
+  };
+
+  return (
+    <div className="w-44 shrink-0">
+      <AccessLevelSelect
+        aria-label={gt`What agents of ${{ name: clientName }} may do here`}
+        size="xs"
+        value={shown}
+        onChange={(access) => void change(access)}
+        disabled={!canChange || environmentId === null || pending?.saving === true}
+        isAllowed={(access) => mcpClientScopes(access).every((scope) => held.has(scope))}
+        status={pending?.saving === true ? <Spinner size="sm" tone="muted" /> : undefined}
+      />
+    </div>
+  );
+}
+
 type ConnectedClientListRowProps = {
+  environmentId: EnvironmentId | null;
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
   onRevokeSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
@@ -503,6 +594,7 @@ type ConnectedClientListRowProps = {
 };
 
 const ConnectedClientListRow = memo(function ConnectedClientListRow({
+  environmentId,
   clientSession,
   revokingClientSessionId,
   onRevokeSession,
@@ -512,6 +604,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   const m = useMessages();
   const nowMs = useNowSecond();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [accessRefusal, setAccessRefusal] = useState<string | null>(null);
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
   const statusTooltip = isLive
@@ -560,8 +653,23 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             ) : null}
             <AccessScopeSummary scopes={clientSession.scopes} label={gt`Client scopes`} />
           </p>
+          {accessRefusal === null ? null : (
+            <p role="alert" className="text-xs text-destructive">
+              {accessRefusal}
+            </p>
+          )}
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          {clientSession.agentAccess === undefined ? null : (
+            <ClientAgentAccessSelect
+              environmentId={environmentId}
+              sessionId={clientSession.sessionId}
+              agentAccess={clientSession.agentAccess}
+              clientName={primaryLabel}
+              canChange={canRevoke}
+              onRefusal={setAccessRefusal}
+            />
+          )}
           {!clientSession.current ? (
             <Button
               size="xs"
@@ -846,6 +954,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 });
 
 type PairingClientsListProps = {
+  environmentId: EnvironmentId | null;
   servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
@@ -863,6 +972,7 @@ type PairingClientsListProps = {
 };
 
 export const PairingClientsList = memo(function PairingClientsList({
+  environmentId,
   servedByEnvironment,
   endpointUrl,
   endpoints,
@@ -899,6 +1009,7 @@ export const PairingClientsList = memo(function PairingClientsList({
       {clientSessions.map((clientSession) => (
         <ConnectedClientListRow
           key={clientSession.sessionId}
+          environmentId={environmentId}
           clientSession={clientSession}
           revokingClientSessionId={revokingClientSessionId}
           onRevokeSession={onRevokeClientSession}

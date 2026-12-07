@@ -7,6 +7,7 @@ import type {
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
   AuthRevokePairingLinkInput,
+  AuthSetClientAccessInput,
 } from "@t3tools/contracts";
 import { WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -122,6 +123,17 @@ export function createAuthEnvironmentAtoms<R, E>(
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.revokeClient({ headers, payload: input }),
         }),
+    }),
+    setClientAccess: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-set-client-access",
+      execute: (input: AuthSetClientAccessInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.setClientAccess(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.setClientAccess({ headers, payload: input }),
+        }).pipe(Effect.map((result) => result.changed)),
     }),
     revokeOtherClients: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-revoke-other-clients",

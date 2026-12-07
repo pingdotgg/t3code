@@ -7,6 +7,11 @@ import {
   type AuthClientSession,
   type AuthEnvironmentScope,
   AuthWebSocketTicketUse,
+  AuthMcpClientSubject,
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+  type AuthMcpClientAccess,
   RuntimeMode,
   type ServerAuthSessionMethod,
 } from "@t3tools/contracts";
@@ -63,6 +68,8 @@ export interface VerifiedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
+  /** An agent client's level as its row keeps it; absent for rows from before it was kept. */
+  readonly agentAccess?: AuthMcpClientAccess;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
 }
@@ -411,6 +418,7 @@ export class SessionStore extends Context.Service<
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
+      readonly agentAccess?: AuthMcpClientAccess;
       readonly peerLink?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
@@ -434,6 +442,18 @@ export class SessionStore extends Context.Service<
       SessionCredentialError | ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
     readonly verify: (token: string) => Effect.Effect<VerifiedSession, SessionCredentialError>;
+    /**
+     * Changes a live agent session's access level and scopes, which its next request uses: the
+     * row, not its token, holds them. False when no live session changed.
+     */
+    readonly setAgentAccess: (
+      sessionId: AuthSessionId,
+      input: {
+        readonly access: AuthMcpClientAccess;
+        readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+        readonly onlyIfUnset: boolean;
+      },
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     /**
      * Moves a live session's expiry to `expiresAt` unless it is already within `step` of it, and
      * returns the expiry it now has. None when it is revoked, expired or missing.
@@ -555,6 +575,37 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
   };
 }
 
+/** The kept level, else what the scopes alone tell: the three levels between share one set. */
+function clientAgentAccess(row: {
+  readonly subject: string;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly agentAccess: AuthMcpClientAccess | null;
+}): Pick<AuthClientSession, "agentAccess"> {
+  if (row.subject !== AuthMcpClientSubject) return {};
+  if (row.agentAccess !== null) return { agentAccess: row.agentAccess };
+  if (!row.scopes.includes(AuthOrchestrationOperateScope)) return { agentAccess: "read-only" };
+  return {
+    agentAccess:
+      row.scopes.includes(AuthSettingsWriteScope) &&
+      row.scopes.includes(AuthSourceControlWriteScope)
+        ? "full-access"
+        : null,
+  };
+}
+
+/** A kept level overrides the token's, which was fixed when it was issued. */
+const ceilingOf = (
+  kept: AuthMcpClientAccess | null,
+  claimed: RuntimeMode | undefined,
+): Pick<VerifiedSession, "runtimeModeCeiling" | "agentAccess"> =>
+  kept === null
+    ? claimed === undefined
+      ? {}
+      : { runtimeModeCeiling: claimed }
+    : kept === "read-only"
+      ? { agentAccess: kept }
+      : { agentAccess: kept, runtimeModeCeiling: kept };
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -642,6 +693,7 @@ const make = Effect.gen(function* () {
         expiresAt: row.value.expiresAt,
         lastConnectedAt: row.value.lastConnectedAt,
         connected,
+        ...clientAgentAccess(row.value),
       }),
     );
   });
@@ -771,6 +823,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(input?.agentAccess ? { agentAccess: input.agentAccess } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -808,6 +861,11 @@ const make = Effect.gen(function* () {
           expiresAt: sessionExpiresAt,
           lastConnectedAt: null,
           connected: false,
+          ...clientAgentAccess({
+            subject: claims.sub,
+            scopes: claims.scopes,
+            agentAccess: input?.agentAccess ?? null,
+          }),
         }),
       );
 
@@ -929,7 +987,7 @@ const make = Effect.gen(function* () {
         subject: claims.sub,
         scopes: row.value.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-        ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
+        ...ceilingOf(row.value.agentAccess, claims.rtc),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
       } satisfies VerifiedSession;
     },
@@ -1166,6 +1224,7 @@ const make = Effect.gen(function* () {
 
       return rows.map((row) =>
         toAuthClientSession({
+          ...clientAgentAccess(row),
           sessionId: row.sessionId,
           subject: row.subject,
           scopes: row.scopes,
@@ -1179,6 +1238,28 @@ const make = Effect.gen(function* () {
       );
     },
     Effect.mapError((cause) => new ActiveSessionsListError({ cause })),
+  );
+
+  const setAgentAccess: SessionStore["Service"]["setAgentAccess"] = Effect.fn(
+    "SessionStore.setAgentAccess",
+  )(
+    function* (sessionId, input) {
+      const changed = yield* authSessions.setAgentAccess({
+        sessionId,
+        scopes: input.scopes,
+        agentAccess: input.access,
+        onlyIfUnset: input.onlyIfUnset,
+      });
+      if (!changed) return false;
+      const session = yield* loadActiveSession(sessionId);
+      if (Option.isSome(session)) yield* emitUpsert(session.value);
+      return true;
+    },
+    (effect, sessionId) =>
+      Effect.mapError(
+        effect,
+        (cause) => new SessionCredentialVerificationError({ sessionId, cause }),
+      ),
   );
 
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
@@ -1345,6 +1426,7 @@ const make = Effect.gen(function* () {
     renew,
     extend,
     verify,
+    setAgentAccess,
     issueWebSocketToken,
     verifyWebSocketToken,
     listActive,

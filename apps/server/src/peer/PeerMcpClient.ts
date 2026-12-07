@@ -1,4 +1,5 @@
 import {
+  AuthMcpClientAccess,
   type EnvironmentId,
   OrchestratorMcpFailure,
   type PeerLinkError,
@@ -152,6 +153,8 @@ const responseJson = (contentType: string | undefined, text: string) =>
         .join("")
     : text;
 
+const isAccessLevel = Schema.is(AuthMcpClientAccess);
+
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
@@ -191,6 +194,22 @@ const make = Effect.gen(function* () {
       },
     );
 
+  // A peer whose Settings changed what the link may do says so on every answer.
+  const recordLinkAccess = (
+    link: PeerLinks.ResolvedPeerLink["link"],
+    headers: Readonly<Record<string, string>>,
+  ) =>
+    Option.match(
+      Option.filter(
+        Option.fromNullishOr(headers[McpInvocationContext.LINK_ACCESS_HEADER]),
+        (access): access is AuthMcpClientAccess => access !== link.access && isAccessLevel(access),
+      ),
+      {
+        onNone: () => Effect.void,
+        onSome: (access) => links.recordAccess(link.environmentId, access),
+      },
+    );
+
   const openSession = Effect.fn("PeerMcpClient.openSession")(
     function* (
       { link, url, token }: PeerLinks.ResolvedPeerLink,
@@ -226,6 +245,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* recordLinkExpiry(link, initialized.headers);
+      yield* recordLinkAccess(link, initialized.headers);
       const notified = yield* post(
         url,
         token,
@@ -323,6 +343,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
+      yield* recordLinkAccess(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(

@@ -1,8 +1,11 @@
 import {
   AuthAccessWriteScope,
+  AuthAdministrativeClientScopes,
+  AuthMcpClientAccess,
   AuthRevokePairingLinkInput,
   AuthSessionId,
   AuthStandardClientScopes,
+  mcpClientScopes,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -375,9 +378,57 @@ const sessionRevokeCommand = Command.make("revoke", {
   ),
 );
 
+const sessionAccessCommand = Command.make("access", {
+  ...authLocationFlags,
+  sessionId: Argument.String("session-id").pipe(
+    Argument.withDescription("Session id of an agent client or a linked environment's link."),
+    Argument.withSchema(AuthSessionId),
+  ),
+  access: Argument.Literals("access", AuthMcpClientAccess.literals).pipe(
+    Argument.withDescription("What the client's agents may do here from their next request on."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Change what an agent client or a linked environment may do here, without pairing it again.",
+  ),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        // Raising a client hands it the level's scopes, so the CLI's session must hold them too.
+        const changed = yield* RunningServer.changeState({
+          scopes: [AuthAccessWriteScope, ...mcpClientScopes(flags.access)],
+          viaServer: (client) =>
+            client.auth
+              .setClientAccess({
+                headers: {},
+                payload: { sessionId: flags.sessionId, access: flags.access },
+              })
+              .pipe(Effect.map((result) => result.changed)),
+          // The CLI runs as the server's OS user, who holds every scope.
+          locally: environmentAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            flags.sessionId,
+            flags.access,
+          ),
+        });
+        yield* Console.log(
+          changed
+            ? `Session ${flags.sessionId} now has ${flags.access} access.\n`
+            : `No active agent client found for ${flags.sessionId}.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
 const sessionCommand = Command.make("session").pipe(
   Command.withDescription("Manage bearer sessions."),
-  Command.withSubcommands([sessionIssueCommand, sessionListCommand, sessionRevokeCommand]),
+  Command.withSubcommands([
+    sessionIssueCommand,
+    sessionListCommand,
+    sessionRevokeCommand,
+    sessionAccessCommand,
+  ]),
 );
 
 export const authCommand = Command.make("auth").pipe(

@@ -167,6 +167,7 @@ export function formatSessionList(
         issuedAt: toIsoString(session.issuedAt),
         expiresAt: toIsoString(session.expiresAt),
         lastConnectedAt: session.lastConnectedAt ? toIsoString(session.lastConnectedAt) : null,
+        ...(session.agentAccess === undefined ? {} : { agentAccess: session.agentAccess }),
       })),
       null,
       2,
@@ -183,6 +184,9 @@ export function formatSessionList(
         [
           `${session.sessionId}${session.connected ? " connected" : ""}`,
           `  scopes: ${session.scopes.join(" ")}`,
+          ...(session.agentAccess === undefined
+            ? []
+            : [`  agent access: ${session.agentAccess ?? "unknown until it next connects"}`]),
           `  method: ${session.method}`,
           `  subject: ${session.subject}`,
           `  client: ${formatClientMetadata(session.client)}`,

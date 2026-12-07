@@ -582,6 +582,28 @@ export const layer = HttpApiBuilder.group(
         ),
       )
       .handle(
+        "setClientAccess",
+        Effect.fn("environment.auth.setClientAccess")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const changed = yield* serverAuth.setClientAccess(
+              session.scopes,
+              args.payload.sessionId,
+              args.payload.access,
+            );
+            return { changed };
+          },
+          Effect.catchTags({
+            ServerAuthClientAccessScopeRequiredError: (error) =>
+              failEnvironmentScopeRequired(error.requiredScope),
+          }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("client_access_change_failed", error),
+          ),
+        ),
+      )
+      .handle(
         "approveConnectDevice",
         Effect.fn("environment.auth.approveConnectDevice")(
           function* (args) {
