@@ -8,12 +8,12 @@ import { linearUploadMediaUrl } from "@t3tools/issue-tracker-linear/shared/media
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-export interface CredentialedMediaLocation {
+interface CredentialedMediaLocation {
   readonly cwd: string;
   readonly repository?: string | undefined;
 }
 
-export type CredentialedMediaResource = Extract<
+type CredentialedMediaResource = Extract<
   AssetResource,
   { readonly _tag: typeof SOURCE_CONTROL_MEDIA_ASSET | typeof ISSUE_TRACKER_MEDIA_ASSET }
 >;
@@ -28,7 +28,6 @@ export function credentialedMedia(
 ): {
   readonly resource: CredentialedMediaResource;
   readonly fallbackUrl: string;
-  readonly immutable: boolean;
 } | null {
   const host = sourceControlClients.mediaUrl(url);
   if (host !== null) {
@@ -40,7 +39,6 @@ export function credentialedMedia(
         ...(location.repository ? { repository: location.repository } : {}),
       },
       fallbackUrl: host.fetchUrl,
-      immutable: host.immutable === true,
     };
   }
   let linear: ReturnType<typeof linearUploadMediaUrl>;
@@ -54,6 +52,5 @@ export function credentialedMedia(
     resource: { _tag: ISSUE_TRACKER_MEDIA_ASSET, tracker: LINEAR_KIND, url: linear.fetchUrl },
     // Linear's own signature may still be good when the server cannot fetch the file.
     fallbackUrl: url,
-    immutable: true,
   };
 }

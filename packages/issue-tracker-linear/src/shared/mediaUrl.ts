@@ -16,6 +16,12 @@ export function linearUploadMediaUrl(url: URL) {
   }
   const segments = url.pathname.split("/").filter(Boolean);
   const fileName = segments.at(-1);
-  if (segments.length < 2 || fileName === undefined || !/^[\w-]+$/u.test(fileName)) return null;
+  if (
+    segments.length < 2 ||
+    fileName === undefined ||
+    !segments.every((segment) => /^[\w-]+$/u.test(segment))
+  ) {
+    return null;
+  }
   return { fetchUrl: `https://${LINEAR_UPLOADS_HOST}/${segments.join("/")}`, fileName };
 }
