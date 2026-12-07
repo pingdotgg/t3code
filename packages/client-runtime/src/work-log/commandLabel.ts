@@ -1308,13 +1308,14 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
-      // cmd can wrap the entire payload in an extra pair of double quotes.
-      const quotedPath =
-        /^\s*""?((?:[a-z]:|\.{1,2})?[\\/][^":<>|\r\n]*?\.(?:exe|com|bat|cmd))("(?=$|[\s"<>])|\s)/iu.exec(
+      // Single-quoted payloads without a trailing argument can be inline scripts mentioning a .exe.
+      const m =
+        /^\s*("?)"((?:[a-z]:|\.{1,2})?[\\/][^":<>|\r\n]*?\.(?:exe|com|bat|cmd))("(?=$|[\s"<>&|])|\s)/iu.exec(
           rawPayload(index),
         );
-      if (quotedPath?.[2] === '"' && hasWordSeparator(quotedPath[1]!)) {
-        const program = staticProgramName(quotedPath[1]!);
+      const hasArg = index + 2 < tokens.length && !redirections.has(index + 2);
+      if (m?.[3] === '"' && (m[1] || hasArg) && hasWordSeparator(m[2]!)) {
+        const program = staticProgramName(m[2]!);
         if (program) return { matched: true, program };
       }
       return {
