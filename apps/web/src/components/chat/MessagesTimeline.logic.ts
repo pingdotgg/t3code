@@ -1735,11 +1735,20 @@ function timelineRowEntries(
       (entry) =>
         entry.kind !== "work" ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
+        // Keep deferred anchors whose fold may hold visible rows: a whole deferred turn, or
+        // tool-only work that can include failures Hide successful still shows.
+        keepsHiddenDeferredAnchor(entry.entry, visibility),
     );
   }
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+}
+
+function keepsHiddenDeferredAnchor(entry: WorkLogEntry, visibility: ToolCallVisibility) {
+  const deferredWork = entry.projectedItem?.item.deferredWork;
+  return (
+    deferredWork !== undefined &&
+    (deferredWork.deferredTurn === true || visibility === "hideSuccessful")
+  );
 }
 
 function deriveTimelineTurnFolds(

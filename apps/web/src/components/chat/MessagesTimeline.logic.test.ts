@@ -3748,8 +3748,8 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       });
       expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
 
-      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
-      const legacyCollapsed = deriveMessagesTimelineRows({
+      // Tool-only deferredWork can hold failures that hideSuccessful still shows; hideAll has nothing to show.
+      const toolOnlyCollapsed = deriveMessagesTimelineRows({
         timelineEntries: makeEntries(false),
         latestRun: {
           runId: run1,
@@ -3762,7 +3762,12 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
         supportsConversationRollback: false,
         toolCallVisibility,
       });
-      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
+      expect(toolOnlyCollapsed.some((row) => row.kind === "turn-fold")).toBe(
+        toolCallVisibility === "hideSuccessful",
+      );
+      expect(toolOnlyCollapsed.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(
+        false,
+      );
     },
   );
 });
