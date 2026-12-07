@@ -1,5 +1,6 @@
 import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { imageMimeType } from "@t3tools/shared/image";
 import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
@@ -8,7 +9,9 @@ import { openImagePreview } from "./openImagePreview.ts";
 
 function isRasterImage(attachment: ChatAttachment): boolean {
   return (
-    (attachment.type === "image" || attachment.mimeType.startsWith("image/")) &&
+    (attachment.type === "image" ||
+      attachment.mimeType.startsWith("image/") ||
+      imageMimeType(attachment) !== null) &&
     attachment.mimeType !== "image/svg+xml" &&
     !/\.svg$/i.test(attachment.name)
   );
