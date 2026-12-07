@@ -1,7 +1,12 @@
 import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectClaudeUsage, selectCodexUsage, selectGeminiUsage } from "./headerUsageLimits";
+import {
+  selectClaudeUsage,
+  selectCodexUsage,
+  selectGeminiUsage,
+  selectPickerUsageWindows,
+} from "./headerUsageLimits";
 
 function antigravity(
   windows: ReadonlyArray<ServerProviderUsageWindow>,
@@ -137,5 +142,30 @@ describe("expired windows", () => {
         } as unknown as ServerProvider,
       ]),
     ).toBeNull();
+  });
+});
+
+describe("selectPickerUsageWindows", () => {
+  const now = Date.parse("2099-03-23T00:00:00.000Z");
+
+  it("keeps live weekly windows, model-scoped ones included, and drops session and stale ones", () => {
+    const windows = selectPickerUsageWindows(
+      antigravity([
+        window("five_hour", "Session", "session", 80, "2099-03-23T02:00:00.000Z"),
+        window("seven_day", "Weekly", "weekly", 42, "2099-03-27T00:00:00.000Z"),
+        window("seven_day_fable", "Weekly · Fable", "weekly", 10, "2099-03-27T00:00:00.000Z"),
+        window("seven_day_old", "Weekly · Old", "weekly", 99, "2099-03-22T00:00:00.000Z"),
+      ]),
+      now,
+    );
+    expect(windows.map((entry) => entry.id)).toEqual(["seven_day", "seven_day_fable"]);
+  });
+
+  it("falls back to monthly windows when the provider has no weekly allowance", () => {
+    const windows = selectPickerUsageWindows(
+      antigravity([window("totalPercentUsed", "Overall", "monthly", 30)]),
+      now,
+    );
+    expect(windows.map((entry) => entry.id)).toEqual(["totalPercentUsed"]);
   });
 });

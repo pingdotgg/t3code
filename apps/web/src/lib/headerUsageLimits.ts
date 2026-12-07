@@ -147,3 +147,15 @@ export function selectGeminiUsage(
   const weekly = fullest("weekly");
   return session || weekly ? { session, weekly } : null;
 }
+
+/** Live weekly windows for the model picker hover, or monthly ones when there is no weekly (Cursor). */
+export function selectPickerUsageWindows(
+  provider: ServerProvider,
+  now: number,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  const live = (provider.usageLimits?.windows ?? []).filter(
+    (window) => !window.resetsAt || Date.parse(String(window.resetsAt)) > now,
+  );
+  const weekly = live.filter((window) => window.kind === "weekly");
+  return weekly.length > 0 ? weekly : live.filter((window) => window.kind === "monthly");
+}

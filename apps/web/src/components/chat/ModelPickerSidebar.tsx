@@ -1,11 +1,21 @@
 import { Toolbar } from "@base-ui/react/toolbar";
-import { type ProviderInstanceId } from "@t3tools/contracts";
-import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
-import { msg, T, useMessages } from "gt-react";
+import { type ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
+import {
+  Fragment,
+  memo,
+  type Dispatch,
+  type SetStateAction,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { selectPickerUsageWindows } from "~/lib/headerUsageLimits";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   isProviderInstancePickerReady,
@@ -41,6 +51,39 @@ function describeUnavailableInstance(
       : entry.status === "warning"
         ? msg`${{ label }}: Limited.`
         : msg`${{ label }}: Not ready.`,
+  );
+}
+
+/** Mounts with the tooltip popup, so `now` is read once per hover rather than on a ticking clock. */
+function ProviderUsageLines(props: { provider: ServerProvider }) {
+  const [now] = useState(() => Date.now());
+  const gt = useGT();
+  const m = useMessages();
+  const windows = selectPickerUsageWindows(props.provider, now);
+  if (windows.length === 0) return null;
+  return (
+    <div
+      className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 tabular-nums"
+      data-model-picker-provider-usage="true"
+    >
+      {windows.map((window) => {
+        const label = window.label;
+        const percent = Math.round(window.usedPercent);
+        const resetsIn = formatResetsIn(window, now, m);
+        return (
+          <Fragment key={window.id}>
+            <span className="text-muted-foreground">
+              {window.kind === "monthly" && !/month/i.test(label)
+                ? gt`Monthly · ${{ label }}`
+                : label}
+            </span>
+            <span className="text-end">
+              {resetsIn ? gt`${{ percent }}% used · ${{ resetsIn }}` : gt`${{ percent }}% used`}
+            </span>
+          </Fragment>
+        );
+      })}
+    </div>
   );
 }
 
@@ -129,7 +172,10 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
           align="center"
         >
-          {tooltip}
+          <div className="flex flex-col gap-1">
+            <span>{tooltip}</span>
+            <ProviderUsageLines provider={props.entry.snapshot} />
+          </div>
         </TooltipPopup>
       </Tooltip>
     </div>
