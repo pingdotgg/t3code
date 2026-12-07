@@ -655,7 +655,7 @@ export function ThreadArrangementSheet() {
               {visiblePreview.thread.title}
             </Text>
             {visiblePreview.destination?.section ? (
-              <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
+              <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                 {threadDragAction(
                   visiblePreview.sourceSection,
                   visiblePreview.destination.section,
