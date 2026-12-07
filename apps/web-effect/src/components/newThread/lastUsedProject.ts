@@ -11,10 +11,7 @@ import type { AppRoute } from "../../routes.ts";
 import { draftSessionProject } from "../sidebar/draftSessions.ts";
 
 /** apps/web's LAST_USED_PROJECT_STORAGE_KEY: the scoped key of the project last on screen. */
-const LastUsedProject = storedJson(
-  "t3code:last-used-project:v1",
-  Schema.NullOr(Schema.String),
-);
+const LastUsedProject = storedJson("t3code:last-used-project:v1", Schema.NullOr(Schema.String));
 
 interface ProjectRef {
   readonly environmentId: EnvironmentId;

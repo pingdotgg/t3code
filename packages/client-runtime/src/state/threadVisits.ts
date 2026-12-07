@@ -249,9 +249,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     if (retryPending && hooks.sessionGeneration() === lastDispatchGeneration) return;
     const elapsed = hooks.now() - lastDispatchAt;
     if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
-      cancelTimer = hooks.schedule(VISIT_RETRY_THROTTLE_MS - elapsed, () =>
-        onShell(hooks.shell()),
-      );
+      cancelTimer = hooks.schedule(VISIT_RETRY_THROTTLE_MS - elapsed, () => onShell(hooks.shell()));
       return;
     }
     // The open rides on the first visit the server hears, however late

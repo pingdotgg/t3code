@@ -62,9 +62,7 @@ const matches = (detail: PullRequestDetail, ref: SnapshotRef) => {
 };
 
 /** apps/web's readPullRequestDetailSnapshot. */
-const readPullRequestDetailSnapshot = (
-  reference: PullRequestRefArgs,
-): PullRequestDetail | null => {
+const readPullRequestDetailSnapshot = (reference: PullRequestRefArgs): PullRequestDetail | null => {
   const ref = refOf(reference);
   try {
     const store = storage();
