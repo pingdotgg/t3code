@@ -1,12 +1,19 @@
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ServerProviderUsageLimits,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { kiroUsageNotReadYet } from "./usageLimits.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -29,6 +36,7 @@ import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
   kiroDefaultModelId,
+  readKiroUsageLimits,
 } from "./status.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("kiro");
@@ -102,8 +110,21 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies KiroSettings;
+    const host = yield* ProviderHost.ProviderHost;
+    // The last usage a user's refresh read; status checks republish it, since they never read it.
+    const usageRef = yield* Ref.make<ServerProviderUsageLimits | undefined>(undefined);
+    const withUsage = (draft: ServerProviderDraft) =>
+      Ref.get(usageRef).pipe(
+        Effect.map((usageLimits) =>
+          draft.auth.status === "authenticated"
+            ? { ...draft, usageLimits: usageLimits ?? kiroUsageNotReadYet(draft.checkedAt) }
+            : draft,
+        ),
+      );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<KiroSettings>>({
+    const managedSnapshot = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<KiroSettings>
+    >({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -111,6 +132,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       initialSnapshot: (settings) =>
         buildInitialKiroProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkKiroProviderStatus(effectiveConfig, processEnv).pipe(
+        Effect.flatMap(withUsage),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -127,6 +149,23 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
           }),
       ),
     );
+
+    const snapshot: typeof managedSnapshot = {
+      ...managedSnapshot,
+      refreshUsage: (options) =>
+        options?.fresh !== true
+          ? Effect.void
+          : readKiroUsageLimits(
+              effectiveConfig,
+              processEnv,
+              host.paths.providerStatusCacheDir,
+            ).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.flatMap((usageLimits) => Ref.set(usageRef, usageLimits)),
+              Effect.andThen(managedSnapshot.refresh),
+              Effect.asVoid,
+            ),
+    };
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
     const orchestrationAdapter = yield* makeKiroAdapterV2Driver(

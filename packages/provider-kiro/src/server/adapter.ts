@@ -51,6 +51,7 @@ import {
   kiroPermissionDisposition,
   makeKiroAcpRuntime,
 } from "./acpSupport.ts";
+import { isKiroUsageLimitMessage } from "./usageLimits.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
 /** T3's slug for "Kiro default", and Kiro's documented default model id. */
@@ -532,7 +533,10 @@ function kiroPromptFailure(cause: unknown) {
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
+    class:
+      isAcpRequestError(cause) && isKiroUsageLimitMessage(cause.errorMessage)
+        ? "usage_limit"
+        : "provider_error",
   });
 }
 

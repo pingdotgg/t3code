@@ -5,7 +5,10 @@ import {
   type ProviderOptionDescriptor,
   type ServerProviderAuth,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { kiroUsageLimitsFromPanel } from "./usageLimits.ts";
 import type { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -124,6 +127,46 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
       shell: spawnCommand.shell,
     }),
   );
+});
+
+// The usage panel waits on Kiro's account service, as a sign-in check does.
+const KIRO_USAGE_TIMEOUT_MS = 30_000;
+
+/**
+ * Kiro's credit usage from `kiro-cli chat --no-interactive /usage`. That command starts the user's
+ * MCP servers, so it runs only for a refresh the user asked for, from `cwd` so no project's own
+ * Kiro configuration loads.
+ */
+export const readKiroUsageLimits = Effect.fn("KiroProvider.readKiroUsageLimits")(function* (
+  settings: KiroSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd: string,
+): Effect.fn.Return<ServerProviderUsageLimits, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const command = settings.binaryPath || "kiro-cli";
+  const args = ["chat", "--no-interactive", "/usage"];
+  const result = yield* resolveSpawnCommand(command, args, { env: environment }).pipe(
+    Effect.flatMap((spawnCommand) =>
+      spawnAndCollect(
+        command,
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          cwd,
+          env: environment,
+          shell: spawnCommand.shell,
+        }),
+      ),
+    ),
+    Effect.timeout(KIRO_USAGE_TIMEOUT_MS),
+    Effect.result,
+  );
+  if (Result.isFailure(result) || result.success.code !== 0) {
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: "Kiro's /usage command did not finish.",
+    });
+  }
+  return kiroUsageLimitsFromPanel(result.success.stdout, checkedAt);
 });
 
 const KiroWhoami = Schema.fromJsonString(
