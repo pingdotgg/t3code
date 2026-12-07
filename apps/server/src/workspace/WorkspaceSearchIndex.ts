@@ -285,9 +285,27 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.caseSensitive) {
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
-  return input.useRegex
-    ? { searchQuery: `(?i)${input.query}`, regexMode: true }
+  if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
+  return hasNonAsciiCapital(input.query) && !/(?:^|\s)!|[*?{]/.test(input.query)
+    ? { searchQuery: foldAsciiAndCapitals(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
+}
+
+// fff folds ASCII letters only, so a lowered `Ü` or `О` would miss the very text that was typed.
+// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself.
+const hasNonAsciiCapital = (query: string) =>
+  Array.from(query).some((letter) => letter > "\x7f" && letter.toLowerCase() !== letter);
+
+// ASCII letters fold as in plain search; any other capital finds itself or its lowercase form.
+// `Σ` also finds the final `ς`, which lowering the whole query used to produce at a word's end.
+function foldAsciiAndCapitals(query: string): string {
+  return Array.from(query, (letter) => {
+    if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
+    const lower = letter.toLowerCase();
+    if (lower === letter) return escapeRegExp(letter);
+    const forms = letter === "Σ" ? [letter, lower, "ς"] : [letter, lower];
+    return `(?:${forms.map(escapeRegExp).join("|")})`;
+  }).join("");
 }
 
 const ASCII_WORD = /^\w+$/;
@@ -332,6 +350,8 @@ interface WholeWordPrefilter {
   readonly pattern: string;
   // Finds the word in a returned line; fff's own ranges for `pattern` take in the edges.
   readonly word: RegExp;
+  // `pattern` with the edges the JS word check takes, for lines it cannot see in full.
+  readonly exact: string;
 }
 
 // A whole-word search for a bare word asks fff for the word itself, so substring hits are dropped
@@ -341,23 +361,39 @@ function buildWholeWordPrefilter(
 ): WholeWordPrefilter | undefined {
   if (!input.wholeWord || input.useRegex) return undefined;
   if (ASCII_WORD.test(input.query)) {
+    const flags = `${input.caseSensitive ? "" : "i"}-u`;
     return {
       // `-u` keeps `\b` and `i` to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII
       // neighbour stays a candidate.
-      pattern: `(?${input.caseSensitive ? "" : "i"}-u)\\b${input.query}\\b`,
+      pattern: `(?${flags})\\b${input.query}\\b`,
       // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
       word: new RegExp(input.query, input.caseSensitive ? "g" : "gi"),
+      exact: `${WORD_START}(?${flags}:${input.query})${WORD_END}`,
     };
   }
+  if (!BARE_WORD.test(input.query)) return undefined;
   const { searchQuery } = buildContentSearchQuery(input);
-  if (!BARE_WORD.test(searchQuery)) return undefined;
   // As plain search does: fff folds ASCII letters only, and not at all while an uppercase
   // character is left in the lowercased query.
   const word =
-    input.caseSensitive || /\p{Uppercase}/u.test(searchQuery)
+    input.caseSensitive || hasNonAsciiCapital(input.query) || /\p{Uppercase}/u.test(searchQuery)
       ? searchQuery
       : searchQuery.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
-  return { pattern: `${WORD_START}${word}${WORD_END}`, word: new RegExp(word, "gu") };
+  const pattern = `${WORD_START}${word}${WORD_END}`;
+  return { pattern, word: new RegExp(word, "gu"), exact: pattern };
+}
+
+// A regex hit is a whole word when each edge is the line's edge, a word boundary, or a
+// non-word character on both sides, as `isWholeWordRange` takes it.
+function buildWholeWordRegex(searchQuery: string): string {
+  return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
+}
+
+// fff cuts `lineContent` at this many bytes, at a character boundary, and reports no ranges past it.
+const FFF_LINE_PREVIEW_BYTES = 512;
+
+function mayHaveMoreLineContent(line: string): boolean {
+  return Buffer.byteLength(line) > FFF_LINE_PREVIEW_BYTES - 4;
 }
 
 // The JS word check decides, on every hit in the line.
@@ -393,10 +429,11 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
   cwd: string,
   path: Path.Path,
   items: ReadonlyArray<GrepMatch>,
+  byteLimit = FFF_LINE_PREVIEW_BYTES,
 ) {
   return yield* Effect.promise(async (signal) => {
     const rawLines = new Map<GrepMatch, Buffer>();
-    const buffer = Buffer.allocUnsafe(CONTENT_LINE_MAX_LENGTH);
+    const buffer = Buffer.allocUnsafe(byteLimit);
     for (const [relativePath, fileMatches] of Map.groupBy(items, (match) => match.relativePath)) {
       if (signal.aborted) break;
       try {
@@ -421,8 +458,11 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
             let raw = lf === -1 ? slice : slice.subarray(0, lf);
             if (atLineEnd) while (raw.at(-1) === 0x0d) raw = raw.subarray(0, -1);
             const decoded = raw.toString("utf8");
+            const mayBeTruncated = !atLineEnd || byteLimit > FFF_LINE_PREVIEW_BYTES;
             if (
-              (atLineEnd ? decoded === match.lineContent : decoded.startsWith(match.lineContent)) &&
+              (mayBeTruncated
+                ? decoded.startsWith(match.lineContent)
+                : decoded === match.lineContent) &&
               match.matchRanges.every(([, end]) => end <= raw.length)
             ) {
               rawLines.set(match, Buffer.from(raw));
@@ -1762,6 +1802,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     do {
       const remainingTimeBudgetMs = Math.max(1, Math.ceil(deadline - performance.now()));
+      const pageCursor = nextCursor;
       const result = yield* runSearch(input.query, input.limit, "grep", () =>
         finder.grepAsync(searchQuery, {
           mode: regexMode ? "regex" : "plain",
@@ -1793,14 +1834,88 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
           : undefined;
 
-      for (const match of visibleItems) {
-        const matchRanges = (
-          wholeWordPrefilter
-            ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-            : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
-        ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range));
-        // fff reports hits past its 512-char lineContent cap with no ranges, so whole words can't be verified there.
-        if (input.wholeWord && matchRanges.length === 0) continue;
+      const itemRanges = visibleItems.map((match) =>
+        (wholeWordPrefilter
+          ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
+          : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
+        ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
+      );
+      if (input.wholeWord) {
+        const edgeMatches = new Map<GrepMatch, number>();
+        for (const [index, match] of visibleItems.entries()) {
+          if (
+            itemRanges[index]!.some((range) => range.end === match.lineContent.length) &&
+            mayHaveMoreLineContent(match.lineContent)
+          ) {
+            edgeMatches.set(match, index);
+          }
+        }
+        if (edgeMatches.size > 0) {
+          // A UTF-8 character can straddle the cut. Read enough bytes to check it in full.
+          const extendedLines = yield* readRawLinesForMatches(
+            cwd,
+            path,
+            [...edgeMatches.keys()],
+            FFF_LINE_PREVIEW_BYTES + 4,
+          );
+          for (const [match, index] of edgeMatches) {
+            const line = extendedLines.get(match)?.toString("utf8");
+            itemRanges[index] = itemRanges[index]!.filter(
+              (range) =>
+                range.end < match.lineContent.length ||
+                (line !== undefined && isWholeWordRange(line, range)),
+            );
+          }
+        }
+      }
+      // A hit past the preview has no range to check, so fff checks the whole line instead, over
+      // the same page. A line it does not return again is dropped, as before.
+      const confirmedLines = new Set<string>();
+      if (
+        input.wholeWord &&
+        result.regexFallbackError === undefined &&
+        visibleItems.some(
+          (match, index) =>
+            itemRanges[index]!.length === 0 && mayHaveMoreLineContent(match.lineContent),
+        )
+      ) {
+        // A plain query is checked as the same text, escaped, with the case rule plain search takes.
+        const confirmationQuery =
+          wholeWordPrefilter?.exact ??
+          buildWholeWordRegex(
+            regexMode
+              ? searchQuery
+              : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
+          );
+        const confirmation =
+          confirmationQuery === searchQuery
+            ? result
+            : yield* runSearch(input.query, input.limit, "grep", () =>
+                finder.grepAsync(confirmationQuery, {
+                  mode: "regex",
+                  smartCase: false,
+                  maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
+                  pageSize: rawPageSize,
+                  cursor: pageCursor,
+                  timeBudgetMs: Math.max(1, Math.ceil(deadline - performance.now())),
+                }),
+              );
+        if (confirmation.regexFallbackError === undefined) {
+          for (const match of confirmation.items) {
+            confirmedLines.add(`${match.relativePath}\0${match.lineNumber}`);
+          }
+        }
+      }
+
+      for (const [index, match] of visibleItems.entries()) {
+        const matchRanges = itemRanges[index]!;
+        if (
+          input.wholeWord &&
+          matchRanges.length === 0 &&
+          !confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`)
+        ) {
+          continue;
+        }
         const matchPath = toPosixPath(match.relativePath, hostIsWindows);
         const fileMatches = matchesPerFile.get(matchPath) ?? 0;
         if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {

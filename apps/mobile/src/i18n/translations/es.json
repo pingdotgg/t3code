@@ -10336,7 +10336,6 @@
   "cf063d4a1ffd5c6e": "Este comentario hace que el mensaje sea demasiado largo para enviarlo. Acórtalo para guardar y cerrar.",
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Vista previa",
-  "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Superficie de control móvil para tus entornos de código en vivo",
   "4dff75c6cde64b6e": "T3 Code, Hilos",
   "fef8fba3d31d6e90": ["Reintentar la subida de ", ["name"]],
@@ -12783,8 +12782,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modelo no disponible",
-  "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gestionar modelos ocultos",
   "645c4ef157beeaf7": "No se pudieron actualizar los modelos",
@@ -12792,13 +12789,11 @@
   "0492d000917ad57f": "Tu prompt contiene \"ultrathink\" en el texto. Quítalo para cambiar esta opción.",
   "cd31d4062208981f": "Todos los proveedores",
   "fd0e3dabf28f6c06": "Ajustes del hilo",
-  "92482884b20a2264": "Cancelar ajustes del hilo",
+  "172840d0f1bef435": "Cerrar ajustes del hilo",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Solo favoritos",
   "c1899370994a56c8": "Proveedor",
   "3810eda57e4cf9bb": "Mostrar modelos antiguos",
-  "6981a79a41fb2188": "Guardar",
-  "58ca2fa0558f5710": "Hecho",
   "44e006e05711cd76": "Opción",
   "7e1628e78b2e4870": "Opciones",
   "33b3a991b631fde5": ["Abrir el chat lateral ", ["title"]],
@@ -13535,6 +13530,13 @@
   "9c628cb3fde9da73": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en tu dispositivo o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "c8e72948aaef7156": "Guardado",
   "d7607321ec3bd1a8": "Guardar",
+  "5963543c7c6a2c47": "Respuesta háptica",
+  "b5db608b982cf547": "Háptica al transmitir",
+  "83b0225b2d79b155": "Vibrar mientras llegan las respuestas.",
+  "d10ff70f121a7296": "háptica",
+  "b81bb062c27f461b": "háptica al transmitir",
+  "a1c25237e923958d": "vibración",
+  "0a118e17be80ac33": "vibrar",
   "f86e7e678621647e": "No se pudo añadir el equipo",
   "8b883c038d6b98a6": "No se pudo rechazar el equipo",
   "c8b8bfa02ce2575d": "Equipos que esperan unirse",
@@ -13700,5 +13702,200 @@
     ]
   ],
   "172bd168010e1783": "Ningún modelo de voz coincide.",
-  "15cf1e5f6faf65ee": "Ninguna voz coincide."
+  "15cf1e5f6faf65ee": "Ninguna voz coincide.",
+  "2a2fa55f8a6965af": "Objetivo",
+  "a49ef781dc54ea85": "Copiar objetivo",
+  "8a4854e7c82b6069": "Muestra el objetivo y el uso",
+  "48be2e3b88eaa9d1": "Seleccionar",
+  "eef86042b35e9374": "Seleccionar hilos",
+  "e881e0167d419c25": [["title"], " (seleccionado)"],
+  "d94129ffe0e9924e": [["title"], " (no seleccionado)"],
+  "4155b76a259950e4": ["Resolver (", ["count"], ")"],
+  "6b3182e820b112bf": ["Quitar de resueltos (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivar (", ["count"], ")"],
+  "09c559484f1464e3": ["Posponer (", ["count"], ")"],
+  "28fac855eaafbc19": ["Reactivar (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fijar (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
+  "d16419640330f989": "Regenerar títulos",
+  "0dd9c50df357f591": ["Marcar como no leído (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seleccionado"],
+        "other": [["count"], " seleccionados"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Cancelar selección",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo resolver ", ["count"], " hilo"],
+        "other": ["No se pudieron resolver ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo quitar ", ["count"], " hilo de resueltos"],
+        "other": ["No se pudieron quitar ", ["count"], " hilos de resueltos"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo posponer ", ["count"], " hilo"],
+        "other": ["No se pudieron posponer ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo reactivar ", ["count"], " hilo"],
+        "other": ["No se pudieron reactivar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo fijar ", ["count"], " hilo"],
+        "other": ["No se pudieron fijar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo desfijar ", ["count"], " hilo"],
+        "other": ["No se pudieron desfijar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo regenerar ", ["count"], " título"],
+        "other": ["No se pudieron regenerar ", ["count"], " títulos"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "No se pudo marcar el hilo como no leído.",
+  "4c0c891c91aca1dd": "No se pudo marcar el hilo como no leído",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo marcar ", ["count"], " hilo como no leído"],
+        "other": ["No se pudieron marcar ", ["count"], " hilos como no leídos"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo archivar ", ["count"], " hilo"],
+        "other": ["No se pudieron archivar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Eliminar ", ["count"], " hilo?"],
+        "other": ["¿Eliminar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Este ",
+          ["count"],
+          " hilo se eliminará permanentemente, incluido su historial de terminal."
+        ],
+        "other": [
+          "Estos ",
+          ["count"],
+          " hilos se eliminarán permanentemente, incluido su historial de terminal."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo eliminar ", ["count"], " hilo"],
+        "other": ["No se pudieron eliminar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo resuelto"],
+        "other": [["count"], " hilos resueltos"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo pospuesto"],
+        "other": [["count"], " hilos pospuestos"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo desfijado"],
+        "other": [["count"], " hilos desfijados"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Deselecciona este hilo.",
+  "7e2ae05570ad9a39": "Selecciona este hilo.",
+  "56ef974c72b05473": "Hacer foto",
+  "b3e9819921187846": "No se pudo abrir la cámara.",
+  "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
+  "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes."
 }
