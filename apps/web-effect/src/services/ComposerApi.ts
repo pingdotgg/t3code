@@ -112,6 +112,10 @@ import {
 } from "../domain/composer/composerLogic.ts";
 import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
 import { storedJson, storedString } from "../lib/storage.ts";
+import {
+  draftStorageKey,
+  importAppsWebComposerDrafts,
+} from "../components/composer/appsWebDraftImport.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -556,11 +560,13 @@ const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 const stashStore = storedJson("t3code.effect.prompt-stash.v1", Schema.Array(StashEntry));
 // One codec for every draft key, so each read and write reuses its compiled parser.
 const DraftJson = Schema.fromJsonString(StoredDraft);
-const draftStore = (key: string) => storedString(`t3code.effect.draft.${key}`, DraftJson);
+const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);
 
 /** The saved draft under `key`, read synchronously: a composer seeds its first frame with it. */
-export const readStoredDraft = (key: string): StoredDraft | null =>
-  Option.getOrNull(draftStore(key).read());
+export const readStoredDraft = (key: string): StoredDraft | null => {
+  importAppsWebComposerDrafts();
+  return Option.getOrNull(draftStore(key).read());
+};
 
 const isRuntimeMode = (mode: string): mode is RuntimeModeValue => KNOWN_RUNTIME_MODES.has(mode);
 
@@ -2060,7 +2066,7 @@ const make = Effect.gen(function* () {
     retryConnection: (environmentId) => environments.retry(environmentId),
     disconnect: (environmentId) => environments.setEnabled(environmentId, false),
     voice,
-    loadDraft: (key) => draftStore(key).get,
+    loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
     persistDraft,
     listStash: readStash,

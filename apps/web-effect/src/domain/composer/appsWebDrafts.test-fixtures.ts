@@ -1,0 +1,136 @@
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+
+export const APPS_WEB_DRAFTS_KEY = "t3code:composer-drafts:v1";
+
+export const environmentId = memoryEnvironmentId;
+export const imageDataUrl = "data:image/png;base64,iVBORw==";
+export const imageChip = formatComposerContextReference({
+  kind: "image",
+  contextId: toKindScopedComposerContextId("image", "img-1"),
+  label: "shot.png",
+});
+const uploadedFileChip = formatComposerContextReference({
+  kind: "file",
+  contextId: toKindScopedComposerContextId("file", "file-1"),
+  label: "notes.md",
+});
+export const lostFileChip = formatComposerContextReference({
+  kind: "file",
+  contextId: toKindScopedComposerContextId("file", "file-2"),
+  label: "big.zip",
+});
+
+export const reviewComment = {
+  id: "review-1",
+  sectionId: "turn-1",
+  sectionTitle: "Turn 1",
+  filePath: "src/app.ts",
+  startIndex: 3,
+  endIndex: 4,
+  rangeLabel: "Lines 3-4",
+  text: "Rename this",
+  diff: "+const a = 1;",
+  fenceLanguage: "ts",
+};
+
+/** What apps/web's composerDraftStore writes (persist version 9), as its partialize builds it. */
+export const appsWebComposerDrafts = {
+  version: 9,
+  state: {
+    draftsByThreadKey: {
+      [`${environmentId}:thread-1`]: {
+        prompt: `Look at ${imageChip} and ${uploadedFileChip} ${lostFileChip}`,
+        attachments: [
+          {
+            id: "img-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+            dataUrl: imageDataUrl,
+          },
+        ],
+        files: [
+          {
+            id: "file-1",
+            name: "notes.md",
+            mimeType: "text/markdown",
+            sizeBytes: 12,
+            attachmentId: "att-file-1",
+            environmentId,
+          },
+          { id: "file-2", name: "big.zip", mimeType: "application/zip", sizeBytes: 9000 },
+        ],
+        reviewComments: [reviewComment],
+        modelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.4" } },
+        activeProvider: "codex",
+        runtimeMode: "approval-required",
+      },
+      "draft-1": {
+        prompt: "a new thread",
+        attachments: [],
+        modelSelectionByProvider: {
+          claudeAgent: { instanceId: "claudeAgent", model: "claude-opus-4-6" },
+        },
+        activeProvider: "claudeAgent",
+        modelSelectionExplicit: true,
+        interactionMode: "plan",
+      },
+      "draft-sent": { prompt: "already sent", attachments: [] },
+      [`queued-edit:${environmentId}:thread-1:run-1`]: { prompt: "edit", attachments: [] },
+      junk: { prompt: 42 },
+    },
+    draftThreadsByThreadKey: {
+      "draft-1": {
+        threadId: "thread-draft-1",
+        environmentId,
+        projectId: "project-1",
+        logicalProjectKey: `${environmentId}:project-1`,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature/x",
+        worktreePath: null,
+        envMode: "worktree",
+        startFromOrigin: true,
+        promotedTo: null,
+      },
+      "draft-sent": {
+        threadId: "thread-sent",
+        environmentId,
+        projectId: "project-1",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        envMode: "local",
+        startFromOrigin: false,
+        promotedTo: { environmentId, threadId: "thread-sent" },
+      },
+    },
+    logicalProjectDraftThreadKeyByLogicalProjectKey: { [`${environmentId}:project-1`]: "draft-1" },
+    stickyModelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.5" } },
+    stickyActiveProvider: "codex",
+  },
+};
+
+/** Browser storage over a Map, as `window.localStorage`. */
+export const memoryStorage = (entries: Record<string, string> = {}) => {
+  const values = new Map(Object.entries(entries));
+  const storage: Storage = {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, value),
+  };
+  return { storage, values };
+};

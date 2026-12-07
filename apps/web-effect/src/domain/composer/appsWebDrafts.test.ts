@@ -1,0 +1,126 @@
+import { assert, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+
+import { convertAppsWebComposerDrafts } from "./appsWebDrafts.ts";
+import {
+  appsWebComposerDrafts,
+  environmentId,
+  imageChip,
+  imageDataUrl,
+  lostFileChip,
+  reviewComment,
+} from "./appsWebDrafts.test-fixtures.ts";
+
+const threadComposerKey = `${environmentId}\u0000thread-1`;
+
+it("carries apps/web's unsent drafts, draft sessions and composer picks over", () => {
+  const imported = convertAppsWebComposerDrafts(JSON.stringify(appsWebComposerDrafts));
+  const uploadedChip = formatComposerContextReference({
+    kind: "file",
+    contextId: toKindScopedComposerContextId("file", "att-file-1"),
+    label: "notes.md",
+  });
+
+  assert.deepStrictEqual(imported.drafts, [
+    [
+      threadComposerKey,
+      {
+        // The uploaded file's chip names its upload, as this app's attachments do.
+        text: `Look at ${imageChip} and ${uploadedChip} ${lostFileChip}`,
+        attachments: [
+          {
+            type: "file",
+            id: "att-file-1",
+            name: "notes.md",
+            mimeType: "text/markdown",
+            sizeBytes: 12,
+            environmentId,
+          },
+        ],
+        files: [
+          {
+            id: "img-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+            replaces: [toKindScopedComposerContextId("image", "img-1")],
+            dataUrl: imageDataUrl,
+          },
+          {
+            id: "file-2",
+            name: "big.zip",
+            mimeType: "application/zip",
+            sizeBytes: 9000,
+            replaces: [toKindScopedComposerContextId("file", "file-2")],
+          },
+        ],
+      },
+    ],
+    ["draft:draft-1", { text: "a new thread", attachments: [] }],
+  ]);
+  assert.deepStrictEqual(imported.sessions, [
+    [
+      "draft-1",
+      {
+        environmentId,
+        projectId: "project-1",
+        scratch: false,
+        pickedModel: { provider: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" },
+        extraModels: [],
+        interactionMode: "plan",
+        runtimeMode: "full-access",
+        envMode: "worktree",
+        selectedBranch: "feature/x",
+        startFromOrigin: true,
+        worktreePath: null,
+        worktreeRepositories: null,
+        environmentSelection: null,
+        loadBalancedEnvironmentId: null,
+        threadId: "thread-draft-1",
+      },
+    ],
+  ]);
+  assert.deepStrictEqual(imported.reviewComments, [[threadComposerKey, [reviewComment]]]);
+  assert.deepStrictEqual(imported.runtimeModes, { [threadComposerKey]: "approval-required" });
+  assert.deepStrictEqual(imported.stickyModel, {
+    provider: ProviderInstanceId.make("codex"),
+    model: "gpt-5.5",
+  });
+});
+
+it("gives an image apps/web shows without a chip one, so it can be restored", () => {
+  const imported = convertAppsWebComposerDrafts(
+    JSON.stringify({
+      version: 9,
+      state: {
+        draftsByThreadKey: {
+          [`${environmentId}:thread-1`]: {
+            prompt: "",
+            attachments: [
+              { id: "img-1", name: "shot.png", mimeType: "image/png", sizeBytes: 4, dataUrl: "x" },
+            ],
+          },
+        },
+        draftThreadsByThreadKey: {},
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      },
+    }),
+  );
+  assert.strictEqual(imported.drafts[0]?.[1].text, `${imageChip} `);
+});
+
+it("reads nothing from storage that isn't apps/web's drafts", () => {
+  for (const raw of ["", "not json", "null", '{"state":7}', '{"state":{"draftsByThreadKey":3}}']) {
+    assert.deepStrictEqual(convertAppsWebComposerDrafts(raw), {
+      drafts: [],
+      sessions: [],
+      reviewComments: [],
+      runtimeModes: {},
+      stickyModel: null,
+    });
+  }
+});

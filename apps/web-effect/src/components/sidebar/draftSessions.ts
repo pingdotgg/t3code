@@ -9,7 +9,7 @@ import { DraftId } from "../../routes.ts";
 
 // NewThreadView's DRAFT_SESSION_STORAGE_PREFIX and draftComposerKey; that module loads lazily,
 // so the sidebar keeps its own copy rather than pulling the page into the main chunk.
-const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
+export const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
 const DRAFT_COMPOSER_PREFIX = "draft:";
 
 /** The part of a stored draft session the sidebar reads; the rest is NewThreadView's. */
