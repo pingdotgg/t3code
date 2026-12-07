@@ -227,6 +227,19 @@ type DraftEnvironmentRouting = ReturnType<typeof useDraftEnvironmentRouting>;
 type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
+export interface WakeSandboxSendRequest {
+  readonly dispatchMode: ComposerDispatchMode;
+  readonly submissionIntent: ComposerSubmissionIntent;
+  readonly directAnnotation?: {
+    annotation: PreviewAnnotationPayload;
+    image: ComposerImageAttachment | null;
+  };
+  readonly detachedOverride?: {
+    readonly prompt: string;
+    readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
+  };
+}
+
 interface ComposerSendInput {
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
@@ -332,6 +345,7 @@ interface ComposerSendInput {
   readonly ensureProviderSignedIn?:
     | ((provider: ServerProvider) => Promise<ServerProvider | null>)
     | undefined;
+  readonly onWakeSandboxForSend?: ((request: WakeSandboxSendRequest) => void) | undefined;
 }
 
 /**
@@ -420,6 +434,7 @@ export function useComposerSend(input: ComposerSendInput) {
     sandboxCanQueuePrompt = false,
     onSendToSandbox,
     ensureProviderSignedIn,
+    onWakeSandboxForSend,
   } = input;
   const explicitLinkedEnvironments = useLinkedEnvironments(environmentId);
   const linkedEnvironments = useThreadReferenceEnvironments(environmentId);
@@ -536,6 +551,24 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    if (
+      onWakeSandboxForSend &&
+      (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        activeEnvironmentUnavailable) &&
+      activeThread &&
+      !isRevertingCheckpoint &&
+      !threadDetailLoading &&
+      readPendingEnvironmentChange() === null &&
+      !feedbackUploadsInFlightRef.current.has(routeThreadKey)
+    ) {
+      onWakeSandboxForSend({
+        dispatchMode,
+        submissionIntent,
+        ...(directAnnotation ? { directAnnotation } : {}),
+        ...(detachedOverride ? { detachedOverride } : {}),
+      });
+      return;
+    }
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||

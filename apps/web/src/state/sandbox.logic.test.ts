@@ -17,10 +17,12 @@ import {
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
   formatSandboxDisplayLabel,
+  isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
   parseSandboxImageCommandsText,
   resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
+  resolveSandboxSleepState,
   validateSandboxImageCommands,
 } from "./sandbox.logic";
 
@@ -428,7 +430,7 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: false,
         environmentLabel: "MacBook",
       }),
-    ).toEqual({ isSandbox: true, label: "custom-box" });
+    ).toEqual({ isSandbox: true, label: "custom-box", sleepState: null });
 
     expect(
       resolveDraftSandboxIndicator({
@@ -436,7 +438,7 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: false,
         environmentLabel: "MacBook",
       }),
-    ).toEqual({ isSandbox: true, label: "t3-cloud" });
+    ).toEqual({ isSandbox: true, label: "t3-cloud", sleepState: null });
 
     expect(
       resolveDraftSandboxIndicator({
@@ -444,7 +446,7 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: false,
         environmentLabel: "MacBook",
       }),
-    ).toEqual({ isSandbox: true, label: null });
+    ).toEqual({ isSandbox: true, label: null, sleepState: null });
 
     expect(
       resolveDraftSandboxIndicator({
@@ -452,7 +454,7 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: false,
         environmentLabel: "MacBook",
       }),
-    ).toEqual({ isSandbox: true, label: "awake-box" });
+    ).toEqual({ isSandbox: true, label: "awake-box", sleepState: null });
 
     expect(
       resolveDraftSandboxIndicator({
@@ -460,7 +462,7 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: true,
         environmentLabel: "sbx runner-1",
       }),
-    ).toEqual({ isSandbox: true, label: "runner-1" });
+    ).toEqual({ isSandbox: true, label: "runner-1", sleepState: null });
 
     expect(
       resolveDraftSandboxIndicator({
@@ -468,6 +470,114 @@ describe("sandbox image commands parsing and validation", () => {
         isSandboxEnvironment: false,
         environmentLabel: "MacBook",
       }),
-    ).toEqual({ isSandbox: false, label: null });
+    ).toEqual({ isSandbox: false, label: null, sleepState: null });
+
+    const byEnv = new Map([[sandboxEnv, "asleep" as const]]);
+    const byName = new Map([
+      ["sleeping-box", "asleep" as const],
+      ["waking-box", "waking" as const],
+    ]);
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "existing", sandboxName: "sbx sleeping-box" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+        sleepStateBySandboxName: byName,
+      }),
+    ).toEqual({ isSandbox: true, label: "sleeping-box", sleepState: "asleep" });
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "local" },
+        isSandboxEnvironment: true,
+        environmentId: sandboxEnv,
+        environmentLabel: "sbx runner-1",
+        sleepStateByEnvironmentId: byEnv,
+        sleepStateBySandboxName: byName,
+      }),
+    ).toEqual({ isSandbox: true, label: "runner-1", sleepState: "asleep" });
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "existing", sandboxName: "waking-box" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+        sleepStateBySandboxName: byName,
+      }),
+    ).toEqual({ isSandbox: true, label: "waking-box", sleepState: "waking" });
+  });
+
+  it("detects sbxctl asleep error messages case-insensitively", () => {
+    expect(isSandboxAsleepErrorMessage("sbx: runner-1 is asleep; run sbx up runner-1")).toBe(true);
+    expect(
+      isSandboxAsleepErrorMessage("Sandbox sleeping due to SBX_SSH_NO_WAKE (no-wake requested)"),
+    ).toBe(true);
+    expect(isSandboxAsleepErrorMessage("Sandbox Runner-1 seems asleep right now")).toBe(true);
+    expect(isSandboxAsleepErrorMessage('Run "sbx up mybox" to start it')).toBe(true);
+    expect(isSandboxAsleepErrorMessage("Connection refused")).toBe(false);
+    expect(isSandboxAsleepErrorMessage(null)).toBe(false);
+    expect(isSandboxAsleepErrorMessage(undefined)).toBe(false);
+  });
+
+  it("resolves sandbox sleep state using priority rules", () => {
+    // Local waking override beats everything.
+    expect(
+      resolveSandboxSleepState({
+        isWaking: true,
+        sandboxStatus: "asleep",
+        connectionPhase: "connected",
+        connectionError: "is asleep",
+      }),
+    ).toBe("waking");
+
+    // Live connected session beats stale asleep status.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "asleep",
+        connectionPhase: "connected",
+        connectionError: null,
+      }),
+    ).toBe("awake");
+
+    // Server reported asleep beats stale/absent connection errors.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "asleep",
+        connectionPhase: "reconnecting",
+        connectionError: null,
+      }),
+    ).toBe("asleep");
+
+    // Server reported waking resolves to waking.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "waking",
+        connectionPhase: "reconnecting",
+      }),
+    ).toBe("waking");
+
+    // No-wake SSH error detects asleep immediately even while sbx status cache says awake.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "awake",
+        connectionPhase: "error",
+        connectionError: "Sandbox foo is asleep; run sbx up foo",
+      }),
+    ).toBe("asleep");
+
+    // Stale awake status with non-asleep error remains awake.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "awake",
+        connectionPhase: "reconnecting",
+        connectionError: "Connection reset by peer",
+      }),
+    ).toBe("awake");
+
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: null,
+        connectionPhase: "available",
+        connectionError: null,
+      }),
+    ).toBeNull();
   });
 });

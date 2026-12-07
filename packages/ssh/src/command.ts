@@ -79,6 +79,21 @@ export function targetConnectionKey(target: DesktopSshEnvironmentTarget): string
   return `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
 }
 
+/**
+ * Background SSH commands and tunnels to an sbxctl sandbox (`sbx-*`) must not implicitly wake a
+ * sleeping sandbox when OpenSSH reconnects; explicit wakes go through `sbx up`.
+ */
+export function isSbxSshTarget(target: DesktopSshEnvironmentTarget): boolean {
+  return target.alias.startsWith("sbx-") || target.hostname.startsWith("sbx-");
+}
+
+export function buildSshProcessEnvironment(
+  target: DesktopSshEnvironmentTarget,
+  baseEnvironment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  return isSbxSshTarget(target) ? { ...baseEnvironment, SBX_SSH_NO_WAKE: "1" } : baseEnvironment;
+}
+
 export const remoteStateKey = Effect.fn("ssh/command.remoteStateKey")(function* (
   target: DesktopSshEnvironmentTarget,
 ): Effect.fn.Return<string, never, Digest.Digest> {
@@ -286,10 +301,11 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     hasStdin: input.stdin !== undefined,
     timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
   });
+  const processEnvironment = buildSshProcessEnvironment(target, environment);
   const child = yield* spawner
     .spawn(
       ChildProcess.make(sshCommand, args, {
-        env: environment,
+        env: processEnvironment,
         extendEnv: true,
         forceKillAfter: "1 second",
         stdin: {

@@ -1,4 +1,7 @@
-import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
+import type {
+  ConnectionCatalogEntry,
+  EnvironmentConnectionPresentation,
+} from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -333,33 +336,106 @@ export function formatSandboxDisplayLabel(label: string | null | undefined): str
   return stripped.length > 0 ? stripped : trimmed;
 }
 
+export type SandboxSleepState = "awake" | "asleep" | "waking";
+
+const SANDBOX_ASLEEP_ERROR_PATTERNS = [
+  /\bis asleep\b/i,
+  /\bno-wake\b/i,
+  /\bsandbox\b.*\basleep\b/i,
+  /\bsbx up\b/i,
+] as const;
+
+/**
+ * Recognizes connection errors emitted by `sbxctl` (`SBX_SSH_NO_WAKE=1` or asleep sandboxes)
+ * so the UI can treat an unreachable sandbox as asleep immediately, before `sbx status` refreshes.
+ */
+export function isSandboxAsleepErrorMessage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return SANDBOX_ASLEEP_ERROR_PATTERNS.some((pattern) => pattern.test(error));
+}
+
+/**
+ * Resolves the UI sleep state for an existing sandbox from local waking overrides, live
+ * connection state, cached `sbx status` output, and no-wake SSH error hints.
+ */
+export function resolveSandboxSleepState(input: {
+  readonly sandboxStatus?: SandboxEntry["status"] | "waking" | null | undefined;
+  readonly connectionPhase?: EnvironmentConnectionPresentation["phase"] | null | undefined;
+  readonly connectionError?: string | null | undefined;
+  readonly isWaking?: boolean | undefined;
+}): SandboxSleepState | null {
+  if (input.isWaking) {
+    return "waking";
+  }
+  if (input.connectionPhase === "connected") {
+    return "awake";
+  }
+  if (input.sandboxStatus === "asleep") {
+    return "asleep";
+  }
+  if (input.sandboxStatus === "waking") {
+    return "waking";
+  }
+  if (isSandboxAsleepErrorMessage(input.connectionError)) {
+    return "asleep";
+  }
+  if (input.sandboxStatus === "awake") {
+    return "awake";
+  }
+  return null;
+}
+
 /**
  * Determines whether a sidebar draft should display a sandbox indicator badge and which label
- * to show for it (sandbox target name/profile, existing sandbox name, or connected environment).
+ * and sleep state to show for it (sandbox target name/profile, existing sandbox name, or connected environment).
  */
 export function resolveDraftSandboxIndicator(input: {
   readonly sandboxTarget?: DraftSandboxTarget | undefined;
   readonly isSandboxEnvironment: boolean;
   readonly environmentLabel: string | null;
-}): { readonly isSandbox: boolean; readonly label: string | null } {
-  const { sandboxTarget, isSandboxEnvironment, environmentLabel } = input;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly sleepStateByEnvironmentId?: ReadonlyMap<EnvironmentId, SandboxSleepState> | undefined;
+  readonly sleepStateBySandboxName?: ReadonlyMap<string, SandboxSleepState> | undefined;
+}): {
+  readonly isSandbox: boolean;
+  readonly label: string | null;
+  readonly sleepState: SandboxSleepState | null;
+} {
+  const {
+    sandboxTarget,
+    isSandboxEnvironment,
+    environmentLabel,
+    environmentId,
+    sleepStateByEnvironmentId,
+    sleepStateBySandboxName,
+  } = input;
   if (sandboxTarget?.mode === "new") {
     return {
       isSandbox: true,
       label: sandboxTarget.sandboxName?.trim() || sandboxTarget.profile?.trim() || null,
+      sleepState: null,
     };
   }
   if (sandboxTarget?.mode === "existing") {
+    const label = formatSandboxDisplayLabel(sandboxTarget.sandboxName);
+    const sleepState = (label ? sleepStateBySandboxName?.get(label) : undefined) ?? null;
     return {
       isSandbox: true,
-      label: formatSandboxDisplayLabel(sandboxTarget.sandboxName),
+      label,
+      sleepState,
     };
   }
   if (isSandboxEnvironment) {
+    const label = formatSandboxDisplayLabel(environmentLabel);
+    const sleepState =
+      (environmentId ? sleepStateByEnvironmentId?.get(environmentId) : undefined) ??
+      (label ? sleepStateBySandboxName?.get(label) : undefined) ??
+      null;
     return {
       isSandbox: true,
-      label: formatSandboxDisplayLabel(environmentLabel),
+      label,
+      sleepState,
     };
   }
-  return { isSandbox: false, label: null };
+  return { isSandbox: false, label: null, sleepState: null };
 }

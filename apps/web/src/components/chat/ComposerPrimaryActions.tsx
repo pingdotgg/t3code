@@ -43,6 +43,7 @@ interface ComposerPrimaryActionsProps {
   children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  allowSendWhileSleeping?: boolean | undefined;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -236,6 +237,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
   canOperateThread,
+  allowSendWhileSleeping = false,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -281,7 +283,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
-  const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  const isSendDisabled =
+    (!canOperateThread && !allowSendWhileSleeping) || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
@@ -395,13 +398,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? gt`Resume thread`
     : isEditingQueuedMessage
       ? gt`Update queued message`
-      : compactsBeforeSend
-        ? gt`Compact and send`
-        : isQueuing
-          ? gt`Queue message`
-          : isRunning
-            ? gt`Steer message`
-            : gt`Submit message`;
+      : allowSendWhileSleeping
+        ? gt`Wake sandbox and send`
+        : compactsBeforeSend
+          ? gt`Compact and send`
+          : isQueuing
+            ? gt`Queue message`
+            : isRunning
+              ? gt`Steer message`
+              : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld

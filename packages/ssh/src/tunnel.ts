@@ -34,6 +34,7 @@ import * as SshAuth from "./auth.ts";
 import {
   baseSshArgs,
   buildSshHostSpecEffect,
+  buildSshProcessEnvironment,
   controlMasterArgs,
   findLiveControlPath,
   getLastNonEmptyOutputLine,
@@ -1965,7 +1966,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const child = yield* spawner
     .spawn(
       ChildProcess.make(sshCommand, args, {
-        env: childEnvironment,
+        env: buildSshProcessEnvironment(input.resolvedTarget, childEnvironment),
         extendEnv: true,
         stdin,
       }),

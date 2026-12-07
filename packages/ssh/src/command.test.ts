@@ -12,7 +12,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { baseSshArgs, parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
+import {
+  baseSshArgs,
+  isSbxSshTarget,
+  parseSshResolveOutput,
+  remoteStateKey,
+  runSshCommand,
+} from "./command.ts";
 import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
@@ -342,6 +348,87 @@ describe("ssh command", () => {
         if (isSshCommandError(error)) assert.equal(error.stderr, stderr);
       }),
       Effect.provideService(HostProcess.Platform, platform),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
+  it.effect("identifies sbxctl SSH targets by alias or hostname", () =>
+    Effect.sync(() => {
+      assert.isTrue(
+        isSbxSshTarget({
+          alias: "sbx-mybox",
+          hostname: "127.0.0.1",
+          username: null,
+          port: null,
+        }),
+      );
+      assert.isTrue(
+        isSbxSshTarget({
+          alias: "custom",
+          hostname: "sbx-mybox",
+          username: "root",
+          port: 2222,
+        }),
+      );
+      assert.isFalse(
+        isSbxSshTarget({
+          alias: "devbox",
+          hostname: "devbox.example.com",
+          username: null,
+          port: null,
+        }),
+      );
+    }),
+  );
+
+  it.effect("sets SBX_SSH_NO_WAKE=1 when running SSH commands against an sbx-* target", () => {
+    const envs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (ChildProcess.isStandardCommand(command)) {
+        envs.push(command.options.env);
+      }
+      return Effect.succeed(makeFailedProcess({ stdout: "", stderr: "asleep\n" }));
+    });
+    return runSshCommand(
+      { alias: "sbx-mybox", hostname: "sbx-mybox", username: null, port: null },
+      { remoteCommandArgs: ["echo", "ok"] },
+    ).pipe(
+      Effect.flip,
+      Effect.map(() => {
+        assert.equal(envs[0]?.SBX_SSH_NO_WAKE, "1");
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
+  it.effect("does not set SBX_SSH_NO_WAKE for non-sbx SSH targets", () => {
+    const envs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (ChildProcess.isStandardCommand(command)) {
+        envs.push(command.options.env);
+      }
+      return Effect.succeed(makeFailedProcess({ stdout: "", stderr: "unreachable\n" }));
+    });
+    return runSshCommand(
+      { alias: "devbox", hostname: "devbox.example.com", username: null, port: null },
+      { remoteCommandArgs: ["echo", "ok"] },
+    ).pipe(
+      Effect.flip,
+      Effect.map(() => {
+        assert.isUndefined(envs[0]?.SBX_SSH_NO_WAKE);
+      }),
       Effect.provide(
         Layer.mergeAll(
           NodeServices.layer,

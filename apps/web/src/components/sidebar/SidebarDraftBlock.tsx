@@ -5,7 +5,7 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { BoxIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
   useState,
@@ -22,7 +22,7 @@ import { markdownProseDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { resolveDraftSandboxIndicator } from "../../state/sandbox.logic";
+import { resolveDraftSandboxIndicator, type SandboxSleepState } from "../../state/sandbox.logic";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -35,7 +35,8 @@ import {
   draftSurfaceClassName,
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
-  SANDBOX_BADGE_CLASS_NAME,
+  SandboxBadgeGlyph,
+  sandboxBadgeClassName,
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -131,7 +132,13 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
-  sandboxIndicator?: { readonly isSandbox: boolean; readonly label: string | null } | undefined;
+  sandboxIndicator?:
+    | {
+        readonly isSandbox: boolean;
+        readonly label: string | null;
+        readonly sleepState?: SandboxSleepState | null | undefined;
+      }
+    | undefined;
   isActive: boolean;
   jumpLabel: string | null;
   cardHeight: string;
@@ -250,20 +257,40 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                 render={
                   <span
                     data-testid="sidebar-sandbox-badge"
-                    className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+                    data-sandbox-status={props.sandboxIndicator.sleepState ?? undefined}
+                    className={cn(
+                      sandboxBadgeClassName(props.sandboxIndicator.sleepState),
+                      props.sandboxIndicator.sleepState === "asleep" ||
+                        props.sandboxIndicator.sleepState === "waking"
+                        ? "max-w-36 shrink-0"
+                        : "max-w-24 shrink-0",
+                    )}
                   />
                 }
                 side="top"
                 label={
-                  props.sandboxIndicator.label
-                    ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
-                    : gt`Sandbox`
+                  props.sandboxIndicator.sleepState === "asleep"
+                    ? props.sandboxIndicator.label
+                      ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Asleep`
+                      : gt`Sandbox · Asleep`
+                    : props.sandboxIndicator.sleepState === "waking"
+                      ? props.sandboxIndicator.label
+                        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Waking…`
+                        : gt`Sandbox · Waking…`
+                      : props.sandboxIndicator.label
+                        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
+                        : gt`Sandbox`
                 }
               >
-                <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+                <SandboxBadgeGlyph sleepState={props.sandboxIndicator.sleepState} />
                 <span className="min-w-0 truncate">
                   {props.sandboxIndicator.label ?? gt`Sandbox`}
                 </span>
+                {props.sandboxIndicator.sleepState === "asleep" ? (
+                  <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
+                ) : props.sandboxIndicator.sleepState === "waking" ? (
+                  <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
+                ) : null}
               </SharedTooltipTrigger>
             ) : null}
             <span
@@ -367,6 +394,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   sandboxEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+  sandboxSleepStateByEnvironmentId?: ReadonlyMap<EnvironmentId, SandboxSleepState> | undefined;
+  sandboxSleepStateBySandboxName?: ReadonlyMap<string, SandboxSleepState> | undefined;
   environmentLabelById?: ReadonlyMap<EnvironmentId, string> | undefined;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
@@ -406,6 +435,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           sandboxTarget: session.sandboxTarget,
           isSandboxEnvironment: props.sandboxEnvironmentIds?.has(session.environmentId) ?? false,
           environmentLabel,
+          environmentId: session.environmentId,
+          sleepStateByEnvironmentId: props.sandboxSleepStateByEnvironmentId,
+          sleepStateBySandboxName: props.sandboxSleepStateBySandboxName,
         });
         return (
           <SidebarDraftRow

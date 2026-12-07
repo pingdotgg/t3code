@@ -14,7 +14,16 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentId, ProjectId, SandboxStatusInput, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  BoxIcon,
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  LoaderCircleIcon,
+  MoonIcon,
+  PlusIcon,
+  ScaleIcon,
+} from "lucide-react";
 import {
   type Ref,
   type MouseEvent as ReactMouseEvent,
@@ -36,6 +45,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import { useEnvironmentQueryData } from "../state/query";
 import { sandboxEnvironment } from "../state/sandbox";
+import type { SandboxSleepState } from "../state/sandbox.logic";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -127,6 +137,8 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  isSandboxEnvironment?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   sandboxTarget?: DraftSandboxTarget | undefined;
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
@@ -189,6 +201,8 @@ interface RunContextSelectorProps {
   availableEnvironments: readonly EnvironmentOption[] | undefined;
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
+  isSandbox?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
@@ -213,6 +227,8 @@ const RunContextSelector = memo(function RunContextSelector({
   availableEnvironments,
   showEnvironmentPicker,
   showEnvironmentIndicator,
+  isSandbox = false,
+  sandboxSleepState = null,
   onEnvironmentChange,
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
@@ -270,23 +286,67 @@ const RunContextSelector = memo(function RunContextSelector({
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
     </SharedTooltipTrigger>
   );
+  const effectiveSleepState =
+    showEnvironmentIndicator && isSandbox && !autoEnvironmentLabel
+      ? (sandboxSleepState ?? null)
+      : null;
+  const environmentIconSizeClass = isPanel
+    ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5")
+    : "size-3 shrink-0";
+  const environmentTooltipSuffix =
+    effectiveSleepState === "asleep"
+      ? gt`Asleep`
+      : effectiveSleepState === "waking"
+        ? gt`Waking…`
+        : effectiveSleepState === "awake"
+          ? gt`Awake`
+          : null;
+  const environmentTooltipBase = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
-      label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+      label={
+        environmentTooltipSuffix
+          ? `${environmentTooltipBase} · ${environmentTooltipSuffix}`
+          : environmentTooltipBase
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
         />
+      ) : isSandbox ? (
+        effectiveSleepState === "asleep" ? (
+          <MoonIcon
+            className={cn(
+              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
+              "text-warning-foreground",
+            )}
+            aria-hidden="true"
+          />
+        ) : effectiveSleepState === "waking" ? (
+          <LoaderCircleIcon
+            className={cn(
+              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
+              "animate-spin text-primary",
+            )}
+            aria-hidden="true"
+          />
+        ) : (
+          <BoxIcon
+            className={cn(
+              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
+              "text-primary",
+            )}
+            aria-hidden="true"
+          />
+        )
       ) : (
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
           // Wide machine glyphs need a little more box to match the square row icons.
-          className={
-            isPanel ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5") : "size-3 shrink-0"
-          }
+          className={environmentIconSizeClass}
         />
       )}
     </SharedTooltipTrigger>
@@ -299,6 +359,11 @@ const RunContextSelector = memo(function RunContextSelector({
         {autoEnvironmentLabel ??
           (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel)}
       </ComposerContextLabel>
+      {effectiveSleepState === "asleep" ? (
+        <span className="shrink-0 text-warning-foreground">· {gt`Asleep`}</span>
+      ) : effectiveSleepState === "waking" ? (
+        <span className="shrink-0 text-primary">· {gt`Waking…`}</span>
+      ) : null}
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? workspaceIcon : null}
     </>
@@ -683,6 +748,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   onComposerFocusRequest,
   availableEnvironments,
   onEnvironmentChange,
+  isSandboxEnvironment = false,
+  sandboxSleepState = null,
   trailing,
   sandboxTarget,
   onSandboxTargetChange,
@@ -884,6 +951,8 @@ export const BranchToolbar = memo(function BranchToolbar({
               availableEnvironments={availableEnvironments}
               showEnvironmentPicker={showEnvironmentPicker}
               showEnvironmentIndicator={activeEnvironmentOption !== null}
+              isSandbox={isSandboxEnvironment}
+              sandboxSleepState={sandboxSleepState}
               onEnvironmentChange={onEnvironmentChange}
               effectiveEnvMode={effectiveEnvMode}
               activeWorktreePath={activeWorktreePath}
@@ -984,6 +1053,8 @@ export const BranchToolbar = memo(function BranchToolbar({
                 availableEnvironments={availableEnvironments}
                 showEnvironmentPicker={showEnvironmentPicker}
                 showEnvironmentIndicator={showEnvironmentIndicator}
+                isSandbox={isSandboxEnvironment}
+                sandboxSleepState={sandboxSleepState}
                 onEnvironmentChange={onEnvironmentChange}
                 effectiveEnvMode={effectiveEnvMode}
                 activeWorktreePath={activeWorktreePath}
@@ -1012,6 +1083,8 @@ export const BranchToolbar = memo(function BranchToolbar({
                     envLocked={envLocked}
                     environmentId={environmentId}
                     availableEnvironments={availableEnvironments}
+                    isSandbox={isSandboxEnvironment}
+                    sandboxSleepState={sandboxSleepState}
                     {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                     {...(addTargets.length > 0
                       ? { onAddToMachine: () => onAddToMachine(null) }

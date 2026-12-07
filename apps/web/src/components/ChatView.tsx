@@ -39,7 +39,7 @@ import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
-import { useComposerSend } from "./chat/useComposerSend";
+import { useComposerSend, type WakeSandboxSendRequest } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
@@ -396,7 +396,8 @@ import {
 import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
 import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
-import { useSandboxEnvironmentIds } from "../state/sandbox";
+import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
+import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1462,6 +1463,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch && draftId !== null,
   );
   const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironment?.environmentId ?? null);
+  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironment?.environmentId ?? null);
   const nonSandboxLogicalEnvironments = logicalProjectEnvironments.filter(
     (environment) => !sandboxEnvironmentIds.has(environment.environmentId),
   );
@@ -1577,16 +1579,6 @@ export default function ChatView(props: ChatViewProps) {
         return environment ? [environment] : [];
       })
     : EMPTY_AUTO_UPDATE_ENVIRONMENTS;
-  const systemComposerBannerItems = useSystemComposerBanners({
-    activeEnvironment,
-    activeEnvironmentUnavailable,
-    activeEnvironmentUnavailableState,
-    activeThreadEnvironmentId: activeThread?.environmentId ?? null,
-    serverConfig,
-    hasMultipleRegisteredEnvironments: environments.length > 1,
-    automaticEnvironment,
-    autoUpdateEnvironments,
-  });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
     settings,
@@ -2993,10 +2985,75 @@ export default function ChatView(props: ChatViewProps) {
     currentBranch: localCheckoutBranch,
     repoUrl: activeProjectRepoUrl,
   });
+  const isActiveSandboxEnvironment =
+    activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
+  const activeSandboxSleepState =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.byEnvironmentId.get(activeThread.environmentId) ?? null)
+      : null;
+  const activeSandboxName =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(activeThread.environmentId) ??
+        formatSandboxDisplayLabel(activeEnvironment?.label))
+      : null;
+  const canWakeActiveSandbox =
+    isActiveSandboxEnvironment && activeSandboxName !== null && sandboxHostEnvironmentId !== null;
+  const allowSendWhileSleeping =
+    canWakeActiveSandbox &&
+    (activeSandboxSleepState === "asleep" ||
+      (activeSandboxSleepState === "waking" && sandboxDispatch.canQueuePrompt)) &&
+    !(sandboxDispatch.busy && !sandboxDispatch.canQueuePrompt);
+  const [pendingPostWakeSend, setPendingPostWakeSend] = useState<
+    (WakeSandboxSendRequest & { readonly threadKey: string }) | null
+  >(null);
+  const handleWakeActiveSandbox = useStableCallback(() => {
+    if (!canWakeActiveSandbox || !activeThread) return;
+    void sandboxDispatch.wakeExistingSandbox({
+      sandboxName: activeSandboxName,
+      sandboxEnvironmentId: activeThread.environmentId,
+      hasQueuedPrompt: false,
+    });
+  });
+  const handleWakeSandboxForSend = useStableCallback((request: WakeSandboxSendRequest) => {
+    if (!canWakeActiveSandbox || !activeThread || activeThreadKey === null) return;
+    const wakeThreadKey = activeThreadKey;
+    setPendingPostWakeSend({ threadKey: wakeThreadKey, ...request });
+    void sandboxDispatch
+      .wakeExistingSandbox({
+        sandboxName: activeSandboxName,
+        sandboxEnvironmentId: activeThread.environmentId,
+        hasQueuedPrompt: true,
+      })
+      .then((ok) => {
+        if (!ok) {
+          setPendingPostWakeSend((current) =>
+            current?.threadKey === wakeThreadKey ? null : current,
+          );
+        }
+      });
+  });
+  const handleCancelSandboxDispatch = useStableCallback(() => {
+    setPendingPostWakeSend(null);
+    sandboxDispatch.cancel();
+  });
+  const systemComposerBannerItems = useSystemComposerBanners({
+    activeEnvironment,
+    activeEnvironmentUnavailable,
+    activeEnvironmentUnavailableState,
+    activeThreadEnvironmentId: activeThread?.environmentId ?? null,
+    serverConfig,
+    hasMultipleRegisteredEnvironments: environments.length > 1,
+    automaticEnvironment,
+    autoUpdateEnvironments,
+    activeSandboxSleepState,
+    activeSandboxName,
+    onWakeActiveSandbox: canWakeActiveSandbox ? handleWakeActiveSandbox : undefined,
+    sandboxDispatchBusy: sandboxDispatch.busy,
+  });
   const sandboxSetupBanner = sandboxSetupBannerItem(
     sandboxDispatch.state,
     {
-      onCancel: sandboxDispatch.cancel,
+      onCancel: handleCancelSandboxDispatch,
       onDismiss: sandboxDispatch.dismiss,
     },
     messages,
@@ -3582,6 +3639,7 @@ export default function ChatView(props: ChatViewProps) {
           onSendToSandbox: sandboxDispatch.dispatchPromptToSandbox,
         }
       : {}),
+    onWakeSandboxForSend: allowSendWhileSleeping ? handleWakeSandboxForSend : undefined,
     ensureProviderSignedIn,
   });
 
@@ -3595,6 +3653,29 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
+  const dispatchPostWakeSend = () => {
+    if (pendingPostWakeSend === null) return;
+    const queued = pendingPostWakeSend;
+    setPendingPostWakeSend(null);
+    if (queued.threadKey !== activeThreadKey) return;
+    void onComposerSendStable(
+      undefined,
+      queued.dispatchMode,
+      queued.submissionIntent,
+      queued.directAnnotation,
+      queued.detachedOverride,
+    );
+  };
+  const dispatchPostWakeSendStable = useStableCallback(dispatchPostWakeSend);
+  const postWakeSendReady =
+    pendingPostWakeSend !== null &&
+    (pendingPostWakeSend.threadKey !== activeThreadKey ||
+      (canOperateThread && !activeEnvironmentUnavailable && !sandboxDispatch.busy));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches a queued prompt automatically once a sleeping sandbox finishes waking and reconnects
+  useEffect(() => {
+    if (!postWakeSendReady) return;
+    dispatchPostWakeSendStable();
+  }, [dispatchPostWakeSendStable, postWakeSendReady]);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -4313,6 +4394,7 @@ export default function ChatView(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
+                                allowSendWhileSleeping={allowSendWhileSleeping}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
@@ -4355,7 +4437,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  !canOperateThread && !allowSendWhileSleeping
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4541,6 +4623,8 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  isSandboxEnvironment={isActiveSandboxEnvironment}
+                                  sandboxSleepState={activeSandboxSleepState}
                                   {...(showSandboxContextControl
                                     ? {
                                         sandboxTarget,
@@ -4675,6 +4759,9 @@ export default function ChatView(props: ChatViewProps) {
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={envLocked}
                   availableEnvironments={logicalProjectEnvironments}
+                  isSandboxEnvironment={isActiveSandboxEnvironment}
+                  sandboxSleepState={activeSandboxSleepState}
+                  onWakeSandbox={canWakeActiveSandbox ? handleWakeActiveSandbox : undefined}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&

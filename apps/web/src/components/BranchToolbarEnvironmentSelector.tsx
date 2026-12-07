@@ -4,12 +4,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { PlusIcon, ScaleIcon } from "lucide-react";
+import { BoxIcon, LoaderCircleIcon, MoonIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import { memo } from "react";
 import { T, useGT } from "gt-react";
 
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { type SandboxSleepState } from "../state/sandbox.logic";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Select,
@@ -27,8 +28,36 @@ interface BranchToolbarEnvironmentSelectorProps {
   envLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[];
+  isSandbox?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+}
+
+function EnvironmentStatusGlyph(props: {
+  readonly isAuto: boolean;
+  readonly isSandbox: boolean;
+  readonly sleepState: SandboxSleepState | null;
+  readonly machine: EnvironmentOption["machine"];
+}) {
+  if (props.isAuto) {
+    return <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />;
+  }
+  if (props.isSandbox) {
+    if (props.sleepState === "asleep") {
+      return <MoonIcon className="size-3 shrink-0 text-warning-foreground" aria-hidden="true" />;
+    }
+    if (props.sleepState === "waking") {
+      return (
+        <LoaderCircleIcon
+          className="size-3 shrink-0 animate-spin text-primary"
+          aria-hidden="true"
+        />
+      );
+    }
+    return <BoxIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />;
+  }
+  return <EnvironmentMachineIcon kind={props.machine} className="size-3 shrink-0" />;
 }
 
 // Action values cannot collide with server-minted environment IDs.
@@ -42,6 +71,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   envLocked,
   environmentId,
   availableEnvironments,
+  isSandbox = false,
+  sandboxSleepState = null,
   onEnvironmentChange,
   onAddToMachine,
 }: BranchToolbarEnvironmentSelectorProps) {
@@ -53,6 +84,16 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   );
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
+  const effectiveSleepState =
+    isSandbox && !autoEnvironmentLabel ? (sandboxSleepState ?? null) : null;
+  const baseLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
+  const statusSuffix =
+    effectiveSleepState === "asleep"
+      ? gt`Asleep`
+      : effectiveSleepState === "waking"
+        ? gt`Waking…`
+        : null;
+  const tooltipBaseLabel = statusSuffix ? `${baseLabel} · ${statusSuffix}` : baseLabel;
 
   const environmentItems = [
     ...(onAutoEnvironment
@@ -72,17 +113,29 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       <span
         className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
+        data-sandbox-status={effectiveSleepState ?? undefined}
       >
-        <EnvironmentMachineIcon
-          kind={activeEnvironment?.machine ?? "server"}
-          className="size-3 shrink-0"
+        <EnvironmentStatusGlyph
+          isAuto={Boolean(autoEnvironmentLabel)}
+          isSandbox={isSandbox}
+          sleepState={effectiveSleepState}
+          machine={activeEnvironment?.machine ?? "server"}
         />
         <ComposerContextLabel>{activeEnvironment?.label ?? gt`Run on`}</ComposerContextLabel>
+        {statusSuffix ? (
+          <span
+            className={
+              effectiveSleepState === "asleep"
+                ? "shrink-0 text-warning-foreground"
+                : "shrink-0 text-primary"
+            }
+          >
+            · {statusSuffix}
+          </span>
+        ) : null}
       </span>
     );
-    return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
-    );
+    return <SharedTooltipTrigger render={lockedRow} label={tooltipBaseLabel} />;
   }
 
   return (
@@ -112,22 +165,31 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+            {tooltipBaseLabel}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
-        {autoEnvironmentLabel ? (
-          <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
-        ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
-          />
-        )}
+        <EnvironmentStatusGlyph
+          isAuto={Boolean(autoEnvironmentLabel)}
+          isSandbox={isSandbox}
+          sleepState={effectiveSleepState}
+          machine={activeEnvironment?.machine ?? "server"}
+        />
         <ComposerContextLabel>
           <SelectValue />
         </ComposerContextLabel>
+        {statusSuffix ? (
+          <span
+            className={
+              effectiveSleepState === "asleep"
+                ? "shrink-0 text-warning-foreground"
+                : "shrink-0 text-primary"
+            }
+          >
+            · {statusSuffix}
+          </span>
+        ) : null}
       </SharedTooltipTrigger>
       <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
         <SelectGroup>

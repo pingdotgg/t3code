@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { WifiOffIcon } from "lucide-react";
+import { LoaderCircleIcon, MoonIcon, WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
@@ -20,6 +20,7 @@ import {
   useEnvironmentDisconnectDelay,
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
+import type { SandboxSleepState } from "../../state/sandbox.logic";
 import { serverEnvironment } from "../../state/server";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -52,6 +53,10 @@ interface SystemComposerBannersInput {
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
   readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly activeSandboxSleepState?: SandboxSleepState | null | undefined;
+  readonly activeSandboxName?: string | null | undefined;
+  readonly onWakeActiveSandbox?: (() => void) | undefined;
+  readonly sandboxDispatchBusy?: boolean | undefined;
 }
 
 /**
@@ -68,6 +73,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
     autoUpdateEnvironments,
+    activeSandboxSleepState = null,
+    activeSandboxName = null,
+    onWakeActiveSandbox,
+    sandboxDispatchBusy = false,
   } = input;
   const gt = useGT();
   const messages = useMessages();
@@ -196,10 +205,51 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       !awaitingApproval &&
       (updateRunning || !reconnectWarningGraceElapsed);
     const showUnavailableBanner =
+      !sandboxDispatchBusy &&
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
-    if (showUnavailableBanner) {
+    if (
+      !sandboxDispatchBusy &&
+      activeEnvironmentUnavailableState !== null &&
+      activeSandboxSleepState === "asleep"
+    ) {
+      items.push({
+        id: `sandbox-asleep:${activeEnvironmentUnavailableState.environmentId}`,
+        variant: "default",
+        group: "environment",
+        icon: <MoonIcon className="text-warning-foreground" />,
+        title: activeSandboxName
+          ? gt`Sandbox ${{ sandbox: activeSandboxName }} is asleep`
+          : gt`Sandbox is asleep`,
+        description: gt`Send a message to wake it automatically, or wake it now.`,
+        actions:
+          onWakeActiveSandbox || disconnectAction ? (
+            <>
+              {onWakeActiveSandbox ? (
+                <Button size="xs" variant="outline" onClick={onWakeActiveSandbox}>
+                  {gt`Wake sandbox`}
+                </Button>
+              ) : null}
+              {disconnectAction}
+            </>
+          ) : undefined,
+      });
+    } else if (
+      !sandboxDispatchBusy &&
+      activeEnvironmentUnavailableState !== null &&
+      activeSandboxSleepState === "waking"
+    ) {
+      items.push({
+        id: `sandbox-waking:${activeEnvironmentUnavailableState.environmentId}`,
+        variant: "default",
+        group: "environment",
+        icon: <LoaderCircleIcon className="animate-spin text-primary" />,
+        title: activeSandboxName
+          ? gt`Waking sandbox ${{ sandbox: activeSandboxName }}…`
+          : gt`Waking sandbox…`,
+      });
+    } else if (showUnavailableBanner) {
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
         variant: unavailableConnection.phase === "error" ? "error" : "warning",

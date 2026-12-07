@@ -22,6 +22,7 @@ import {
   BoxIcon,
   CheckIcon,
   ChevronDownIcon,
+  LoaderCircleIcon,
   MoonIcon,
   PlayIcon,
   PlusIcon,
@@ -44,8 +45,14 @@ import {
   invalidateSandboxStatus,
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
+  useSandboxSleepStates,
 } from "../state/sandbox";
-import { extractSandboxNameFromCatalogEntry, isSandboxCatalogEntry } from "../state/sandbox.logic";
+import {
+  extractSandboxNameFromCatalogEntry,
+  formatSandboxDisplayLabel,
+  isSandboxCatalogEntry,
+  type SandboxSleepState,
+} from "../state/sandbox.logic";
 import { readEnvironment } from "../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -150,6 +157,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     sandboxEnvironment.status({ environmentId: sandboxHostEnvironmentId, input: statusInput }),
   );
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
+  const sleepStates = useSandboxSleepStates(sandboxHostEnvironmentId);
   const statusError = AsyncResult.isFailure(statusResult)
     ? thrownErrorMessage(Cause.squash(statusResult.cause), messages)
     : (statusData?.error ?? null);
@@ -249,6 +257,27 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     },
     messages,
   );
+  const activeSandboxName =
+    triggerSummary.kind !== "sandbox-existing"
+      ? null
+      : target.mode === "existing"
+        ? target.sandboxName?.trim() || null
+        : (activeSandboxFromEnvironment?.name ??
+          formatSandboxDisplayLabel(activeSandboxEnvironmentFallback?.label) ??
+          sleepStates.sandboxNameByEnvironmentId.get(environmentId) ??
+          null);
+  const selectedSandboxSleepState: SandboxSleepState | null =
+    triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot
+      ? ((activeSandboxName ? sleepStates.bySandboxName.get(activeSandboxName) : undefined) ??
+        (target.mode === "local" ? sleepStates.byEnvironmentId.get(environmentId) : undefined) ??
+        (triggerSummary.isAwake ? "awake" : "asleep"))
+      : null;
+  const triggerSleepLabel =
+    selectedSandboxSleepState === "asleep"
+      ? gt`Asleep`
+      : selectedSandboxSleepState === "waking"
+        ? gt`Waking…`
+        : null;
 
   const nameValidationMessage =
     target.mode === "new" ? validateDraftSandboxName(target.sandboxName ?? "", messages) : null;
@@ -459,13 +488,16 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
   const triggerGlyph =
     triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot ? (
-      <span
-        aria-hidden="true"
-        className={cn(
-          "size-1.75 shrink-0 rounded-full",
-          triggerSummary.isAwake ? "bg-success" : "bg-muted-foreground/50",
-        )}
-      />
+      selectedSandboxSleepState === "waking" ? (
+        <LoaderCircleIcon
+          className="size-3 shrink-0 animate-spin text-primary"
+          aria-hidden="true"
+        />
+      ) : selectedSandboxSleepState === "asleep" ? (
+        <MoonIcon className="size-3 shrink-0 text-warning-foreground" aria-hidden="true" />
+      ) : (
+        <span aria-hidden="true" className="size-1.75 shrink-0 rounded-full bg-success" />
+      )
     ) : triggerSummary.kind === "sandbox-new" || triggerSummary.kind === "sandbox-existing" ? (
       isPanel ? (
         <BoxIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden="true" />
@@ -528,6 +560,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         label={
           <>
             {triggerSummary.label}
+            {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
@@ -553,12 +586,24 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           data-composer-context-control
           data-sandbox-selector-trigger
           data-sandbox-mode={target.mode}
+          data-sandbox-status={selectedSandboxSleepState ?? undefined}
           className={isPanel ? "w-full active:scale-100" : undefined}
         >
           {triggerGlyph}
           <ComposerContextLabel displayMode={displayMode}>
             {triggerSummary.label}
           </ComposerContextLabel>
+          {triggerSleepLabel ? (
+            <span
+              className={
+                selectedSandboxSleepState === "asleep"
+                  ? "shrink-0 text-warning-foreground"
+                  : "shrink-0 text-primary"
+              }
+            >
+              · {triggerSleepLabel}
+            </span>
+          ) : null}
           {isPanel ? null : (
             <ChevronDownIcon
               aria-hidden="true"

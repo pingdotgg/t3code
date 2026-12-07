@@ -16,7 +16,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
@@ -42,11 +42,13 @@ import {
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
+import type { SandboxSleepState } from "../../state/sandbox.logic";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { LoaderCircleIcon, MoonIcon, SlidersHorizontalIcon } from "lucide-react";
+import { Button } from "../ui/button";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -80,6 +82,9 @@ interface ThreadDetailsPanelProps extends Pick<
   offersWorkspaceModes: boolean;
   envLocked: boolean;
   availableEnvironments: readonly EnvironmentOption[];
+  isSandboxEnvironment?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
+  onWakeSandbox?: (() => void) | undefined;
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
@@ -101,6 +106,7 @@ interface ThreadDetailsPanelProps extends Pick<
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+  const gt = useGT();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -205,19 +211,67 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
-            <BranchToolbar
-              layout="panel"
-              panelSection="workspace"
-              availableEnvironments={props.availableEnvironments}
-              {...(props.onEnvironmentChange
-                ? { onEnvironmentChange: props.onEnvironmentChange }
-                : {})}
-              autoEnvironmentLabel={props.autoEnvironmentLabel}
-              onAutoEnvironment={props.onAutoEnvironment}
-              {...branchToolbarProps}
-              // Workspace modes follow the composer's rule, not this folder's own status.
-              showGitControls={props.offersWorkspaceModes}
-            />
+            <div className="flex w-full flex-col gap-1">
+              <BranchToolbar
+                layout="panel"
+                panelSection="workspace"
+                availableEnvironments={props.availableEnvironments}
+                isSandboxEnvironment={props.isSandboxEnvironment}
+                sandboxSleepState={props.sandboxSleepState}
+                {...(props.onEnvironmentChange
+                  ? { onEnvironmentChange: props.onEnvironmentChange }
+                  : {})}
+                autoEnvironmentLabel={props.autoEnvironmentLabel}
+                onAutoEnvironment={props.onAutoEnvironment}
+                {...branchToolbarProps}
+                // Workspace modes follow the composer's rule, not this folder's own status.
+                showGitControls={props.offersWorkspaceModes}
+              />
+              {props.isSandboxEnvironment &&
+              props.sandboxSleepState !== null &&
+              props.sandboxSleepState !== undefined ? (
+                <div
+                  data-testid="right-panel-sandbox-status"
+                  data-sandbox-status={props.sandboxSleepState}
+                  className="flex min-h-6 items-center justify-between gap-2 px-1.75 text-xs"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    {props.sandboxSleepState === "asleep" ? (
+                      <>
+                        <MoonIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-warning-foreground"
+                        />
+                        <span className="truncate font-medium text-warning-foreground">
+                          {gt`Sandbox asleep`}
+                        </span>
+                      </>
+                    ) : props.sandboxSleepState === "waking" ? (
+                      <>
+                        <LoaderCircleIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 animate-spin text-primary"
+                        />
+                        <span className="truncate text-muted-foreground">{gt`Waking sandbox…`}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="size-2 shrink-0 rounded-full bg-success"
+                        />
+                        <span className="truncate text-muted-foreground">{gt`Sandbox awake`}</span>
+                      </>
+                    )}
+                  </span>
+                  {props.sandboxSleepState === "asleep" && props.onWakeSandbox ? (
+                    <Button type="button" size="xs" variant="outline" onClick={props.onWakeSandbox}>
+                      {gt`Wake`}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : null,
           openIn: show.openIn ? (
             <OpenInPicker

@@ -52,7 +52,9 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  LoaderCircleIcon,
   MessageCircleQuestionIcon,
+  MoonIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -98,7 +100,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { formatSandboxDisplayLabel } from "../../state/sandbox.logic";
+import { formatSandboxDisplayLabel, type SandboxSleepState } from "../../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
@@ -219,8 +221,42 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
-export const SANDBOX_BADGE_CLASS_NAME =
+const SANDBOX_BADGE_CLASS_NAME =
   "inline-flex h-4 items-center gap-1 rounded-sm border border-primary/25 bg-primary/[0.08] px-1.25 font-medium text-2xs leading-none text-primary dark:bg-primary/[0.14]";
+
+const SANDBOX_ASLEEP_BADGE_CLASS_NAME =
+  "inline-flex h-4 items-center gap-1 rounded-sm border border-warning/30 bg-warning-surface px-1.25 font-medium text-2xs leading-none text-warning-foreground";
+
+const SANDBOX_WAKING_BADGE_CLASS_NAME = SANDBOX_BADGE_CLASS_NAME;
+
+export function sandboxBadgeClassName(sleepState: SandboxSleepState | null | undefined): string {
+  switch (sleepState) {
+    case "asleep":
+      return SANDBOX_ASLEEP_BADGE_CLASS_NAME;
+    case "waking":
+      return SANDBOX_WAKING_BADGE_CLASS_NAME;
+    default:
+      return SANDBOX_BADGE_CLASS_NAME;
+  }
+}
+
+export function SandboxBadgeGlyph(props: {
+  readonly sleepState?: SandboxSleepState | null | undefined;
+  readonly className?: string | undefined;
+}) {
+  if (props.sleepState === "asleep") {
+    return <MoonIcon aria-hidden className={cn("size-2.5 shrink-0", props.className)} />;
+  }
+  if (props.sleepState === "waking") {
+    return (
+      <LoaderCircleIcon
+        aria-hidden
+        className={cn("size-2.5 shrink-0 animate-spin", props.className)}
+      />
+    );
+  }
+  return <BoxIcon aria-hidden className={cn("size-2.5 shrink-0", props.className)} />;
+}
 
 function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
@@ -318,6 +354,7 @@ function SidebarThreadTooltip({
   environmentLabel,
   environmentMachine,
   isSandbox = false,
+  sandboxSleepState = null,
   providerEntry,
   providerEntryByInstanceId,
   showInstanceBadge,
@@ -334,6 +371,7 @@ function SidebarThreadTooltip({
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   providerEntry: SidebarProviderEntry | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   showInstanceBadge: boolean;
@@ -384,10 +422,26 @@ function SidebarThreadTooltip({
         ) : null}
         {isSandbox ? (
           <div className="flex min-w-0 items-center gap-2">
-            <BoxIcon className="size-3 shrink-0 stroke-primary" />
+            <SandboxBadgeGlyph
+              sleepState={sandboxSleepState}
+              className={cn(
+                "size-3",
+                sandboxSleepState === "asleep" ? "text-warning-foreground" : "text-primary",
+              )}
+            />
             <div className="min-w-0 truncate text-foreground/85">
               {(() => {
                 const sandboxDisplayLabel = formatSandboxDisplayLabel(environmentLabel);
+                if (sandboxSleepState === "asleep") {
+                  return sandboxDisplayLabel
+                    ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Asleep`
+                    : gt`Sandbox · Asleep`;
+                }
+                if (sandboxSleepState === "waking") {
+                  return sandboxDisplayLabel
+                    ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Waking…`
+                    : gt`Sandbox · Waking…`;
+                }
                 return sandboxDisplayLabel
                   ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
                   : gt`Sandbox`;
@@ -713,6 +767,7 @@ type SidebarThreadRowProps = {
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   project: EnvironmentProject | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
@@ -1028,14 +1083,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : thread.modelSelection.model;
 
   const isSandbox = props.isSandbox === true;
+  const sandboxSleepState = isSandbox ? (props.sandboxSleepState ?? null) : null;
   const sandboxDisplayLabel = isSandbox ? formatSandboxDisplayLabel(props.environmentLabel) : null;
   const environmentDisplayLabel = isSandbox
     ? (sandboxDisplayLabel ?? gt`Sandbox`)
     : props.environmentLabel;
   const environmentTooltipLabel = isSandbox
-    ? sandboxDisplayLabel
-      ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
-      : gt`Sandbox`
+    ? sandboxSleepState === "asleep"
+      ? sandboxDisplayLabel
+        ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Asleep`
+        : gt`Sandbox · Asleep`
+      : sandboxSleepState === "waking"
+        ? sandboxDisplayLabel
+          ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Waking…`
+          : gt`Sandbox · Waking…`
+        : sandboxDisplayLabel
+          ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
+          : gt`Sandbox`
     : props.environmentLabel;
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
@@ -1047,6 +1111,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       environmentLabel={props.environmentLabel}
       environmentMachine={props.environmentMachine}
       isSandbox={isSandbox}
+      sandboxSleepState={sandboxSleepState}
       providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
       showInstanceBadge={showInstanceBadge}
@@ -1450,7 +1515,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 
   const environmentIcon = isSandbox ? (
-    <BoxIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+    sandboxSleepState === "asleep" ? (
+      <MoonIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
+    ) : sandboxSleepState === "waking" ? (
+      <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+    ) : (
+      <BoxIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+    )
   ) : (
     <EnvironmentMachineIcon
       aria-hidden
@@ -1474,6 +1545,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             role="img"
             aria-label={environmentTooltipLabel}
+            data-sandbox-status={isSandbox ? (sandboxSleepState ?? undefined) : undefined}
             className="inline-flex shrink-0 items-center"
           />
         }
@@ -1488,14 +1560,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       render={
         <span
           data-testid="sidebar-sandbox-badge"
-          className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+          data-sandbox-status={sandboxSleepState ?? undefined}
+          className={cn(
+            sandboxBadgeClassName(sandboxSleepState),
+            sandboxSleepState === "asleep" || sandboxSleepState === "waking"
+              ? "max-w-36 shrink-0"
+              : "max-w-24 shrink-0",
+          )}
         />
       }
       side="top"
       label={environmentTooltipLabel}
     >
-      <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+      <SandboxBadgeGlyph sleepState={sandboxSleepState} />
       <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
+      {sandboxSleepState === "asleep" ? (
+        <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
+      ) : sandboxSleepState === "waking" ? (
+        <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
+      ) : null}
     </SharedTooltipTrigger>
   ) : null;
   // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
@@ -1630,8 +1713,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               render={
                 <span
                   data-testid="sidebar-sandbox-badge"
+                  data-sandbox-status={sandboxSleepState ?? undefined}
                   className={cn(
-                    SANDBOX_BADGE_CLASS_NAME,
+                    sandboxBadgeClassName(sandboxSleepState),
                     sidebarRowItemFlexClassName(token, titleStretches),
                   )}
                 />
@@ -1639,8 +1723,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               side="top"
               label={environmentTooltipLabel}
             >
-              <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+              <SandboxBadgeGlyph sleepState={sandboxSleepState} />
               <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
+              {sandboxSleepState === "asleep" ? (
+                <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
+              ) : sandboxSleepState === "waking" ? (
+                <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
+              ) : null}
             </SharedTooltipTrigger>
           );
         }
@@ -2264,6 +2353,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
+  sandboxSleepState?: SandboxSleepState | null | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
   scrollIntoView: boolean;
@@ -2287,12 +2377,23 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const searchIsSandbox = props.isSandbox === true;
+  const searchSandboxSleepState = searchIsSandbox ? (props.sandboxSleepState ?? null) : null;
   const searchSandboxDisplayLabel = searchIsSandbox
     ? (formatSandboxDisplayLabel(props.environmentLabel) ?? gt`Sandbox`)
     : null;
   const searchSandboxTooltipLabel = searchIsSandbox
     ? (() => {
         const displayName = formatSandboxDisplayLabel(props.environmentLabel);
+        if (searchSandboxSleepState === "asleep") {
+          return displayName
+            ? gt`Sandbox · ${{ sandbox: displayName }} · Asleep`
+            : gt`Sandbox · Asleep`;
+        }
+        if (searchSandboxSleepState === "waking") {
+          return displayName
+            ? gt`Sandbox · ${{ sandbox: displayName }} · Waking…`
+            : gt`Sandbox · Waking…`;
+        }
         return displayName ? gt`Sandbox · ${{ sandbox: displayName }}` : gt`Sandbox`;
       })()
     : null;
@@ -2383,6 +2484,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             environmentLabel={props.environmentLabel}
             environmentMachine={props.environmentMachine}
             isSandbox={props.isSandbox}
+            sandboxSleepState={searchSandboxSleepState}
             providerEntry={providerEntry}
             providerEntryByInstanceId={props.providerEntryByInstanceId}
             showInstanceBadge={showInstanceBadge}
@@ -2470,14 +2572,25 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 render={
                   <span
                     data-testid="sidebar-sandbox-badge"
-                    className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+                    data-sandbox-status={searchSandboxSleepState ?? undefined}
+                    className={cn(
+                      sandboxBadgeClassName(searchSandboxSleepState),
+                      searchSandboxSleepState === "asleep" || searchSandboxSleepState === "waking"
+                        ? "max-w-36 shrink-0"
+                        : "max-w-24 shrink-0",
+                    )}
                   />
                 }
                 side="top"
                 label={searchSandboxTooltipLabel}
               >
-                <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+                <SandboxBadgeGlyph sleepState={searchSandboxSleepState} />
                 <span className="min-w-0 truncate">{searchSandboxDisplayLabel}</span>
+                {searchSandboxSleepState === "asleep" ? (
+                  <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
+                ) : searchSandboxSleepState === "waking" ? (
+                  <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
+                ) : null}
               </SharedTooltipTrigger>
             ) : null}
             <span id={`${props.resultId}-pr`} className="contents">

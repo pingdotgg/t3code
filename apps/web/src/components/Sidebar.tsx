@@ -165,7 +165,7 @@ import {
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useSandboxEnvironmentIds } from "../state/sandbox";
+import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -832,6 +832,7 @@ function useSidebarLookups() {
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironmentId);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -880,6 +881,7 @@ function useSidebarLookups() {
     projectGroups,
     environmentLabelById,
     sandboxEnvironmentIds,
+    sandboxSleepStates,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -955,6 +957,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups,
     environmentLabelById,
     sandboxEnvironmentIds,
+    sandboxSleepStates,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -3537,6 +3540,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
                         isSandbox={sandboxEnvironmentIds.has(thread.environmentId)}
+                        sandboxSleepState={
+                          sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null
+                        }
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
@@ -3734,6 +3740,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
                           isSandbox={sandboxEnvironmentIds.has(thread.environmentId)}
+                          sandboxSleepState={
+                            sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null
+                          }
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
@@ -3782,6 +3791,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         projectIconFallbacksByKey={projectIconFallbacksByKey}
                         projectDisplayNameByKey={projectDisplayNameByKey}
                         sandboxEnvironmentIds={sandboxEnvironmentIds}
+                        sandboxSleepStateByEnvironmentId={sandboxSleepStates.byEnvironmentId}
+                        sandboxSleepStateBySandboxName={sandboxSleepStates.bySandboxName}
                         environmentLabelById={environmentLabelById}
                         routeDraftId={routeDraftIdForRows}
                         layout={rowLayout}

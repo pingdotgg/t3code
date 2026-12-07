@@ -20,10 +20,10 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { BoxIcon, FolderGit2Icon, TerminalIcon } from "lucide-react";
+import { BoxIcon, FolderGit2Icon, LoaderCircleIcon, MoonIcon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
-import { useSandboxEnvironmentIds } from "../state/sandbox";
+import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
 import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
@@ -1211,14 +1211,26 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
+  const sandboxSleepStates = useSandboxSleepStates(primaryEnvironmentId);
   const isSandboxThread = sandboxEnvironmentIds.has(thread.environmentId);
+  const sandboxSleepState = isSandboxThread
+    ? (sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
+    : null;
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
   const sandboxName = isSandboxThread ? formatSandboxDisplayLabel(remoteEnvLabel) : null;
   const threadEnvironmentLabel = isSandboxThread
-    ? sandboxName
-      ? gt`Sandbox · ${{ sandbox: sandboxName }}`
-      : gt`Sandbox`
+    ? sandboxSleepState === "asleep"
+      ? sandboxName
+        ? gt`Sandbox · ${{ sandbox: sandboxName }} · Asleep`
+        : gt`Sandbox · Asleep`
+      : sandboxSleepState === "waking"
+        ? sandboxName
+          ? gt`Sandbox · ${{ sandbox: sandboxName }} · Waking…`
+          : gt`Sandbox · Waking…`
+        : sandboxName
+          ? gt`Sandbox · ${{ sandbox: sandboxName }}`
+          : gt`Sandbox`
     : isRemoteThread
       ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
       : null;
@@ -1253,13 +1265,20 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           render={
             <span
               aria-label={threadEnvironmentLabel ?? gt({ context: "machine location" })`Remote`}
+              data-sandbox-status={isSandboxThread ? (sandboxSleepState ?? undefined) : undefined}
               className="inline-flex items-center justify-center"
             />
           }
           label={threadEnvironmentLabel}
         >
           {isSandboxThread ? (
-            <BoxIcon className="size-3 text-primary" />
+            sandboxSleepState === "asleep" ? (
+              <MoonIcon className="size-3 text-warning-foreground" />
+            ) : sandboxSleepState === "waking" ? (
+              <LoaderCircleIcon className="size-3 animate-spin text-primary" />
+            ) : (
+              <BoxIcon className="size-3 text-primary" />
+            )
           ) : (
             <EnvironmentMachineIcon
               kind={remoteMachine}

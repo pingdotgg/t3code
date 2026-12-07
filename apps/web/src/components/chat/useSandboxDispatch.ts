@@ -57,6 +57,7 @@ import {
   streamSandboxEnsure,
   tryReuseConnectedSandboxWorkspace,
   waitForSandboxProvidersSettled,
+  wakeExistingSandboxEnvironment,
 } from "../../state/sandbox";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -1213,6 +1214,83 @@ export function useSandboxDispatch(input: {
       navigate,
     });
 
+  const wakeExistingSandbox = async (wakeInput: {
+    readonly sandboxName: string;
+    readonly sandboxEnvironmentId: EnvironmentId;
+    readonly hasQueuedPrompt?: boolean;
+  }): Promise<boolean> => {
+    if (inFlightRef.current) {
+      if (wakeInput.hasQueuedPrompt) {
+        setState((previous) => ({
+          ...previous,
+          hasQueuedPrompt: true,
+          error: null,
+        }));
+        return true;
+      }
+      return false;
+    }
+    inFlightRef.current = true;
+    launchInFlightRef.current = false;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setState({
+      ...IDLE_SANDBOX_DISPATCH_STATE,
+      phase: "ensuring",
+      stageLabel: m(msg`Waking sandbox ${{ sandbox: wakeInput.sandboxName }}…`),
+      sandboxName: wakeInput.sandboxName,
+      hasQueuedPrompt: Boolean(wakeInput.hasQueuedPrompt),
+    });
+
+    try {
+      await wakeExistingSandboxEnvironment({
+        hostEnvironmentId: environmentId,
+        sandboxName: wakeInput.sandboxName,
+        sandboxEnvironmentId: wakeInput.sandboxEnvironmentId,
+        projectCwd,
+        signal: controller.signal,
+        onEvent: (event) => {
+          setState((previous) => ({
+            ...previous,
+            stageLabel: event.message || previous.stageLabel,
+            logs: appendSandboxLogLine(previous.logs, event.logLine),
+          }));
+        },
+        onStage: (stage, label) => {
+          setState((previous) => ({
+            ...previous,
+            phase: stage,
+            stageLabel: label,
+          }));
+        },
+      });
+      setState(IDLE_SANDBOX_DISPATCH_STATE);
+      return true;
+    } catch (error) {
+      if (isSandboxCancelledError(error) || controller.signal.aborted) {
+        setState(IDLE_SANDBOX_DISPATCH_STATE);
+        return false;
+      }
+      const message = error instanceof Error ? error.message : m(msg("Could not wake sandbox."));
+      setState((previous) => ({
+        ...previous,
+        phase: "error",
+        stageLabel: m(msg("Could not wake sandbox")),
+        hasQueuedPrompt: false,
+        error: message,
+        authRequest: null,
+      }));
+      return false;
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        inFlightRef.current = false;
+        launchInFlightRef.current = false;
+      }
+    }
+  };
+
   return {
     state,
     busy,
@@ -1221,5 +1299,6 @@ export function useSandboxDispatch(input: {
     dismiss,
     dispatchPromptToSandbox,
     launchSandboxNow,
+    wakeExistingSandbox,
   };
 }

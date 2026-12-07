@@ -11,6 +11,7 @@ import {
   createEnvironmentRpcStreamCommand,
   isAtomCommandInterrupted,
   runAtomCommand,
+  selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ModelSelection,
   type ProviderDriverKind,
@@ -30,6 +32,7 @@ import {
   type SandboxEnsureInput,
   type SandboxEntry,
   type SandboxStatusInput,
+  type SandboxStatusResult,
   type ServerProvider,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -39,6 +42,7 @@ import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
+import { useEffect } from "react";
 
 import { repoMatchesSandbox } from "../components/BranchToolbarSandboxSelector.logic";
 import { areSandboxProvidersSettled } from "../components/chat/useSandboxDispatch.logic";
@@ -51,16 +55,25 @@ import { newProjectId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects, waitForProject } from "./entities";
 import { readEnvironmentProviders } from "./environments";
+import { environmentPresentations } from "./presentation";
 import { localEnvironmentIdAtom } from "./primaryEnvironment";
 import { projectEnvironment } from "./projects";
+import { useEnvironmentQuerySelector } from "./query";
 import {
   collectSandboxEnvironmentIds,
+  extractSandboxNameFromCatalogEntry,
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
+  formatSandboxDisplayLabel,
+  isSandboxAsleepErrorMessage,
+  isSandboxCatalogEntry,
   LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
+  resolveSandboxSleepState,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+  type SandboxSleepState,
 } from "./sandbox.logic";
 import { serverEnvironment } from "./server";
+import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 import { waitForAtomValue } from "./waitForAtomValue";
 
@@ -694,6 +707,302 @@ async function linkSandboxProjectToSourceProject(input: {
       [remotePhysicalKey]: sourceLogicalKey,
     },
   });
+}
+
+const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
+const SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS = 15_000;
+const sandboxAsleepStatusRefreshTimestamps = new Map<string, number>();
+
+const wakingSandboxNamesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("sandbox:waking-names"),
+);
+
+function markSandboxWaking(name: string, waking: boolean): void {
+  const trimmed = formatSandboxDisplayLabel(name) ?? name.trim();
+  if (!trimmed) return;
+  const current = appAtomRegistry.get(wakingSandboxNamesAtom);
+  if (current.has(trimmed) === waking) return;
+  const next = new Set(current);
+  if (waking) next.add(trimmed);
+  else next.delete(trimmed);
+  appAtomRegistry.set(wakingSandboxNamesAtom, next);
+}
+
+function useWakingSandboxNames(): ReadonlySet<string> {
+  return useAtomValue(wakingSandboxNamesAtom);
+}
+
+export interface SandboxSleepStateSnapshot {
+  readonly byEnvironmentId: ReadonlyMap<EnvironmentId, SandboxSleepState>;
+  readonly bySandboxName: ReadonlyMap<string, SandboxSleepState>;
+  readonly sandboxNameByEnvironmentId: ReadonlyMap<EnvironmentId, string>;
+}
+
+/**
+ * Combines live connection presentations, local waking overrides, and cached `sbx status` results
+ * into uniform per-environment and per-sandbox sleep states (`awake`, `asleep`, `waking`).
+ */
+export function useSandboxSleepStates(
+  hostEnvironmentId: EnvironmentId | null,
+): SandboxSleepStateSnapshot {
+  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const wakingNames = useWakingSandboxNames();
+  const statusData: SandboxStatusResult | null = useEnvironmentQuerySelector(
+    hostEnvironmentId === null
+      ? null
+      : sandboxEnvironment.status({
+          environmentId: hostEnvironmentId,
+          input: EMPTY_SANDBOX_STATUS_INPUT,
+        }),
+    selectEnvironmentQueryData,
+  );
+
+  const sandboxEntryByName = new Map<string, SandboxEntry>();
+  for (const sandbox of statusData?.sandboxes ?? []) {
+    sandboxEntryByName.set(sandbox.name, sandbox);
+  }
+
+  const sandboxNameByEnvironmentId = new Map<EnvironmentId, string>();
+  const bestPresentationByName = new Map<
+    string,
+    ReturnType<typeof presentations.get> extends infer V ? NonNullable<V> : never
+  >();
+  const recordPresentation = (name: string, envId: EnvironmentId) => {
+    const presentation = presentations.get(envId);
+    if (!presentation) return;
+    const existing = bestPresentationByName.get(name);
+    if (
+      !existing ||
+      (existing.connection.phase !== "connected" && presentation.connection.phase === "connected")
+    ) {
+      bestPresentationByName.set(name, presentation);
+    }
+  };
+
+  for (const [envId, entry] of catalogEntries) {
+    if (!isSandboxCatalogEntry(entry)) continue;
+    const name =
+      extractSandboxNameFromCatalogEntry(entry) ?? formatSandboxDisplayLabel(entry.target.label);
+    if (!name) continue;
+    sandboxNameByEnvironmentId.set(envId, name);
+    recordPresentation(name, envId);
+  }
+
+  for (const sandbox of statusData?.sandboxes ?? []) {
+    const matchedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
+    if (matchedEnvId !== null) {
+      sandboxNameByEnvironmentId.set(matchedEnvId, sandbox.name);
+      recordPresentation(sandbox.name, matchedEnvId);
+    }
+  }
+
+  const knownSandboxNames = new Set<string>([
+    ...sandboxEntryByName.keys(),
+    ...sandboxNameByEnvironmentId.values(),
+    ...wakingNames,
+  ]);
+  const bySandboxName = new Map<string, SandboxSleepState>();
+  for (const name of knownSandboxNames) {
+    const presentation = bestPresentationByName.get(name);
+    const sleepState = resolveSandboxSleepState({
+      sandboxStatus: sandboxEntryByName.get(name)?.status ?? null,
+      connectionPhase: presentation?.connection.phase ?? null,
+      connectionError: presentation?.connection.error ?? null,
+      isWaking: wakingNames.has(name),
+    });
+    if (sleepState !== null) {
+      bySandboxName.set(name, sleepState);
+    }
+  }
+
+  const byEnvironmentId = new Map<EnvironmentId, SandboxSleepState>();
+  let asleepRefreshTarget: string | null = null;
+  for (const [envId, name] of sandboxNameByEnvironmentId) {
+    const presentation = presentations.get(envId);
+    const sandboxStatus = sandboxEntryByName.get(name)?.status ?? null;
+    const sleepState = resolveSandboxSleepState({
+      sandboxStatus,
+      connectionPhase: presentation?.connection.phase ?? null,
+      connectionError: presentation?.connection.error ?? null,
+      isWaking: wakingNames.has(name),
+    });
+    if (sleepState !== null) {
+      byEnvironmentId.set(envId, sleepState);
+    }
+    if (
+      asleepRefreshTarget === null &&
+      presentation?.connection.phase !== "connected" &&
+      isSandboxAsleepErrorMessage(presentation?.connection.error) &&
+      sandboxStatus !== "asleep"
+    ) {
+      asleepRefreshTarget = name;
+    }
+  }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status once when SSH reports a sandbox is asleep
+  useEffect(() => {
+    if (hostEnvironmentId === null || asleepRefreshTarget === null) return;
+    const key = `${hostEnvironmentId}:${asleepRefreshTarget}`;
+    const now = Date.now();
+    const lastRefreshAt = sandboxAsleepStatusRefreshTimestamps.get(key) ?? 0;
+    if (now - lastRefreshAt < SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS) return;
+    sandboxAsleepStatusRefreshTimestamps.set(key, now);
+    invalidateSandboxStatus(hostEnvironmentId, true);
+  }, [hostEnvironmentId, asleepRefreshTarget]);
+
+  return {
+    byEnvironmentId,
+    bySandboxName,
+    sandboxNameByEnvironmentId,
+  };
+}
+
+/**
+ * Wakes an existing sleeping sandbox via `sbx ensure` and reconnects its registered client
+ * environment until the orchestration session is operable again.
+ */
+export async function wakeExistingSandboxEnvironment(input: {
+  readonly hostEnvironmentId: EnvironmentId;
+  readonly sandboxName: string;
+  readonly sandboxEnvironmentId: EnvironmentId;
+  readonly projectCwd?: string | null;
+  readonly onEvent?: (event: SandboxEnsureEvent) => void;
+  readonly onStage?: (stage: "ensuring" | "connecting", label: string) => void;
+  readonly signal?: AbortSignal;
+}): Promise<void> {
+  const {
+    hostEnvironmentId,
+    sandboxName,
+    sandboxEnvironmentId,
+    projectCwd,
+    onEvent,
+    onStage,
+    signal,
+  } = input;
+  throwIfAborted(signal);
+  markSandboxWaking(sandboxName, true);
+  try {
+    onStage?.("ensuring", m(msg`Waking sandbox ${{ sandbox: sandboxName }}…`));
+    const readyEvent = await streamSandboxEnsure({
+      environmentId: hostEnvironmentId,
+      rpcInput: {
+        mode: "existing",
+        name: sandboxName,
+        ...(projectCwd ? { projectCwd } : {}),
+      },
+      ...(onEvent ? { onEvent } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    throwIfAborted(signal);
+
+    onStage?.("connecting", m(msg`Reconnecting to ${{ sandbox: sandboxName }}…`));
+    const currentPhase = appAtomRegistry
+      .get(environmentPresentations.presentationsAtom)
+      .get(sandboxEnvironmentId)?.connection.phase;
+
+    if (currentPhase !== "connected") {
+      if (readyEvent.connection?.kind === "pairing") {
+        const pairResult = await raceWithAbort(
+          runAtomCommand(
+            appAtomRegistry,
+            connectPairing,
+            {
+              pairingUrl: readyEvent.connection.pairingUrl,
+              expectedEnvironmentId: sandboxEnvironmentId,
+            },
+            { label: connectPairing.label, reportFailure: false, reportDefect: true },
+          ),
+          signal,
+        );
+        if (pairResult._tag !== "Success") {
+          if (isAtomCommandInterrupted(pairResult) || signal?.aborted) {
+            throw new SandboxCancelledError({});
+          }
+          throw new Error(
+            thrownErrorMessage(squashAtomCommandFailure(pairResult), m) ??
+              m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+          );
+        }
+      } else {
+        const entry = appAtomRegistry
+          .get(environmentCatalog.catalogValueAtom)
+          .entries.get(sandboxEnvironmentId);
+        const reconnectResult =
+          entry && !entry.enabled
+            ? await raceWithAbort(
+                runAtomCommand(
+                  appAtomRegistry,
+                  environmentCatalog.setEnabled,
+                  { environmentId: sandboxEnvironmentId, enabled: true },
+                  { label: "sandbox:wake:enable", reportFailure: false, reportDefect: true },
+                ),
+                signal,
+              )
+            : await raceWithAbort(
+                runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, sandboxEnvironmentId, {
+                  label: "sandbox:wake:retry",
+                  reportFailure: false,
+                  reportDefect: true,
+                }),
+                signal,
+              );
+        if (reconnectResult._tag !== "Success") {
+          if (isAtomCommandInterrupted(reconnectResult) || signal?.aborted) {
+            throw new SandboxCancelledError({});
+          }
+          throw new Error(
+            thrownErrorMessage(squashAtomCommandFailure(reconnectResult), m) ??
+              m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+          );
+        }
+      }
+    }
+
+    const readyAtom = Atom.make((get) => {
+      const presentation = get(environmentPresentations.presentationsAtom).get(
+        sandboxEnvironmentId,
+      );
+      const status = get(environmentShell.statusAtom(sandboxEnvironmentId));
+      const snapshot = get(environmentShell.stateValueAtom(sandboxEnvironmentId)).snapshot;
+      const config = get(serverEnvironment.configValueAtom(sandboxEnvironmentId));
+      const sessionResult = get(environmentSession.sessionStateAtom(sandboxEnvironmentId));
+      return (
+        presentation?.connection.phase === "connected" &&
+        status === "live" &&
+        Option.isSome(snapshot) &&
+        config !== null &&
+        sessionHasScope(sessionResult, AuthOrchestrationOperateScope)
+      );
+    }).pipe(Atom.withLabel(`sandbox:wake-ready:${sandboxEnvironmentId}`));
+
+    const becameReady = await raceWithAbort(
+      waitForAtomValue({
+        registry: appAtomRegistry,
+        atom: readyAtom,
+        predicate: Boolean,
+        timeoutMs: SANDBOX_ENV_READY_TIMEOUT_MS,
+      }),
+      signal,
+    );
+    if (!becameReady) {
+      throw new Error(
+        m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to wake and reconnect.`),
+      );
+    }
+
+    await waitForSandboxProvidersSettled(sandboxEnvironmentId, signal).catch((error) => {
+      if (isSandboxCancelledError(error) || signal?.aborted) {
+        throw error;
+      }
+      return [];
+    });
+
+    invalidateSandboxStatus(hostEnvironmentId, true);
+  } finally {
+    markSandboxWaking(sandboxName, false);
+  }
 }
 
 export async function waitForSandboxProvidersSettled(
