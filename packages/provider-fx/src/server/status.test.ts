@@ -181,7 +181,11 @@ describe("checkFxProviderStatus", () => {
         "local status --json",
       ]);
       assert.equal(draft.status, "ready");
-      assert.deepEqual(draft.auth, { status: "authenticated", label: "chatgpt subscription" });
+      assert.deepEqual(draft.auth, {
+        status: "authenticated",
+        label: "chatgpt subscription",
+        emailUnavailable: "fx reports no account email.",
+      });
       assert.deepEqual(
         draft.models.map((model) => [model.slug, model.name, model.subProvider]),
         [
@@ -220,7 +224,11 @@ describe("checkFxProviderStatus", () => {
         "grok status --json": status("missing"),
       });
       assert.equal(draft.status, "warning");
-      assert.deepEqual(draft.auth, { status: "authenticated", label: "Codex subscription" });
+      assert.deepEqual(draft.auth, {
+        status: "authenticated",
+        label: "Codex subscription",
+        emailUnavailable: "fx reports no account email.",
+      });
       assert.equal(
         draft.message,
         "fx's default backend, Vercel AI Gateway, is signed out. Pick a model on another backend or sign in.",
@@ -242,6 +250,7 @@ describe("checkFxProviderStatus", () => {
       assert.deepEqual(unreadable.draft.auth, {
         status: "authenticated",
         label: "Codex subscription",
+        emailUnavailable: "fx reports no account email.",
       });
     }),
   );

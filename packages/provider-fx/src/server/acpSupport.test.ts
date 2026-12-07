@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -10,6 +11,7 @@ import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/Pr
 
 import {
   applyFxModelSelection,
+  fxParkedTurnFailure,
   fxPermissionDisposition,
   fxSessionModeForPolicy,
   fxToolCallWasCancelled,
@@ -267,4 +269,65 @@ describe("fx cancellation failures", () => {
       );
     },
   );
+});
+
+// `_meta.fx.modelResponseRecovery` as fx 0.0.18 sends it (`src/acp/types.zig`, `recovery.zig`).
+const recoveryUpdate = (recovery: Record<string, unknown> | null) =>
+  ({
+    sessionId: "fx-session-01",
+    update: {
+      sessionUpdate: "session_info_update",
+      _meta: { fx: { modelResponseRecovery: recovery } },
+    },
+  }) as EffectAcpSchema.SessionNotification;
+
+describe("fx parked turns", () => {
+  const receivedAt = DateTime.makeUnsafe("2026-12-07T20:00:00.000Z");
+
+  it("fails a turn fx parks on an account out of credits as a usage limit", () => {
+    const failure = fxParkedTurnFailure(
+      recoveryUpdate({
+        state: "need_user",
+        attempt: 1,
+        cause: "quota",
+        need: "quota",
+        message: "Out of credits",
+      }),
+      receivedAt,
+    );
+    assert.strictEqual(failure?.class, "usage_limit");
+    assert.strictEqual(failure?.message, "fx: Out of credits");
+    assert.isUndefined(failure?.resetAt);
+  });
+
+  it("carries the reset fx names for a daily limit", () => {
+    const failure = fxParkedTurnFailure(
+      recoveryUpdate({
+        state: "need_user",
+        attempt: 2,
+        cause: "daily_limit",
+        need: "daily_limit",
+        message: "Daily limit reached · resets in 2 h 5 min",
+      }),
+      receivedAt,
+    );
+    assert.strictEqual(failure?.class, "usage_limit");
+    assert.strictEqual(failure?.resetAt, "2026-12-07T22:05:00.000Z");
+  });
+
+  // Captured from fx 0.0.18 against an AI Gateway answering 429: fx keeps retrying on its own.
+  it("leaves fx's own rate-limit retries running", () => {
+    assert.isUndefined(
+      fxParkedTurnFailure(
+        recoveryUpdate({
+          state: "waiting",
+          attempt: 9,
+          cause: "rate_limited",
+          message: "Rate limited · next try in 8s · attempt 9",
+        }),
+        receivedAt,
+      ),
+    );
+    assert.isUndefined(fxParkedTurnFailure(recoveryUpdate(null), receivedAt));
+  });
 });

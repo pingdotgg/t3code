@@ -472,6 +472,14 @@ export interface AcpAdapterV2Flavor {
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
+  /**
+   * A failure the agent parks its turn on until its user acts, such as fx waiting on an account
+   * out of credits. The adapter cancels the prompt and fails the turn with it.
+   */
+  readonly parkedTurnFailure?: (
+    notification: EffectAcpSchema.SessionNotification,
+    receivedAt: DateTime.Utc,
+  ) => OrchestrationV2ProviderFailure | undefined;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
@@ -2071,6 +2079,8 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  /** Set once the agent parked the turn; the cancelled prompt then fails with it. */
+  parkedFailure?: OrchestrationV2ProviderFailure | undefined;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -7642,6 +7652,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           )
             return;
           yield* projectExtractedContextUsage(notification, true);
+          if (
+            flavor.parkedTurnFailure !== undefined &&
+            context !== null &&
+            !context.finalized &&
+            !context.interrupted &&
+            context.parkedFailure === undefined &&
+            context.nativeThreadId === notification.sessionId
+          ) {
+            const parked = flavor.parkedTurnFailure(notification, yield* DateTime.now);
+            if (parked !== undefined) {
+              context.parkedFailure = parked;
+              yield* runtime.cancel.pipe(Effect.ignore({ log: true }));
+            }
+          }
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
           if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
@@ -11383,6 +11407,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   const failure =
                     hiddenFailure?.failure ??
+                    context.parkedFailure ??
                     (context.interrupted
                       ? undefined
                       : stopReasonFailure(result.stopReason, result.error));

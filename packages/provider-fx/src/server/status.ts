@@ -337,6 +337,11 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     gatewayTeam === undefined || baseAuth.status === "unauthenticated"
       ? baseAuth
       : { ...baseAuth, workspaceId: gatewayTeam };
+  // `fx status --json` (fx 0.0.18) names the backend and Vercel team, never the account.
+  const authWithAccount: ServerProviderAuth =
+    auth.status === "authenticated"
+      ? { ...auth, emailUnavailable: "fx reports no account email." }
+      : auth;
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
@@ -360,7 +365,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
   return snapshot(
     settings,
     checkedAt,
-    { installed: true, version, auth, ...probe },
+    { installed: true, version, auth: authWithAccount, ...probe },
     {
       defaultModel,
       backends,
