@@ -3,7 +3,7 @@ import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/u
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
   AuthDiagnosticsReadScope,
-  USAGE_CONTRACT_VERSION,
+  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
   type EnvironmentId,
   type UsageSummary,
   type UsageSummaryInput,
@@ -123,7 +123,8 @@ export function useUsage(
             },
           ],
     );
-    return mergeUsage(answered, USAGE_CONTRACT_VERSION);
+    // No access question here yet, so summaries that leave out unanswered agents surface as mismatches.
+    return mergeUsage(answered, USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS);
   }, [selectedEnvironments]);
 
   const refresh = (nextInput?: UsageSummaryInput) =>
