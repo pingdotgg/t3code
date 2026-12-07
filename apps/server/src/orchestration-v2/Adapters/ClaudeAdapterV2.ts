@@ -1888,6 +1888,16 @@ export const layerQueryRunner: Layer.Layer<
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          // T3 runs the tool call guards for this session, so the same guards wired in Claude's own
+          // settings skip it (they compare the hook's session_id) instead of running twice.
+          ...(guardedSession(sdkOptions.env ?? hostEnvironment, sdkOptions) === undefined
+            ? {}
+            : {
+                T3CODE_GUARDED_SESSION: guardedSession(
+                  sdkOptions.env ?? hostEnvironment,
+                  sdkOptions,
+                ),
+              }),
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
@@ -2674,6 +2684,15 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
+
+/** The native session T3's tool call guards check, when the server runs any. */
+function guardedSession(
+  environment: NodeJS.ProcessEnv,
+  options: { readonly resume?: string | undefined; readonly sessionId?: string | undefined },
+): string | undefined {
+  if ((environment.T3CODE_PRE_TOOL_GUARDS ?? "").trim() === "") return undefined;
+  return options.resume ?? options.sessionId;
+}
 
 // Native subagents start from their task, not this session's system prompt.
 const subagentDeviceInstructions: HookCallback = () =>

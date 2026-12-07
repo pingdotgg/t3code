@@ -45,10 +45,15 @@ const call = (command: string): ToolCallCheck => ({
   tool_input: { command },
 });
 
-const withGuards = (value: string) =>
+const withGuards = (value: string, events?: string) =>
   ToolCallPolicy.layer.pipe(
     Layer.provide(
-      ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_PRE_TOOL_GUARDS: value })),
+      ConfigProvider.layer(
+        ConfigProvider.fromUnknown({
+          T3CODE_PRE_TOOL_GUARDS: value,
+          ...(events === undefined ? {} : { T3CODE_PRE_TOOL_GUARD_EVENTS: events }),
+        }),
+      ),
     ),
     Layer.provide(NodeServices.layer),
   );
@@ -65,13 +70,29 @@ it.effect("a guard's deny reaches the caller with its reason; other calls run", 
 );
 
 // Live clock: the hung call is let through by the real 2 s timeout.
-it.live("a guard that dies or hangs lets the call through and is started again", () =>
-  Effect.gen(function* () {
-    const policy = yield* ToolCallPolicyTag;
-    assert.deepStrictEqual(yield* policy.check(call("exit")), { allow: true });
-    assert.deepStrictEqual(yield* policy.check(call("sleep")), { allow: true });
-    assert.isFalse((yield* policy.check(call("rm -rf /"))).allow);
-  }).pipe(Effect.provide(withGuards(guardPath()))),
+it.live(
+  "a guard that dies or hangs lets the call through, is restarted and reported once per change",
+  () => {
+    const guard = guardPath();
+    const events = NodePath.join(NodePath.dirname(guard), "events.jsonl");
+    return Effect.gen(function* () {
+      const policy = yield* ToolCallPolicyTag;
+      assert.deepStrictEqual(yield* policy.check(call("exit")), { allow: true });
+      assert.deepStrictEqual(yield* policy.check(call("sleep")), { allow: true });
+      assert.isFalse((yield* policy.check(call("rm -rf /"))).allow);
+      const lines = NodeFS.readFileSync(events, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepStrictEqual(
+        lines.map((line) => [line.state, line.provider, line.why]),
+        [
+          ["failed", "claudeAgent", "ended before answering"],
+          ["recovered", "claudeAgent", "answers again"],
+        ],
+      );
+    }).pipe(Effect.provide(withGuards(guard, events)));
+  },
 );
 
 it.effect("no guards configured: every call runs", () =>

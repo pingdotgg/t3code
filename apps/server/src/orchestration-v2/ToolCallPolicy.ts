@@ -1,9 +1,11 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -19,6 +21,8 @@ import {
 } from "@t3tools/provider-core/server/ToolCallPolicy";
 
 const GUARDS_ENV = "T3CODE_PRE_TOOL_GUARDS";
+// A JSON lines file each guard state change is appended to, for whoever watches the guards.
+const EVENTS_ENV = "T3CODE_PRE_TOOL_GUARD_EVENTS";
 // A guard answers from memory; a slower one is stuck, and a stuck guard must not stall every agent.
 const CHECK_TIMEOUT = Duration.seconds(2);
 
@@ -54,6 +58,9 @@ export function parseGuards(value: string): ReadonlyArray<string> | null {
 const requestLine = (id: number, input: ToolCallCheck): string =>
   `${JSON.stringify({ id, ...input })}\n`;
 
+const eventLine = (at: string, change: GuardStateChange): string =>
+  `${JSON.stringify({ at, ...change })}\n`;
+
 const parseReply = (line: string): { id: number; output: unknown } | null => {
   try {
     const value: unknown = JSON.parse(line);
@@ -68,15 +75,27 @@ const parseReply = (line: string): { id: number; output: unknown } | null => {
 /** The guard's output for one call; undefined when it gave none in time or failed. */
 type GuardCheck = (input: ToolCallCheck) => Effect.Effect<unknown>;
 
+/** A guard's health changed: it failed open, or answers again after failing. */
+export interface GuardStateChange {
+  readonly guard: string;
+  readonly state: "failed" | "recovered";
+  readonly provider: string;
+  readonly why: string;
+}
+
+// What a waiting check gets when its guard process ended before answering.
+const GUARD_GONE: unique symbol = Symbol("guard gone");
+
 /**
  * One guard command kept running for the server's life, so a check costs a line written and a
  * line read instead of a process start. It reads one JSON request per line, `{id, ...input}`, and
  * answers each with one line, `{id, output}`, where output is its PreToolUse hook output or null.
  * A guard that exits is started again on the next check.
  */
-const makeGuard = Effect.fnUntraced(function* (
+const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
   command: string,
   report: (message: string) => Effect.Effect<void>,
+  changed: (change: GuardStateChange) => Effect.Effect<void>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverScope = yield* Effect.scope;
@@ -87,7 +106,7 @@ const makeGuard = Effect.fnUntraced(function* (
   const settleAll = Effect.suspend(() => {
     const pending = [...waiting.values()];
     waiting.clear();
-    return Effect.forEach(pending, (deferred) => Deferred.succeed(deferred, undefined), {
+    return Effect.forEach(pending, (deferred) => Deferred.succeed(deferred, GUARD_GONE), {
       discard: true,
     });
   });
@@ -152,6 +171,19 @@ const makeGuard = Effect.fnUntraced(function* (
     ),
   );
 
+  // Reported once per change of state, not on every call while a guard stays broken.
+  let failing = false;
+  const failedOpen = Effect.fn("ToolCallPolicy.guardFailedOpen")(function* (
+    input: ToolCallCheck,
+    why: string,
+  ) {
+    yield* report(`${command} ${why}`);
+    if (failing) return undefined;
+    failing = true;
+    yield* changed({ guard: command, state: "failed", provider: input.provider, why });
+    return undefined;
+  });
+
   const check: GuardCheck = Effect.fn("ToolCallPolicy.guardCheck")(
     function* (input) {
       const guard = yield* running;
@@ -160,16 +192,28 @@ const makeGuard = Effect.fnUntraced(function* (
       waiting.set(id, answer);
       yield* Queue.offer(guard.requests, requestLine(id, input));
       const output = yield* Deferred.await(answer).pipe(Effect.timeoutOption(CHECK_TIMEOUT));
-      if (Option.isSome(output)) return output.value;
-      waiting.delete(id);
-      yield* report(`${command} gave no answer within ${Duration.format(CHECK_TIMEOUT)}`);
-      return undefined;
+      if (Option.isNone(output)) {
+        waiting.delete(id);
+        return yield* failedOpen(input, `gave no answer within ${Duration.format(CHECK_TIMEOUT)}`);
+      }
+      if (output.value === GUARD_GONE) return yield* failedOpen(input, "ended before answering");
+      if (failing) {
+        failing = false;
+        yield* changed({
+          guard: command,
+          state: "recovered",
+          provider: input.provider,
+          why: "answers again",
+        });
+      }
+      return output.value;
     },
-    Effect.catchCause((cause) =>
-      report(`${command} could not run: ${String(Cause.squash(cause)).slice(0, 300)}`).pipe(
-        Effect.as(undefined),
+    (effect, input) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          failedOpen(input, `could not run: ${String(Cause.squash(cause)).slice(0, 300)}`),
+        ),
       ),
-    ),
   );
   return check;
 });
@@ -188,7 +232,24 @@ const make = Effect.gen(function* () {
     },
   });
   const report = (message: string) => Effect.logWarning("tool call guard problem", { message });
-  const guards = yield* Effect.forEach(commands, (command) => makeGuard(command, report));
+  const eventsFile = Option.getOrUndefined(yield* Config.String(EVENTS_ENV).pipe(Config.option));
+  const fileSystem = yield* FileSystem.FileSystem;
+  // A failed-open guard lets calls through unchecked; the events file is where its owner hears of it.
+  const changed = Effect.fn("ToolCallPolicy.guardStateChanged")(function* (
+    change: GuardStateChange,
+  ) {
+    yield* Effect.logError("tool call guard state changed", change);
+    if (eventsFile === undefined) return;
+    const at = DateTime.formatIso(yield* DateTime.now);
+    yield* fileSystem
+      .writeFileString(eventsFile, eventLine(at, change), { flag: "a" })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("tool call guard event not written", { eventsFile, cause }),
+        ),
+      );
+  });
+  const guards = yield* Effect.forEach(commands, (command) => makeGuard(command, report, changed));
 
   const check: ToolCallPolicy["Service"]["check"] = (input) =>
     guards.length === 0
