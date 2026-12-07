@@ -4442,7 +4442,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           span(options) {
             const span = new Tracer.NativeSpan(options);
             const milestone = milestones.get(options.name);
-            if (milestone && buffer === 0) {
+            if (milestone && buffer !== 8000) {
               const end = span.end.bind(span);
               span.end = (...args) => {
                 end(...args);
@@ -4511,7 +4511,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           ],
           {
             beforeResponse: (path) => {
-              if (path === "/api/config" && buffer === 0) return Deferred.await(releaseConfig);
+              if (path === "/api/config" && buffer !== 8000) return Deferred.await(releaseConfig);
               if (path === "/api/model" && buffer === 0 && !heldModelResponse) {
                 heldModelResponse = true;
                 return Deferred.await(releaseOlderModel);
@@ -4546,6 +4546,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           assert(completed?.type === "provider_turn.updated");
           return completed.providerTurn.tokenUsage?.autoCompactThreshold;
         });
+        if (change === "reconnect") yield* Queue.take(modelReadsEnded);
         const threshold = yield* completeTurn();
         if (change === "config update") {
           yield* Queue.take(modelReadsEnded);
@@ -4557,7 +4558,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           yield* Queue.take(configReadsEnded);
           yield* Queue.take(configReadsEnded);
         } else {
-          assert.equal(threshold, 80000);
+          assert.equal(threshold, 88000);
+          assert.equal(yield* Queue.size(configReadsEnded), 0);
+          yield* Deferred.succeed(releaseConfig, undefined);
+          yield* Queue.take(configReadsEnded);
         }
         assert.equal(yield* completeTurn(), change === "config update" ? 96000 : 80000);
       }),
