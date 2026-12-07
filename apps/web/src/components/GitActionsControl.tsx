@@ -60,6 +60,7 @@ import {
   type DefaultBranchConfirmableAction,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
+  resolveUncommittedTotals,
   resolveDefaultBranchActionDialogCopy,
   resolveFeatureBranchUnavailableReason,
   resolveGitActionProgressPresentation,
@@ -108,6 +109,7 @@ import { reviewEnvironment } from "~/state/review";
 import {
   branchChangesStatusRevision,
   revisionedQuery,
+  workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   selectThreadBranchBaseRef,
@@ -1099,6 +1101,38 @@ function CheckoutGitActionsControl({
     gitStatusForActions,
     changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
   );
+  // Same input as the Diff panel's "Uncommitted" query, so both read one cached result; unlike
+  // the status totals it counts the lines of untracked files.
+  const uncommittedStatusRevision = workingTreeStatusRevision(gitStatusForActions) ?? null;
+  const uncommittedPreview = useEnvironmentQuery(
+    showChanges &&
+      isRepo &&
+      canReadFiles &&
+      resolvedChangesTotals?.baseRef != null &&
+      uncommittedStatusRevision !== null &&
+      activeEnvironmentId !== null &&
+      gitCwd !== null
+      ? revisionedQuery(
+          reviewEnvironment.diffPreview({
+            environmentId: activeEnvironmentId,
+            input: {
+              cwd: gitCwd,
+              ...(changesBaseRef ? { baseRef: changesBaseRef } : {}),
+              ignoreWhitespace,
+              metadataOnly: true,
+              sourceKind: "working-tree",
+            },
+          }),
+          workspaceMutationId,
+          { detail: uncommittedStatusRevision },
+        )
+      : null,
+  );
+  const uncommittedTotals = resolveUncommittedTotals(
+    gitStatusForActions,
+    resolvedChangesTotals,
+    uncommittedPreview.data?.sources.find((source) => source.kind === "working-tree"),
+  );
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseLabel = resolvedChangesTotals
@@ -1811,6 +1845,18 @@ function CheckoutGitActionsControl({
                 >
                   -{formatDiffCount(changesTotals.deletions)}
                 </span>
+                {uncommittedTotals ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <span className="pointer-events-auto flex items-baseline gap-1 text-muted-foreground" />
+                    }
+                    label={gt`Uncommitted (working tree vs HEAD, including untracked files)`}
+                  >
+                    <span aria-hidden>·</span>
+                    <span>+{formatDiffCount(uncommittedTotals.insertions)}</span>
+                    <span>-{formatDiffCount(uncommittedTotals.deletions)}</span>
+                  </SharedTooltipTrigger>
+                ) : null}
               </span>
             </span>
           </TooltipTrigger>

@@ -1,10 +1,11 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import { type ReviewDiffPreviewSource, type VcsStatusResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
+  resolveUncommittedTotals,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
   getMenuActionDisabledReason,
@@ -222,6 +223,53 @@ describe("resolveChangesTotals", () => {
         }),
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
+    );
+  });
+});
+
+describe("resolveUncommittedTotals", () => {
+  const branchTotals = {
+    insertions: 900,
+    deletions: 40,
+    baseRef: "origin/development",
+    breakdown: null,
+  };
+
+  it("is null when the row already shows uncommitted totals", () => {
+    const dirty = status({ workingTree: { files: [], insertions: 5, deletions: 1 } });
+    assert.isNull(resolveUncommittedTotals(dirty, { ...branchTotals, baseRef: null }));
+  });
+
+  it("is null when nothing is uncommitted", () => {
+    assert.isNull(resolveUncommittedTotals(status(), branchTotals));
+  });
+
+  it("falls back to the status working tree totals", () => {
+    const dirty = status({ workingTree: { files: [], insertions: 5, deletions: 1 } });
+    assert.deepEqual(resolveUncommittedTotals(dirty, branchTotals), {
+      insertions: 5,
+      deletions: 1,
+    });
+  });
+
+  it("prefers the working-tree preview, which counts untracked files", () => {
+    const dirty = status({ workingTree: { files: [], insertions: 5, deletions: 1 } });
+    assert.deepEqual(
+      resolveUncommittedTotals(dirty, branchTotals, {
+        id: "working-tree",
+        kind: "working-tree",
+        title: "Uncommitted",
+        baseRef: "HEAD",
+        headRef: null,
+        diff: "",
+        diffHash: "h",
+        truncated: false,
+        files: [
+          { path: "a.ts", previousPath: null, additions: 5, deletions: 1 },
+          { path: "new.ts", previousPath: null, additions: 20, deletions: 0 },
+        ],
+      } as ReviewDiffPreviewSource),
+      { insertions: 25, deletions: 1 },
     );
   });
 });

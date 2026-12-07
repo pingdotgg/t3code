@@ -687,6 +687,34 @@ export type ChangesLineTotals = {
   readonly breakdown: PullRequestChangeBreakdown;
 };
 
+/**
+ * Uncommitted totals (working tree vs HEAD) shown next to a branch comparison, so the row reads
+ * both what the branch brings and what is not committed yet. `null` when the row already shows
+ * uncommitted totals or nothing is uncommitted. The working-tree preview counts the lines of
+ * untracked files; the status fallback lists them as 0/0.
+ */
+export function resolveUncommittedTotals(
+  status: VcsStatusResult | null | undefined,
+  shown: ChangesLineTotals | null,
+  workingTreePreview?: ReviewDiffPreviewSource | null,
+): { readonly insertions: number; readonly deletions: number } | null {
+  if (!shown || shown.baseRef === null) return null;
+  let insertions = 0;
+  let deletions = 0;
+  if (workingTreePreview?.files) {
+    for (const file of workingTreePreview.files) {
+      insertions += file.additions;
+      deletions += file.deletions;
+    }
+  } else if (status) {
+    insertions = status.workingTree.insertions;
+    deletions = status.workingTree.deletions;
+  } else {
+    return null;
+  }
+  return insertions > 0 || deletions > 0 ? { insertions, deletions } : null;
+}
+
 // `branchChanges ?? workingTree` treats `{0,0}` as present, so a zero branch total hid a dirty
 // working tree and the Changes row read +0 while Diff still showed the work.
 // The Diff panel's branch comparison wins when it has file stats, so a remembered base or
