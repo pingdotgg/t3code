@@ -153,6 +153,12 @@ const appServices = (options: AppTestOptions) =>
 export const makeTest = (options: AppTestOptions = {}) =>
   appServices(options).pipe(Layer.provideMerge(testHost));
 
+/**
+ * `makeTest`'s services and memory Router without a test host, for browser tests that mount
+ * the app with `BrowserHost` into a real page.
+ */
+export const makeBrowser = (options: AppTestOptions = {}) => appServices(options);
+
 /** `makeTest`, with `overrides` replacing any of its services; they may read the others. */
 export const makeTestWith = <A, E, R>(options: AppTestOptions, overrides: Layer.Layer<A, E, R>) =>
   overrides.pipe(Layer.provideMerge(appServices(options)), Layer.provideMerge(testHost));
