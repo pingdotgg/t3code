@@ -21,6 +21,12 @@ import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import {
+  isGenericCommandApprovalDetail,
+  resolveApprovalItemCommandDetail,
+  resolvePendingApprovalDetail,
+} from "./threadRequests.halo.ts";
+export { isGenericCommandApprovalDetail, resolveApprovalItemCommandDetail };
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -526,11 +532,12 @@ export function derivePendingThreadRequests(
     const item = projection.turnItems.findLast(
       (candidate) => candidate.type === "approval_request" && candidate.requestId === request.id,
     );
+    const detail = resolvePendingApprovalDetail(request, item, projection.turnItems);
     approvals.push({
       requestId: request.id,
       requestKind: request.kind,
       createdAt: DateTime.formatIso(request.createdAt),
-      ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
+      ...(detail ? { detail } : {}),
       ...(item?.type === "approval_request" && item.reason ? { reason: item.reason } : {}),
       ...(item?.type === "approval_request" && item.fullAccessOverride
         ? { fullAccessOverride: item.fullAccessOverride }

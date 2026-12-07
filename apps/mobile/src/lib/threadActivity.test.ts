@@ -2985,6 +2985,39 @@ it.each([false, true])(
   },
 );
 
+it("uses the command icon and resolves generic command approval prompts from sibling command_execution items", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const nativeRef = {
+    driver: ProviderDriverKind.make("antigravity"),
+    nativeId: "tool-cmd-1",
+    strength: "weak" as const,
+  };
+  const cmd: OrchestrationV2TurnItem = {
+    ...base("cmd-1", at, 1),
+    type: "command_execution",
+    status: "running",
+    completedAt: null,
+    nativeItemRef: nativeRef,
+    input: "git push origin main",
+  };
+  const approval: OrchestrationV2TurnItem = {
+    ...base("approval-1", at, 2),
+    type: "approval_request",
+    status: "waiting",
+    completedAt: null,
+    nativeItemRef: nativeRef,
+    requestId: RuntimeRequestId.make("approval-1"),
+    requestKind: "command",
+    prompt: "Ran command",
+  };
+  const feed = buildThreadFeed([projected(cmd, 0), projected(approval, 1)]);
+  const activity = feed
+    .flatMap((row) => (row.type === "activity-group" ? row.activities : []))
+    .find((entry) => entry.projectedItem.item.type === "approval_request");
+  expect(activity?.icon).toBe("command");
+  expect(activity?.detail).toBe("git push origin main");
+});
+
 it.each([
   { provider: "antigravity", phase: undefined },
   { provider: "claudeAgent", phase: undefined },

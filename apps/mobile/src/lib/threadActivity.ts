@@ -1,6 +1,8 @@
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
+import {
+  isGenericCommandApprovalDetail,
+  resolveApprovalItemCommandDetail,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
 import {
@@ -381,6 +383,7 @@ const projectedEntriesCache = new WeakMap<
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
+    readonly resolvedApprovalPrompt?: string | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
 >();
@@ -625,7 +628,15 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "web_search":
       return "globe";
     case "approval_request":
-      return item.requestKind === "permission" ? "lock" : "message";
+      return item.requestKind === "command"
+        ? "command"
+        : item.requestKind === "file-change"
+          ? "edit"
+          : item.requestKind === "file-read"
+            ? "eye"
+            : item.requestKind === "permission"
+              ? "lock"
+              : "message";
     case "user_input_request":
     case "user_message":
     case "assistant_message":
@@ -1104,8 +1115,12 @@ function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,
   resolve: MessageResolver,
+  resolvedApprovalPrompt?: string,
 ): ThreadFeedActivity {
-  const item = row.item;
+  const item =
+    resolvedApprovalPrompt !== undefined && row.item.type === "approval_request"
+      ? { ...row.item, prompt: resolvedApprovalPrompt }
+      : row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const summary = itemSummary(item, toolPresentation, resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
@@ -3357,6 +3372,7 @@ export function buildThreadFeed(
       compactedRunIds.add(item.runId);
     }
   }
+  let allTurnItems: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row = visibleTurnItems[index]!;
     const item = row.item;
@@ -3391,8 +3407,21 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const resolvedApprovalPrompt =
+      item.type === "approval_request" &&
+      item.requestKind === "command" &&
+      isGenericCommandApprovalDetail(item.prompt)
+        ? resolveApprovalItemCommandDetail(
+            item,
+            (allTurnItems ??= visibleTurnItems.map((candidate) => candidate.item)),
+          )
+        : undefined;
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      cached.resolvedApprovalPrompt === resolvedApprovalPrompt
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3473,7 +3502,7 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve);
+    const activity = toFeedActivity(row, attemptId, resolve, resolvedApprovalPrompt);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3492,7 +3521,12 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, {
+      attemptId,
+      locale,
+      ...(resolvedApprovalPrompt !== undefined ? { resolvedApprovalPrompt } : {}),
+      entries: rowEntries,
+    });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
