@@ -635,6 +635,36 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
+it("finds text in a rendered Markdown attachment while focus is on the panel header", async () => {
+  const file = new Blob(
+    ["# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n"],
+    { type: "text/markdown" },
+  );
+  await using screen = await render(
+    <div data-preview-panel-mode="inline">
+      <AttachmentFilePreview
+        name="notes.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("A second quartermaster waits.")).toBeVisible();
+  // Where focus is after "Show rendered markdown": on the header, outside the rendered text.
+  (screen.getByRole("button", { name: "Show markdown source" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const find = screen.getByRole("searchbox", { name: "Find in file" });
+  await expect.element(find).toHaveFocus();
+  // The first match starts in bold text and ends outside it.
+  await userEvent.keyboard("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(find).not.toBeInTheDocument();
+});
+
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
