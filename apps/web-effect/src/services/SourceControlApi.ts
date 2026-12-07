@@ -20,6 +20,7 @@ import {
   type IssueListResult,
   type IssueReactionInput,
   type IssueRef,
+  type IssueCandidatesInput,
   type IssueScopeRef,
   type IssueSetStateInput,
   type IssueTemplateList,
@@ -334,7 +335,7 @@ export class SourceControlApi extends Context.Service<
     readonly issueDetail: Scoped<IssueRef, IssueDetail>;
     readonly issueComments: Scoped<IssueCommentsPageInput, IssueCommentsPage>;
     readonly issueTemplates: Scoped<IssueScopeRef, IssueTemplateList>;
-    readonly issueCandidates: Scoped<IssueScopeRef, IssueCandidates>;
+    readonly issueCandidates: Scoped<IssueCandidatesInput, IssueCandidates>;
     readonly createIssue: Scoped<IssueCreateInput, IssueCreateResult>;
     readonly commentOnIssue: Scoped<IssueCommentInput, void>;
     readonly updateIssue: Scoped<IssueUpdateInput, void>;
@@ -579,7 +580,7 @@ const make = Effect.gen(function* () {
     issueTemplates: run("issueTemplates", (c, i: IssueScopeRef) =>
       c[WS_METHODS.issuesTemplates](i),
     ),
-    issueCandidates: run("issueCandidates", (c, i: IssueScopeRef) =>
+    issueCandidates: run("issueCandidates", (c, i: IssueCandidatesInput) =>
       c[WS_METHODS.issuesCandidates](i),
     ),
     createIssue: run("createIssue", (c, i: IssueCreateInput) => c[WS_METHODS.issuesCreate](i)),

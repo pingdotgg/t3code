@@ -1,5 +1,6 @@
 import { Command, Component, Query, Router } from "effect/ui";
 import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   IssueCandidates,
   IssueInvolvement,
   IssueListSort,
@@ -321,9 +322,36 @@ export class GetIssueCandidates extends Query.Service<GetIssueCandidates>()(
   );
 }
 
+/** apps/web's assignee search: one scope's tracker asked for people matching `query`, such as an email. */
+export class SearchIssueAssignees extends Query.Service<SearchIssueAssignees>()(
+  "issues/SearchIssueAssignees",
+  {
+    args: { ...IssueScopeArgs.fields, query: Schema.String },
+    success: IssueCandidates,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) =>
+        ({ query, ...scope }) =>
+          api.issueCandidates({ ...toIssueScopeRef(scope), query }),
+    ),
+  );
+}
+
+/** What the trackers' people search is asked: the typed text, unless it is too long to send. */
+export function assigneeSearchQuery(typed: string): string {
+  const trimmed = typed.trim();
+  return trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+}
+
 /**
  * apps/web's issueFilterLabelChoices / issueFilterAssigneeChoices: picks the tracker didn't offer
  * lead, so they can still be seen and cleared; then what matches the submenu's search, 30 at most.
+ * What a tracker's own search `found` matches whatever was typed, such as an email.
  */
 export function issueFilterChoices<A>(
   known: ReadonlyArray<A>,
@@ -332,13 +360,22 @@ export function issueFilterChoices<A>(
   keyOf: (choice: A) => string,
   fieldsOf: (choice: A) => ReadonlyArray<string | null | undefined>,
   missing: (key: string) => A,
+  found: ReadonlyArray<A> = [],
 ): ReadonlyArray<A> {
   const needle = query.trim().toLowerCase();
   const knownKeys = new Set(known.map(keyOf));
-  return [...[...new Set(picked)].filter((key) => !knownKeys.has(key)).map(missing), ...known]
+  const foundKeys = new Set(found.map(keyOf));
+  return [
+    ...[...new Set(picked)]
+      .filter((key) => !knownKeys.has(key) && !foundKeys.has(key))
+      .map(missing),
+    ...known,
+    ...found.filter((choice) => !knownKeys.has(keyOf(choice))),
+  ]
     .filter(
       (choice) =>
         needle.length === 0 ||
+        foundKeys.has(keyOf(choice)) ||
         fieldsOf(choice).some((field) => field?.toLowerCase().includes(needle)),
     )
     .slice(0, 30);

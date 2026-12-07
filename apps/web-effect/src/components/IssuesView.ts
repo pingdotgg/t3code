@@ -56,6 +56,7 @@ import {
 import { IssueDetailPanel, PaletteLinkedThreads } from "./issue/IssueDetailPanel.ts";
 import {
   activeFilterCount,
+  assigneeSearchQuery,
   CLEAR_FILTERS,
   entryRef,
   listArgsOf,
@@ -65,6 +66,7 @@ import {
   ListIssues,
   pickFilter,
   RefreshIssues,
+  SearchIssueAssignees,
   selectedOf,
   selectPatch,
   visibleIssues,
@@ -425,6 +427,24 @@ export const IssuesView = Html.component({
             }),
       restore: false,
     },
+    // apps/web asks the trackers that search people for the typed text, once typing pauses.
+    peopleSearch: {
+      queryMany: SearchIssueAssignees,
+      debounce: "250 millis",
+      args: ($) => {
+        const query =
+          $.model.optionSearch.group === "assignee"
+            ? assigneeSearchQuery($.model.optionSearch.typed)
+            : "";
+        if (query.length === 0) return [];
+        return $.queries.candidates.flatMap(({ args, result }) =>
+          AsyncResult.isSuccess(result) && result.value.assigneeSearch === true
+            ? [{ ...args, query }]
+            : [],
+        );
+      },
+      restore: false,
+    },
     // apps/web's issuesSupportedAtom reads each environment's server config.
     configs: {
       queryMany: LiveServerConfig,
@@ -777,6 +797,25 @@ export const IssuesView = Html.component({
       );
       const typedIn = (group: string) =>
         model.optionSearch.group === group ? model.optionSearch.typed : "";
+      const peopleQuery = assigneeSearchQuery(typedIn("assignee"));
+      const peopleSearch = h.queries.peopleSearch.filter(({ args }) => args.query === peopleQuery);
+      const searchedPeople = uniqueBy(
+        peopleSearch.flatMap(({ result }) =>
+          AsyncResult.isSuccess(result)
+            ? result.value.assignees.map((actor) => ({
+                login: actor.login,
+                name: actor.name ?? null,
+              }))
+            : [],
+        ),
+        (actor) => actor.login,
+      );
+      const peopleSearching = peopleSearch.some(
+        ({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result),
+      );
+      const peopleSearchFailed =
+        peopleSearch.length > 0 &&
+        peopleSearch.every(({ result }) => AsyncResult.isFailure(result));
       const pickedLabels = search.label ?? [];
       const labelChoices = issueFilterChoices(
         knownLabels,
@@ -793,7 +832,9 @@ export const IssuesView = Html.component({
         (actor) => actor.login,
         (actor) => [actor.login, actor.name],
         (login) => ({ login, name: null }),
+        searchedPeople,
       );
+      const peopleBusy = candidatesBusy || peopleSearching;
       const peopleTruncated = candidateAnswers.some((answer) => answer.truncated);
       const filterCount = activeFilterCount(search);
       const filtered = filterCount > 0 || needle.length > 0;
@@ -1016,9 +1057,9 @@ export const IssuesView = Html.component({
           search: {
             query: typedIn("assignee"),
             placeholder: m(msg("Search people")),
-            busy: candidatesBusy,
+            busy: peopleBusy,
             empty:
-              peopleChoices.length === 0 && !candidatesBusy && candidatesFailed
+              peopleChoices.length === 0 && !peopleBusy && (candidatesFailed || peopleSearchFailed)
                 ? m(msg("The people could not be read"))
                 : peopleTruncated
                   ? m(msg("More people exist than are listed here."))
@@ -1487,6 +1528,7 @@ export const IssuesView = Html.component({
   .pipe(
     Component.provide(RefreshIssues.layer),
     Component.provide(GetIssueCandidates.layer),
+    Component.provide(SearchIssueAssignees.layer),
     Component.provide(LiveServerConfig.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide([ShowNativeMenu.layer, RememberClosedViews.layer]),
