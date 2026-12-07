@@ -9,7 +9,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
 - **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
-- **Dictation language (iOS)**: On-device dictation follows your preferred languages in **Settings → General → Language & Region**. To dictate in another one, such as Brazilian Portuguese, pick it under **Settings → Voice → Dictation language**. Android always uses the device language.
+- **Dictation language (iOS)**: On-device dictation follows your preferred languages in **Settings → General → Language & Region**. To dictate in another one, such as Brazilian Portuguese, set **Settings → Voice → Transcribe on** to **This device**, then pick it under **Dictation language**. On-device dictation on Android always uses the device language.
 
 ## Set up a local transcription model
 

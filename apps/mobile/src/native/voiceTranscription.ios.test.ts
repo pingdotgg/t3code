@@ -177,7 +177,6 @@ describe("getLocalVoiceTranscriber", () => {
     },
   );
 
-
   it("keeps the device-language message when the device offers a single language", async () => {
     useLanguages(["en-US"], "en-US");
     mocks.prepare.mockResolvedValue(null);
