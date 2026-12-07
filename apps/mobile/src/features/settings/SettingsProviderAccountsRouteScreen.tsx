@@ -35,7 +35,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccount, ClaudeAccount, useClaudeAccountRemoval } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -160,6 +160,8 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+  const mutateInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
+  const { removable, confirmRemove } = useClaudeAccountRemoval(environment, provider);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
@@ -312,8 +314,21 @@ function ProviderAccount({
       ],
     );
   }
+  function removeAccount() {
+    confirmRemove(() => {
+      void run(() =>
+        mutateInstance({
+          environmentId,
+          input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
+        }),
+      );
+    });
+  }
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
+    else if (id === "removeAccount") {
+      if (!disabled && !active) removeAccount();
+    }
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
@@ -351,6 +366,16 @@ function ProviderAccount({
             title: gt`Sign out`,
             image: "rectangle.portrait.and.arrow.right",
             attributes: { destructive: true, disabled: disabled || state === null },
+          },
+        ]
+      : []),
+    ...(removable
+      ? [
+          {
+            id: "removeAccount",
+            title: gt`Remove`,
+            image: "trash",
+            attributes: { destructive: true, disabled: disabled || active },
           },
         ]
       : []),

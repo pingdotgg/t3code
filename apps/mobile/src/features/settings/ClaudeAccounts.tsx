@@ -23,6 +23,7 @@ import { Menu } from "../../components/ui/Menu";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  CLAUDE_DRIVER,
   claudeConfigDir,
   DEFAULT_CLAUDE_INSTANCE_ID,
   planClaudeAccountSave,
@@ -64,6 +65,30 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
+/** A named Claude instance can be removed, whether or not its server offers in-app sign-in. */
+export function useClaudeAccountRemoval(environment: SettingsTarget, provider: ServerProvider) {
+  const gt = useGT();
+  const name = provider.displayName ?? "Claude";
+  const removable =
+    provider.driver === CLAUDE_DRIVER &&
+    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
+    !isManagedSettingPath(
+      environment.serverConfig.managedPolicy,
+      `providerInstances.${provider.instanceId}`,
+    );
+  function confirmRemove(onRemove: () => void) {
+    Dialog.alert(
+      gt`Remove ${{ account: name }}?`,
+      gt`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Remove`, style: "destructive", onPress: onRemove },
+      ],
+    );
+  }
+  return { removable, confirmRemove };
+}
+
 export function ClaudeAccount({
   environment,
   provider,
@@ -77,6 +102,7 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+  const { removable, confirmRemove } = useClaudeAccountRemoval(environment, provider);
   const status = !provider.enabled
     ? gt`Turned off`
     : provider.auth.status === "authenticated"
@@ -86,12 +112,6 @@ export function ClaudeAccount({
         : !provider.installed
           ? gt`Not installed`
           : null;
-  const removable =
-    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${provider.instanceId}`,
-    );
   const actions: MenuAction[] = [
     { id: "edit", title: gt`Edit`, image: "pencil" },
     ...(removable
@@ -106,20 +126,9 @@ export function ClaudeAccount({
       : []),
   ];
   function remove() {
-    Dialog.alert(
-      gt`Remove ${{ account: name }}?`,
-      gt`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Remove`,
-          style: "destructive",
-          onPress: () => {
-            void run({ operation: "remove", instanceId: provider.instanceId });
-          },
-        },
-      ],
-    );
+    confirmRemove(() => {
+      void run({ operation: "remove", instanceId: provider.instanceId });
+    });
   }
   return (
     <View className="border-t border-border-subtle">
