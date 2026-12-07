@@ -168,6 +168,9 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
         creationSource: str(message.creationSource),
         senderThreadId: str(message.senderThreadId),
         scheduledTaskId: str(message.scheduledTaskId),
+        // The user's own words come as a human_message line; any other starter's text names
+        // what woke the turn (a turn check, another session, a scheduled task).
+        ...(str(message.createdBy) === "user" ? {} : { text: str(message.text)?.slice(0, 2000) }),
       },
       providerTurns: providerTurns.map((row) => {
         const turn = parse(row.payload);
