@@ -253,3 +253,45 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
   "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");
+
+it("a file browsed to replaces the last one's preview tab until that tab is kept", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true);
+  const tabs = () =>
+    s.current.model.surfaces.map((surface) =>
+      surface.kind === "file" ? `${surface.path}${surface.tabMode === "preview" ? "*" : ""}` : "",
+    );
+  const settle = () => {
+    const names = pendingOf(s).map(({ name }) => name);
+    if (names.includes(PersistStoredValue.name)) s.resolve(PersistStoredValue, Component.noop);
+    if (names.includes(FocusSurface.name)) s.resolve(FocusSurface, true);
+  };
+  const browse = (path: string, preview = true) => {
+    s.send(DiffViewMessage.RequestedOpenFileFromPanel({ path, line: 0, preview }));
+    settle();
+  };
+
+  browse("a.ts");
+  browse("b.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts*"]);
+  // A double click keeps the file, and the next one browsed to opens beside it.
+  browse("b.ts", false);
+  browse("c.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts*"]);
+  // Double-clicking a preview tab keeps it.
+  s.send(DiffViewMessage.DoubleClickedTab({ id: "file:c.ts" }));
+  settle();
+  browse("d.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts*"]);
+  // Unsaved edits keep it too.
+  s.send(DiffViewMessage.ChangedFilePendingSave({ id: "file:d.ts", pending: true }));
+  settle();
+  browse("e.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*"]);
+  // A file opened another way is kept, and an open kept file stays kept when browsed to.
+  browse("f.ts", false);
+  browse("b.ts");
+  assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*", "f.ts"]);
+});

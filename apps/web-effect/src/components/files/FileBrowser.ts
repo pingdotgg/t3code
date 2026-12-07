@@ -127,6 +127,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
     /** Shift: selects the rows from the anchor to this one. */
     range: Schema.Boolean,
   },
+  DoubleClickedFile: { path: Schema.String },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
   PressedEscapeInSearch: { repeat: Schema.Boolean },
@@ -159,7 +160,8 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
 export type FileBrowserMessage = typeof FileBrowserMessage.Type;
 
 export const FileBrowserEvents = UiSchema.TaggedEnum({
-  RequestedOpenFile: { path: Schema.String },
+  /** `preview`: a single click, whose tab the next file browsed to replaces. */
+  RequestedOpenFile: { path: Schema.String, preview: Schema.Boolean },
   /** "Add to prompt" from the row menu; dragging a row carries the same mention. */
   RequestedMention: { path: Schema.String },
   /** "Open preview" on a markdown file; only with `canOpenPreview`. */
@@ -567,6 +569,8 @@ export const FileBrowserNoDeps = Html.component({
           query: $.model.search.trim(),
         }),
       ),
+    DoubleClickedFile: ($, { path }) =>
+      $.emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
     PressedRow: ($, { path, kind, toggle, range }) => {
       if (toggle) {
         const selection = $.model.selection.includes(path)
@@ -587,7 +591,7 @@ export const FileBrowserNoDeps = Html.component({
             // The open file opens no reveal, so only a new one is marked.
             openedFromTree: path === $.props.selectedPath ? "" : path,
           })
-          .emit(FileBrowserEvents.RequestedOpenFile({ path }));
+          .emit(FileBrowserEvents.RequestedOpenFile({ path, preview: true }));
       }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
         // A folder picked from search results opens in the tree.
@@ -888,6 +892,11 @@ export const FileBrowserNoDeps = Html.component({
               toggle: ctrl || meta,
               range: shift && !(ctrl || meta),
             }),
+          )
+          .on("dblclick", ({ ctrl, meta, shift }) =>
+            isDirectory || ctrl || meta || shift
+              ? undefined
+              : FileBrowserMessage.DoubleClickedFile({ path: entry.path }),
           )
           .ref(TreeRow.at(entry.path))
           .attr("role", "treeitem")

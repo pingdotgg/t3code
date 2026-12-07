@@ -199,6 +199,8 @@ const Surface = Schema.Union([
     title: Schema.optional(Schema.String),
     /** A file tab showing a sent attachment rather than a workspace file; `path` is its name. */
     attachment: Schema.optional(AttachmentTarget),
+    /** A file tab opened by browsing: the next file browsed to replaces it until it is kept. */
+    tabMode: Schema.optional(Schema.Literal("preview")),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -221,6 +223,19 @@ const Surface = Schema.Union([
   }),
 ]);
 type Surface = typeof Surface.Type;
+
+const isPreviewFile = (surface: Surface) =>
+  surface.kind === "file" && surface.tabMode === "preview" && surface.attachment === undefined;
+
+const keptFile = (surface: Surface): Surface => {
+  if (!isPreviewFile(surface) || surface.kind !== "file") return surface;
+  const { tabMode: _tabMode, ...kept } = surface;
+  return kept;
+};
+
+/** apps/web's keepFile: a preview tab stays open when the next file is browsed to. */
+const keepFileTab = (surfaces: ReadonlyArray<Surface>, id: string) =>
+  surfaces.map((surface) => (surface.id === id ? keptFile(surface) : surface));
 
 const storedPanel = (props: DiffViewProps) =>
   storedJson(
@@ -332,7 +347,11 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
   PressedToggleDetails: {},
-  RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
+  RequestedOpenFileFromPanel: {
+    path: Schema.String,
+    line: Schema.Number,
+    preview: Schema.optional(Schema.Boolean),
+  },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   ReceivedOpenChanges: {},
   RequestedMentionFromPanel: { path: Schema.String },
@@ -713,6 +732,7 @@ const tabMenuItems = (
     ...(surface.kind === "thread" || surface.kind === "linked-thread"
       ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
       : []),
+    ...(isPreviewFile(surface) ? [{ id: "keep-open", label: m(msg("Keep open")) }] : []),
     ...(surface.kind === "device" ? [{ id: "rename", label: m(msg("Rename")) }] : []),
     ...(surface.kind === "file" && surface.attachment === undefined
       ? [{ id: "copy-path", label: m(msg("Copy path")) }]
@@ -841,6 +861,14 @@ const closeSurface = ($: Update, id: string, how?: "closed" | "deleted" | "moved
   closeSurfaces($, [id], how);
 
 /** Opens `surface` in front; `replace` also takes its fields over an open tab with its id. */
+/** apps/web's keepFile: the preview tab stays open when the next file is browsed to. */
+function keepFile($: Update, id: string) {
+  const surface = $.model.surfaces.find((entry) => entry.id === id);
+  if (surface === undefined || !isPreviewFile(surface)) return $.evolve({});
+  const surfaces = keepFileTab($.model.surfaces, id);
+  return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+}
+
 function openSurface($: Update, surface: Surface, replace = false) {
   const surfaces = $.model.surfaces.some((entry) => entry.id === surface.id)
     ? replace
@@ -1091,7 +1119,14 @@ export const DiffViewNoDeps = Html.component({
     // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
     const stored = Option.getOrNull(storedPanel($.props).read());
     // Earlier builds could save a tab twice, which stops the panel drawing.
-    const surfaces = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
+    const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
+    // One preview tab at most: the active one, else the first.
+    const previewId =
+      deduped.find((surface) => surface.id === stored?.activeId && isPreviewFile(surface))?.id ??
+      deduped.find(isPreviewFile)?.id;
+    const surfaces = deduped.map((surface) =>
+      surface.id === previewId ? surface : keptFile(surface),
+    );
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
     const step = $.set({
       surfaces,
@@ -1147,6 +1182,7 @@ export const DiffViewNoDeps = Html.component({
           }),
     DoubleClickedTab: ($, { id }) => {
       const surface = $.model.surfaces.find((entry) => entry.id === id);
+      if (surface !== undefined && isPreviewFile(surface)) return keepFile($, id);
       return surface?.kind === "device"
         ? $.evolve({
             renaming: {
@@ -1398,6 +1434,8 @@ export const DiffViewNoDeps = Html.component({
                     }),
                   )
               : step;
+        case "keep-open":
+          return keepFile($, surface.id).evolve({ tabMenu: null });
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
             ? step.run(CopyText.make({ text: surface.path }))
@@ -1510,19 +1548,31 @@ export const DiffViewNoDeps = Html.component({
       $.model.previewFind === seq ? $.evolve({ previewFind: null }) : $,
     PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
     PressedToggleDetails: ($) => $.emit(DiffViewEvents.RequestedToggleDetails()),
-    RequestedOpenFileFromPanel: ($, { path, line }) => {
+    RequestedOpenFileFromPanel: ($, { path, line, preview: browsing }) => {
       const id = `file:${path}`;
       // A file tab carries its own explorer, so it takes the place of the Files tab, as in apps/web.
-      const kept = $.model.surfaces.flatMap((surface) =>
-        surface.kind === "files"
-          ? []
-          : surface.id === id && line > 0
-            ? [{ ...surface, revealLine: line }]
-            : [surface],
-      );
-      const surfaces = kept.some((surface) => surface.id === id)
-        ? kept
-        : [...kept, { id, kind: "file" as const, path, revealLine: line }];
+      const others = $.model.surfaces.filter((surface) => surface.kind !== "files");
+      const existing = others.find((surface) => surface.id === id);
+      // apps/web's preview tab: a browsed-to file replaces the last one browsed to, unless kept.
+      const preview = browsing === true && (existing === undefined || isPreviewFile(existing));
+      const opened = (surface: Surface): Surface => {
+        const moved = line > 0 ? { ...surface, revealLine: line } : surface;
+        return preview ? moved : keptFile(moved);
+      };
+      const fresh: Surface = {
+        id,
+        kind: "file",
+        path,
+        revealLine: line,
+        ...(preview ? { tabMode: "preview" as const } : {}),
+      };
+      const previewIndex = preview ? others.findIndex(isPreviewFile) : -1;
+      const surfaces =
+        existing !== undefined
+          ? others.map((surface) => (surface.id === id ? opened(surface) : surface))
+          : previewIndex < 0
+            ? [...others, fresh]
+            : others.map((surface, index) => (index === previewIndex ? fresh : surface));
       const next = { ...$.model, surfaces, activeId: id };
       return $.evolve({ surfaces, activeId: id }).run(
         persistPanel($.props, next),
@@ -1547,7 +1597,8 @@ export const DiffViewNoDeps = Html.component({
     },
     ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
     ChangedFilePendingSave: ($, { id, pending }) =>
-      $.evolve({
+      // An edited preview tab stays open, as apps/web keeps a file once it has unsaved edits.
+      (pending ? keepFile($, id) : $.evolve({})).evolve({
         pendingSaves: (ids) =>
           pending ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((entry) => entry !== id),
       }),
@@ -2054,6 +2105,7 @@ export const DiffViewNoDeps = Html.component({
                           )
                       : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
+                  italic: isPreviewFile(surface),
                   selected: selectedIds.includes(surface.id),
                 })),
                 activeId: active?.id ?? null,
@@ -2182,7 +2234,11 @@ export const DiffViewNoDeps = Html.component({
             },
             onEmit: (event) =>
               event._tag === "RequestedOpenFile"
-                ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                ? DiffViewMessage.RequestedOpenFileFromPanel({
+                    path: event.path,
+                    line: 0,
+                    preview: event.preview,
+                  })
                 : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
           });
         case "file":
@@ -2219,6 +2275,7 @@ export const DiffViewNoDeps = Html.component({
                   return DiffViewMessage.RequestedOpenFileFromPanel({
                     path: event.path,
                     line: 0,
+                    ...(event.preview === undefined ? {} : { preview: event.preview }),
                   });
                 case "RequestedMention":
                   return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });

@@ -205,7 +205,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   DismissedEditorMenu: {},
   PickedEditor: { value: Schema.String },
   PressedOpenFavoriteShortcut: {},
-  RequestedOpenFileFromExplorer: { path: Schema.String },
+  RequestedOpenFileFromExplorer: { path: Schema.String, preview: Schema.Boolean },
   RequestedOpenPreviewFromExplorer: { path: Schema.String },
   RequestedMentionFromExplorer: { path: Schema.String },
   RequestedOpenFileFromBreadcrumbs: { path: Schema.String },
@@ -231,7 +231,8 @@ export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
 export const FilePreviewEvents = UiSchema.TaggedEnum({
   RequestedToggleExplorer: {},
-  RequestedOpenFile: { path: Schema.String },
+  /** `preview`: the explorer's single click, whose tab the next file browsed to replaces. */
+  RequestedOpenFile: { path: Schema.String, preview: Schema.optional(Schema.Boolean) },
   /** "Add to prompt" from the explorer; dragging a row carries the same mention. */
   RequestedMention: { path: Schema.String },
   /** A breadcrumb folder pressed; "" is the workspace root. */
@@ -882,8 +883,8 @@ export const FilePreviewNoDeps = Html.component({
         ? $.evolve({ editorMenuOpen: false })
         : $.evolve({ editor, editorMenuOpen: false }).run(storedEditor.save(editor));
     },
-    RequestedOpenFileFromExplorer: ($, { path }) =>
-      $.emit(FilePreviewEvents.RequestedOpenFile({ path })),
+    RequestedOpenFileFromExplorer: ($, { path, preview }) =>
+      $.emit(FilePreviewEvents.RequestedOpenFile({ path, preview })),
     // apps/web's "Open preview": Markdown opens rendered from now on, then the file opens.
     RequestedOpenPreviewFromExplorer: ($, { path }) => {
       const save = saveRendered("markdown", true);
@@ -1737,6 +1738,7 @@ export const FilePreviewNoDeps = Html.component({
                         case "RequestedOpenFile":
                           return FilePreviewMessage.RequestedOpenFileFromExplorer({
                             path: event.path,
+                            preview: event.preview,
                           });
                         case "RequestedOpenPreview":
                           return FilePreviewMessage.RequestedOpenPreviewFromExplorer({

@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { FileBrowserMessage, FileBrowserNoDeps } from "./FileBrowser.ts";
+import { FileBrowserEvents, FileBrowserMessage, FileBrowserNoDeps } from "./FileBrowser.ts";
 
 const props = {
   environmentId: memoryEnvironmentId,
@@ -194,5 +194,17 @@ it.effect("a file tab's explorer gives panel focus to the open file's row, never
       .toHaveAttribute("data-workspace-focus-default", false);
     const empty = yield* HtmlScene.make(FileBrowserNoDeps, props);
     empty.expect(search).toHaveAttribute("data-workspace-focus-default", "").keepPending("dirs");
+  }),
+);
+
+it.effect("a click opens a file as a preview tab, and a double click keeps it open", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const readme = HtmlLocator.role("treeitem", { name: "README.md" });
+    s.loaded("dirs", at(""), root)
+      .click(readme)
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }))
+      .fire(readme, "dblclick", {})
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
   }),
 );
