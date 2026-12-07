@@ -18,7 +18,9 @@ import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
   fallbackTextGenerationModelSelection,
+  modelFavoriteChanges,
   modelPreferencesMigrationPatch,
+  resolveModelFavoriteSlug,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
   resolveReviewGuideModelSelection,
@@ -66,6 +68,12 @@ describe("fallbackTextGenerationModelSelection", () => {
       (instanceId) => instanceId === configured,
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
+  });
+  // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
+  it("uses Composer 2.5 when only Cursor is enabled", () => {
+    expect(
+      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
+    ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
   });
 });
 
@@ -620,6 +628,47 @@ describe("synchronized model preferences", () => {
         setModelFavorites: [{ provider, model: "astra", favorite: false }],
       }).favorites,
     ).toEqual([]);
+  });
+
+  it("unstars a favorite saved under an alias and stars it again by slug", () => {
+    const other = ProviderInstanceId.make("codex_home");
+    const model = (slug: string, aliases: ReadonlyArray<string>) => ({
+      slug,
+      name: slug,
+      aliases,
+      isCustom: false,
+      capabilities: null,
+    });
+    // "carbon" is a slug here and an alias of another model. The slug wins.
+    const providers = [
+      { instanceId: provider, models: [model("carbon", ["default"]), model("flash", ["carbon"])] },
+      { instanceId: other, models: [model("flash", ["default"])] },
+    ];
+    const favorites = [
+      { provider, model: "default" },
+      { provider, model: "carbon" },
+      { provider, model: "default" },
+      { provider, model: "sol" },
+      { provider: other, model: "default" },
+    ];
+    expect(favorites.map((favorite) => resolveModelFavoriteSlug(providers, favorite))).toEqual([
+      "carbon",
+      "carbon",
+      "carbon",
+      "sol",
+      "flash",
+    ]);
+    const row = { provider, model: "carbon" };
+    const unstarred = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, favorites },
+      { setModelFavorites: modelFavoriteChanges(providers, favorites, row, false) },
+    );
+    expect(unstarred.favorites).toEqual([favorites[3], favorites[4]]);
+    expect(
+      applyServerSettingsPatch(unstarred, {
+        setModelFavorites: modelFavoriteChanges(providers, unstarred.favorites ?? [], row, true),
+      }).favorites,
+    ).toEqual([favorites[3], favorites[4], row]);
   });
 });
 
