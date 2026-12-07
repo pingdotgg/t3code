@@ -216,6 +216,7 @@ import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachmen
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
+import { isSbxSessionEnvironmentId } from "../../lib/sharedThreadContextBridge.logic";
 import { useLinkedEnvironments, useThreadReferenceEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -2303,8 +2304,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "thread") {
       if (trigger.kind !== "path") return;
       const shell = readThreadShell(item.thread);
-      if (!shell) return;
-      const record = threadContextRecord(item.thread, shell.title);
+      if (!shell && !isSbxSessionEnvironmentId(item.thread.environmentId)) return;
+      const record = threadContextRecord(item.thread, shell?.title ?? item.label);
       const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,

@@ -433,6 +433,18 @@ export const sandboxEnvironment = {
         bumpSandboxStatusRevision(registry, target.environmentId, false);
       }),
   }),
+  searchSessions: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "sandbox:search-sessions",
+    tag: WS_METHODS.sandboxSearchSessions,
+    staleTimeMs: 15_000,
+    idleTtlMs: 60_000,
+  }),
+  showSession: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "sandbox:show-session",
+    tag: WS_METHODS.sandboxShowSession,
+    staleTimeMs: 60_000,
+    idleTtlMs: 2 * 60_000,
+  }),
 };
 
 const sandboxEnsureCommand = createEnvironmentRpcStreamCommand(connectionAtomRuntime, {

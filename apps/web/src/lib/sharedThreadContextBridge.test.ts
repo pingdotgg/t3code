@@ -207,4 +207,43 @@ describe("buildSharedThreadContextRecord", () => {
       }),
     ).not.toThrow();
   });
+
+  it("bridges sbx-session records with rawTranscript and sessions MCP read_session hint", () => {
+    const sbxEnv = EnvironmentId.make("sbx-session:my-sandbox");
+    const refRecord = threadContextRecord(
+      { environmentId: sbxEnv, threadId: THREAD_ID },
+      "Debug CUDA kernel",
+    );
+
+    expect(
+      needsSharedThreadBridge({
+        targetEnvironmentId: EnvironmentId.make("env-sandbox-1"),
+        targetServerConfig: {
+          sharedSessions: {
+            enabled: true,
+            backend: "sbx-sessions",
+            environments: [{ environmentId: sbxEnv, label: "my-sandbox" }],
+          },
+        },
+        explicitLinkedEnvironments: new Map(),
+        record: refRecord,
+      }),
+    ).toBe(true);
+
+    const bridged = buildSharedThreadContextRecord({
+      record: refRecord,
+      environmentLabel: "my-sandbox · claude",
+      rawTranscript: "# User\nFix CUDA kernel\n\n# Assistant\nUpdated block size.",
+      rawTranscriptTruncated: false,
+    });
+
+    const payload = bridged.payload as {
+      transcript?: string;
+      note?: string;
+      environmentLabel?: string;
+    };
+    expect(payload.environmentLabel).toBe("my-sandbox · claude");
+    expect(payload.transcript).toContain("Fix CUDA kernel");
+    expect(payload.note).toContain("read_session");
+  });
 });

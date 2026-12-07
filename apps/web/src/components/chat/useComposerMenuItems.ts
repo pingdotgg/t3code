@@ -4,21 +4,23 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  formatComposerThreadDescription,
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import type {
+import {
   EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  PullRequestListInput,
-  ServerProvider,
+  isListedThreadLineage,
   ThreadId,
-  ThreadPullRequestLink,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type PullRequestListInput,
+  type ServerProvider,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   composerPullRequestsFromLinks,
@@ -42,6 +44,9 @@ import {
   useEnvironments,
 } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
+import { sandboxEnvironment } from "~/state/sandbox";
+import { environmentPresentations } from "~/state/presentation";
+import { SBX_SESSION_ENVIRONMENT_PREFIX } from "../../lib/sharedThreadContextBridge.logic";
 import {
   pullRequestEnvironment,
   usePullRequestList,
@@ -141,16 +146,47 @@ export function useComposerMenuItems({
       .filter((env) => env.connection.phase === "connected")
       .map((env) => env.environmentId),
   );
-  // Mounts older settled threads matching the mention, here and on live peer machines, which
-  // shells may leave out; skip sleeping shared-session sandboxes that have no live WS connection.
-  useThreadSearch(
+  // Searches titles and message bodies across this environment and connected peers.
+  const threadSearch = useThreadSearch(
     isPathTrigger
       ? [environmentId, ...effectiveThreadReferenceEnvironments.keys()].filter(
           (id) => id === environmentId || connectedEnvironmentIds.has(id),
         )
       : [],
     pathTriggerQuery,
-    { titlesOnly: true },
+  );
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const sbxSessionsQueryEnvId = (() => {
+    if (!isPathTrigger) return null;
+    if (serverConfigs.get(environmentId)?.sharedSessions?.enabled === true) {
+      return environmentId;
+    }
+    for (const env of liveEnvironments) {
+      if (
+        env.connection.phase === "connected" &&
+        env.serverConfig?.sharedSessions?.enabled === true
+      ) {
+        return env.environmentId;
+      }
+    }
+    return null;
+  })();
+  const trimmedPathQuery = pathTriggerQuery.trim();
+  const debouncedSbxSessionQuery = useDebouncedValue(
+    isPathTrigger && trimmedPathQuery.length > 0 ? trimmedPathQuery : null,
+    200,
+  );
+  const sbxSessionSearch = useEnvironmentQuery(
+    sbxSessionsQueryEnvId !== null && debouncedSbxSessionQuery !== null
+      ? sandboxEnvironment.searchSessions({
+          environmentId: sbxSessionsQueryEnvId,
+          input: {
+            query: debouncedSbxSessionQuery,
+            limit: 10,
+            ...(gitCwd ? { projectCwd: gitCwd } : {}),
+          },
+        })
+      : null,
   );
   // The user's machines feed `@` machine matches; the catalog summary is cheap and stable.
   const environmentIdentities = useEnvironmentIdentities();
@@ -230,18 +266,88 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const titleThreadItems = matchComposerThreadItems(
+        {
+          shells: environmentThreadShells,
+          environmentId,
+          linkedEnvironments: effectiveThreadReferenceEnvironments,
+          excludeThreadId: activeThreadId,
+          query: composerTrigger.query,
+          now,
+        },
+        messages,
+      );
+      const seenThreadKeys = new Set(
+        titleThreadItems.map((item) => `${item.thread.environmentId}:${item.thread.threadId}`),
+      );
+      const seenThreadIds = new Set(titleThreadItems.map((item) => item.thread.threadId));
+      const shellByKey = new Map<string, (typeof environmentThreadShells)[number]>(
+        environmentThreadShells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]),
+      );
+      const contentThreadItems: Array<Extract<ComposerCommandItem, { type: "thread" }>> = [];
+      if (trimmedPathQuery.length > 0 && threadSearch.matches.length > 0) {
+        for (const match of threadSearch.matches) {
+          const key = `${match.environmentId}:${match.threadId}`;
+          if (seenThreadKeys.has(key)) continue;
+          const shell = shellByKey.get(key);
+          if (!shell) continue;
+          if (shell.environmentId === environmentId && shell.id === activeThreadId) continue;
+          if (shell.archivedAt !== null) continue;
+          const isOwnSideChat =
+            shell.lineage.sideChat === true &&
+            shell.environmentId === environmentId &&
+            shell.lineage.parentThreadId === activeThreadId &&
+            shell.latestUserMessageAt !== null;
+          if (!isListedThreadLineage(shell.lineage) && !isOwnSideChat) continue;
+          seenThreadKeys.add(key);
+          seenThreadIds.add(shell.id);
+          const machine =
+            shell.environmentId === environmentId
+              ? undefined
+              : effectiveThreadReferenceEnvironments.get(shell.environmentId);
+          const baseLabel = formatComposerThreadDescription({ isOwnSideChat, machine }, messages);
+          const snippet = match.snippet.replace(/\s+/g, " ").trim();
+          contentThreadItems.push({
+            id: `thread:${shell.environmentId}:${shell.id}`,
+            type: "thread",
+            thread: { environmentId: shell.environmentId, threadId: shell.id },
+            label: shell.title,
+            description: snippet ? `${baseLabel} · ${snippet}` : baseLabel,
+          });
+          if (contentThreadItems.length >= 8) break;
+        }
+      }
+      const storedSessionItems: Array<Extract<ComposerCommandItem, { type: "thread" }>> = [];
+      if (trimmedPathQuery.length > 0 && sbxSessionSearch.data?.enabled === true) {
+        for (const session of sbxSessionSearch.data.sessions) {
+          const threadId = ThreadId.make(session.id);
+          if (seenThreadIds.has(threadId)) continue;
+          seenThreadIds.add(threadId);
+          const sandboxEnvId = EnvironmentId.make(
+            `${SBX_SESSION_ENVIRONMENT_PREFIX}${session.sandbox || "store"}`,
+          );
+          const harnessLabel =
+            session.harness && session.harness !== "t3"
+              ? `${session.harness} session`
+              : "Stored session";
+          const details = [
+            harnessLabel,
+            session.sandbox || null,
+            session.snippet ? session.snippet.replace(/\s+/g, " ").trim() : null,
+          ].filter((part): part is string => Boolean(part));
+          storedSessionItems.push({
+            id: `sbx-session:${session.sandbox}:${session.harness}:${session.id}`,
+            type: "thread",
+            thread: { environmentId: sandboxEnvId, threadId },
+            label: session.title,
+            description: details.join(" · "),
+          });
+        }
+      }
       return [
-        ...matchComposerThreadItems(
-          {
-            shells: environmentThreadShells,
-            environmentId,
-            linkedEnvironments: effectiveThreadReferenceEnvironments,
-            excludeThreadId: activeThreadId,
-            query: composerTrigger.query,
-            now,
-          },
-          messages,
-        ),
+        ...titleThreadItems,
+        ...contentThreadItems,
+        ...storedSessionItems,
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
@@ -444,7 +550,8 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" &&
+      (workspaceEntries.isPending || threadSearch.isPending || sbxSessionSearch.isPending)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

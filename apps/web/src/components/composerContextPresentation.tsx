@@ -48,6 +48,7 @@ import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMe
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
+import { isSbxSessionEnvironmentId } from "~/lib/sharedThreadContextBridge.logic";
 import { useThreadReferenceEnvironments } from "~/state/peerLinks";
 import {
   createContextPresentationRegistry,
@@ -515,6 +516,7 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
       unreadable={
         environmentId !== null &&
         props.record.environmentId !== environmentId &&
+        !isSbxSessionEnvironmentId(props.record.environmentId) &&
         !linkedEnvironments.has(props.record.environmentId)
       }
     />

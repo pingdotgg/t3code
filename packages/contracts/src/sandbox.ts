@@ -159,6 +159,48 @@ export const SandboxSyncSessionsResult = Schema.Struct({
 });
 export type SandboxSyncSessionsResult = typeof SandboxSyncSessionsResult.Type;
 
+export const SandboxStoredSession = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  harness: Schema.String,
+  sandbox: Schema.String,
+  person: Schema.String,
+  repo: Schema.optional(Schema.String),
+  updatedAt: Schema.String,
+  branch: Schema.optional(Schema.String),
+  commit: Schema.optional(Schema.String),
+  snippet: Schema.optional(Schema.String),
+});
+export type SandboxStoredSession = typeof SandboxStoredSession.Type;
+
+export const SandboxSearchSessionsInput = Schema.Struct({
+  query: Schema.String,
+  limit: Schema.optional(Schema.Int),
+  projectCwd: Schema.optional(Schema.String),
+});
+export type SandboxSearchSessionsInput = typeof SandboxSearchSessionsInput.Type;
+
+export const SandboxSearchSessionsResult = Schema.Struct({
+  enabled: Schema.Boolean,
+  sessions: Schema.Array(SandboxStoredSession),
+});
+export type SandboxSearchSessionsResult = typeof SandboxSearchSessionsResult.Type;
+
+export const SandboxShowSessionInput = Schema.Struct({
+  id: Schema.String,
+  maxChars: Schema.optional(Schema.Int),
+  projectCwd: Schema.optional(Schema.String),
+});
+export type SandboxShowSessionInput = typeof SandboxShowSessionInput.Type;
+
+export const SandboxShowSessionResult = Schema.Struct({
+  found: Schema.Boolean,
+  session: Schema.NullOr(SandboxStoredSession),
+  transcript: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean,
+});
+export type SandboxShowSessionResult = typeof SandboxShowSessionResult.Type;
+
 export class SandboxOperationError extends Schema.TaggedError<SandboxOperationError>()(
   "SandboxOperationError",
   {

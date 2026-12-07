@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -510,4 +511,93 @@ it.effect(
         );
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("reads, searches, and shows sessions from sbxctl knowledge-dir (SBX_SESSIONS_DIR)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sbx-knowledge-" });
+      const knowledgeDir = path.join(root, "knowledge-sessions");
+      const baseDir = path.join(root, "base");
+      const transcriptRel = "alice/sbx-gpu/claude/sess-123.md";
+      const transcriptAbs = path.join(knowledgeDir, transcriptRel);
+      yield* fs.makeDirectory(path.dirname(transcriptAbs), { recursive: true });
+      yield* fs.writeFileString(
+        transcriptAbs,
+        "# User\nOptimize flash attention kernel\n\n# Assistant\nReduced register pressure by 20%.",
+      );
+      yield* fs.writeFileString(
+        path.join(knowledgeDir, "index.jsonl"),
+        `${JSON.stringify({
+          id: "sess-123",
+          title: "Flash attention kernel tuning",
+          harness: "claude",
+          sandbox: "sbx-gpu",
+          person: "alice",
+          updatedAt: "2026-12-01T12:00:00.000Z",
+          file: transcriptRel,
+        })}\n${JSON.stringify({
+          id: "sess-escape",
+          title: "Traversal attempt",
+          harness: "t3",
+          sandbox: "sbx-gpu",
+          person: "alice",
+          updatedAt: "2026-12-01T11:00:00.000Z",
+          file: "../../etc/passwd",
+        })}\n`,
+      );
+
+      const envId = EnvironmentId.make("env-sandbox-knowledge");
+      const configProviderLayer = ConfigProvider.layer(
+        ConfigProvider.fromUnknown({ SBX_SESSIONS_DIR: knowledgeDir }),
+      );
+      yield* Effect.gen(function* () {
+        const store = yield* SharedSessionStore;
+        const status = yield* store.getStatus();
+        assert.isTrue(status.enabled);
+        assert.equal(status.backend, "sbx-sessions");
+        assert.deepEqual(
+          status.environments.map((e) => e.label),
+          ["sbx-gpu"],
+        );
+
+        const searched = yield* store.searchSessions({ query: "register pressure" });
+        assert.isTrue(searched.enabled);
+        assert.equal(searched.sessions.length, 1);
+        assert.equal(searched.sessions[0]?.id, "sess-123");
+        assert.include(searched.sessions[0]?.snippet ?? "", "register pressure");
+
+        const shown = yield* store.showSession({ id: "sess-123" });
+        assert.isTrue(shown.found);
+        assert.include(shown.transcript ?? "", "Optimize flash attention kernel");
+
+        // Path traversal is rejected (empty body)
+        const escaped = yield* store.showSession({ id: "sess-escape" });
+        assert.isTrue(escaped.found);
+        assert.equal(escaped.transcript, "");
+
+        // findThread resolves knowledge-dir sessions for t3_thread_read fallback
+        const found = yield* store.findThread(scopeFor(envId), {
+          threadId: ThreadId.make("sess-123"),
+        });
+        assert.isTrue(Option.isSome(found));
+        if (Option.isSome(found)) {
+          assert.equal(found.value.thread.title, "Flash attention kernel tuning");
+          assert.include(found.value.items[0]?.text ?? "", "Reduced register pressure");
+        }
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            sharedSessionsDir: "",
+            baseDir,
+            environmentId: envId,
+            label: "Sandbox",
+            threads: [],
+          }).pipe(Layer.provideMerge(configProviderLayer)),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

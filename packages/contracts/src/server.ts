@@ -813,6 +813,7 @@ export const ServerConfig = Schema.Struct({
   sharedSessions: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.Boolean,
+      backend: Schema.optionalKey(Schema.Literals(["modal-volume", "sbx-sessions"])),
       environments: Schema.Array(
         Schema.Struct({
           environmentId: EnvironmentId,

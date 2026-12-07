@@ -171,6 +171,33 @@ describe("detectComposerTrigger", () => {
       query: text.slice(1),
     });
   });
+
+  it("supports multi-word @ queries for searching thread titles and content", () => {
+    expect(detectComposerTrigger("@sandbox launch", "@sandbox launch".length)).toEqual({
+      kind: "path",
+      query: "sandbox launch",
+      rangeStart: 0,
+      rangeEnd: "@sandbox launch".length,
+    });
+    expect(detectComposerTrigger("check @fix auth token", "check @fix auth token".length)).toEqual({
+      kind: "path",
+      query: "fix auth token",
+      rangeStart: 6,
+      rangeEnd: "check @fix auth token".length,
+    });
+  });
+
+  it.each([
+    "@ ",
+    "check @fix auth  ",
+    "email @alice, please",
+    "check @foo\nbar",
+    "user@example.com bar",
+    "what's in @AGENTS.md ",
+    "open @src/app.ts next",
+  ])("closes multi-word @ trigger for %j", (text) => {
+    expect(detectComposerTrigger(text, text.length)).toBeNull();
+  });
 });
 
 describe("serializeComposerFileLink", () => {

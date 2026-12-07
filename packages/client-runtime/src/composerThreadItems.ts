@@ -13,7 +13,7 @@ import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearc
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const COMPOSER_THREAD_RESULT_LIMIT = 5;
+const COMPOSER_THREAD_RESULT_LIMIT = 10;
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
@@ -56,6 +56,20 @@ export interface ComposerThreadItem {
   readonly thread: ScopedThreadRef;
   readonly label: string;
   readonly description: string;
+}
+
+export function formatComposerThreadDescription(
+  input: {
+    readonly isOwnSideChat: boolean;
+    readonly machine: string | undefined;
+  },
+  resolve: M = mFallback,
+): string {
+  return input.isOwnSideChat
+    ? resolve(msg("Side chat"))
+    : input.machine === undefined
+      ? resolve(msg({ context: "noun, search result type" })`Thread`)
+      : resolve(msg`Thread on ${{ machine: input.machine }}`);
 }
 
 /**
@@ -110,11 +124,10 @@ export function matchComposerThreadItems(
         type: "thread",
         thread: { environmentId: shell.environmentId, threadId: shell.id },
         label: shell.title,
-        description: isOwnSideChat(shell)
-          ? resolve(msg("Side chat"))
-          : machine === undefined
-            ? resolve(msg({ context: "noun, search result type" })`Thread`)
-            : resolve(msg`Thread on ${{ machine }}`),
+        description: formatComposerThreadDescription(
+          { isOwnSideChat: isOwnSideChat(shell), machine },
+          resolve,
+        ),
       };
     });
 }

@@ -3493,6 +3493,22 @@ export const layerWsRpc = (
                 reloaded: [],
                 message: "Shared session sync is unavailable.",
               }),
+        [WS_METHODS.sandboxSearchSessions]: (input) =>
+          Option.isSome(sharedSessions)
+            ? sharedSessions.value.searchSessions(input)
+            : Effect.succeed({
+                enabled: false,
+                sessions: [],
+              }),
+        [WS_METHODS.sandboxShowSession]: (input) =>
+          Option.isSome(sharedSessions)
+            ? sharedSessions.value.showSession(input)
+            : Effect.succeed({
+                found: false,
+                session: null,
+                transcript: null,
+                truncated: false,
+              }),
         [WS_METHODS.vcsRefreshStatus]: (input) =>
           vcsStatusBroadcaster.refreshStatus(input.cwd, { localOnly: input.localOnly ?? false }),
         [WS_METHODS.vcsPull]: (input) =>

@@ -71,7 +71,7 @@ function isWhitespace(char: string): boolean {
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
-export function isPathWord(
+function isPathWord(
   text: string,
   wordStart: number,
   cursor: number,
@@ -89,11 +89,11 @@ export function isPathWord(
  * token regexes already refuse to render as skills, plus the punctuation prose puts after
  * one (`$10k.`, `($5)`).
  */
-export function isCurrencyAmountQuery(query: string): boolean {
+function isCurrencyAmountQuery(query: string): boolean {
   return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
-export function detectComposerPullRequestTrigger(token: string, cursor: number) {
+function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
@@ -102,6 +102,47 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
     kind: "pull-request" as const,
     query,
     rangeStart: cursor - query.length - 1,
+    rangeEnd: cursor,
+  };
+}
+
+const MAX_AT_TRIGGER_QUERY_CHARS = 80;
+const MAX_AT_TRIGGER_QUERY_SPACES = 5;
+const COMPLETED_FILE_MENTION_FIRST_TOKEN = /^(?:["']|.*[\\/]|.+\.[A-Za-z0-9]{1,8}$)/;
+
+function detectMultiWordAtTrigger(
+  text: string,
+  cursor: number,
+  wsCheck: (char: string) => boolean,
+): ComposerTrigger | null {
+  let lineStart = cursor;
+  while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
+    lineStart -= 1;
+  }
+  const lineSlice = text.slice(lineStart, cursor);
+  const atOffset = lineSlice.lastIndexOf("@");
+  if (atOffset < 0) return null;
+  const atIndex = lineStart + atOffset;
+  if (atIndex > 0 && !wsCheck(text[atIndex - 1] ?? "")) return null;
+  const query = text.slice(atIndex + 1, cursor);
+  if (query.length === 0 || query.length > MAX_AT_TRIGGER_QUERY_CHARS) return null;
+  if (wsCheck(query[0] ?? "")) return null;
+  if (/\s{2,}/.test(query)) return null;
+  if (/[.!?;,]\s/.test(query)) return null;
+  if (/\]\(/.test(query)) return null;
+  const firstSpaceIdx = query.search(/\s/);
+  if (
+    firstSpaceIdx >= 0 &&
+    COMPLETED_FILE_MENTION_FIRST_TOKEN.test(query.slice(0, firstSpaceIdx))
+  ) {
+    return null;
+  }
+  const spaceGroups = query.match(/\s+/g);
+  if (spaceGroups && spaceGroups.length > MAX_AT_TRIGGER_QUERY_SPACES) return null;
+  return {
+    kind: "path",
+    query,
+    rangeStart: atIndex,
     rangeEnd: cursor,
   };
 }
@@ -141,16 +182,16 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
-    return null;
+  if (token.startsWith("@")) {
+    return {
+      kind: "path",
+      query: token.slice(1),
+      rangeStart: tokenStart,
+      rangeEnd: cursor,
+    };
   }
 
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return detectMultiWordAtTrigger(text, cursor, wsCheck);
 }
 
 export function replaceTextRange(

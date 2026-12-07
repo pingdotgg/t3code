@@ -73,7 +73,8 @@ export function useLinkedEnvironments(
 
 /**
  * Environments whose threads the composer and agent can reference cleanly via `@` or `t3_thread_read`,
- * uniting explicit peer links with environments present in the Modal Volume shared-session mirror.
+ * uniting explicit peer links, connected environments (bridged via sharedThreadContextBridge / sessions MCP),
+ * and environments present in shared-session mirrors.
  */
 export function useThreadReferenceEnvironments(
   environmentId: EnvironmentId | null,
@@ -84,16 +85,6 @@ export function useThreadReferenceEnvironments(
   const { environments } = useEnvironments();
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   if (environmentId === null) {
-    return linked;
-  }
-  const currentConfig = serverConfigs.get(environmentId);
-  const sharedSessionsEnabledAnywhere =
-    currentConfig?.sharedSessions?.enabled === true ||
-    environments.some(
-      (env) =>
-        env.connection.phase === "connected" && env.serverConfig?.sharedSessions?.enabled === true,
-    );
-  if (!sharedSessionsEnabledAnywhere) {
     return linked;
   }
   const identityLabels = new Map(

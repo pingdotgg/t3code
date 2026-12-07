@@ -15,12 +15,24 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   SandboxOperationError,
+  type SandboxSearchSessionsInput,
+  type SandboxSearchSessionsResult,
+  type SandboxShowSessionInput,
+  type SandboxShowSessionResult,
+  type SandboxStoredSession,
   type SandboxSyncSessionsInput,
   type SandboxSyncSessionsResult,
+  EnvironmentId as EnvironmentIdSchema,
+  NonNegativeInt,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId as ThreadIdSchema,
   type ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -72,10 +84,29 @@ const IGNORED_DOMAIN_EVENT_TYPES = new Set([
   "thread.marked-unread",
 ]);
 
+const DEFAULT_SBX_SESSIONS_DIR = "/var/lib/sbx/knowledge/sessions";
+const DEFAULT_SESSION_SEARCH_LIMIT = 20;
+const DEFAULT_SESSION_SHOW_MAX_CHARS = 60_000;
+
 type SharedMode =
   | { readonly kind: "direct"; readonly dir: string }
   | { readonly kind: "mirror"; readonly dir: string; readonly binary: string }
+  | { readonly kind: "knowledge-dir"; readonly dir: string }
+  | { readonly kind: "knowledge-cli"; readonly binary: string }
   | { readonly kind: "disabled" };
+
+interface KnowledgeIndexEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly harness: string;
+  readonly sandbox: string;
+  readonly person: string;
+  readonly updatedAt: string;
+  readonly file: string;
+  readonly repo?: string;
+  readonly branch?: string;
+  readonly commit?: string;
+}
 
 interface SharedThreadManifestEntry {
   readonly threadId: ThreadId;
@@ -106,6 +137,7 @@ interface SharedThreadRecord {
 
 interface SharedSessionsStatus {
   readonly enabled: boolean;
+  readonly backend?: "modal-volume" | "sbx-sessions";
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: typeof TrimmedNonEmptyString.Type;
@@ -121,6 +153,12 @@ export class SharedSessionStore extends Context.Service<
     readonly syncNow: (
       input?: SandboxSyncSessionsInput,
     ) => Effect.Effect<SandboxSyncSessionsResult, SandboxOperationError>;
+    readonly searchSessions: (
+      input: SandboxSearchSessionsInput,
+    ) => Effect.Effect<SandboxSearchSessionsResult, SandboxOperationError>;
+    readonly showSession: (
+      input: SandboxShowSessionInput,
+    ) => Effect.Effect<SandboxShowSessionResult, SandboxOperationError>;
     readonly listThreads: (
       scope: McpInvocationScope,
       targetEnvironmentId: EnvironmentId,
@@ -227,19 +265,174 @@ function parseJsonRecord(text: string): unknown | null {
   return Option.getOrNull(decodeJsonUnknown(text));
 }
 
+function parseJsonObjectFromStdout(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  const parsed = parseJsonRecord(trimmed.slice(start, end + 1));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as Record<string, unknown>;
+}
+
+function stringField(obj: Record<string, unknown>, key: string): string {
+  const value = obj[key];
+  return typeof value === "string" ? value : "";
+}
+
+function optionalStringField(obj: Record<string, unknown>, key: string): string | undefined {
+  const value = obj[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function parseKnowledgeEntry(raw: unknown): KnowledgeIndexEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = stringField(obj, "id").trim();
+  if (!id) return null;
+  const title = stringField(obj, "title").trim() || id;
+  const repo = optionalStringField(obj, "repo");
+  const branch = optionalStringField(obj, "branch");
+  const commit = optionalStringField(obj, "commit");
+  return {
+    id,
+    title,
+    harness: stringField(obj, "harness"),
+    sandbox: stringField(obj, "sandbox"),
+    person: stringField(obj, "person"),
+    updatedAt: stringField(obj, "updatedAt"),
+    file: stringField(obj, "file"),
+    ...(repo ? { repo } : {}),
+    ...(branch ? { branch } : {}),
+    ...(commit ? { commit } : {}),
+  };
+}
+
+function parseStoredSession(raw: unknown): SandboxStoredSession | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = stringField(obj, "id").trim();
+  if (!id) return null;
+  const title = stringField(obj, "title").trim() || id;
+  const repo = optionalStringField(obj, "repo");
+  const branch = optionalStringField(obj, "branch");
+  const commit = optionalStringField(obj, "commit");
+  const snippet = optionalStringField(obj, "snippet");
+  return {
+    id,
+    title,
+    harness: stringField(obj, "harness"),
+    sandbox: stringField(obj, "sandbox"),
+    person: stringField(obj, "person"),
+    updatedAt: stringField(obj, "updatedAt"),
+    ...(repo ? { repo } : {}),
+    ...(branch ? { branch } : {}),
+    ...(commit ? { commit } : {}),
+    ...(snippet ? { snippet } : {}),
+  };
+}
+
+function toStoredSession(entry: KnowledgeIndexEntry, snippet?: string): SandboxStoredSession {
+  return {
+    id: entry.id,
+    title: entry.title,
+    harness: entry.harness,
+    sandbox: entry.sandbox,
+    person: entry.person,
+    updatedAt: entry.updatedAt,
+    ...(entry.repo ? { repo: entry.repo } : {}),
+    ...(entry.branch ? { branch: entry.branch } : {}),
+    ...(entry.commit ? { commit: entry.commit } : {}),
+    ...(snippet ? { snippet } : {}),
+  };
+}
+
+function formatKnowledgeReadResult(
+  scope: McpInvocationScope,
+  session: SandboxStoredSession,
+  transcript: string,
+  truncated: boolean,
+  maxChars: number,
+): OrchestratorMcpThreadReadResult {
+  const threadId = ThreadIdSchema.make(session.id);
+  const envId = EnvironmentIdSchema.make(
+    session.sandbox ? `sbx-session:${session.sandbox}` : "sbx-session",
+  );
+  const timestamp = IsoDateTime.make(
+    session.updatedAt && Number.isFinite(Date.parse(session.updatedAt))
+      ? session.updatedAt
+      : "1970-01-01T00:00:00.000Z",
+  );
+  const clipped = transcript.slice(0, maxChars);
+  const textTruncated = truncated || transcript.length > maxChars;
+  const targetScope = { environmentId: envId, client: scope.client };
+  const thread: OrchestratorMcpThreadDetail = {
+    threadId,
+    projectId: ProjectId.make(session.repo ?? session.sandbox ?? "sbx-sessions"),
+    title: session.title,
+    link: threadLinkFor(targetScope, threadId, session.title),
+    createdBy: "user",
+    creationSource: "web",
+    status: "idle",
+    latestRunId: null,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make(session.harness || "sbx-sessions"),
+    model: session.harness || "sbx-sessions",
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    linkedPullRequest: null,
+    titleRegeneration: null,
+    branch: session.branch ?? null,
+    worktreePath: null,
+    parentThreadId: null,
+    relationshipToParent: null,
+    runCount: NonNegativeInt.make(0),
+    itemCount: NonNegativeInt.make(1),
+    pendingRequestCount: NonNegativeInt.make(0),
+    archived: false,
+    settled: true,
+    settledAt: timestamp,
+    snoozed: false,
+    snoozedUntil: null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  return {
+    thread,
+    recentRuns: [],
+    items: [
+      {
+        position: NonNegativeInt.make(0),
+        visibility: "local",
+        sourceThreadId: threadId,
+        itemId: TurnItemId.make(`sbx-session:${session.id}`),
+        runId: null,
+        messageId: null,
+        createdBy: "agent",
+        creationSource: "web",
+        type: "assistant_message",
+        status: "completed",
+        title: `${session.harness || "session"} · ${session.sandbox || "sandbox"}`,
+        text: clipped,
+        textTruncated,
+        updatedAt: timestamp,
+      },
+    ],
+    nextPosition: NonNegativeInt.make(0),
+    hasMore: false,
+    earlierPosition: null,
+    ...(textTruncated ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
+  };
+}
+
 function parseSyncJsonOutput(text: string): {
   readonly ok: boolean;
   readonly uploaded: ReadonlyArray<string>;
   readonly downloaded: ReadonlyArray<string>;
   readonly reloaded: ReadonlyArray<string>;
 } | null {
-  const trimmed = text.trim();
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  const parsed = parseJsonRecord(trimmed.slice(start, end + 1));
-  if (!parsed || typeof parsed !== "object") return null;
-  const obj = parsed as Record<string, unknown>;
+  const obj = parseJsonObjectFromStdout(text);
+  if (!obj) return null;
   const stringArray = (value: unknown) =>
     Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
   return {
@@ -362,6 +555,30 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  const probeSbxSessionsCli = (binary: string, cwd?: string): Effect.Effect<boolean> =>
+    runBuffered(binary, ["sessions", "ls", "--json"], cwd, Duration.seconds(15)).pipe(
+      Effect.map((res) => {
+        if (res.exitCode !== 0) return false;
+        const parsed = parseJsonObjectFromStdout(res.stdout);
+        return Boolean(parsed && Array.isArray(parsed.sessions));
+      }),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const resolveKnowledgeSessionsDir = Effect.fn("SharedSessionStore.resolveKnowledgeSessionsDir")(
+    function* (): Effect.fn.Return<string | null> {
+      const configured = yield* Config.String("SBX_SESSIONS_DIR").pipe(
+        Config.withDefault(""),
+        Effect.orElseSucceed(() => ""),
+      );
+      const candidate = configured.trim() || DEFAULT_SBX_SESSIONS_DIR;
+      const indexExists = yield* fs
+        .exists(path.join(candidate, "index.jsonl"))
+        .pipe(Effect.orElseSucceed(() => false));
+      return indexExists ? candidate : null;
+    },
+  );
+
   const resolveMode = Effect.fn("SharedSessionStore.resolveMode")(function* (options?: {
     readonly forceRefresh?: boolean;
     readonly projectCwd?: string;
@@ -379,17 +596,27 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const binary = yield* findSbxBinary;
-    const cwd = yield* resolveExistingCwd(options?.projectCwd);
+    const knowledgeDir = yield* resolveKnowledgeSessionsDir();
     let mode: SharedMode = { kind: "disabled" };
-    if (binary !== null) {
-      const enabled = yield* probeSbxSessionsInfo(binary, cwd);
-      if (enabled) {
-        mode = {
-          kind: "mirror",
-          dir: path.join(config.baseDir, "shared-sessions"),
-          binary,
-        };
+    if (knowledgeDir !== null) {
+      mode = { kind: "knowledge-dir", dir: knowledgeDir };
+    } else {
+      const binary = yield* findSbxBinary;
+      const cwd = yield* resolveExistingCwd(options?.projectCwd);
+      if (binary !== null) {
+        const hasKnowledgeCli = yield* probeSbxSessionsCli(binary, cwd);
+        if (hasKnowledgeCli) {
+          mode = { kind: "knowledge-cli", binary };
+        } else {
+          const enabled = yield* probeSbxSessionsInfo(binary, cwd);
+          if (enabled) {
+            mode = {
+              kind: "mirror",
+              dir: path.join(config.baseDir, "shared-sessions"),
+              binary,
+            };
+          }
+        }
       }
     }
 
@@ -397,6 +624,39 @@ const make = Effect.gen(function* () {
       yield* Ref.set(cachedModeRef, { mode, checkedAtMs: nowMs });
     }
     return mode;
+  });
+
+  const readKnowledgeIndex = Effect.fn("SharedSessionStore.readKnowledgeIndex")(function* (
+    dir: string,
+  ): Effect.fn.Return<ReadonlyArray<KnowledgeIndexEntry>> {
+    const raw = yield* fs
+      .readFileString(path.join(dir, "index.jsonl"))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (raw === null) return [];
+    const entries: Array<KnowledgeIndexEntry> = [];
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parsed = parseKnowledgeEntry(parseJsonRecord(trimmed));
+      if (parsed) entries.push(parsed);
+    }
+    return entries;
+  });
+
+  const readKnowledgeBody = Effect.fn("SharedSessionStore.readKnowledgeBody")(function* (
+    dir: string,
+    file: string,
+  ): Effect.fn.Return<string> {
+    if (!file) return "";
+    const resolvedRoot = path.resolve(dir);
+    const resolvedTarget = path.resolve(resolvedRoot, file);
+    if (
+      resolvedTarget !== resolvedRoot &&
+      !resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)
+    ) {
+      return "";
+    }
+    return yield* fs.readFileString(resolvedTarget).pipe(Effect.orElseSucceed(() => ""));
   });
 
   const writeFileAtomic = Effect.fn("SharedSessionStore.writeFileAtomic")(function* (
@@ -633,7 +893,7 @@ const make = Effect.gen(function* () {
 
   const exportLocalNow = Effect.fn("SharedSessionStore.exportLocalNow")(function* () {
     const mode = yield* resolveMode();
-    if (mode.kind === "disabled") return;
+    if (mode.kind !== "direct" && mode.kind !== "mirror") return;
     yield* exportLocalIntoDir(mode.dir);
   });
 
@@ -653,6 +913,77 @@ const make = Effect.gen(function* () {
         reloaded: [],
         message: "Shared sessions are not enabled.",
       };
+    }
+
+    if (mode.kind === "knowledge-dir") {
+      return {
+        ok: true,
+        enabled: true,
+        uploaded: [],
+        downloaded: [],
+        reloaded: [],
+        message: "Sessions are synced automatically by sbx on wake and sleep.",
+      };
+    }
+
+    if (mode.kind === "knowledge-cli") {
+      return yield* syncSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const cwd = yield* resolveExistingCwd(input?.projectCwd);
+          const lsRes = yield* runBuffered(
+            mode.binary,
+            ["ls", "--json"],
+            cwd,
+            Duration.seconds(30),
+          );
+          if (lsRes.exitCode !== 0) {
+            const detail =
+              lsRes.stderr.trim() || lsRes.stdout.trim() || `exit code ${lsRes.exitCode}`;
+            return yield* new SandboxOperationError({
+              message: `sbx ls failed while syncing sessions: ${detail}`,
+            });
+          }
+          const parsedLs = parseJsonObjectFromStdout(lsRes.stdout);
+          const rawSandboxes = Array.isArray(parsedLs?.sandboxes)
+            ? parsedLs.sandboxes
+            : Array.isArray(parseJsonRecord(lsRes.stdout.trim()))
+              ? (parseJsonRecord(lsRes.stdout.trim()) as ReadonlyArray<unknown>)
+              : [];
+          const awakeNames: Array<string> = [];
+          for (const item of rawSandboxes) {
+            if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+            const entry = item as Record<string, unknown>;
+            const name = stringField(entry, "name").trim();
+            const status = stringField(entry, "status").trim().toLowerCase();
+            if (name && status === "awake") {
+              awakeNames.push(name);
+            }
+          }
+          const synced: Array<string> = [];
+          for (const name of awakeNames) {
+            const syncRes = yield* runBuffered(
+              mode.binary,
+              ["sessions", "sync", name, "--json"],
+              cwd,
+              Duration.seconds(120),
+            ).pipe(Effect.orElseSucceed(() => null));
+            if (syncRes && syncRes.exitCode === 0) {
+              synced.push(name);
+            }
+          }
+          return {
+            ok: true,
+            enabled: true,
+            uploaded: synced,
+            downloaded: [],
+            reloaded: synced,
+            message:
+              synced.length > 0
+                ? `Synced sessions for ${synced.length} awake sandbox(es).`
+                : "No awake sandboxes to sync; sleeping sandboxes sync on wake/sleep.",
+          } satisfies SandboxSyncSessionsResult;
+        }),
+      );
     }
 
     const ownEnvId =
@@ -713,14 +1044,173 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const searchSessions = Effect.fn("SharedSessionStore.searchSessions")(function* (
+    input: SandboxSearchSessionsInput,
+  ): Effect.fn.Return<SandboxSearchSessionsResult, SandboxOperationError> {
+    const mode = yield* resolveMode(
+      input.projectCwd ? { projectCwd: input.projectCwd } : undefined,
+    );
+    const limit = Math.max(1, Math.min(50, input.limit ?? DEFAULT_SESSION_SEARCH_LIMIT));
+    const trimmedQuery = input.query.trim();
+
+    if (mode.kind === "knowledge-dir") {
+      const entries = yield* readKnowledgeIndex(mode.dir);
+      const words = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length === 0) {
+        return {
+          enabled: true,
+          sessions: entries.slice(0, limit).map((entry) => toStoredSession(entry)),
+        };
+      }
+      const found: Array<SandboxStoredSession> = [];
+      for (const entry of entries) {
+        const meta =
+          `${entry.title}\n${entry.sandbox}\n${entry.harness}\n${entry.person}`.toLowerCase();
+        const body = yield* readKnowledgeBody(mode.dir, entry.file);
+        const haystack = `${meta}\n${body.toLowerCase()}`;
+        if (!words.every((w) => haystack.includes(w))) continue;
+        const hit = body.toLowerCase().indexOf(words[0]!);
+        const snippet =
+          hit >= 0
+            ? body
+                .slice(Math.max(0, hit - 80), hit + 180)
+                .replace(/\s+/g, " ")
+                .trim()
+            : undefined;
+        found.push(toStoredSession(entry, snippet));
+        if (found.length >= limit) break;
+      }
+      return { enabled: true, sessions: found };
+    }
+
+    if (mode.kind === "knowledge-cli") {
+      const cwd = yield* resolveExistingCwd(input.projectCwd);
+      const words = trimmedQuery
+        .split(/\s+/)
+        .map((word) => word.replace(/^-+/, ""))
+        .filter(Boolean);
+      const args =
+        words.length === 0
+          ? ["sessions", "ls", "--json"]
+          : ["sessions", "search", "--json", ...words];
+      const res = yield* runBuffered(mode.binary, args, cwd, Duration.seconds(20));
+      if (res.exitCode !== 0) {
+        return { enabled: true, sessions: [] };
+      }
+      const parsed = parseJsonObjectFromStdout(res.stdout);
+      const rawSessions = Array.isArray(parsed?.sessions) ? parsed.sessions : [];
+      const sessions: Array<SandboxStoredSession> = [];
+      for (const item of rawSessions) {
+        const parsedSession = parseStoredSession(item);
+        if (parsedSession) {
+          sessions.push(parsedSession);
+          if (sessions.length >= limit) break;
+        }
+      }
+      return { enabled: true, sessions };
+    }
+
+    return { enabled: false, sessions: [] };
+  });
+
+  const showSession = Effect.fn("SharedSessionStore.showSession")(function* (
+    input: SandboxShowSessionInput,
+  ): Effect.fn.Return<SandboxShowSessionResult, SandboxOperationError> {
+    const id = input.id.trim();
+    if (!id) {
+      return { found: false, session: null, transcript: null, truncated: false };
+    }
+    const mode = yield* resolveMode(
+      input.projectCwd ? { projectCwd: input.projectCwd } : undefined,
+    );
+    const maxChars = Math.max(
+      1_000,
+      Math.min(200_000, input.maxChars ?? DEFAULT_SESSION_SHOW_MAX_CHARS),
+    );
+
+    if (mode.kind === "knowledge-dir") {
+      const entries = yield* readKnowledgeIndex(mode.dir);
+      const exact = entries.filter((entry) => entry.id === id);
+      const matches = exact.length > 0 ? exact : entries.filter((entry) => entry.id.startsWith(id));
+      if (matches.length !== 1) {
+        return { found: false, session: null, transcript: null, truncated: false };
+      }
+      const entry = matches[0]!;
+      const body = yield* readKnowledgeBody(mode.dir, entry.file);
+      return {
+        found: true,
+        session: toStoredSession(entry),
+        transcript: body.slice(0, maxChars),
+        truncated: body.length > maxChars,
+      };
+    }
+
+    if (mode.kind === "knowledge-cli") {
+      const cwd = yield* resolveExistingCwd(input.projectCwd);
+      const safeId = id.replace(/^-+/, "");
+      if (!safeId) {
+        return { found: false, session: null, transcript: null, truncated: false };
+      }
+      const res = yield* runBuffered(
+        mode.binary,
+        ["sessions", "show", "--json", safeId],
+        cwd,
+        Duration.seconds(20),
+      );
+      if (res.exitCode !== 0) {
+        return { found: false, session: null, transcript: null, truncated: false };
+      }
+      const parsed = parseJsonObjectFromStdout(res.stdout);
+      const session = parsed ? parseStoredSession(parsed) : null;
+      const transcript = parsed ? stringField(parsed, "transcript") : "";
+      if (!session) {
+        return { found: false, session: null, transcript: null, truncated: false };
+      }
+      return {
+        found: true,
+        session,
+        transcript: transcript.slice(0, maxChars),
+        truncated: transcript.length > maxChars,
+      };
+    }
+
+    return { found: false, session: null, transcript: null, truncated: false };
+  });
+
   const getStatus = Effect.fn("SharedSessionStore.getStatus")(function* () {
     const mode = yield* resolveMode();
     if (mode.kind === "disabled") {
       return { enabled: false, environments: [] } satisfies SharedSessionsStatus;
     }
+    if (mode.kind === "knowledge-dir") {
+      const entries = yield* readKnowledgeIndex(mode.dir);
+      const seen = new Map<string, string>();
+      for (const entry of entries) {
+        const sandbox = entry.sandbox.trim();
+        if (sandbox && !seen.has(sandbox)) {
+          seen.set(sandbox, sandbox);
+        }
+      }
+      return {
+        enabled: true,
+        backend: "sbx-sessions",
+        environments: Array.from(seen.entries(), ([sandbox, label]) => ({
+          environmentId: EnvironmentIdSchema.make(`sbx-session:${sandbox}`),
+          label: TrimmedNonEmptyString.make(label),
+        })),
+      } satisfies SharedSessionsStatus;
+    }
+    if (mode.kind === "knowledge-cli") {
+      return {
+        enabled: true,
+        backend: "sbx-sessions",
+        environments: [],
+      } satisfies SharedSessionsStatus;
+    }
     const manifests = yield* listAllManifests(mode.dir);
     return {
       enabled: true,
+      backend: "modal-volume",
       environments: manifests.map((manifest) => ({
         environmentId: manifest.environmentId,
         label: TrimmedNonEmptyString.make(normalizeLabel(manifest.label) ?? manifest.environmentId),
@@ -734,7 +1224,7 @@ const make = Effect.gen(function* () {
     input: OrchestratorMcpThreadListInput,
   ): Effect.fn.Return<Option.Option<OrchestratorMcpThreadListResult>, OrchestratorMcpFailure> {
     const mode = yield* resolveMode();
-    if (mode.kind === "disabled") return Option.none();
+    if (mode.kind !== "direct" && mode.kind !== "mirror") return Option.none();
     const manifest = yield* readManifest(mode.dir, targetEnvironmentId);
     if (manifest === null) return Option.none();
 
@@ -887,6 +1377,24 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Option.Option<OrchestratorMcpThreadReadResult>, OrchestratorMcpFailure> {
     const mode = yield* resolveMode();
     if (mode.kind === "disabled") return Option.none();
+    if (mode.kind === "knowledge-dir" || mode.kind === "knowledge-cli") {
+      const shown = yield* showSession({
+        id: input.threadId,
+        ...(input.maxCharsPerItem !== undefined ? { maxChars: input.maxCharsPerItem } : {}),
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (!shown || !shown.found || !shown.session || shown.transcript === null) {
+        return Option.none();
+      }
+      return Option.some(
+        formatKnowledgeReadResult(
+          scope,
+          shown.session,
+          shown.transcript,
+          shown.truncated,
+          input.maxCharsPerItem ?? DEFAULT_SESSION_SHOW_MAX_CHARS,
+        ),
+      );
+    }
     const manifest = yield* readManifest(mode.dir, targetEnvironmentId);
     if (manifest === null) return Option.none();
     return yield* readThreadFromManifest(mode.dir, scope, manifest, input);
@@ -898,6 +1406,24 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Option.Option<OrchestratorMcpThreadReadResult>, OrchestratorMcpFailure> {
     const mode = yield* resolveMode();
     if (mode.kind === "disabled") return Option.none();
+    if (mode.kind === "knowledge-dir" || mode.kind === "knowledge-cli") {
+      const shown = yield* showSession({
+        id: input.threadId,
+        ...(input.maxCharsPerItem !== undefined ? { maxChars: input.maxCharsPerItem } : {}),
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (!shown || !shown.found || !shown.session || shown.transcript === null) {
+        return Option.none();
+      }
+      return Option.some(
+        formatKnowledgeReadResult(
+          scope,
+          shown.session,
+          shown.transcript,
+          shown.truncated,
+          input.maxCharsPerItem ?? DEFAULT_SESSION_SHOW_MAX_CHARS,
+        ),
+      );
+    }
     const ownEnvId = yield* serverEnvironment.getEnvironmentId;
     const manifests = yield* listAllManifests(mode.dir);
     for (const manifest of manifests) {
@@ -915,7 +1441,7 @@ const make = Effect.gen(function* () {
     Scope.Scope
   > {
     const mode = yield* resolveMode();
-    if (mode.kind === "disabled") return;
+    if (mode.kind !== "direct" && mode.kind !== "mirror") return;
 
     yield* fs.makeDirectory(mode.dir, { recursive: true }).pipe(
       Effect.catch((cause) =>
@@ -995,6 +1521,8 @@ const make = Effect.gen(function* () {
     getStatus,
     exportLocalNow,
     syncNow,
+    searchSessions,
+    showSession,
     listThreads,
     readThread,
     findThread,

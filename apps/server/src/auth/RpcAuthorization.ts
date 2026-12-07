@@ -218,6 +218,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeWorktreeSetup]: AuthOrchestrationReadScope,
   [WS_METHODS.worktreeSetupCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.sandboxSearchSessions]: AuthOrchestrationReadScope,
+  [WS_METHODS.sandboxShowSession]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeResourceTelemetry]: AuthDiagnosticsReadScope,
   [WS_METHODS.vcsRefreshStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.gitResolvePullRequest]: AuthOrchestrationReadScope,
