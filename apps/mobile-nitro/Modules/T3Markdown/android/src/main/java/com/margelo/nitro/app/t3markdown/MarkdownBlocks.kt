@@ -35,6 +35,9 @@ import kotlin.math.roundToInt
 internal sealed class MarkdownSegment {
   var marginTop = 0
   var barsAbove = 0
+
+  /** Differs when the same characters link elsewhere (see RenderContext.linkStamp). */
+  var linkStamp = 0
   open val quoteDepth: Int get() = 0
 
   abstract fun sameContent(other: MarkdownSegment): Boolean
@@ -166,7 +169,7 @@ internal class MarkdownCallbacks {
   var onImageClick: ((String) -> Unit)? = null
 
   /** The tapped checkbox's index among the document's task items. */
-  var onTaskClick: ((index: Int) -> Unit)? = null
+  var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
 }
 
 /** The link under a point of `layout`, in the layout's own coordinates. */
@@ -604,7 +607,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       if (child == null) {
         child = obtain(segment)
         addViewInLayout(child, index, generateDefaultLayoutParams(), true)
-      } else if (keepUnchanged && sameStyle && segment.sameContent(segments[index])) {
+      } else if (
+        keepUnchanged && sameStyle && segment.linkStamp == segments[index].linkStamp && segment.sameContent(segments[index])
+      ) {
         continue
       }
       when (segment) {

@@ -251,9 +251,9 @@ private constructor(
   }
 
   /** Flips a task item here, as iOS does, and tells the listener; the next `markdown` prop replaces it. */
-  private fun toggleTask(index: Int) {
+  private fun toggleTask(index: Int, checked: Boolean, text: String) {
     if (streaming) return
-    val toggled = toggleTaskItem(markdown, index) ?: return
+    val toggled = toggleTaskItem(markdown, index, checked, text) ?: return
     markdown = toggled.markdown
     dirty = false
     applyRenderedMarkdown(false)
@@ -267,7 +267,7 @@ private constructor(
     container.callbacks.onLinkLongClick = { url, anchor, x, y -> showLinkMenu(url, anchor, x, y) }
     container.callbacks.onImageClick = { url -> onImagePressListener?.callAndForget(url) }
     // iOS flips a checkbox on a tap whether or not a screen listens, so Android does too.
-    container.callbacks.onTaskClick = { index -> toggleTask(index) }
+    container.callbacks.onTaskClick = { index, checked, text -> toggleTask(index, checked, text) }
   }
 
   companion object : HybridT3MarkdownViewSpec.Companion {
@@ -659,8 +659,8 @@ private constructor(
     // Used only by a document that defines link references, so no other pays for these.
     private val INLINE_REF_RE = Regex(
       INLINE_PATTERN +
-        // 18: image alt, 19: its reference
-        "|!\\[([^\\]]*)\\]\\[([^\\]]*)\\]" +
+        // 18: image alt, 19: its reference (absent or empty: the alt)
+        "|!\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
@@ -715,6 +715,9 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+
+      /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
+      val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
       val awaited = HashSet<String>()
 
       fun dp(value: Float): Int = (value * density).roundToInt()
@@ -743,8 +746,13 @@ private constructor(
     private fun collectReferences(lines: List<String>): Map<String, String> {
       var references: HashMap<String, String>? = null
       var fence: String? = null
-      for (line in lines) {
+      var index = 0
+      while (index < lines.size) {
+        val raw = lines[index]
+        // A definition counts inside a quote too, behind its markers.
+        val line = if (raw.trimStart().startsWith(">")) raw.replace(QUOTE_PREFIX_RE, "") else raw
         val trimmed = line.trim()
+        index++
         val open = fence
         if (open != null) {
           if (trimmed.length >= open.length && trimmed.all { it == open[0] }) fence = null
@@ -752,6 +760,12 @@ private constructor(
         }
         if (fenceOpening(trimmed)) {
           fence = trimmed.takeWhile { it == trimmed[0] }
+          continue
+        }
+        // An HTML block draws nothing, so what looks like a definition inside it defines nothing.
+        if (trimmed.startsWith("<")) {
+          val end = htmlBlockEnd(lines, index - 1)
+          if (end > index) index = end
           continue
         }
         if (!line.contains("]:")) continue
@@ -763,6 +777,8 @@ private constructor(
       }
       return references ?: emptyMap()
     }
+
+    private val QUOTE_PREFIX_RE = Regex("^(?:[ \\t]*>[ \\t]?)+")
 
     /**
      * The document's segments: text collects in `sb` until a code block or a table ends it. A quote
@@ -797,6 +813,7 @@ private constructor(
       fun emit(segment: MarkdownSegment) {
         segment.marginTop = pendingTop
         segment.barsAbove = pendingBars
+        segment.linkStamp = context.linkStamp
         pendingTop = 0
         pendingBars = 0
         segments.add(segment)
@@ -1196,6 +1213,7 @@ private constructor(
               if (task != null) {
                 TaskCheckboxSpan(
                   context.taskCount++,
+                  body.trim(),
                   checked,
                   style.taskCheckedColor,
                   style.taskBorderColor,
@@ -1304,6 +1322,11 @@ private constructor(
             cell.append('|')
             index++
           }
+          char == '\\' && index + 1 < trimmed.length && trimmed[index + 1] == '`' -> {
+            // An escaped backtick opens no code, so the pipes after it still end cells.
+            cell.append("\\`")
+            index++
+          }
           char == '`' -> {
             inCode = !inCode
             cell.append(char)
@@ -1356,10 +1379,17 @@ private constructor(
     private class ToggledTask(val markdown: String, val checked: Boolean, val text: String)
 
     /** `markdown` with its `index`-th task item flipped, counted as the renderer counts them. */
-    private fun toggleTaskItem(markdown: String, index: Int): ToggledTask? {
+    /**
+     * `markdown` with the tapped task item flipped. Its `index` counts as the renderer counts, which
+     * skips blocks this scan does not know (HTML, indented code), so the item is the line with the
+     * tapped item's text and state that is nearest to that index.
+     */
+    private fun toggleTaskItem(markdown: String, index: Int, checked: Boolean, text: String): ToggledTask? {
       var seen = 0
       var fence: String? = null
       var offset = 0
+      var best = -1
+      var bestDistance = Int.MAX_VALUE
       while (offset <= markdown.length) {
         val newline = markdown.indexOf('\n', offset)
         val end = if (newline < 0) markdown.length else newline
@@ -1374,15 +1404,11 @@ private constructor(
         } else {
           val match = TASK_LINE_RE.find(line)
           if (match != null) {
-            if (seen == index) {
-              val box = match.groups[2]!!
-              val checked = box.value == " "
-              val at = offset + box.range.first
-              return ToggledTask(
-                markdown.substring(0, at) + (if (checked) "x" else " ") + markdown.substring(at + 1),
-                checked,
-                match.groupValues[3].trim(),
-              )
+            val box = match.groups[2]!!
+            val distance = abs(seen - index)
+            if ((box.value != " ") == checked && match.groupValues[3].trim() == text && distance < bestDistance) {
+              best = offset + box.range.first
+              bestDistance = distance
             }
             seen++
           }
@@ -1390,7 +1416,12 @@ private constructor(
         if (newline < 0) break
         offset = newline + 1
       }
-      return null
+      if (best < 0) return null
+      return ToggledTask(
+        markdown.substring(0, best) + (if (checked) " " else "x") + markdown.substring(best + 1),
+        !checked,
+        text,
+      )
     }
 
     private val TASK_LINE_RE = Regex("^((?:[ \\t]*>)*[ \\t]*[-*+][ \\t]+)\\[([ xX])][ \\t]+(.*)$")
@@ -2067,7 +2098,9 @@ private class MarkdownLinkIconSpan(
 /** A task item's checkbox, drawn over its marker. */
 internal class TaskCheckboxSpan(
   val index: Int,
-  private val checked: Boolean,
+  /** The item's markdown, by which a tap finds its line again. */
+  val source: String,
+  val checked: Boolean,
   private val checkedColor: Int,
   private val borderColor: Int,
   private val checkmarkColor: Int,
@@ -2333,7 +2366,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
   private var downY = 0f
   private var activeLinkUrl: String? = null
   private var activeImageUrl: String? = null
-  private var activeTask = -1
+  private var activeTask: TaskCheckboxSpan? = null
   // Armed only while a finger rests on a link; a move past the slop, a lift or a cancel disarms it.
   private val linkLongPress = Runnable {
     val url = activeLinkUrl ?: return@Runnable
@@ -2397,7 +2430,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
         downY = event.y
         activeLinkUrl = null
         activeImageUrl = null
-        activeTask = -1
+        activeTask = null
         findTargetAt(spanned, event.x, event.y)
         removeCallbacks(linkLongPress)
         if (activeLinkUrl != null) {
@@ -2417,8 +2450,8 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
         val img = activeImageUrl
         val task = activeTask
         clearTarget()
-        if (task >= 0) {
-          callbacks?.onTaskClick?.invoke(task)
+        if (task != null) {
+          callbacks?.onTaskClick?.invoke(task.index, task.checked, task.source)
           return true
         }
         if (img != null) {
@@ -2439,13 +2472,13 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
     return false
   }
 
-  private fun hasTarget(): Boolean = activeLinkUrl != null || activeImageUrl != null || activeTask >= 0
+  private fun hasTarget(): Boolean = activeLinkUrl != null || activeImageUrl != null || activeTask != null
 
   private fun clearTarget() {
     removeCallbacks(linkLongPress)
     activeLinkUrl = null
     activeImageUrl = null
-    activeTask = -1
+    activeTask = null
   }
 
   /** Sets the link, image or task checkbox under the point as the touch's target. */
@@ -2462,7 +2495,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
       val lineStart = layout.getLineStart(line)
       val box = spanned.getSpans(lineStart, lineStart + 1, TaskCheckboxSpan::class.java).firstOrNull()
       if (box != null && offset <= spanned.getSpanEnd(box)) {
-        activeTask = box.index
+        activeTask = box
         return
       }
     }
