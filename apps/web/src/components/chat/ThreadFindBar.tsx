@@ -13,6 +13,8 @@ import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 
 interface ThreadFindBarProps {
   readonly open: boolean;
+  /** Names what the bar searches; defaults to the thread. */
+  readonly label?: string;
   readonly query: string;
   readonly matchCount: number;
   readonly counting?: boolean;
@@ -66,6 +68,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
 
   if (!props.open) return null;
 
+  const findLabel = props.label ?? gt`Find in thread`;
   const navigationDisabled =
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -80,7 +83,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
 
   return (
     <div
-      data-thread-find-bar
+      data-thread-find-bar={props.label === undefined ? "" : undefined}
       className="absolute top-3 right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none"
     >
       <InputGroup
@@ -88,7 +91,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         size="lg"
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
-        aria-label={gt`Find in thread`}
+        aria-label={findLabel}
         aria-busy={props.status === "loading" || props.counting === true}
         className="w-full"
       >
@@ -97,8 +100,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           type="search"
           size="sm"
           value={props.query}
-          aria-label={gt`Find in thread`}
-          placeholder={gt`Find in thread`}
+          aria-label={findLabel}
+          placeholder={findLabel}
           maxLength={200}
           spellCheck={false}
           autoComplete="off"

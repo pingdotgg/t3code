@@ -182,8 +182,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.resetZoom": previewCommand("reset-zoom"),
       "preview.find": (event) => {
         if (!isPanelFindAvailable()) return false;
-        const environmentId = readRouteEnvironmentId();
-        if (!environmentId || !canOperatePreview(environmentId)) return false;
+        if (isBrowserSurfaceFocused()) {
+          const environmentId = readRouteEnvironmentId();
+          if (!environmentId || !canOperatePreview(environmentId)) return false;
+        }
         claim(event);
         dispatchPreviewAction("find");
       },

@@ -1,8 +1,19 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useGT } from "gt-react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
+import { ThreadFindBar } from "~/components/chat/ThreadFindBar";
+import { stepThreadFindIndex } from "~/components/chat/threadFind";
+import { collectTextFindRanges } from "~/components/chat/threadFindHighlights";
+import { type PreviewAction, subscribePreviewAction } from "~/components/preview/previewActionBus";
 import { Spinner } from "~/components/ui/spinner";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
@@ -18,10 +29,15 @@ import {
   type MarkdownFootnotesSection,
   prepareMarkdownChunk,
 } from "@t3tools/shared/markdownChunks";
+import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
 const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
+const FIND_HIGHLIGHT_NAME = "t3-file-find";
+const FIND_ACTIVE_HIGHLIGHT_NAME = "t3-file-find-active";
+// Keeps the active match clear of the find bar, which floats over the top of the text.
+const FIND_MATCH_VIEW_MARGIN = 56;
 
 const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
 const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
@@ -51,6 +67,17 @@ function findScopedFragmentTarget(
 ): HTMLElement | null {
   for (const element of container.querySelectorAll<HTMLElement>("[id]")) {
     if (normalizeMarkdownFragmentId(element.id) === normalizedId) return element;
+  }
+  return null;
+}
+
+/** The piece holding the find match at `index`, and which of its matches that is. */
+function locateFindMatch(counts: readonly number[], index: number) {
+  if (index < 0) return null;
+  let remaining = index;
+  for (const [item, count] of counts.entries()) {
+    if (remaining < count) return { item, occurrence: remaining };
+    remaining -= count;
   }
   return null;
 }
@@ -95,6 +122,104 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
+
+  const gt = useGT();
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findNavigationId, setFindNavigationId] = useState(0);
+  const [findFocusRequestId, setFindFocusRequestId] = useState(0);
+  const search = findOpen ? findQuery.trim() : "";
+  // Counted in each piece's source, so pieces the list has not mounted still count.
+  const findCounts = search
+    ? items.map((item) =>
+        countThreadSearchOccurrences(
+          item.kind === "chunk" ? item.chunk.text : (props.footnotes?.definitions ?? ""),
+          search,
+        ),
+      )
+    : [];
+  const findTotal = findCounts.reduce((sum, count) => sum + count, 0);
+  const findTarget = locateFindMatch(findCounts, Math.min(findIndex, findTotal - 1));
+  const findItem = findTarget?.item ?? -1;
+  const findOccurrence = findTarget?.occurrence ?? -1;
+
+  const onPreviewAction = useEffectEvent((action: PreviewAction) => {
+    const container = containerRef.current;
+    // Hidden panel tabs stay mounted; only a visible preview in the focused panel answers.
+    if (action !== "find" || !container?.getClientRects().length) return;
+    if (!document.activeElement?.closest("[data-preview-panel-mode]")?.contains(container)) return;
+    setFindOpen(true);
+    setFindFocusRequestId((id) => id + 1);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
+  useEffect(() => subscribePreviewAction(onPreviewAction), []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints matches on the pieces the list has mounted, which change as it scrolls, and brings the active match into view
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || search.length === 0 || typeof Highlight === "undefined") return;
+    const paint = () => {
+      const passive: Range[] = [];
+      let active: Range | null = null;
+      for (const row of container.querySelectorAll<HTMLElement>("[data-find-item]")) {
+        const ranges = collectTextFindRanges(row, search);
+        // Source and rendered text can differ in count, as in a link's URL.
+        if (Number(row.dataset.findItem) === findItem) {
+          active = ranges[Math.min(findOccurrence, ranges.length - 1)] ?? null;
+        }
+        for (const range of ranges) if (range !== active) passive.push(range);
+      }
+      CSS.highlights.set(FIND_HIGHLIGHT_NAME, new Highlight(...passive));
+      if (active) CSS.highlights.set(FIND_ACTIVE_HIGHLIGHT_NAME, new Highlight(active));
+      else CSS.highlights.delete(FIND_ACTIVE_HIGHLIGHT_NAME);
+      return active;
+    };
+    const reveal = (range: Range | null) => {
+      const list = listRef.current;
+      if (!range || !list) return;
+      const view = container.getBoundingClientRect();
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      if (rect.top >= view.top + FIND_MATCH_VIEW_MARGIN && rect.bottom <= view.bottom) return;
+      list.scrollToOffset({
+        offset: list.getState().scroll + rect.top - view.top - view.height / 3,
+        animated: false,
+      });
+    };
+    let frame: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        paint();
+      });
+    });
+    observer.observe(container, { subtree: true, childList: true, characterData: true });
+    let current = true;
+    const mounted = paint();
+    if (mounted || findItem < 0) reveal(mounted);
+    else
+      void listRef.current
+        ?.scrollToIndex({ index: findItem, viewPosition: 0, animated: false })
+        .then(() => {
+          if (current) reveal(paint());
+        });
+    return () => {
+      current = false;
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+      CSS.highlights.delete(FIND_HIGHLIGHT_NAME);
+      CSS.highlights.delete(FIND_ACTIVE_HIGHLIGHT_NAME);
+    };
+  }, [
+    search,
+    findItem,
+    findOccurrence,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each step reveals the active match again, even when it stays the same one.
+    findNavigationId,
+  ]);
+
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
   const spinner = (
@@ -168,14 +293,39 @@ export function ChunkedMarkdown(props: {
       : props.definitions
   }`;
 
+  const closeFind = () => {
+    setFindOpen(false);
+    containerRef.current?.focus({ preventScroll: true });
+  };
+  const stepFind = (delta: number) => {
+    setFindIndex((index) => stepThreadFindIndex(index, findTotal, delta));
+    setFindNavigationId((id) => id + 1);
+  };
+
   return (
     <div
       ref={containerRef}
+      data-panel-find-responder=""
       // Clicking the text focuses the preview, so Select All stays inside it.
       tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
+      className="relative flex min-h-0 flex-1 flex-col outline-none"
       onClickCapture={handleFragmentClickCapture}
-      onKeyDown={selectRenderedContentOnSelectAll}
+      onKeyDown={(event) => {
+        if (
+          event.key === "Escape" &&
+          findOpen &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing &&
+          event.nativeEvent.keyCode !== 229 &&
+          event.target instanceof Node &&
+          event.currentTarget.contains(event.target)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.nativeEvent.stopPropagation();
+          closeFind();
+        } else selectRenderedContentOnSelectAll(event);
+      }}
       onCopy={(event) => {
         // Select All only reaches rendered pieces; copying all of it copies the whole file.
         const list = event.currentTarget.firstElementChild;
@@ -227,7 +377,7 @@ export function ChunkedMarkdown(props: {
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-find-item={item.index}>
                 <FileMarkdownPreview
                   text={item.section.text}
                   cwd={props.cwd}
@@ -251,7 +401,7 @@ export function ChunkedMarkdown(props: {
           }
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-find-item={item.index}>
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
                   {item.chunk.text}
@@ -272,7 +422,7 @@ export function ChunkedMarkdown(props: {
                 ? CHUNK_FOOTNOTES_OMIT
                 : undefined;
           return (
-            <div className="pb-5">
+            <div className="pb-5" data-find-item={item.index}>
               <FileMarkdownPreview
                 text={prepared.text}
                 cwd={props.cwd}
@@ -293,6 +443,26 @@ export function ChunkedMarkdown(props: {
             </div>
           );
         }}
+      />
+      <ThreadFindBar
+        open={findOpen}
+        label={gt`Find in file`}
+        query={findQuery}
+        matchCount={findTotal}
+        status={null}
+        onRetry={() => undefined}
+        activeIndex={findIndex}
+        navigationId={findNavigationId}
+        settled
+        focusRequestId={findFocusRequestId}
+        onQueryChange={(next) => {
+          setFindQuery(next);
+          setFindIndex(0);
+          setFindNavigationId((id) => id + 1);
+        }}
+        onNext={() => stepFind(1)}
+        onPrevious={() => stepFind(-1)}
+        onClose={closeFind}
       />
     </div>
   );

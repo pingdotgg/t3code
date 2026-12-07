@@ -8439,6 +8439,7 @@
   "e33e526a47f7ef55": "Branch",
   "ab5f392a477e78d2": "Discard draft",
   "4764ea56fa675e1b": "Find in thread",
+  "00599d4c3d46849e": "Find in file",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
   "b57c98da94af259e": "Unpin thread",
   "2d8ddf92810b7fc5": "Pin thread",
