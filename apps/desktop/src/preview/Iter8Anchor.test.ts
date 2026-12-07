@@ -4,6 +4,7 @@ import {
   buildIter8Anchor,
   buildIter8Target,
   iter8Theme,
+  matchesAnchorIdentity,
   resolveIter8Selector,
 } from "./Iter8Anchor.ts";
 
@@ -172,5 +173,56 @@ describe("resolveIter8Selector", () => {
     expect(resolveIter8Selector(["div#plain", "button"], document)).toBeNull();
     expect(resolveIter8Selector(["div[[["], document)).toBeNull();
     expect(resolveIter8Selector([], document)).toBeNull();
+  });
+});
+
+describe("matchesAnchorIdentity", () => {
+  it("matches when every field the identity carries equals the element's", () => {
+    const body = mount('<button id="pay" aria-label="Pay now">  Pay   now </button>');
+    const pay = body.querySelector("#pay")!;
+
+    expect(matchesAnchorIdentity(pay, { role: "button", name: "Pay now", text: "Pay now" })).toBe(
+      true,
+    );
+  });
+
+  it("checks only the fields present, so an empty identity matches any element", () => {
+    const body = mount('<button id="pay">Pay</button>');
+    const pay = body.querySelector("#pay")!;
+
+    expect(matchesAnchorIdentity(pay, {})).toBe(true);
+    expect(matchesAnchorIdentity(pay, { role: "button" })).toBe(true);
+    expect(matchesAnchorIdentity(pay, { text: "Pay" })).toBe(true);
+  });
+
+  it("rejects an element whose role differs", () => {
+    const body = mount('<a id="plans" href="/plans">Plans</a>');
+
+    expect(matchesAnchorIdentity(body.querySelector("#plans")!, { role: "button" })).toBe(false);
+  });
+
+  it("rejects an element whose accessible name differs, or that has none", () => {
+    const body = mount('<button id="a" aria-label="Pay">x</button><button id="b">x</button>');
+
+    expect(matchesAnchorIdentity(body.querySelector("#a")!, { name: "Cancel" })).toBe(false);
+    expect(matchesAnchorIdentity(body.querySelector("#b")!, { name: "Pay" })).toBe(false);
+  });
+
+  it("rejects an element whose leading text differs, or that has none", () => {
+    const body = mount('<p id="a">Pay now</p><p id="b">  </p>');
+
+    expect(matchesAnchorIdentity(body.querySelector("#a")!, { text: "Pay later" })).toBe(false);
+    expect(matchesAnchorIdentity(body.querySelector("#b")!, { text: "Pay now" })).toBe(false);
+  });
+
+  it("matches the text a recorded anchor holds, including a 200-character cut that ends in a space", () => {
+    const body = mount(`<p id="long">${"a ".repeat(150)}</p><p id="one">  Pay   now </p>`);
+    const long = body.querySelector("#long")!;
+    const recorded = buildIter8Anchor(long, fakeWindow());
+
+    expect(recorded.text).toHaveLength(200);
+    expect(matchesAnchorIdentity(long, { text: recorded.text! })).toBe(true);
+    expect(matchesAnchorIdentity(long, { text: "a ".repeat(99) })).toBe(false);
+    expect(matchesAnchorIdentity(body.querySelector("#one")!, { text: "Pay now" })).toBe(true);
   });
 });

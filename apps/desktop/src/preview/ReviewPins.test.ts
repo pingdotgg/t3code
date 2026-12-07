@@ -93,6 +93,66 @@ describe("createReviewPins", () => {
     ]);
   });
 
+  it("withholds a pin whose selector now matches a different element, and keeps one that still matches", () => {
+    using harness = setup();
+    const { pins, visiblePins } = harness;
+    document.body.innerHTML =
+      '<button id="pay">Pay</button><div id="slot"><button>Cancel</button></div>';
+    for (const element of document.querySelectorAll("button")) placeAt(element, 100, 50, 80, 20);
+
+    pins.update({
+      pins: [
+        { label: "1", selector: ["button#pay"], resolved: false, anchor: { text: "Pay" } },
+        {
+          label: "2",
+          selector: ["#slot > button"],
+          resolved: false,
+          anchor: { role: "button", name: "Checkout", text: "Checkout" },
+        },
+        { label: "3", selector: ["#slot > button"], resolved: false },
+      ],
+      focusLabel: null,
+    });
+
+    expect(visiblePins().map((node) => node.textContent)).toEqual(["1", "3"]);
+  });
+
+  it("hides a pin when the page changes under its selector and draws it again when the identity returns", async () => {
+    using harness = setup();
+    const { pins, visiblePins, runFrames } = harness;
+    document.body.innerHTML = '<button id="pay">Pay</button>';
+    placeAt(document.querySelector("#pay")!, 100, 50, 80, 20);
+    pins.update({
+      pins: [{ label: "1", selector: ["#pay"], resolved: false, anchor: { text: "Pay" } }],
+      focusLabel: null,
+    });
+    expect(visiblePins()).toHaveLength(1);
+
+    document.querySelector("#pay")!.textContent = "Refund";
+    await Promise.resolve();
+    runFrames();
+    expect(visiblePins()).toHaveLength(0);
+
+    document.querySelector("#pay")!.textContent = "Pay";
+    await Promise.resolve();
+    runFrames();
+    expect(visiblePins()).toHaveLength(1);
+  });
+
+  it("does not scroll to a pin it withholds", () => {
+    using harness = setup({ reducedMotion: true });
+    const { pins, scrollIntoView } = harness;
+    document.body.innerHTML = '<button id="pay">Refund</button>';
+    placeAt(document.querySelector("#pay")!, 100, 50, 80, 20);
+
+    pins.update({
+      pins: [{ label: "1", selector: ["#pay"], resolved: false, anchor: { text: "Pay" } }],
+      focusLabel: "1",
+    });
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
   it("marks a resolved pin with a check glyph, not colour alone", () => {
     using harness = setup();
     const { pins, visiblePins } = harness;
@@ -312,5 +372,31 @@ describe("decodeReviewPinsInput", () => {
       }),
     ).toBeUndefined();
     expect(decodeReviewPinsInput({ pins: [], focusLabel: 3 })).toBeUndefined();
+  });
+
+  it("keeps a pin's anchor identity and rejects a malformed one", () => {
+    const anchored = {
+      pins: [
+        {
+          label: "1",
+          selector: ["a"],
+          resolved: false,
+          anchor: { role: "link", name: "Plans", text: "Plans" },
+        },
+        { label: "2", selector: ["b"], resolved: false, anchor: {} },
+      ],
+      focusLabel: null,
+    };
+
+    expect(decodeReviewPinsInput(anchored)).toEqual(anchored);
+    for (const anchor of [3, null, { role: 1 }, { name: null }, { text: [] }]) {
+      expect(
+        decodeReviewPinsInput({
+          pins: [{ label: "1", selector: ["a"], resolved: false, anchor }],
+          focusLabel: null,
+        }),
+        JSON.stringify(anchor),
+      ).toBeUndefined();
+    }
   });
 });

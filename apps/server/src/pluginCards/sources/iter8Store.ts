@@ -254,7 +254,7 @@ const statusOf = (
   return roundId === null && !isAgent ? "draft" : "sent";
 };
 
-const toSnapshotNote = (row: Row, includeTarget: boolean): Iter8ReviewNote | null => {
+const toSnapshotNote = (row: Row): Iter8ReviewNote | null => {
   const { id, page_id, round_id, kind, author_json, intent, body, created_at } = row;
   if (typeof id !== "string" || typeof page_id !== "string" || typeof body !== "string") {
     return null;
@@ -278,7 +278,7 @@ const toSnapshotNote = (row: Row, includeTarget: boolean): Iter8ReviewNote | nul
   const hops = anchor?.selector ?? [];
   const targetKind = Option.isSome(target) ? target.value.kind : undefined;
   const identity =
-    !includeTarget || anchor === undefined
+    anchor === undefined
       ? undefined
       : {
           ...(typeof anchor.role === "string" ? { role: anchor.role } : {}),
@@ -296,9 +296,7 @@ const toSnapshotNote = (row: Row, includeTarget: boolean): Iter8ReviewNote | nul
     selector: isAgent ? [] : hops,
     anchorLabel: nonEmpty(anchor?.name) ?? nonEmpty(hops.at(-1)),
     ...(identity === undefined ? {} : { anchor: identity }),
-    ...(includeTarget && targetKind !== undefined && isTargetKind(targetKind)
-      ? { targetKind }
-      : {}),
+    ...(targetKind !== undefined && isTargetKind(targetKind) ? { targetKind } : {}),
     path: pathOf(row.capture_json),
     status: statusOf(resolution.value, round_id, isAgent),
     reply: resolution.value.status === "answered" ? resolution.value.reply : null,
@@ -314,31 +312,17 @@ const toSession = (row: Row, pageIds: ReadonlyArray<string>): Iter8Session | nul
   return { ownerId: id, agent, label, cwd, state, pageIds };
 };
 
-/**
- * Reads every iter8 session, page, round and note, opening the store read-only and closing it
- * after. Unavailable, with one warning, when the file, a table or a column the reader uses is missing.
- */
-export const readReviewSnapshot = Effect.fn("PluginCards.iter8.readReviewSnapshot")(function* (
-  dbPath: string,
-) {
-  return yield* readSnapshot(dbPath, undefined);
-});
-
 export const readInstanceSnapshot = Effect.fn("PluginCards.iter8.readInstanceSnapshot")(function* (
   instance: Iter8InstanceHome,
 ) {
-  return yield* readSnapshot(instance.dbPath, instance.id);
-});
-
-// Both snapshot readers already trace this work.
-const readSnapshot = Effect.fnUntraced(function* (dbPath: string, instanceId: string | undefined) {
+  const { dbPath, id: instanceId } = instance;
   const found = yield* readStore(dbPath, (db) => ({
     owners: db
       .prepare("SELECT id, agent, label, cwd, busy, gone_reason FROM owners ORDER BY rowid")
       .all(),
     pages: db
       .prepare(
-        `SELECT id, project_root, port, owner_id, created_at${instanceId === undefined ? "" : ", generation"} FROM pages ORDER BY created_at DESC, rowid DESC`,
+        "SELECT id, project_root, port, owner_id, generation FROM pages ORDER BY created_at DESC, rowid DESC",
       )
       .all(),
     rounds: db
@@ -350,7 +334,7 @@ const readSnapshot = Effect.fnUntraced(function* (dbPath: string, instanceId: st
 
   const notesByPage = new Map<string, Array<Iter8ReviewNote>>();
   for (const row of found.notes) {
-    const note = toSnapshotNote(row, instanceId !== undefined);
+    const note = toSnapshotNote(row);
     if (note === null) {
       yield* Effect.logWarning("iter8 note skipped: unreadable record", {
         path: dbPath,
@@ -395,7 +379,7 @@ const readSnapshot = Effect.fnUntraced(function* (dbPath: string, instanceId: st
       typeof id !== "string" ||
       typeof project_root !== "string" ||
       typeof port !== "number" ||
-      (instanceId !== undefined && typeof generation !== "number") ||
+      typeof generation !== "number" ||
       (owner_id !== null && typeof owner_id !== "string")
     ) {
       yield* Effect.logWarning("iter8 page skipped: unreadable record", {
@@ -411,9 +395,8 @@ const readSnapshot = Effect.fnUntraced(function* (dbPath: string, instanceId: st
       ownerId: owner_id,
       rounds: roundsByPage.get(id) ?? [],
       notes: notesByPage.get(id) ?? [],
-      ...(instanceId !== undefined && typeof generation === "number"
-        ? { instanceId, generation }
-        : {}),
+      instanceId,
+      generation,
     });
   }
 
@@ -443,25 +426,20 @@ export interface Iter8PageAccess {
 }
 
 /** The page's port, token and pairing generation; null when the page or the store is unreadable. */
-export const readPageAccess = Effect.fn("PluginCards.iter8.readPageAccess")(function* (
-  dbPath: string,
-  pageId: string,
-) {
-  const row = yield* readStore(dbPath, (db) =>
-    db.prepare("SELECT id, port, token, generation, owner_id FROM pages WHERE id = ?").get(pageId),
-  );
-  if (row == null) return null;
-  const { port, token, generation, owner_id } = row;
-  if (typeof port !== "number" || typeof token !== "string" || typeof generation !== "number") {
-    return null;
-  }
-  if (owner_id !== null && typeof owner_id !== "string") return null;
-  return { pageId, port, token, generation, ownerId: owner_id } satisfies Iter8PageAccess;
-});
-
 export const readInstancePageAccess = Effect.fn("PluginCards.iter8.readInstancePageAccess")(
   function* (instance: Iter8InstanceHome, pageId: string) {
-    return yield* readPageAccess(instance.dbPath, pageId);
+    const row = yield* readStore(instance.dbPath, (db) =>
+      db
+        .prepare("SELECT id, port, token, generation, owner_id FROM pages WHERE id = ?")
+        .get(pageId),
+    );
+    if (row == null) return null;
+    const { port, token, generation, owner_id } = row;
+    if (typeof port !== "number" || typeof token !== "string" || typeof generation !== "number") {
+      return null;
+    }
+    if (owner_id !== null && typeof owner_id !== "string") return null;
+    return { pageId, port, token, generation, ownerId: owner_id } satisfies Iter8PageAccess;
   },
 );
 
@@ -497,7 +475,7 @@ export const readPageCard = Effect.fn("PluginCards.iter8.readPageCard")(function
   });
   if (found === null) return null;
   const drafts = found.rows.flatMap((row) => {
-    const note = toSnapshotNote(row, true);
+    const note = toSnapshotNote(row);
     return note?.status === "draft" ? [note] : [];
   });
   return { nextRound: found.nextRound, drafts };

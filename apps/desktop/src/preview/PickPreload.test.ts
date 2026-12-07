@@ -494,3 +494,141 @@ it("drops a straddling surrogate pair when falling back to outerHTML preview", a
   expect(card.outerHTML.charCodeAt(499)).toBe(0xd83d);
   expect((await pickAndAttach(card))?.htmlPreview).toBe(card.outerHTML.slice(0, 499));
 });
+
+const FRAME_SHIELD = "[data-t3code-annotation-input]";
+
+const framePage = () => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+  })) as unknown as typeof window.matchMedia;
+  for (const [property, value] of [
+    ["clientWidth", 1280],
+    ["clientHeight", 800],
+  ] as const)
+    Object.defineProperty(document.documentElement, property, { value, configurable: true });
+  document.body.innerHTML = '<iframe id="embed" src="about:blank"></iframe><p>Plain</p>';
+  const frame = document.querySelector("iframe")!;
+  const place = (rect: { x: number; y: number; width: number; height: number }) =>
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({
+      ...rect,
+      left: rect.x,
+      top: rect.y,
+      right: rect.x + rect.width,
+      bottom: rect.y + rect.height,
+      toJSON: () => ({}),
+    });
+  place({ x: 50, y: 60, width: 300, height: 200 });
+  return { frame, place };
+};
+
+const shields = () => Array.from(document.querySelectorAll<HTMLElement>(FRAME_SHIELD));
+
+it("selects an iframe as a whole when an iter8 pick lands over it", async () => {
+  const { frame } = framePage();
+  const { shadowRoot, trustedClick } = startWithTrustedClicks({ mode: "iter8" });
+  ipcSend.calls.length = 0;
+  const [shield] = shields();
+  expect(shield).toBeDefined();
+  // Hit-testing lists the shield first, then the frame beneath it.
+  document.elementsFromPoint = () => [shield!, frame, document.body, document.documentElement];
+  const press = new PointerEvent("pointerdown", {
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+    bubbles: true,
+    cancelable: true,
+  });
+
+  shield!.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  trustedClick(toolbarButton(shadowRoot, "Add"));
+
+  await vi.waitFor(() => expect(pickedCalls()).toHaveLength(1));
+  const [, annotation] = pickedCalls()[0]!;
+  expect(annotation?.elements.map((target) => target.element.tagName.toLowerCase())).toEqual([
+    "iframe",
+  ]);
+  expect(annotation?.iter8?.anchor.selector).toEqual(["iframe#embed"]);
+  expect(annotation?.iter8?.anchor.box).toEqual({ x: 50, y: 60, width: 300, height: 200 });
+});
+
+it("covers each frame with a shield of exactly its visible box, and follows it when the page moves", () => {
+  const { place } = framePage();
+  startAnnotation({ mode: "iter8" });
+
+  expect(shields()).toHaveLength(1);
+  expect(shields()[0]!.style.cssText).toContain("position: fixed");
+  expect(
+    ["left", "top", "width", "height"].map((side) => shields()[0]!.style.getPropertyValue(side)),
+  ).toEqual(["50px", "60px", "300px", "200px"]);
+
+  place({ x: 10, y: 20, width: 120, height: 90 });
+  window.dispatchEvent(new Event("scroll"));
+
+  expect(shields()).toHaveLength(1);
+  expect(
+    ["left", "top", "width", "height"].map((side) => shields()[0]!.style.getPropertyValue(side)),
+  ).toEqual(["10px", "20px", "120px", "90px"]);
+});
+
+it("shields a frame that appears after the pick started and drops the shield when it goes", async () => {
+  framePage();
+  startAnnotation({ mode: "iter8" });
+  const late = document.body.appendChild(document.createElement("iframe"));
+  vi.spyOn(late, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 100, 80, 80));
+
+  await vi.waitFor(() => expect(shields()).toHaveLength(2));
+
+  late.remove();
+  document.querySelector("iframe")!.remove();
+
+  await vi.waitFor(() => expect(shields()).toHaveLength(0));
+});
+
+it("draws no shield over a frame that has no visible area", () => {
+  const { place } = framePage();
+  place({ x: 50, y: 60, width: 0, height: 0 });
+
+  startAnnotation({ mode: "iter8" });
+
+  expect(shields()).toHaveLength(0);
+});
+
+it("clips a frame's shield to the viewport", () => {
+  const { place } = framePage();
+  place({ x: 1200, y: 700, width: 300, height: 300 });
+
+  startAnnotation({ mode: "iter8" });
+
+  expect(
+    ["left", "top", "width", "height"].map((side) => shields()[0]!.style.getPropertyValue(side)),
+  ).toEqual(["1200px", "700px", "80px", "100px"]);
+});
+
+it("removes the shields when the iter8 pick ends", () => {
+  const { frame } = framePage();
+  const shadowRoot = startAnnotation({ mode: "iter8" });
+  expect(shields()).toHaveLength(1);
+  document.elementsFromPoint = () => [frame];
+
+  pressKey(shadowRoot.querySelector("textarea")!, "Escape");
+
+  expect(shields()).toHaveLength(0);
+});
+
+it("leaves a chat annotation without frame shields", () => {
+  framePage();
+
+  startAnnotation();
+
+  expect(shields()).toHaveLength(0);
+});
+
+it("adds no frame shield to a page without frames", () => {
+  pagePage();
+
+  startAnnotation({ mode: "iter8" });
+
+  expect(shields()).toHaveLength(0);
+});

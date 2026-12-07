@@ -13,9 +13,7 @@ import { probeIter8Service } from "../../iter8/iter8Instances.ts";
 import {
   readInstancePageAccess,
   readInstanceSnapshot,
-  readPageAccess,
   readPageCard,
-  readReviewSnapshot,
   readRoundForNote,
   resolveIter8DbPath,
 } from "./iter8Store.ts";
@@ -573,11 +571,11 @@ const tempStore = Effect.fnUntraced(function* () {
 it.layer(NodeServices.layer)("iter8 store", (it) => {
   it.effect("reads sessions, pages, rounds and notes as iter8 recorded them", () =>
     Effect.gen(function* () {
-      const { dbPath } = yield* tempStore();
+      const { dbPath, instance } = yield* tempStore();
       writeStore(dbPath);
       const { warnings, logger } = captureWarnings();
-      const snapshot = yield* readReviewSnapshot(dbPath).pipe(Effect.withLogger(logger));
-      expect(snapshot).toEqual(EXPECTED);
+      const snapshot = yield* readInstanceSnapshot(instance).pipe(Effect.withLogger(logger));
+      expect(snapshot).toMatchObject(EXPECTED);
       expect(warnings).toEqual([
         ["iter8 note skipped: unreadable record", { path: dbPath, note: "N8" }],
       ]);
@@ -586,9 +584,9 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
 
   it.effect("is unavailable, with one warning naming the path, when the store is missing", () =>
     Effect.gen(function* () {
-      const { fs, dbPath } = yield* tempStore();
+      const { fs, dbPath, instance } = yield* tempStore();
       const { warnings, logger } = captureWarnings();
-      expect(yield* readReviewSnapshot(dbPath).pipe(Effect.withLogger(logger))).toEqual(
+      expect(yield* readInstanceSnapshot(instance).pipe(Effect.withLogger(logger))).toEqual(
         UNAVAILABLE,
       );
       expect(warnings).toHaveLength(1);
@@ -600,12 +598,13 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
   it.effect("is unavailable when a table the reader uses is missing", () =>
     Effect.gen(function* () {
       for (const table of ["owners", "pages", "rounds", "notes"] as const) {
-        const { dbPath } = yield* tempStore();
+        const { dbPath, instance } = yield* tempStore();
         writeStore(dbPath, { omitTable: table });
         const { warnings, logger } = captureWarnings();
-        expect(yield* readReviewSnapshot(dbPath).pipe(Effect.withLogger(logger)), table).toEqual(
-          UNAVAILABLE,
-        );
+        expect(
+          yield* readInstanceSnapshot(instance).pipe(Effect.withLogger(logger)),
+          table,
+        ).toEqual(UNAVAILABLE);
         expect(warnings, table).toHaveLength(1);
       }
     }),
@@ -618,19 +617,21 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
         ["owners", "busy"],
         ["pages", "owner_id"],
         ["pages", "created_at"],
+        ["pages", "generation"],
         ["rounds", "state_json"],
         ["notes", "resolution_json"],
         ["notes", "round_id"],
         ["notes", "kind"],
       ] as const;
       for (const dropColumn of columns) {
-        const { dbPath } = yield* tempStore();
+        const { dbPath, instance } = yield* tempStore();
         writeStore(dbPath, { dropColumn });
         const { warnings, logger } = captureWarnings();
         const label = dropColumn.join(".");
-        expect(yield* readReviewSnapshot(dbPath).pipe(Effect.withLogger(logger)), label).toEqual(
-          UNAVAILABLE,
-        );
+        expect(
+          yield* readInstanceSnapshot(instance).pipe(Effect.withLogger(logger)),
+          label,
+        ).toEqual(UNAVAILABLE);
         expect(warnings, label).toHaveLength(1);
       }
     }),
@@ -641,8 +642,6 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
       const { fs, dbPath, instance } = yield* tempStore();
       writeStore(dbPath);
       const before = yield* fs.readFile(dbPath);
-      yield* readReviewSnapshot(dbPath);
-      yield* readPageAccess(dbPath, "pg1");
       yield* readInstanceSnapshot(instance);
       yield* readInstancePageAccess(instance, "pg1");
       yield* readRoundForNote(dbPath, "N1");
@@ -805,30 +804,23 @@ it.layer(NodeServices.layer)("iter8 store", (it) => {
 
   it.effect("reads one page's port, token, generation and owner", () =>
     Effect.gen(function* () {
-      const { dbPath } = yield* tempStore();
+      const { dbPath, instance } = yield* tempStore();
       writeStore(dbPath);
-      expect(yield* readPageAccess(dbPath, "pg3")).toEqual({
+      expect(yield* readInstancePageAccess(instance, "pg3")).toEqual({
         pageId: "pg3",
         port: 4175,
         token: "token-pg3",
         generation: 2,
         ownerId: null,
       });
-      expect(yield* readPageAccess(dbPath, "pg1")).toEqual({
+      expect(yield* readInstancePageAccess(instance, "pg1")).toEqual({
         pageId: "pg1",
         port: 4173,
         token: "token-pg1",
         generation: 2,
         ownerId: "own_a",
       });
-      expect(yield* readPageAccess(dbPath, "pg9")).toBeNull();
-    }),
-  );
-
-  it.effect("has no page access when the store is missing", () =>
-    Effect.gen(function* () {
-      const { dbPath } = yield* tempStore();
-      expect(yield* readPageAccess(dbPath, "pg1")).toBeNull();
+      expect(yield* readInstancePageAccess(instance, "pg9")).toBeNull();
     }),
   );
 
