@@ -221,7 +221,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           return;
         }
         // Streamed recovery (e.g. a live session succeeding before the 30s startup retry)
-        // invalidates the pending startup retry so it cannot run un-deferred over the healthy snapshot.
+        // cancels the pending startup retry so the provider returns to its normal interval.
         if (!shouldRetrySnapshotSoon(snapshotToPublish, true)) {
           const cleared = yield* Ref.modify(recheckPendingRef, (current) =>
             current !== null && !current.deferredFailure
