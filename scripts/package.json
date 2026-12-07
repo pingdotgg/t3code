@@ -8,8 +8,8 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@e2e-dev/mobile": "0.12.6",
-    "@e2e-dev/web": "0.15.5",
+    "@e2e-dev/mobile": "0.13.1",
+    "@e2e-dev/web": "0.17.2",
     "@effect/platform-node": "catalog:",
     "@electron/asar": "^4.3.0",
     "@electron/osx-sign": "2.7.0",
@@ -18,7 +18,7 @@
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
     "agent-device": "0.21.41",
-    "e2e": "0.24.0",
+    "e2e": "0.26.1",
     "effect": "catalog:",
     "playwright-core": "1.64.1",
     "plist": "catalog:",
