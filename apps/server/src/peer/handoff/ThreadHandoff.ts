@@ -979,7 +979,6 @@ const make = Effect.gen(function* () {
     forkParked(
       Effect.gen(function* () {
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        // Merged with the event stream so turns ending while those settle are not missed.
         const unfinished = Stream.fromEffect(
           projections.getShellSnapshot().pipe(
             Effect.map((snapshot) => snapshot.threads),
@@ -996,6 +995,8 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
+        yield* Stream.runForEach(unfinished, settle);
+        // Checked again once watching, for turns that ended while the sweep above ran.
         yield* threads.streamDomainEvents.pipe(
           Stream.filter(
             (event) =>
