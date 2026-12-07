@@ -477,7 +477,7 @@ export function createDeviceStreamClient(
       sendIosCode(held ? "down" : "up", code);
     }
   };
-  const typeIosStrokes = (strokes: UsKeyStroke[]) => {
+  const typeIosStrokes = (event: KeyboardEvent, strokes: UsKeyStroke[]) => {
     syncIosModifiers(null);
     for (const { code, shift, option } of strokes) {
       if (option) sendIosCode("down", "AltLeft");
@@ -487,6 +487,8 @@ export function createDeviceStreamClient(
       if (shift) sendIosCode("up", "ShiftLeft");
       if (option) sendIosCode("up", "AltLeft");
     }
+    // The held modifiers must stay held for a following Shift-click.
+    syncIosModifiers(event);
   };
   const pressIosKey = (event: KeyboardEvent, usLayout: boolean) => {
     if (
@@ -503,7 +505,7 @@ export function createDeviceStreamClient(
     // Keypad keys type the same character on every layout.
     if (usLayout && character !== null && !event.code.startsWith("Numpad")) {
       const strokes = usKeyStrokes(character);
-      if (strokes) return typeIosStrokes(strokes);
+      if (strokes) return typeIosStrokes(event, strokes);
     }
     const usShortcutCode = usLayout && character === null ? usKey(event.key)?.code : undefined;
     const usage = hidUsageForCode(usShortcutCode ?? event.code);

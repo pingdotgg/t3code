@@ -226,27 +226,40 @@ describe("native device stream transport", () => {
       "down e2",
       "up e2",
       ...shifted("1f"),
+      // The held modifiers come back after each typed character.
+      "down e2",
+      "up e2",
       ...shifted("1f"),
+      "down e2",
     ]);
     press("Comma", ".", { shiftKey: true });
-    expect(take()).toEqual(["down 37", "up 37"]);
+    expect(take()).toEqual(["up e2", "down 37", "up 37", "down e1"]);
     press("BracketLeft", "Dead");
     press("KeyE", "ê");
-    expect(take()).toEqual(["down e2", "down c", "up c", "up e2", "down 8", "up 8"]);
+    expect(take()).toEqual(["up e1", "down e2", "down c", "up c", "up e2", "down 8", "up 8"]);
     press("Digit2", "É", { shiftKey: true });
-    expect(take()).toEqual(["down e2", "down 8", "up 8", "up e2", ...shifted("8")]);
+    expect(take()).toEqual(["down e2", "down 8", "up 8", "up e2", ...shifted("8"), "down e1"]);
     press("KeyE", "€", ctrlAlt, true);
-    expect(take()).toEqual(["down e2", ...shifted("1f"), "up e2"]);
+    expect(take()).toEqual(["up e1", "down e2", ...shifted("1f"), "up e2", "down e2"]);
     // A character with no US key goes by its key position.
     press("Backquote", "²");
-    expect(take()).toEqual(["down 35", "up 35"]);
+    expect(take()).toEqual(["up e2", "down 35", "up 35"]);
 
     // Shortcuts keep their modifiers and use the letter on the key. Ctrl is Command on iOS.
     client.sendKey(keyEvent("ShiftLeft", "Shift", { shiftKey: true }), "down", true);
-    // Shift-click selects text.
+    // Shift-click selects text, also after a typed capital.
+    press("KeyQ", "A", { shiftKey: true });
     client.sendTouch("begin", 0.5, 0.5);
     press("ArrowLeft", "ArrowLeft", { shiftKey: true });
-    expect(take()).toEqual(["down e1", "touch begin", "down 50", "up 50"]);
+    expect(take()).toEqual([
+      "down e1",
+      "up e1",
+      ...shifted("4"),
+      "down e1",
+      "touch begin",
+      "down 50",
+      "up 50",
+    ]);
     press("KeyQ", "a", { ctrlKey: true, shiftKey: true });
     expect(take()).toEqual(["down e3", "down 4", "up 4"]);
     client.sendKey(keyEvent("ShiftLeft", "Shift", { ctrlKey: true }), "up", true);
