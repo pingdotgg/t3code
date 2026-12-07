@@ -289,8 +289,11 @@ it.effect("this machine's failed read leaves the other machines' rows, with its 
       assert.isTrue(listed.entries.length > 0);
       assert.isTrue(listed.entries.every((entry) => entry.environmentId === box));
     }).pipe(
-      Effect.provide(acrossWith(calls, failing)),
-      Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connected" })),
+      Effect.provide(
+        acrossWith(calls, failing).pipe(
+          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "connected" })),
+        ),
+      ),
     );
   }),
 );
@@ -314,8 +317,11 @@ it.effect("Retry repeats only the reads that failed, as apps/web's", () =>
       yield* api.listPullRequests(openList);
       assert.strictEqual(yield* Ref.get(calls), 2);
     }).pipe(
-      Effect.provide(acrossWith(calls, failing)),
-      Effect.provide(twoMachines(OWN_PROJECTS, { phase: "offline" })),
+      Effect.provide(
+        acrossWith(calls, failing).pipe(
+          Layer.provideMerge(twoMachines(OWN_PROJECTS, { phase: "offline" })),
+        ),
+      ),
     );
   }),
 );

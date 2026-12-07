@@ -17,7 +17,7 @@ it.effect("Welcome lands in the project it imported, with a new thread there, as
     yield* play.expect(Locator.text("t3code")).toExist();
     yield* play.click(HtmlLocator.role("checkbox", { name: /t3code/ }));
     // No agent is set up in the memory server; starting without one still imports.
-    yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
+    yield* play.click(button("Start without an agent"));
     yield* play.expect(Locator.text("Imported 12 threads")).toExist();
     // A new thread in the imported project (its draft), not the home page's last thread.
     assert.strictEqual(router.location().route._tag, "Draft");

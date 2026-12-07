@@ -6,6 +6,7 @@ import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -222,8 +223,12 @@ describe("Sidebar", () => {
           Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-3" })),
         );
       }).pipe(
-        Effect.provide(Router.memory({ routes: AppRoute, url: "/workflows" })),
-        Effect.provide(AtomRegistry.layer),
+        Effect.provide(
+          Layer.mergeAll(
+            Router.memory({ routes: AppRoute, url: "/workflows" }),
+            AtomRegistry.layer,
+          ),
+        ),
       ),
   );
 
