@@ -1,66 +1,85 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RepositoryIdentity,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { assert, describe, it } from "@effect/vitest";
 
-import {
-  collapsedFoldersFromAppsWeb,
-  inAppsWebOrder,
-  projectScopeFromAppsWeb,
-  sidebarLayoutFromAppsWeb,
-} from "./appsWebSidebar.ts";
+import { parseUiState } from "../../lib/appsWebUiState.ts";
+import { groupProjects } from "../../lib/projectGroups.ts";
+import type { ProjectItem } from "../../model.ts";
+import { folderExpanded, inProjectOrder, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
 import { sidebarProjectOf } from "./sidebarLogic.ts";
 
-const environmentId = EnvironmentId.make("env-1");
-const row = (id: string) =>
-  sidebarProjectOf({
-    id: ProjectId.make(id),
-    environmentId,
-    title: id,
-    workspaceRoot: `/repo/${id}`,
-    repositoryIdentity: null,
-    defaultProvider: ProviderInstanceId.make("codex"),
-    defaultModel: null,
-  });
-const [a, b, c] = ["a", "b", "c"].map(row);
+const identity = Schema.decodeSync(RepositoryIdentity)({
+  canonicalKey: "github.com/acme/app",
+  locator: { source: "git-remote", remoteName: "origin", remoteUrl: "git@github.com:acme/app.git" },
+});
+const project = (environment: string, id: string, root: string, repo = false): ProjectItem => ({
+  id: ProjectId.make(id),
+  environmentId: EnvironmentId.make(environment),
+  title: id,
+  workspaceRoot: root,
+  repositoryIdentity: repo ? identity : null,
+  defaultProvider: ProviderInstanceId.make("codex"),
+  defaultModel: null,
+});
+const rows = groupProjects(
+  [
+    project("laptop", "app", "/repo/app", true),
+    project("notes-env", "notes", "/repo/notes"),
+    project("build-box", "app-2", "/srv/app", true),
+  ],
+  [],
+  { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+  EnvironmentId.make("laptop"),
+).projects.map(sidebarProjectOf);
+const app = rows.find((row) => row.id === "app")!;
+const notes = rows.find((row) => row.id === "notes")!;
 
-describe("apps/web's sidebar layout", () => {
-  it("reads t3code:ui-state:v1: closed folders, filter and manual order by its project keys", () => {
-    const layout = sidebarLayoutFromAppsWeb(
-      JSON.stringify({
-        projectExpandedById: { "env-1:/repo/b": false, "env-1:/repo/c": true, "": false },
-        projectOrder: ["env-1:/repo/c", "env-1:/repo/a"],
-        sidebarProjectScopeKeys: ["env-1:/repo/a"],
-        sidebarProjectScopeKey: "env-1:/repo/a",
-        pullRequestMergeMethod: "squash",
-      }),
-    );
-    assert.isNotNull(layout);
-    assert.deepStrictEqual(collapsedFoldersFromAppsWeb(layout!, [a!, b!, c!]), [b!.ref]);
-    assert.deepStrictEqual(projectScopeFromAppsWeb(layout!, [a!, b!, c!]), [a!.ref]);
-    assert.deepStrictEqual(
-      inAppsWebOrder([a!, b!, c!], layout!.projectOrder).map((project) => project.id),
-      ["c", "a", "b"],
-    );
+describe("the sidebar's keys in apps/web's UI state", () => {
+  it("are apps/web's: the group key, then each member's physical and pre-v1 path keys", () => {
+    assert.deepStrictEqual(app.layoutKeys, {
+      project: "github.com/acme/app",
+      expansion: [
+        "github.com/acme/app",
+        "laptop:/repo/app",
+        "build-box:/srv/app",
+        "legacy-project-cwd:/repo/app",
+        "legacy-project-cwd:/srv/app",
+      ],
+      order: [
+        "laptop:/repo/app",
+        "legacy-project-cwd:/repo/app",
+        "build-box:/srv/app",
+        "legacy-project-cwd:/srv/app",
+      ],
+    });
+    assert.strictEqual(notes.layoutKeys?.project, "notes-env:/repo/notes");
   });
 
-  it("reads a renderer-state file from before v1, which kept folders and order by path", () => {
-    const layout = sidebarLayoutFromAppsWeb(
-      JSON.stringify({
-        expandedProjectCwds: ["/repo/a"],
-        projectOrderCwds: ["/repo/b"],
-        sidebarProjectScopeKey: null,
-      }),
+  it("read what apps/web saved, a folder by any of its keys, the filter by group key", () => {
+    // A renderer-state file from before v1, which kept folders and order by path.
+    const legacy = parseUiState(
+      JSON.stringify({ expandedProjectCwds: ["/srv/app"], projectOrderCwds: ["/repo/notes"] }),
     );
     // Only expanded folders were listed then: every other one starts closed.
-    assert.deepStrictEqual(collapsedFoldersFromAppsWeb(layout!, [a!, b!, c!]), [b!.ref, c!.ref]);
-    assert.deepStrictEqual(projectScopeFromAppsWeb(layout!, [a!, b!, c!]), []);
+    assert.isTrue(folderExpanded(legacy.projectExpandedById, app));
+    assert.isFalse(folderExpanded(legacy.projectExpandedById, notes));
     assert.deepStrictEqual(
-      inAppsWebOrder([a!, b!, c!], layout!.projectOrder).map((project) => project.id),
-      ["b", "a", "c"],
+      inProjectOrder([app, notes], legacy.projectOrder).map((row) => row.id),
+      ["notes", "app"],
     );
-  });
-
-  it("a file it can't read brings nothing", () => {
-    assert.isNull(sidebarLayoutFromAppsWeb("{oops"));
-    assert.isNull(sidebarLayoutFromAppsWeb("[]"));
+    // A group is placed by whichever member the order names first.
+    assert.deepStrictEqual(
+      inProjectOrder([notes, app], ["build-box:/srv/app", "notes-env:/repo/notes"]).map(
+        (row) => row.id,
+      ),
+      ["app", "notes"],
+    );
+    assert.deepStrictEqual(scopeRefsOf(["notes-env:/repo/notes"], rows), [notes.ref]);
+    assert.deepStrictEqual(scopeKeysOf([app.ref], rows), ["github.com/acme/app"]);
   });
 });

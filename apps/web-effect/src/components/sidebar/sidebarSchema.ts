@@ -13,7 +13,6 @@ import * as Schema from "effect/Schema";
 import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
 import { HiddenNavigationEntries } from "../../domain/settings/CoreSettingsDomain.ts";
 import { OlderSettledCut } from "../../model.ts";
-import { AppsWebSidebarLayout } from "./appsWebSidebar.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
 import { MessageOrder } from "./messageOrder.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
@@ -198,11 +197,10 @@ export const SidebarModel = Schema.Struct({
   projectActive: Schema.NullOr(Schema.String),
   projectScope: Schema.Array(ScopedProjectRef),
   addProjectPath: Schema.NullOr(Schema.String),
-  collapsedFolders: Schema.Array(ScopedProjectRef),
-  /** apps/web's project filter and closed folders, until the project rows they name load. */
-  appsWebLayout: Schema.NullOr(
-    Schema.Struct({ layout: AppsWebSidebarLayout, scope: Schema.Boolean, folders: Schema.Boolean }),
-  ),
+  /** The filter as apps/web's UI state keeps it, by group key; `projectScope` is its rows. */
+  projectScopeKeys: Schema.Array(Schema.String),
+  /** apps/web's projectExpandedById: each folder's open state, by its apps/web keys. */
+  projectExpandedById: Schema.Record(Schema.String, Schema.Boolean),
   /** apps/web's manual project order, by its physical project keys. */
   projectOrder: Schema.Array(Schema.String),
   /** Open folders listing every row, past the first six ("Show more"). */
@@ -468,8 +466,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   VisitedMainAppPage: { url: Schema.String },
   ChangedClientSettings: { settings: SidebarSettings },
-  /** The project rows loaded, so apps/web's filter and closed folders can name them. */
-  LoadedProjectRows: {},
+  /** The rows the filter's keys name changed, as projects loaded. */
+  ResolvedProjectScope: {},
   ChangedHiddenNavigationEntries: { entries: HiddenNavigationEntries },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },

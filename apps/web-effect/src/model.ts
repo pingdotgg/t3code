@@ -116,6 +116,17 @@ export const ProjectItem = Schema.Struct({
   ),
   /** A sidebar group's representative: every project grouped under it, itself included. */
   groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
+  /**
+   * The keys apps/web keeps this row's sidebar choices under: its group's (the filter), each
+   * one a folder's open state may be under, and its members' manual-order keys.
+   */
+  layoutKeys: Schema.optional(
+    Schema.Struct({
+      project: Schema.String,
+      expansion: Schema.Array(Schema.String),
+      order: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type ProjectItem = typeof ProjectItem.Type;
 

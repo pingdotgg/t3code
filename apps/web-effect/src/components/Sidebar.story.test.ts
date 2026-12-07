@@ -13,6 +13,8 @@ import { AtomRegistry } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";
+import { UpdateUiState } from "../lib/appsWebUiState.ts";
+import { groupProjects } from "../lib/projectGroups.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
@@ -114,8 +116,8 @@ const settled = (
       : row,
   );
 
-const story = () =>
-  Story.start(SidebarNoDeps, props)
+const story = (start: SidebarProps = props) =>
+  Story.start(SidebarNoDeps, start)
     .shared(I18n, { locale: "en" })
     .shared(SidebarClock, NOW)
     .shared(StoredSidebarWidth, 256)
@@ -457,14 +459,14 @@ describe("Sidebar", () => {
     const outside = projects[1]!.ref;
     const s = story()
       .send(SidebarMessage.SelectedProjectFilter({ project: outside }))
-      .resolve(PersistStoredValue, Component.noop);
+      .resolve(UpdateUiState, Component.noop);
     assert.deepStrictEqual(s.model.projectScope, [outside]);
     assert.include(
       s.subscriptions,
       `revealSelectedThread:${JSON.stringify(threadKey(first!.ref))}`,
     );
     s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref })).resolve(
-      PersistStoredValue,
+      UpdateUiState,
       Component.noop,
     );
     assert.deepStrictEqual(s.model.projectScope, []);
@@ -872,20 +874,28 @@ describe("Sidebar", () => {
   });
 });
 
-it("a first run here takes in apps/web's project filter and closed folders once the projects load", () => {
-  const [codething, effect, website] = projects;
-  const physical = (row: (typeof projects)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
+it("folders, the filter and the manual order live in apps/web's UI state, under its keys", () => {
+  // As appShells groups them, each row carries the keys apps/web keeps its choices under.
+  const keyed = groupProjects(
+    projects,
+    [],
+    { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    null,
+  ).projects.map(sidebarProjectOf);
+  const [codething, effect, website] = keyed;
+  const groupKey = (row: (typeof keyed)[number]) => row.layoutKeys!.project;
+  const physical = (row: (typeof keyed)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
   // As apps/web's uiStateStore saves it.
   const values = new Map([
     [
       "t3code:ui-state:v1",
       JSON.stringify({
-        projectExpandedById: { [physical(effect!)]: false, [physical(website!)]: true },
+        projectExpandedById: { [groupKey(effect!)]: false },
         projectOrder: [physical(website!), physical(codething!)],
         threadLastVisitedAtById: {},
         defaultAdvertisedEndpointKey: null,
-        sidebarProjectScopeKeys: [physical(codething!), physical(effect!)],
-        sidebarProjectScopeKey: null,
+        sidebarProjectScopeKeys: [groupKey(codething!)],
+        sidebarProjectScopeKey: groupKey(codething!),
         pullRequestMergeMethod: "merge",
       }),
     ],
@@ -893,29 +903,28 @@ it("a first run here takes in apps/web's project filter and closed folders once 
   vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
   const s = (() => {
     try {
-      return story();
+      return story({ ...props, projects: keyed });
     } finally {
       vi.unstubAllGlobals();
     }
   })();
   assert.deepStrictEqual(s.model.projectOrder, [physical(website!), physical(codething!)]);
-  const key = s.current.subscriptions().find((entry) => entry.includes("appsWebLayout"));
+  assert.deepStrictEqual(s.model.projectExpandedById, { [groupKey(effect!)]: false });
+  // The filter's rows are found once the projects its keys name are listed.
+  const key = s.current.subscriptions().find((entry) => entry.includes("projectScope"));
   assert.isDefined(key);
-  s.subscription(key!, SidebarMessage.LoadedProjectRows());
-  assert.deepStrictEqual(s.model.collapsedFolders, [effect!.ref]);
-  assert.deepStrictEqual(s.model.projectScope, [codething!.ref, effect!.ref]);
-  assert.isNull(s.model.appsWebLayout);
-  assert.deepStrictEqual(
-    s.current.pending.flatMap(({ command }) =>
-      command.name === "PersistStoredValue" ? [command.args] : [],
-    ),
-    [
-      {
-        key: "t3code:sidebar:project-scope",
-        value: JSON.stringify([codething!.ref, effect!.ref]),
-      },
-      { key: "t3code:sidebar:collapsed-folders", value: JSON.stringify([effect!.ref]) },
-    ],
-  );
-  s.resolve(PersistStoredValue, Component.noop).resolve(PersistStoredValue, Component.noop);
+  s.subscription(key!, SidebarMessage.ResolvedProjectScope());
+  assert.deepStrictEqual(s.model.projectScope, [codething!.ref]);
+
+  // Opening the folder saves it under every key apps/web reads for it.
+  s.send(SidebarMessage.ToggledProjectFolder({ project: effect!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectExpanded", ids: effect!.layoutKeys!.expansion, expanded: true },
+  });
+  s.resolve(UpdateUiState, Component.noop);
+  s.send(SidebarMessage.ToggledProjectInFilter({ project: website!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectScopeKeys", keys: [groupKey(codething!), groupKey(website!)] },
+  });
+  s.resolve(UpdateUiState, Component.noop);
 });

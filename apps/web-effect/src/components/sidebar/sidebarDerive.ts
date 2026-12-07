@@ -1,5 +1,5 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { inAppsWebOrder } from "./appsWebSidebar.ts";
+import { folderExpanded, inProjectOrder } from "./appsWebSidebar.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
@@ -163,7 +163,7 @@ export function deriveSidebar(
   );
   const orderedProjects = sortProjectsByActivity(
     model.settings.projectSortOrder === "manual"
-      ? inAppsWebOrder([...projectByKey.values()], model.projectOrder)
+      ? inProjectOrder([...projectByKey.values()], model.projectOrder)
       : [...projectByKey.values()],
     props.threads,
     model.settings.projectSortOrder,
@@ -187,7 +187,7 @@ export function deriveSidebar(
     props.projectFolders === true
       ? groupThreadsByProject(orderedProjects, partition.active, model.projectScope).map((folder) =>
           folderPage(folder, {
-            collapsed: includesProject(model.collapsedFolders, folder.project.ref),
+            collapsed: !folderExpanded(model.projectExpandedById, folder.project),
             showAll: includesProject(model.foldersShowingAll, folder.project.ref),
             selected,
           }),

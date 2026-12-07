@@ -1,5 +1,6 @@
 import {
   deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
   deriveProjectGroupLabel,
   isRepositoryRootProject,
   selectGroupDefaultProject,
@@ -13,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 
 import { type ProjectItem, projectRefOf, type ThreadItem } from "../model.ts";
+import { legacyProjectCwdPreferenceKey } from "./appsWebUiState.ts";
 
 /** A thread row; `groupProject` is set when grouping drew it under another project's row. */
 export type GroupedThread<T> = T & {
@@ -51,6 +53,20 @@ export function groupProjects<P extends ProjectItem, T extends ThreadItem>(
 }
 
 /**
+ * apps/web's keys for a group's sidebar choices: the filter's group key, the folder's
+ * sidebarFolderExpansionKeys, and each member's getProjectOrderKey and pre-v1 path key.
+ */
+const layoutKeysOf = (key: string, members: ReadonlyArray<ProjectItem>) => {
+  const physical = members.map((member) => derivePhysicalProjectKey(member));
+  const legacy = members.map((member) => legacyProjectCwdPreferenceKey(member.workspaceRoot));
+  return {
+    project: key,
+    expansion: [key, ...physical, ...legacy],
+    order: members.flatMap((_, index) => [physical[index]!, legacy[index]!]),
+  };
+};
+
+/**
  * The projects grouped under `project`, itself included. Project edits from the sidebar and
  * palette (rename, pin, archive) apply to every member, as apps/web writes them.
  */
@@ -78,14 +94,24 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
     if (members === undefined) groups.set(key, [project]);
     else members.push(project);
   }
-  if (groups.size === projects.length) return { projects, threads, members: NO_MEMBERS };
+  const withKeys = <Q extends P>(project: Q, key: string, members: ReadonlyArray<P>): Q => ({
+    ...project,
+    layoutKeys: layoutKeysOf(key, members),
+  });
+  if (groups.size === projects.length) {
+    return {
+      projects: Array.from(groups, ([key, [project]]) => withKeys(project!, key, [project!])),
+      threads,
+      members: NO_MEMBERS,
+    };
+  }
 
   const keyOf = (project: ProjectItem) => projectKey(projectRefOf(project));
   const projectByKey = new Map(projects.map((project) => [keyOf(project), project]));
   const representativeOf = new Map<string, ScopedProjectRef>();
   const membersOf = new Map<string, ReadonlyArray<ScopedProjectRef>>();
   const grouped = Array.from(groups, ([key, members]) => {
-    if (members.length === 1) return members[0]!;
+    if (members.length === 1) return withKeys(members[0]!, key, members);
     const asGroupable = (member: P) => ({
       ...member,
       repositoryIdentity: member.repositoryIdentity ?? null,
@@ -112,6 +138,7 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
       pinned: members.some((member) => member.pinned === true),
       archived: members.every((member) => member.archived === true),
       groupMembers: members.map(projectRefOf),
+      layoutKeys: layoutKeysOf(key, members),
     };
   });
   return {

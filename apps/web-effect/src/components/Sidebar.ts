@@ -227,7 +227,7 @@ import {
   threadMenuOf,
   togglePin,
   toggledFolder,
-  tookInAppsWebLayout,
+  resolvedProjectScope,
   toggledShelf,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -1015,7 +1015,7 @@ export const SidebarNoDeps = SidebarDef.make({
     SubmittedAddProject: ($) => $.combine(submitAddProject),
     CancelledAddProject: ($) => $.evolve({ addProjectPath: null }),
     ToggledProjectFolder: ($, { project }) => $.combine(toggledFolder(project)),
-    LoadedProjectRows: ($) => $.combine(tookInAppsWebLayout),
+    ResolvedProjectScope: ($) => $.combine(resolvedProjectScope),
     PressedFolderShowMore: ($, { project }) =>
       $.evolve({ foldersShowingAll: (refs) => toggledProject(refs, project) }),
     ClickedThread: ($, input) => $.combine(clickedThread(input)),
@@ -1378,10 +1378,14 @@ export const SidebarNoDeps = SidebarDef.make({
         Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
           heldFileDropOutcome(id, heldFileDrop.thread),
         ),
-      model.appsWebLayout !== null &&
-        props.projects.length > 0 &&
-        Subscription.make("appsWebLayout", "", () =>
-          Stream.make(SidebarMessage.LoadedProjectRows()),
+      model.projectScopeKeys.length > 0 &&
+        Subscription.make(
+          "projectScope",
+          [
+            model.projectScopeKeys.join("\n"),
+            props.projects.map((project) => project.layoutKeys?.project ?? "").join("\n"),
+          ],
+          () => Stream.make(SidebarMessage.ResolvedProjectScope()),
         ),
       settling &&
         Subscription.make("messageOrderSettle", searched, (query) =>

@@ -1,12 +1,9 @@
-import { ScopedProjectRef } from "@t3tools/contracts";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { UiAtom } from "effect/ui";
 import * as Schema from "effect/Schema";
 
-import * as Option from "effect/Option";
-
-import { storedAtom, storedJson } from "../../lib/storage.ts";
-import { type AppsWebSidebarLayout, readAppsWebSidebarLayout } from "./appsWebSidebar.ts";
+import { readUiState } from "../../lib/appsWebUiState.ts";
+import { storedAtom } from "../../lib/storage.ts";
 import {
   MAIN_COLUMN_MIN_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
@@ -53,41 +50,17 @@ export const searchQueriesOf = (stored: SearchHistory) =>
   readSearchQueryHistory(stored.state.queries);
 
 /**
- * The project filter and the folders closed in the folder view. Seeded into the
- * Model at mount and saved on each change, like apps/web's `sidebarProjectScopeKeys` and
- * `projectExpandedById`.
- */
-export const StoredProjectScope = storedJson(
-  "t3code:sidebar:project-scope",
-  Schema.Array(ScopedProjectRef),
-);
-export const StoredCollapsedFolders = storedJson(
-  "t3code:sidebar:collapsed-folders",
-  Schema.Array(ScopedProjectRef),
-);
-
-/**
- * The project filter and closed folders this sidebar saved; on a first run, apps/web's, which wait
- * in `appsWebLayout` until the project rows they name have loaded. apps/web's manual project
- * order is read as apps/web keeps it: this sidebar never reorders projects itself.
+ * The project filter, the folders closed in the folder view and the manual project order, as
+ * apps/web's UI state keeps them for both apps. The filter's rows are found once the projects
+ * its keys name have loaded.
  */
 export const initialProjectLayout = () => {
-  const scope = StoredProjectScope.read();
-  const folders = StoredCollapsedFolders.read();
-  const appsWeb = readAppsWebSidebarLayout();
-  const pending: {
-    readonly layout: AppsWebSidebarLayout;
-    readonly scope: boolean;
-    readonly folders: boolean;
-  } | null =
-    appsWeb === null || (Option.isSome(scope) && Option.isSome(folders))
-      ? null
-      : { layout: appsWeb, scope: Option.isNone(scope), folders: Option.isNone(folders) };
+  const ui = readUiState();
   return {
-    projectScope: Option.getOrElse(scope, () => []),
-    collapsedFolders: Option.getOrElse(folders, () => []),
-    appsWebLayout: pending,
-    projectOrder: appsWeb?.projectOrder ?? [],
+    projectScope: [],
+    projectScopeKeys: ui.sidebarProjectScopeKeys,
+    projectExpandedById: ui.projectExpandedById,
+    projectOrder: ui.projectOrder,
   };
 };
 
