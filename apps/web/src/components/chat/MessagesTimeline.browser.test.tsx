@@ -1213,6 +1213,33 @@ describe("MessagesTimeline automation prompts", () => {
   });
 });
 
+describe("MessagesTimeline keep-alive pings", () => {
+  it("shows a stretch of pings as one line that opens to the pings", async () => {
+    setup();
+    const pingEntries = [1, 2, 3].flatMap((n): Entry[] => {
+      const runId = RunId.make(`ping-run-${n}`);
+      return [
+        message(
+          "Keep-alive ping",
+          { createdBy: "system", runId },
+          `cache-keep-alive:thread-1:${runId}:1`,
+        ),
+        { ...message("ok", { role: "assistant", runId }, `ok-${n}`), id: `entry-ok-${n}` },
+      ];
+    });
+    await using screen = await renderTimeline(pingEntries);
+    const row = screen.button(/^Kept the prompt cache warm/);
+    expect(row.textContent).toContain("3 pings");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("Sent automatically to keep the prompt cache warm");
+
+    await click(row);
+    expect(screen.text()).toContain("Sent automatically to keep the prompt cache warm");
+    await click(screen.button(/^Kept the prompt cache warm/));
+    expect(screen.text()).not.toContain("Sent automatically to keep the prompt cache warm");
+  });
+});
+
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 
