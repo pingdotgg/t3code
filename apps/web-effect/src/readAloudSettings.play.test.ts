@@ -157,3 +157,41 @@ it.effect("OpenRouter dictation picks its model in settings and signs in from it
       .toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings" }))),
 );
+
+it.effect(
+  "the missing-key warning follows a key saved or removed in its dialog, as apps/web (#50116)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, voice);
+      const missing = Locator.text("Memory has no xAI API key. Add one with the key button.");
+      yield* play.expect(missing).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
+      yield* play.type(HtmlLocator.label("xAI API key"), "xai-speech-key");
+      yield* play.click(Locator.text("Save key", { exact: true }));
+      yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+      yield* play.expect(missing).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
+      yield* play.click(Locator.text("Remove key…", { exact: true }));
+      yield* play.click(Locator.text("Remove key", { exact: true }));
+      yield* play.expect(Locator.text("Remove the xAI key?")).toBeAbsent();
+      yield* play.expect(missing).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/settings" },
+          SettingsCoreApiFixtures.makeMemory({
+            client: {
+              readAloud: {
+                ...DEFAULT_READ_ALOUD_SETTINGS,
+                provider: "xai",
+                environmentId: memoryEnvironmentId,
+              },
+            },
+            cloudKeys: { [memoryEnvironmentId]: { openai: false, xai: false } },
+          }),
+        ),
+      ),
+    ),
+);

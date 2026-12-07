@@ -80,6 +80,21 @@ class RefreshReadAloudCatalog extends Command.Service<RefreshReadAloudCatalog>()
   );
 }
 
+/** Reads the catalog and the environment's saved keys again once the key dialog closes. */
+class RefreshAfterKeyDialog extends Command.Service<RefreshAfterKeyDialog>()(
+  "t3/settings/RefreshAfterReadAloudKeyDialog",
+  { success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      GetReadAloudCatalog.invalidate().pipe(
+        Effect.andThen(GetCloudSpeechKeys.invalidate()),
+        Effect.as(Component.noop),
+      ),
+    ),
+  );
+}
+
 /** A download, cancel or delete on the environment; the catalog is read again either way. */
 const runModelAction = Effect.fn("ReadAloudSettings.runModelAction")(function* (
   environmentId: EnvironmentId,
@@ -1085,8 +1100,7 @@ export const ReadAloudSettingsSection = Html.component({
               pendingCloud: { provider: cloud, environmentId: settings.environmentId },
             });
       },
-      ClosedKeyDialog: ($) =>
-        $.evolve({ pendingCloud: null }).run(RefreshReadAloudCatalog.make({})),
+      ClosedKeyDialog: ($) => $.evolve({ pendingCloud: null }).run(RefreshAfterKeyDialog.make({})),
       EnabledCloud: ($) => {
         const settings = settingsOf($.queries.settings);
         const pending = $.model.pendingCloud;
@@ -1195,6 +1209,7 @@ export const ReadAloudSettingsSection = Html.component({
       const keyMissing =
         cloudProvider !== null &&
         AsyncResult.isSuccess(keys) &&
+        !keys.waiting &&
         keys.value[cloudProvider] === false;
       const company = cloudProvider === null ? "" : CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider];
       const source = sourceOf(settings);
@@ -1488,5 +1503,6 @@ export const ReadAloudSettingsSection = Html.component({
       ChangeReadAloud.layer,
       TogglePreview.layer,
       RefreshReadAloudCatalog.layer,
+      RefreshAfterKeyDialog.layer,
     ]),
   );
