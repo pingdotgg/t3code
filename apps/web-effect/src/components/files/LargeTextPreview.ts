@@ -22,7 +22,13 @@ import {
   TextMeta,
   type TextPreviewResult,
 } from "./DelimitedTablePreview.ts";
-import { PreviewFailure, SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
+import {
+  isDownloadTooLarge,
+  PreviewFailure,
+  SurfaceFailure,
+  SurfaceLoading,
+  SurfaceNotice,
+} from "./previewShared.ts";
 
 // apps/web's LargeFilePreview: a file past the 1 MB read. Up to 64 MB its whole text downloads
 // and shows highlighted; files too large to hold or lay out use apps/web's worker-backed plain
@@ -49,6 +55,8 @@ const LargeTextPreviewProps = Schema.Struct({
   text: Schema.optional(Schema.String),
   /** The thread whose asset URLs load the Markdown's workspace images. */
   threadId: Schema.optional(ThreadId),
+  /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
+  isLocalFile: Schema.optional(Schema.Boolean),
 });
 
 const LargeTextPreviewModel = Schema.Struct({
@@ -59,6 +67,8 @@ const LargeTextPreviewModel = Schema.Struct({
   meta: Schema.NullOr(TextMeta),
   error: Schema.NullOr(PreviewFailure),
   attempt: Schema.Number,
+  /** Load anyway was pressed for a file past the viewer's download limit. */
+  loadAnyway: Schema.Boolean,
 });
 
 const LargeTextPreviewMessage = UiSchema.TaggedEnum({
@@ -68,6 +78,7 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   ReceivedMeta: { meta: TextMeta },
   FailedViewer: { failure: PreviewFailure },
   PressedRetry: {},
+  PressedLoadAnyway: {},
 });
 
 const countLineBreaks = (text: string, prevCr = false) => {
@@ -169,6 +180,7 @@ const MountLargeTextWorker = Mount.makeStream(
       text: Schema.NullOr(Schema.String),
       sizeBytes: Schema.Number,
       name: Schema.String,
+      allowLargeFile: Schema.Boolean,
     },
   },
   (node: HTMLDivElement, args) =>
@@ -282,6 +294,7 @@ const MountLargeTextWorker = Mount.makeStream(
             type: "open",
             ...(args.text === null ? { src: args.url } : { text: args.text }),
             sizeBytes: args.sizeBytes,
+            allowLargeFile: args.allowLargeFile,
             delimiter: null,
           },
           [],
@@ -315,7 +328,15 @@ const LargeTextPreviewNoDeps = Html.component({
       $.props.sizeBytes > FULL_TEXT_MAX_BYTES ||
       ($.props.markdownCwd === null &&
         estimatedLines($.props.preview, $.props.sizeBytes) > HIGHLIGHT_MAX_LINES);
-    const model = $.set({ plain, text: "", done: false, meta: null, error: null, attempt: 0 });
+    const model = $.set({
+      plain,
+      text: "",
+      done: false,
+      meta: null,
+      error: null,
+      attempt: 0,
+      loadAnyway: false,
+    });
     return plain ? model : model.run(DownloadText.make({ url: $.props.url }));
   },
   update: {
@@ -325,6 +346,8 @@ const LargeTextPreviewNoDeps = Html.component({
     ReceivedMeta: ($, { meta }) => $.evolve({ meta }),
     FailedViewer: ($, { failure }) => $.evolve({ error: failure }),
     PressedRetry: ($) => $.evolve({ error: null, meta: null, attempt: (value) => value + 1 }),
+    PressedLoadAnyway: ($) =>
+      $.evolve({ error: null, meta: null, attempt: (value) => value + 1, loadAnyway: true }),
   },
   view: (h, model) => {
     const props = h.props;
@@ -338,6 +361,7 @@ const LargeTextPreviewNoDeps = Html.component({
           text: props.text ?? null,
           sizeBytes: props.sizeBytes,
           delimiter: props.delimiter,
+          ...(props.isLocalFile === undefined ? {} : { isLocalFile: props.isLocalFile }),
         },
       });
     }
@@ -376,13 +400,22 @@ const LargeTextPreviewNoDeps = Html.component({
           ),
         );
     }
+    const allowLargeFile = model.loadAnyway || props.isLocalFile === true;
     if (model.error !== null) {
-      return SurfaceFailure(
-        h,
-        m,
-        failureText(m, model.error),
-        LargeTextPreviewMessage.PressedRetry(),
-      );
+      return isDownloadTooLarge(model.error)
+        ? SurfaceFailure(
+            h,
+            m,
+            failureText(m, model.error),
+            undefined,
+            allowLargeFile
+              ? undefined
+              : {
+                  onPress: LargeTextPreviewMessage.PressedLoadAnyway(),
+                  sizeBytes: model.error.sizeBytes,
+                },
+          )
+        : SurfaceFailure(h, m, failureText(m, model.error), LargeTextPreviewMessage.PressedRetry());
     }
     const meta = model.meta;
     return h.div.class("relative flex min-h-0 flex-1 flex-col").children(
@@ -411,6 +444,7 @@ const LargeTextPreviewNoDeps = Html.component({
               text: props.text ?? null,
               sizeBytes: props.sizeBytes,
               name: props.name,
+              allowLargeFile,
             }).pipe(
               Mount.map((event: ViewerEvent) =>
                 event._tag === "meta"

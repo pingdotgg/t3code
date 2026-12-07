@@ -1325,8 +1325,13 @@ export const FilePreviewNoDeps = Html.component({
       fileCommentGroupView(h, m, lineNumber, entries),
     );
 
+    // apps/web's isLocalFile: on the environment's own machine a preview has no download limit.
+    const isLocalFile = Option.match(AsyncResult.value(h.queries.remoteOpen), {
+      onNone: () => false,
+      onSome: ({ state }) => state.mode === "local-exec",
+    });
     const mediaOf = (url: string) => {
-      const viewer = { url, name: props.relativePath, theme: props.theme };
+      const viewer = { url, name: props.relativePath, theme: props.theme, isLocalFile };
       const fallback = () => SurfaceLoading(h, m);
       switch (kind) {
         case "text":
@@ -1396,6 +1401,7 @@ export const FilePreviewNoDeps = Html.component({
                 name: props.relativePath,
                 preview: file.contents,
                 sizeBytes: file.byteLength,
+                isLocalFile,
                 theme: props.theme,
                 wrap,
                 delimiter:

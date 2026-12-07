@@ -14,6 +14,7 @@ import { Spinner } from "../../ui/index.ts";
 import {
   PreviewFailure,
   previewFailureText,
+  isDownloadTooLarge,
   SurfaceFailure,
   SurfaceLoading,
   SurfaceNotice,
@@ -167,6 +168,7 @@ export const MountDelimitedTable = Mount.makeStream(
       text: Schema.NullOr(Schema.String),
       sizeBytes: Schema.Number,
       delimiter: Schema.Literals([",", "\t"]),
+      allowLargeFile: Schema.Boolean,
     },
   },
   (node: HTMLDivElement, args) =>
@@ -419,6 +421,7 @@ export const MountDelimitedTable = Mount.makeStream(
             type: "open",
             ...(args.text === null ? { src: args.url } : { text: args.text }),
             sizeBytes: args.sizeBytes,
+            allowLargeFile: args.allowLargeFile,
             delimiter: args.delimiter,
           },
           [],
@@ -451,6 +454,7 @@ const DelimitedTablePreviewMessage = UiSchema.TaggedEnum({
     rows: Schema.Array(Schema.Array(Schema.String)),
   },
   PressedRetry: {},
+  PressedLoadAnyway: {},
 });
 
 const toMessage = (event: TableEvent) => {
@@ -488,11 +492,15 @@ export const DelimitedTablePreview = Html.component({
     text: Schema.NullOr(Schema.String),
     sizeBytes: Schema.Number,
     delimiter: Schema.Literals([",", "\t"]),
+    /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
+    isLocalFile: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     meta: Schema.NullOr(TextMeta),
     error: Schema.NullOr(PreviewFailure),
     attempt: Schema.Number,
+    /** Load anyway was pressed for a table past the viewer's download limit. */
+    loadAnyway: Schema.Boolean,
     header: Schema.NullOr(Schema.Array(Schema.String)),
     start: Schema.Number,
     rows: Schema.Array(Schema.Array(Schema.String)),
@@ -510,6 +518,7 @@ export const DelimitedTablePreview = Html.component({
     meta: null,
     error: null,
     attempt: 0,
+    loadAnyway: false,
     header: null,
     start: 1,
     rows: [],
@@ -533,17 +542,40 @@ export const DelimitedTablePreview = Html.component({
         rows: [],
         attempt: (value) => value + 1,
       }),
+    PressedLoadAnyway: ($) =>
+      $.evolve({
+        error: null,
+        meta: null,
+        header: null,
+        rows: [],
+        attempt: (value) => value + 1,
+        loadAnyway: true,
+      }),
   },
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
+    const allowLargeFile = model.loadAnyway || props.isLocalFile === true;
     if (model.error !== null) {
-      return SurfaceFailure(
-        h,
-        m,
-        failureText(m, model.error),
-        DelimitedTablePreviewMessage.PressedRetry(),
-      );
+      return isDownloadTooLarge(model.error)
+        ? SurfaceFailure(
+            h,
+            m,
+            failureText(m, model.error),
+            undefined,
+            allowLargeFile
+              ? undefined
+              : {
+                  onPress: DelimitedTablePreviewMessage.PressedLoadAnyway(),
+                  sizeBytes: model.error.sizeBytes,
+                },
+          )
+        : SurfaceFailure(
+            h,
+            m,
+            failureText(m, model.error),
+            DelimitedTablePreviewMessage.PressedRetry(),
+          );
     }
     const meta = model.meta;
     const columns = meta?.columns ?? 0;
@@ -654,6 +686,7 @@ export const DelimitedTablePreview = Html.component({
               text: props.text,
               sizeBytes: props.sizeBytes,
               delimiter: props.delimiter,
+              allowLargeFile,
             }).pipe(Mount.map(toMessage)),
           )
           .children(

@@ -21,10 +21,12 @@ import {
   MountEpubFrame,
 } from "./officePreviewFrames.ts";
 import {
+  isDownloadTooLarge,
   NoPreview,
   PasswordPrompt,
   PreviewFailure,
   previewFailureText,
+  SurfaceFailure,
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
@@ -37,8 +39,9 @@ import {
 
 // apps/web's ExtendedOfficeViewer: OpenDocument, RTF and EPUB through apps/web's own worker.
 
-const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
-const TOO_LARGE_CODE = "office-file-too-large";
+/** apps/web's officePreviewDownloadLimit: rich text is parsed whole, so it reads less. */
+const officeDownloadLimit = (kind: typeof OfficeKind.Type, allowLargeFile: boolean) =>
+  allowLargeFile ? Infinity : kind === "rtf" ? 8 * 1024 * 1024 : 50 * 1024 * 1024;
 const PREVIEW_PAGE_ROWS = 32;
 const SHEET_PAGE_CACHE = 12;
 
@@ -162,6 +165,8 @@ export const OfficePreviewProps = Schema.Struct({
   name: Schema.String,
   kind: OfficeKind,
   theme: Schema.Literals(["dark", "light"]),
+  /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
+  isLocalFile: Schema.optional(Schema.Boolean),
 });
 
 const SheetPage = Schema.Struct({
@@ -172,6 +177,9 @@ const SheetPage = Schema.Struct({
 const OfficePreviewModel = Schema.Struct({
   sizeBytes: Schema.NullOr(Schema.Number),
   error: Schema.NullOr(Schema.String),
+  /** The download passed the preview's limit; Load anyway reads it whole. */
+  tooLarge: Schema.NullOr(Schema.Struct({ sizeBytes: Schema.optional(Schema.Number) })),
+  allowLargeFile: Schema.Boolean,
   incorrectPassword: Schema.NullOr(Schema.Boolean),
   document: Schema.NullOr(DocumentResult),
   sheets: Schema.NullOr(Schema.Array(Sheet)),
@@ -194,6 +202,7 @@ type OfficePreviewModel = typeof OfficePreviewModel.Type;
 export const OfficePreviewMessage = UiSchema.TaggedEnum({
   LoadedFile: { sizeBytes: Schema.Number },
   Failed: { failure: PreviewFailure },
+  PressedLoadAnyway: {},
   RequestedPassword: { incorrect: Schema.Boolean },
   SubmittedPassword: { password: Schema.String },
   ReceivedDocument: { document: DocumentResult },
@@ -266,7 +275,11 @@ const failed = (error: PreviewError) =>
     failure:
       error.code === undefined
         ? { message: error.message }
-        : { code: error.code, message: error.message },
+        : {
+            code: error.code,
+            message: error.message,
+            ...(error.sizeBytes === undefined ? {} : { sizeBytes: error.sizeBytes }),
+          },
   });
 
 /** A worker reply as the message it is; an unsolicited one says nothing. */
@@ -341,7 +354,7 @@ const opens = (result: WorkerResult) =>
 
 /** Downloads the file into a fresh worker and reports what it holds; 30 s, as apps/web's. */
 export class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffice", {
-  args: { url: Schema.String, kind: OfficeKind },
+  args: { url: Schema.String, kind: OfficeKind, allowLargeFile: Schema.Boolean },
   success: Schema.Union([OfficePreviewMessage, Component.Noop]),
   stream: true,
   mode: "switch",
@@ -350,14 +363,13 @@ export class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffi
     Effect.gen(function* () {
       const worker = yield* OfficeWorker;
       const http = yield* HttpClient.HttpClient;
-      return ({ url, kind }) =>
+      return ({ url, kind, allowLargeFile }) =>
         Stream.unwrap(
           Effect.gen(function* () {
             yield* worker.start;
             const bytes = yield* readPreviewBytes(
               url,
-              OFFICE_PREVIEW_MAX_BYTES,
-              TOO_LARGE_CODE,
+              officeDownloadLimit(kind, allowLargeFile),
             ).pipe(Effect.provideService(HttpClient.HttpClient, http));
             const opened = worker
               .ask(
@@ -457,6 +469,8 @@ export const OfficePreviewNoDeps = Html.component({
     $.set({
       sizeBytes: null,
       error: null,
+      tooLarge: null,
+      allowLargeFile: $.props.isLocalFile === true,
       incorrectPassword: null,
       document: null,
       sheets: null,
@@ -468,11 +482,28 @@ export const OfficePreviewNoDeps = Html.component({
       rowPage: 0,
       zoom: 1,
       narration: { chapter: -1, toggles: 0, playing: false, failed: false },
-    }).run(OpenOffice.make({ url: $.props.url, kind: $.props.kind })),
+    }).run(
+      OpenOffice.make({
+        url: $.props.url,
+        kind: $.props.kind,
+        allowLargeFile: $.props.isLocalFile === true,
+      }),
+    ),
   update: {
     LoadedFile: ($, { sizeBytes }) => $.evolve({ sizeBytes }),
     Failed: ($, { failure }) =>
-      $.evolve({ error: previewFailureText(messagesFor($.reads.i18n.locale), failure) }),
+      $.evolve({
+        error: previewFailureText(messagesFor($.reads.i18n.locale), failure),
+        tooLarge: isDownloadTooLarge(failure)
+          ? failure.sizeBytes === undefined
+            ? {}
+            : { sizeBytes: failure.sizeBytes }
+          : null,
+      }),
+    PressedLoadAnyway: ($) =>
+      $.evolve({ error: null, tooLarge: null, allowLargeFile: true }).run(
+        OpenOffice.make({ url: $.props.url, kind: $.props.kind, allowLargeFile: true }),
+      ),
     RequestedPassword: ($, { incorrect }) => $.evolve({ incorrectPassword: incorrect }),
     SubmittedPassword: ($, { password }) =>
       $.evolve({ incorrectPassword: null }).run(ask({ type: "unlock", password })),
@@ -591,6 +622,19 @@ export const OfficePreviewNoDeps = Html.component({
         );
 
     const content = () => {
+      if (model.error !== null && model.tooLarge !== null)
+        return SurfaceFailure(
+          h,
+          m,
+          model.error,
+          undefined,
+          model.allowLargeFile
+            ? undefined
+            : {
+                onPress: OfficePreviewMessage.PressedLoadAnyway(),
+                sizeBytes: model.tooLarge.sizeBytes,
+              },
+        );
       if (model.error !== null) return NoPreview(h, m, model.error);
       if (model.incorrectPassword !== null)
         return PasswordPrompt(h, {

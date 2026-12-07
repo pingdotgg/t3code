@@ -3,10 +3,13 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { Component } from "effect/ui";
+
 import {
   AskBinary,
   BinaryPreviewMessage,
   BinaryPreviewNoDeps,
+  CloseBinaryEntry,
   OpenBinary,
 } from "./BinaryPreview.ts";
 
@@ -40,5 +43,41 @@ it.effect("SQLite paging keeps keyboard focus while the next page loads", () =>
       )
       .toExist()
       .resolve(AskBinary, rows(1));
+  }),
+);
+
+it.effect("an archive past the download limit shows its size and loads anyway when asked", () =>
+  Effect.gen(function* () {
+    const props = {
+      url: "/files/big.zip?token=t",
+      name: "big.zip",
+      kind: "archive",
+      theme: "dark",
+    } as const;
+    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, props);
+    s.next(
+      OpenBinary,
+      BinaryPreviewMessage.FailedPreview({
+        failure: {
+          code: "document-too-large",
+          message: "document-too-large",
+          sizeBytes: 80 * 1024 * 1024,
+        },
+      }),
+    )
+      .end(OpenBinary)
+      .expect(HtmlLocator.role("alert"))
+      .toHaveText(/This file is too large to preview\.80(\.0)? MB/)
+      .click(HtmlLocator.role("button", { name: "Load anyway" }))
+      .expectHas(
+        OpenBinary.make({
+          url: props.url,
+          name: props.name,
+          kind: props.kind,
+          allowLargeFile: true,
+        }),
+      )
+      .resolve(CloseBinaryEntry, Component.noop)
+      .end(OpenBinary);
   }),
 );

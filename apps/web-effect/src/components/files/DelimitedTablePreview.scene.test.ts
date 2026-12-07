@@ -28,7 +28,9 @@ it.effect("a small CSV from the undecoded path draws apps/web's table", () =>
       sizeBytes: new TextEncoder().encode(text).length,
       delimiter: ",",
     });
-    s.expectMount(MountDelimitedTable({ url: "", text, sizeBytes: 26, delimiter: "," }))
+    s.expectMount(
+      MountDelimitedTable({ url: "", text, sizeBytes: 26, delimiter: ",", allowLargeFile: false }),
+    )
       .expect(HtmlLocator.role("status", { name: "Loading file" }))
       .toExist()
       .mounted(MountDelimitedTable, {
@@ -76,6 +78,7 @@ it.effect("an empty table says so, and a worker failure retries on a fresh viewe
         text: null,
         sizeBytes: 0,
         delimiter: "\t",
+        allowLargeFile: false,
       }),
     )
       .mounted(MountDelimitedTable, {
@@ -101,6 +104,7 @@ it.effect("an empty table says so, and a worker failure retries on a fresh viewe
           text: null,
           sizeBytes: 0,
           delimiter: "\t",
+          allowLargeFile: false,
         }),
       );
   }),
@@ -122,6 +126,7 @@ it.effect("a wide table draws only the columns in view", () =>
         text: null,
         sizeBytes: 400,
         delimiter: ",",
+        allowLargeFile: false,
       }),
     )
       .mounted(MountDelimitedTable, {
@@ -165,6 +170,7 @@ it.effect("a row keeps the height of a wrapping cell in a column out of view", (
         text: null,
         sizeBytes: 140,
         delimiter: ",",
+        allowLargeFile: false,
       }),
     )
       .mounted(MountDelimitedTable, {

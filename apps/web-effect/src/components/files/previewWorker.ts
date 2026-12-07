@@ -14,7 +14,24 @@ export class PreviewError extends Schema.TaggedError<PreviewError>()(
   PreviewFailure.fields,
 ) {}
 
-const failureCode = (code: string) => new PreviewError({ code, message: code });
+const failureCode = (code: string, sizeBytes?: number) =>
+  new PreviewError({
+    code,
+    message: code,
+    ...(sizeBytes === undefined ? {} : { sizeBytes }),
+  });
+
+/** apps/web's filePreviewResponseSize: the whole file's size, from an uncompressed response. */
+const responseSize = (response: HttpClientResponse.HttpClientResponse) => {
+  const encoding = response.headers["content-encoding"];
+  if (encoding !== undefined && encoding.toLowerCase() !== "identity") return undefined;
+  const value =
+    response.status === 206
+      ? response.headers["content-range"]?.split("/").at(-1)
+      : response.headers["content-length"];
+  const bytes = Number(value);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
+};
 
 /** The worker of one preview, and the replies it is waiting for. */
 export interface PreviewWorkerHost<Request, Reply> {
@@ -121,28 +138,35 @@ export const makePreviewWorkerHost = Effect.fn("PreviewWorkerHost.make")(functio
 });
 
 /**
- * Downloads a preview's file, failing past `maxBytes` before or while downloading. Interrupted,
- * the download is aborted.
+ * apps/web's readBoundedDocument: downloads a preview's file, failing as `document-too-large`
+ * past `maxBytes`, from the known `sizeBytes`, the response's size or while downloading.
+ * Interrupted, the download is aborted.
  */
 export const readPreviewBytes = Effect.fn("readPreviewBytes")(function* (
   url: string,
   maxBytes: number,
-  tooLargeCode: string,
+  sizeBytes?: number,
 ): Effect.fn.Return<ArrayBuffer, PreviewError, HttpClient.HttpClient> {
+  if (sizeBytes !== undefined && sizeBytes > maxBytes) {
+    return yield* failureCode("document-too-large", sizeBytes);
+  }
   const client = yield* HttpClient.HttpClient;
-  const response = yield* client.get(url).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.mapError(() => failureCode("file-load-failed")),
-  );
-  if (Number(response.headers["content-length"]) > maxBytes) {
-    return yield* failureCode(tooLargeCode);
+  const response = yield* client
+    .get(url)
+    .pipe(Effect.mapError(() => failureCode("document-unavailable")));
+  const total = responseSize(response) ?? sizeBytes;
+  if (response.status === 413 || (total ?? 0) > maxBytes) {
+    return yield* failureCode("document-too-large", total);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    return yield* failureCode("document-unavailable");
   }
   const { chunks, size } = yield* Stream.runFoldEffect(
-    response.stream.pipe(Stream.mapError(() => failureCode("file-unavailable"))),
+    response.stream.pipe(Stream.mapError(() => failureCode("document-unavailable"))),
     () => ({ chunks: new Array<Uint8Array>(), size: 0 }),
     (read, chunk) => {
       const size = read.size + chunk.length;
-      if (size > maxBytes) return Effect.fail(failureCode(tooLargeCode));
+      if (size > maxBytes) return Effect.fail(failureCode("document-too-large"));
       read.chunks.push(chunk);
       return Effect.succeed({ chunks: read.chunks, size });
     },

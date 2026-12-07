@@ -463,7 +463,9 @@ export const AttachmentPreviewNoDeps = Html.component({
       return source(text);
     };
 
-    const viewer = { url: url ?? "", name: attachment.name, theme };
+    // apps/web's isLocalFile: a file still on this device has no download limit.
+    const isLocalFile = url?.startsWith("blob:") === true;
+    const viewer = { url: url ?? "", name: attachment.name, theme, isLocalFile };
     const fallback = () => SurfaceLoading(h, m);
     const basename = attachment.name.split(/[\\/]/).at(-1) ?? "";
     const dot = basename.lastIndexOf(".");
@@ -487,6 +489,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                   name: attachment.name,
                   preview: content.text,
                   sizeBytes: attachment.sizeBytes,
+                  isLocalFile,
                   theme,
                   wrap,
                   delimiter: rendered && mode === "table" ? filePreviewDelimiter(attachment) : null,

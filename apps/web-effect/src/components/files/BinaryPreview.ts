@@ -23,6 +23,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { Button, LucideIcon, type LucideIconNode, NativeSelect } from "../../ui/index.ts";
 import {
+  isDownloadTooLarge,
   PasswordPrompt,
   PreviewFailure,
   previewFailureText,
@@ -94,6 +95,8 @@ export const BinaryPreviewProps = Schema.Struct({
   name: Schema.String,
   kind: Schema.Literals(["archive", "sqlite"]),
   theme: Schema.Literals(["dark", "light"]),
+  /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
+  isLocalFile: Schema.optional(Schema.Boolean),
 });
 type BinaryPreviewProps = typeof BinaryPreviewProps.Type;
 
@@ -112,6 +115,8 @@ const BinaryPreviewModel = Schema.Struct({
   busy: Schema.Boolean,
   incorrectPassword: Schema.NullOr(Schema.Boolean),
   error: Schema.NullOr(PreviewFailure),
+  /** Load anyway was pressed for a file past the preview's download limit. */
+  loadAnyway: Schema.Boolean,
 });
 type BinaryPreviewModel = typeof BinaryPreviewModel.Type;
 
@@ -137,6 +142,7 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   PressedPreviousRows: {},
   PressedNextRows: {},
   PressedRetry: {},
+  PressedLoadAnyway: {},
 });
 type BinaryPreviewMessage = typeof BinaryPreviewMessage.Type;
 
@@ -154,6 +160,7 @@ const initialModel: BinaryPreviewModel = {
   busy: true,
   incorrectPassword: null,
   error: null,
+  loadAnyway: false,
 };
 
 /** apps/web's `archiveImageUrl`: SVG as a data: URL (opaque origin), others as a blob: URL. */
@@ -251,6 +258,8 @@ type OpenRequest =
       readonly name: string;
       readonly kind: "archive";
       readonly src: string;
+      /** apps/web's: how much of the image the worker may download whole. */
+      readonly fullDownloadLimit: number;
     };
 
 const replyMessage = (
@@ -291,7 +300,11 @@ const failedPreview = (error: PreviewError) =>
     failure:
       error.code === undefined
         ? { message: error.message }
-        : { code: error.code, message: error.message },
+        : {
+            code: error.code,
+            message: error.message,
+            ...(error.sizeBytes === undefined ? {} : { sizeBytes: error.sizeBytes }),
+          },
   });
 
 /** The answer to opening the file or unlocking it: its contents, a password ask, or an error. */
@@ -303,7 +316,12 @@ const opens = (result: WorkerResult) =>
 
 /** Downloads the file into a fresh worker and reports what it holds; a retry opens it again. */
 export class OpenBinary extends Command.Service<OpenBinary>()("t3/files/OpenBinary", {
-  args: { url: Schema.String, name: Schema.String, kind: Schema.Literals(["archive", "sqlite"]) },
+  args: {
+    url: Schema.String,
+    name: Schema.String,
+    kind: Schema.Literals(["archive", "sqlite"]),
+    allowLargeFile: Schema.Boolean,
+  },
   success: BinaryPreviewMessage,
   stream: true,
   mode: "switch",
@@ -312,13 +330,14 @@ export class OpenBinary extends Command.Service<OpenBinary>()("t3/files/OpenBina
     Effect.gen(function* () {
       const worker = yield* BinaryWorker;
       const http = yield* HttpClient.HttpClient;
-      return ({ url, name, kind }) =>
+      return ({ url, name, kind, allowLargeFile }) =>
         Stream.unwrap(
           Effect.gen(function* () {
             yield* worker.host.start;
+            const limit = allowLargeFile ? Infinity : ARCHIVE_MAX_BYTES;
             if (kind === "archive" && /\.dmg$/i.test(name)) {
               const result = yield* worker.host.ask(
-                { type: "open", name, kind, src: url },
+                { type: "open", name, kind, src: url, fullDownloadLimit: limit },
                 { answers: opens, timeout: "30 seconds" },
               );
               const listed = yield* replyMessage(worker, result);
@@ -328,7 +347,7 @@ export class OpenBinary extends Command.Service<OpenBinary>()("t3/files/OpenBina
                   : [listed],
               );
             }
-            const bytes = yield* readPreviewBytes(url, ARCHIVE_MAX_BYTES, "file-too-large").pipe(
+            const bytes = yield* readPreviewBytes(url, limit).pipe(
               Effect.provideService(HttpClient.HttpClient, http),
             );
             const opened = worker.host
@@ -390,8 +409,13 @@ export class CloseBinaryEntry extends Command.Service<CloseBinaryEntry>()(
   );
 }
 
-const openFile = (props: BinaryPreviewProps) =>
-  OpenBinary.make({ url: props.url, name: props.name, kind: props.kind });
+const openFile = (props: BinaryPreviewProps, loadAnyway = false) =>
+  OpenBinary.make({
+    url: props.url,
+    name: props.name,
+    kind: props.kind,
+    allowLargeFile: loadAnyway || props.isLocalFile === true,
+  });
 
 const send = (request: WorkerRequest) => ({
   model: { busy: true, error: null },
@@ -546,6 +570,12 @@ export const BinaryPreviewNoDeps = Html.component({
         Command.interrupt(AskBinary),
         CloseBinaryEntry.make(),
         openFile($.props),
+      ),
+    PressedLoadAnyway: ($) =>
+      $.set({ ...initialModel, loadAnyway: true }).run(
+        Command.interrupt(AskBinary),
+        CloseBinaryEntry.make(),
+        openFile($.props, true),
       ),
   },
   view: (h, model) => {
@@ -862,7 +892,20 @@ export const BinaryPreviewNoDeps = Html.component({
             onEmit: (event) => BinaryPreviewMessage.SubmittedPassword({ password: event.password }),
           })
         : model.error !== null
-          ? SurfaceFailure(h, m, errorText(m, model.error), BinaryPreviewMessage.PressedRetry())
+          ? isDownloadTooLarge(model.error)
+            ? SurfaceFailure(
+                h,
+                m,
+                errorText(m, model.error),
+                undefined,
+                model.loadAnyway || props.isLocalFile === true
+                  ? undefined
+                  : {
+                      onPress: BinaryPreviewMessage.PressedLoadAnyway(),
+                      sizeBytes: model.error.sizeBytes,
+                    },
+              )
+            : SurfaceFailure(h, m, errorText(m, model.error), BinaryPreviewMessage.PressedRetry())
           : model.busy
             ? SurfaceLoading(h, m)
             : model.selectedPath !== null

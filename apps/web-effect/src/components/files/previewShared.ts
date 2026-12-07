@@ -1,12 +1,13 @@
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ZIP_ERROR_MESSAGES } from "@t3tools/client-runtime/zip/error-messages";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { Button, Input, Spinner } from "../../ui/index.ts";
 
 // apps/web's preview chrome and failure text, shared by the worker-backed previews. The workers
@@ -17,7 +18,13 @@ import { Button, Input, Spinner } from "../../ui/index.ts";
 export const PreviewFailure = Schema.Struct({
   message: Schema.String,
   code: Schema.optional(Schema.String),
+  /** A file too large to preview: its size, when the download said. */
+  sizeBytes: Schema.optional(Schema.Number),
 });
+
+/** apps/web's previewDownloadFailure: a download past the preview's limit, which can load anyway. */
+export const isDownloadTooLarge = (failure: PreviewFailure) =>
+  failure.code === "document-too-large";
 export type PreviewFailure = typeof PreviewFailure.Type;
 
 const PREVIEW_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
@@ -133,7 +140,6 @@ const PREVIEW_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   "office-timeout": msg("This document took too long to preview. Open it in another app."),
   "office-viewer": msg("Could not load the Office viewer. Close the file and try again."),
   "openxml-viewer": msg("Could not load the Office viewer."),
-  "office-file-too-large": msg("Preview limited to files under 50 MB."),
   "office-engine-stopped": msg("The Office engine stopped"),
   "office-engine-unreadable": msg("The Office engine sent an unreadable reply"),
   "presentation-no-worker-fonts": msg("This browser has no fonts in workers"),
@@ -173,20 +179,39 @@ export const SurfaceLoading = <M>(h: Html.H<M>, m: Messages) =>
     .children(Spinner(h, { size: 20, resolve: m }));
 
 /** apps/web's `FileSurfaceFailure`. */
-export const SurfaceFailure = <M>(h: Html.H<M>, m: Messages, message: string, onRetry?: M) =>
-  h.div
+export const SurfaceFailure = <M>(
+  h: Html.H<M>,
+  m: Messages,
+  message: string,
+  onRetry?: M,
+  /** apps/web's Load anyway, for a file past the preview's download limit, with its size. */
+  loadAnyway?: { readonly onPress: M; readonly sizeBytes: number | undefined },
+) => {
+  const action = loadAnyway?.onPress ?? onRetry;
+  const size = loadAnyway?.sizeBytes ?? 0;
+  return h.div
     .attr("role", "alert")
     .class(
       "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs leading-relaxed",
     )
     .children(
-      h.p.class("text-destructive").children(message),
-      onRetry === undefined
+      h.div
+        .class("space-y-1")
+        .children(
+          h.p.class("text-destructive").children(message),
+          size > 0
+            ? h.p
+                .class("text-muted-foreground tabular-nums")
+                .children(formatAttachmentSize(size, m, localeOf(m)))
+            : null,
+        ),
+      action === undefined
         ? null
-        : Button(h, { variant: "outline", size: "xs", onPress: onRetry }).children(
-            m(msg("Try again")),
+        : Button(h, { variant: "outline", size: "xs", onPress: action }).children(
+            loadAnyway === undefined ? m(msg("Try again")) : m(msg("Load anyway")),
           ),
     );
+};
 
 /** apps/web's Office "No preview for this file" state. */
 export const NoPreview = <M>(h: Html.H<M>, m: Messages, error: string) =>
