@@ -47,6 +47,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2886,6 +2887,85 @@ it.effect(
                 forgetThread: () => Effect.void,
                 revokeCredential: (credentialId) =>
                   Effect.sync(() => void revokedRoutes.push(credentialId)),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 offers T3's sign-in for gateway servers an agent can't sign in to",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const announced = yield* Deferred.make<string>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-gateway-sign-in");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        // The test runtime has no `mcpSignIn`: the agent can't sign MCP servers in itself.
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: "native-gateway-sign-in",
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.strictEqual(yield* Deferred.await(announced), `${threadId}:mixpanel`);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000 }).pipe(
+            Layer.provide(
+              Layer.mock(McpGateway.McpGateway)({
+                route: (input) => Effect.succeed(input.tools),
+                forgetThread: () => Effect.void,
+                revokeCredential: () => Effect.void,
+                unsignedServers: () => Effect.succeed(["mixpanel"]),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(McpSignInNotices.McpSignInNotices)({
+                announce: (thread, server) =>
+                  Deferred.succeed(announced, `${thread}:${server}`).pipe(Effect.asVoid),
               }),
             ),
           ),

@@ -406,6 +406,21 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
   return { reader, first: new TextDecoder().decode(first.value) };
 });
 
+it.live("reports each unrouted server that asks for a sign-in once per route", () =>
+  Effect.gen(function* () {
+    const { route, gateway } = yield* setup;
+    // Before any route, there is nothing to report.
+    assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), []);
+    yield* route();
+    // `logs` is routed and `files` runs locally; only `docs` waits on a sign-in.
+    assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), ["docs"]);
+    assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), []);
+    // An unchanged route keeps what it already reported.
+    yield* route();
+    assert.deepStrictEqual(yield* gateway.unsignedServers(threadA), []);
+  }).pipe(Effect.scoped),
+);
+
 it.live("points every agent at the gateway while Labs is on", () =>
   Effect.gen(function* () {
     const { route, upstream, gateway } = yield* setup;
