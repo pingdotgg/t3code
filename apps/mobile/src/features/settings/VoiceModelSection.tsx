@@ -83,6 +83,8 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     status,
     models,
     loading: modelsResult._tag === "Initial",
+    failed: AsyncResult.isFailure(modelsResult),
+    retry: refreshModels,
     canManage,
     requested,
     busy,

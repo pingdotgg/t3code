@@ -12019,6 +12019,8 @@
   "0a70d902051d79b2": "Rensa modellsökningen",
   "e72fc91d7b66d8a9": "Inga modeller matchar",
   "855412abbed9880e": "Inga transkriberingsmodeller",
+  "45ec8af7ad5160ba": "Det gick inte att läsa in transkriberingsmodeller",
+  "7ee572efc5170f66": [["environment"], " returnerade inte sin modellista."],
   "bdd86981622f76e5": "Prova ett annat namn eller språk.",
   "53a5d4ef64195bf9": [["environment"], " har inga modeller att lista."],
   "dc16fc958b82f0b8": [
