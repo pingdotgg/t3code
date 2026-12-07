@@ -55,6 +55,10 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatSettingsContextAgentToolsRouteImport } from './routes/_chat.settings.context-agent.tools'
+import { Route as ChatSettingsContextAgentMemoryRouteImport } from './routes/_chat.settings.context-agent.memory'
+import { Route as ChatSettingsContextAgentImprovementsRouteImport } from './routes/_chat.settings.context-agent.improvements'
+import { Route as ChatSettingsContextAgentGoalsRouteImport } from './routes/_chat.settings.context-agent.goals'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -293,6 +297,30 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatSettingsContextAgentToolsRoute =
+  ChatSettingsContextAgentToolsRouteImport.update({
+    id: '/tools',
+    path: '/tools',
+    getParentRoute: () => ChatSettingsContextAgentRoute,
+  } as any)
+const ChatSettingsContextAgentMemoryRoute =
+  ChatSettingsContextAgentMemoryRouteImport.update({
+    id: '/memory',
+    path: '/memory',
+    getParentRoute: () => ChatSettingsContextAgentRoute,
+  } as any)
+const ChatSettingsContextAgentImprovementsRoute =
+  ChatSettingsContextAgentImprovementsRouteImport.update({
+    id: '/improvements',
+    path: '/improvements',
+    getParentRoute: () => ChatSettingsContextAgentRoute,
+  } as any)
+const ChatSettingsContextAgentGoalsRoute =
+  ChatSettingsContextAgentGoalsRouteImport.update({
+    id: '/goals',
+    path: '/goals',
+    getParentRoute: () => ChatSettingsContextAgentRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -327,7 +355,7 @@ export interface FileRoutesByFullPath {
   '/settings/browser': typeof ChatSettingsBrowserRoute
   '/settings/chat': typeof ChatSettingsChatRoute
   '/settings/connections': typeof ChatSettingsConnectionsRoute
-  '/settings/context-agent': typeof ChatSettingsContextAgentRoute
+  '/settings/context-agent': typeof ChatSettingsContextAgentRouteWithChildren
   '/settings/devices': typeof ChatSettingsDevicesRoute
   '/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute
   '/settings/diffs': typeof ChatSettingsDiffsRoute
@@ -348,6 +376,10 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/context-agent/goals': typeof ChatSettingsContextAgentGoalsRoute
+  '/settings/context-agent/improvements': typeof ChatSettingsContextAgentImprovementsRoute
+  '/settings/context-agent/memory': typeof ChatSettingsContextAgentMemoryRoute
+  '/settings/context-agent/tools': typeof ChatSettingsContextAgentToolsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -375,7 +407,7 @@ export interface FileRoutesByTo {
   '/settings/browser': typeof ChatSettingsBrowserRoute
   '/settings/chat': typeof ChatSettingsChatRoute
   '/settings/connections': typeof ChatSettingsConnectionsRoute
-  '/settings/context-agent': typeof ChatSettingsContextAgentRoute
+  '/settings/context-agent': typeof ChatSettingsContextAgentRouteWithChildren
   '/settings/devices': typeof ChatSettingsDevicesRoute
   '/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute
   '/settings/diffs': typeof ChatSettingsDiffsRoute
@@ -396,6 +428,10 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/context-agent/goals': typeof ChatSettingsContextAgentGoalsRoute
+  '/settings/context-agent/improvements': typeof ChatSettingsContextAgentImprovementsRoute
+  '/settings/context-agent/memory': typeof ChatSettingsContextAgentMemoryRoute
+  '/settings/context-agent/tools': typeof ChatSettingsContextAgentToolsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -425,7 +461,7 @@ export interface FileRoutesById {
   '/_chat/settings/browser': typeof ChatSettingsBrowserRoute
   '/_chat/settings/chat': typeof ChatSettingsChatRoute
   '/_chat/settings/connections': typeof ChatSettingsConnectionsRoute
-  '/_chat/settings/context-agent': typeof ChatSettingsContextAgentRoute
+  '/_chat/settings/context-agent': typeof ChatSettingsContextAgentRouteWithChildren
   '/_chat/settings/devices': typeof ChatSettingsDevicesRoute
   '/_chat/settings/diagnostics': typeof ChatSettingsDiagnosticsRoute
   '/_chat/settings/diffs': typeof ChatSettingsDiffsRoute
@@ -446,6 +482,10 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/settings/context-agent/goals': typeof ChatSettingsContextAgentGoalsRoute
+  '/_chat/settings/context-agent/improvements': typeof ChatSettingsContextAgentImprovementsRoute
+  '/_chat/settings/context-agent/memory': typeof ChatSettingsContextAgentMemoryRoute
+  '/_chat/settings/context-agent/tools': typeof ChatSettingsContextAgentToolsRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -496,6 +536,10 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/context-agent/goals'
+    | '/settings/context-agent/improvements'
+    | '/settings/context-agent/memory'
+    | '/settings/context-agent/tools'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -544,6 +588,10 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/context-agent/goals'
+    | '/settings/context-agent/improvements'
+    | '/settings/context-agent/memory'
+    | '/settings/context-agent/tools'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -593,6 +641,10 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/settings/context-agent/goals'
+    | '/_chat/settings/context-agent/improvements'
+    | '/_chat/settings/context-agent/memory'
+    | '/_chat/settings/context-agent/tools'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -932,6 +984,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/settings/context-agent/tools': {
+      id: '/_chat/settings/context-agent/tools'
+      path: '/tools'
+      fullPath: '/settings/context-agent/tools'
+      preLoaderRoute: typeof ChatSettingsContextAgentToolsRouteImport
+      parentRoute: typeof ChatSettingsContextAgentRoute
+    }
+    '/_chat/settings/context-agent/memory': {
+      id: '/_chat/settings/context-agent/memory'
+      path: '/memory'
+      fullPath: '/settings/context-agent/memory'
+      preLoaderRoute: typeof ChatSettingsContextAgentMemoryRouteImport
+      parentRoute: typeof ChatSettingsContextAgentRoute
+    }
+    '/_chat/settings/context-agent/improvements': {
+      id: '/_chat/settings/context-agent/improvements'
+      path: '/improvements'
+      fullPath: '/settings/context-agent/improvements'
+      preLoaderRoute: typeof ChatSettingsContextAgentImprovementsRouteImport
+      parentRoute: typeof ChatSettingsContextAgentRoute
+    }
+    '/_chat/settings/context-agent/goals': {
+      id: '/_chat/settings/context-agent/goals'
+      path: '/goals'
+      fullPath: '/settings/context-agent/goals'
+      preLoaderRoute: typeof ChatSettingsContextAgentGoalsRouteImport
+      parentRoute: typeof ChatSettingsContextAgentRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -942,6 +1022,27 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface ChatSettingsContextAgentRouteChildren {
+  ChatSettingsContextAgentGoalsRoute: typeof ChatSettingsContextAgentGoalsRoute
+  ChatSettingsContextAgentImprovementsRoute: typeof ChatSettingsContextAgentImprovementsRoute
+  ChatSettingsContextAgentMemoryRoute: typeof ChatSettingsContextAgentMemoryRoute
+  ChatSettingsContextAgentToolsRoute: typeof ChatSettingsContextAgentToolsRoute
+}
+
+const ChatSettingsContextAgentRouteChildren: ChatSettingsContextAgentRouteChildren =
+  {
+    ChatSettingsContextAgentGoalsRoute: ChatSettingsContextAgentGoalsRoute,
+    ChatSettingsContextAgentImprovementsRoute:
+      ChatSettingsContextAgentImprovementsRoute,
+    ChatSettingsContextAgentMemoryRoute: ChatSettingsContextAgentMemoryRoute,
+    ChatSettingsContextAgentToolsRoute: ChatSettingsContextAgentToolsRoute,
+  }
+
+const ChatSettingsContextAgentRouteWithChildren =
+  ChatSettingsContextAgentRoute._addFileChildren(
+    ChatSettingsContextAgentRouteChildren,
+  )
+
 interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
   ChatSettingsAccessRoute: typeof ChatSettingsAccessRoute
@@ -951,7 +1052,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsBrowserRoute: typeof ChatSettingsBrowserRoute
   ChatSettingsChatRoute: typeof ChatSettingsChatRoute
   ChatSettingsConnectionsRoute: typeof ChatSettingsConnectionsRoute
-  ChatSettingsContextAgentRoute: typeof ChatSettingsContextAgentRoute
+  ChatSettingsContextAgentRoute: typeof ChatSettingsContextAgentRouteWithChildren
   ChatSettingsDevicesRoute: typeof ChatSettingsDevicesRoute
   ChatSettingsDiagnosticsRoute: typeof ChatSettingsDiagnosticsRoute
   ChatSettingsDiffsRoute: typeof ChatSettingsDiffsRoute
@@ -982,7 +1083,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsBrowserRoute: ChatSettingsBrowserRoute,
   ChatSettingsChatRoute: ChatSettingsChatRoute,
   ChatSettingsConnectionsRoute: ChatSettingsConnectionsRoute,
-  ChatSettingsContextAgentRoute: ChatSettingsContextAgentRoute,
+  ChatSettingsContextAgentRoute: ChatSettingsContextAgentRouteWithChildren,
   ChatSettingsDevicesRoute: ChatSettingsDevicesRoute,
   ChatSettingsDiagnosticsRoute: ChatSettingsDiagnosticsRoute,
   ChatSettingsDiffsRoute: ChatSettingsDiffsRoute,

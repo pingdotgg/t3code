@@ -28,7 +28,10 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
-  | "/settings/context-agent"
+  | "/settings/context-agent/goals"
+  | "/settings/context-agent/memory"
+  | "/settings/context-agent/tools"
+  | "/settings/context-agent/improvements"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -96,7 +99,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-  /** An environment running a context-agent provider, which has a settings page of its own. */
+  /** An environment running a context-agent provider, which has settings pages of its own. */
   readonly hasContextAgentEnvironment?: boolean;
 }
 
@@ -110,7 +113,18 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
-  "/settings/context-agent": msg("context-agent", { $context: "the context-agent app's name" }),
+  "/settings/context-agent/goals": msg("Goals", {
+    $context: "the context-agent app's settings page",
+  }),
+  "/settings/context-agent/memory": msg("Memory", {
+    $context: "the context-agent app's settings page about what it remembers of conversations",
+  }),
+  "/settings/context-agent/tools": msg("Tools", {
+    $context: "the context-agent app's settings page about the tools its models call",
+  }),
+  "/settings/context-agent/improvements": msg("Improvements", {
+    $context: "the context-agent app's settings page about improving projects",
+  }),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -135,6 +149,21 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   }),
   "/settings/access": msg("Sharing & access", { $context: "settings navigation item" }),
 };
+
+/** The context-agent app's own settings, one page per part of it. */
+export const CONTEXT_AGENT_SETTINGS_PATHS = [
+  "/settings/context-agent/goals",
+  "/settings/context-agent/memory",
+  "/settings/context-agent/tools",
+  "/settings/context-agent/improvements",
+] as const satisfies ReadonlyArray<SettingsPath>;
+
+const CONTEXT_AGENT_SETTINGS_ROOT = "/settings/context-agent";
+
+/** A page of the context-agent app's settings, or the address its pages share. */
+export const isContextAgentSettingsPath = (pathname: string) =>
+  pathname === CONTEXT_AGENT_SETTINGS_ROOT ||
+  pathname.startsWith(`${CONTEXT_AGENT_SETTINGS_ROOT}/`);
 
 type SettingsNavGroup = {
   readonly heading: string;
@@ -161,12 +190,17 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
-      "/settings/context-agent",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
     ],
+  },
+  {
+    heading: msg("Context Agent", {
+      $context: "settings navigation group for the context-agent app's own settings",
+    }),
+    paths: CONTEXT_AGENT_SETTINGS_PATHS,
   },
   {
     heading: msg("Code"),
@@ -185,7 +219,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * context-agent only when some environment runs a context-agent provider.
+ * the context-agent group only when some environment runs a context-agent provider.
  */
 export function settingsNavGroups(available: {
   readonly secretProviders: boolean;
@@ -196,9 +230,9 @@ export function settingsNavGroups(available: {
     paths: group.paths.filter(
       (path) =>
         (path !== "/settings/secrets" || available.secretProviders) &&
-        (path !== "/settings/context-agent" || available.contextAgent),
+        (!isContextAgentSettingsPath(path) || available.contextAgent),
     ),
-  }));
+  })).filter((group) => group.paths.length > 0);
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1571,105 +1605,105 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "context-agent-concurrency",
     title: msg("Cards at once"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/goals",
     searchTerms: [msg("context-agent goal kanban board cards concurrency parallel slots")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-project-order",
     title: msg("Project order"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/goals",
     searchTerms: [msg("context-agent goal kanban board projects priority order")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-role-models",
     title: msg("Goal role models"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/goals",
     searchTerms: [msg("context-agent goal kanban planner executor verifier model")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-skill-router",
     title: msg("Skill picker model"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/tools",
     searchTerms: [msg("context-agent skill router search model")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-summary-start",
     title: msg("Summary starts at"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory long conversation summary compaction context percent")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-cross-project-recall",
     title: msg("Search other projects' memory"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory recall search projects")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-embedding",
     title: msg("Embedding runs on"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory search embedding vectors cpu gpu")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-webgpu",
     title: msg("WebGPU"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory embedding gpu check")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-imports",
     title: msg("Import conversations"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory import claude code codex conversations history")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-import-watch",
     title: msg("Keep importing"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory import watch every five minutes")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-import-interpret",
     title: msg("Interpret imported statements"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/memory",
     searchTerms: [msg("context-agent memory import interpret topics corrections")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-kagi",
     title: msg("Kagi web search"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/tools",
     searchTerms: [msg("context-agent tools kagi web search internet fetch read pages")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-kagi-key",
     title: msg("Kagi API key"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/tools",
     searchTerms: [msg("context-agent tools kagi api key keychain secret")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-improvement-model",
     title: msg("Improvement scan model"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/improvements",
     searchTerms: [msg("context-agent project improvement scan model")],
     contextAgentOnly: true,
   },
   {
     id: "context-agent-improvement-scan",
     title: msg("Improvement scan"),
-    to: "/settings/context-agent",
+    to: "/settings/context-agent/improvements",
     searchTerms: [
       msg("context-agent find improvements repeated corrections failures work specification"),
     ],
@@ -1698,7 +1732,10 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
-  "/settings/context-agent": null,
+  "/settings/context-agent/goals": null,
+  "/settings/context-agent/memory": null,
+  "/settings/context-agent/tools": null,
+  "/settings/context-agent/improvements": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1718,6 +1755,8 @@ const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/integrations": "/settings/browser",
   "/settings/storage": "/settings/maintenance",
   "/settings/beta": "/settings/labs",
+  // One page until the app's settings split into a group of their own.
+  [CONTEXT_AGENT_SETTINGS_ROOT]: "/settings/context-agent/goals",
 };
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",

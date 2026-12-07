@@ -15,6 +15,8 @@ import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
+  CONTEXT_AGENT_SETTINGS_PATHS,
+  isContextAgentSettingsPath,
   movedSettingsPath,
   searchSettings,
   settingsNavGroups,
@@ -143,7 +145,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the context-agent page in nav and search only when an environment runs one", () => {
+  it("shows the context-agent group in nav and search only when an environment runs one", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -153,9 +155,8 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups({ secretProviders: false, contextAgent: enabled }).flatMap(
-        (group) => group.paths,
-      );
+      const groups = settingsNavGroups({ secretProviders: false, contextAgent: enabled });
+      const navPaths = groups.flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "planner",
         filterAvailableSettingsSearchItems({
@@ -163,8 +164,12 @@ describe("searchSettings", () => {
           hasContextAgentEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/context-agent")).toBe(enabled);
-      expect(searchPaths.includes("/settings/context-agent")).toBe(enabled);
+      expect(navPaths.filter(isContextAgentSettingsPath)).toEqual(
+        enabled ? [...CONTEXT_AGENT_SETTINGS_PATHS] : [],
+      );
+      // Without its pages, the group's heading goes too.
+      expect(groups.every((group) => group.paths.length > 0)).toBe(true);
+      expect(searchPaths.includes("/settings/context-agent/goals")).toBe(enabled);
     }
   });
 
@@ -521,6 +526,13 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/context-agent", "")).toBe("/settings/context-agent/goals");
+    expect(movedSettingsPath("/settings/context-agent", "context-agent-kagi")).toBe(
+      "/settings/context-agent/tools",
+    );
+    expect(movedSettingsPath("/settings/context-agent", "context-agent-imports")).toBe(
+      "/settings/context-agent/memory",
+    );
   });
 
   it("leaves current pages alone", () => {
@@ -528,5 +540,6 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/projects", "project-defaults")).toBeNull();
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
+    expect(movedSettingsPath("/settings/context-agent/tools", "context-agent-kagi")).toBeNull();
   });
 });

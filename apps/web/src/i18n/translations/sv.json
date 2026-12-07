@@ -13569,7 +13569,6 @@
   "da53fb0350e4dc12": "Ingen context-agent-leverantör har längre detta ID.",
   "5acaf61225717fe3": "Använd standard",
   "35ced012e68e3992": "context-agent-appen har inga projekt än.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent mål kanban tavla kort samtidigt parallellt platser",
   "1e9db5c8c67f739c": "context-agent mål kanban tavla projekt prioritet ordning",
   "c69c89143ae088f0": "Rollmodeller för mål",
@@ -13684,7 +13683,6 @@
   "f494f74de4776fed": "context-agent minne import bevakning var femte minut",
   "22308a34f6a0e300": "Tolka importerade yttranden",
   "0fd508c3996a93cf": "context-agent minne import tolka ämnen rättelser",
-  "8fc4188dce13d936": "Verktyg",
   "7049d9cd1d95b278": "Modeller söker på webben och läser sidor med Kagi när de behöver, i alla projekt. Kagi tar betalt för varje anrop. Ett misslyckat anrop görs inte om, och att stänga av stoppar redan nästa anrop.",
   "934a0d248a412b5d": "Registrera först en API-nyckel nedan för att slå på det.",
   "fd6d4b1c1a409a0d": "context-agent-appen kunde inte läsa den här datorns nyckelring, så den vet inte om en nyckel är sparad.",
@@ -13753,5 +13751,10 @@
   "2dedf76e88bd58eb": "Den nya slutpunktens bas-URL",
   "70817acbd2231582": "Den nya slutpunktens nyckel",
   "d1069233023b439f": "Lägg till",
-  "60f4c9e4f0f33ec5": "Lägg till slutpunkt"
+  "60f4c9e4f0f33ec5": "Lägg till slutpunkt",
+  "a99f97522f45df1c": "Mål",
+  "ba5701092ed117b5": "Minne",
+  "bf63334a6ba85ff5": "Verktyg",
+  "05574eef63d9131f": "Förbättringar",
+  "7e6470fc638f2945": "Context Agent"
 }

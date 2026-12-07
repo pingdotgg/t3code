@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   type ContextAgentAccounts,
+  type ContextAgentAppSettings,
   type ContextAgentAppSettingsCommand,
   type ContextAgentGoalRole,
   type ContextAgentGoalSettings,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { contextAgentSettingsEnvironment } from "../../state/contextAgentSettings";
 import { useEnvironmentProviders } from "../../state/environments";
@@ -26,7 +27,6 @@ import { modelChoiceKey, modelChoiceLabel, modelSourceName } from "./contextAgen
 import {
   type Controls,
   type RunCommand,
-  SectionNotice,
   toastCommandFailure,
   wholeNumber,
 } from "./contextAgentSettingsControls";
@@ -35,18 +35,34 @@ import { ToolSections } from "./ContextAgentToolSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
+/** What every page of the app's settings works with, read once for all of them. */
+interface AppSettingsContextValue {
+  readonly target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly instanceId: ProviderInstanceId };
+  };
+  readonly settings: ContextAgentAppSettings;
+  readonly accounts: ContextAgentAccounts | null;
+  readonly controls: Controls;
+}
+
+const AppSettingsContext = createContext<AppSettingsContextValue | null>(null);
+
 /**
- * The context-agent app's own settings on one environment: how it runs Goals and the models its
- * helpers use. The app keeps every value; this page reads and changes them through T3's server.
+ * The context-agent app's own settings on one environment, around the page of them on screen: the
+ * provider to change, whether this connection may, and the app's settings once read. The app keeps
+ * every value; the pages read and change them through T3's server.
  */
 export function ContextAgentSettingsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId?: ProviderInstanceId | undefined;
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const providers = useEnvironmentProviders().get(props.environmentId) ?? [];
   const instances = providers.filter((provider) => provider.driver === "contextAgent");
   const canManage = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  // Kept here, so moving between the pages keeps the provider chosen.
   const [chosen, setChosen] = useState(props.instanceId);
   const instance =
     instances.find((candidate) => candidate.instanceId === chosen) ?? instances[0] ?? null;
@@ -64,7 +80,9 @@ export function ContextAgentSettingsPanel(props: {
       key={instance.instanceId}
       environmentId={props.environmentId}
       instanceId={instance.instanceId}
-    />
+    >
+      {props.children}
+    </AppSettings>
   );
   return (
     <SettingsPageContainer>
@@ -101,14 +119,14 @@ export function ContextAgentSettingsPanel(props: {
 }
 
 function PageNotice(props: { readonly children: ReactNode }) {
-  return <p className="text-sm text-muted-foreground">{props.children}</p>;
+  return <p className="flex items-center gap-2 text-sm text-muted-foreground">{props.children}</p>;
 }
 
 function AppSettings(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
+  readonly children: ReactNode;
 }) {
-  const gt = useGT();
   const target = { environmentId: props.environmentId, input: { instanceId: props.instanceId } };
   const query = useEnvironmentQuery(contextAgentSettingsEnvironment.appSettings(target));
   // The models the pickers offer are the ones the app's accounts can run.
@@ -125,70 +143,121 @@ function AppSettings(props: {
     toastCommandFailure(result, failureTitle);
     return result._tag === "Success";
   };
-  const controls: Controls = { run, disabled: pending };
 
   const update = query.data;
-  if (update === null || update._tag !== "Available") {
-    const notice =
-      update === null ? (
-        query.error === null ? (
-          <>
-            <Spinner size="sm" />
-            <T>Reading the context-agent app's settings…</T>
-          </>
-        ) : (
-          <T>Could not read the context-agent app's settings.</T>
-        )
-      ) : update._tag === "Unreachable" ? (
-        <T>
-          The context-agent app did not answer. Check that it is running; this page follows it once
-          it answers.
-        </T>
-      ) : (
-        <T>No context-agent provider has this id any more.</T>
-      );
+  if (update === null || update._tag !== "Available")
     return (
-      <SettingsSection title={gt("Goals")}>
-        <SectionNotice>{notice}</SectionNotice>
-      </SettingsSection>
+      <PageNotice>
+        {update === null ? (
+          query.error === null ? (
+            <>
+              <Spinner size="sm" />
+              <T>Reading the context-agent app's settings…</T>
+            </>
+          ) : (
+            <T>Could not read the context-agent app's settings.</T>
+          )
+        ) : update._tag === "Unreachable" ? (
+          <T>
+            The context-agent app did not answer. Check that it is running; this page follows it
+            once it answers.
+          </T>
+        ) : (
+          <T>No context-agent provider has this id any more.</T>
+        )}
+      </PageNotice>
     );
-  }
-  const accounts = accountsQuery.data?._tag === "Available" ? accountsQuery.data.accounts : null;
-  const { settings } = update;
-  const { goals } = settings;
   return (
-    <>
-      <GoalsSection goals={goals} accounts={accounts} controls={controls} />
-      <SettingsSection title={gt("Skills")}>
-        <ModelRow
-          searchId="context-agent-skill-router"
-          title={gt("Skill picker model")}
-          description={gt(
-            "When a model searches skills, this model keeps only the results that fit the task. It is called once per search, for every project.",
-          )}
-          unsetLabel={gt("Off", { $context: "skill picker model" })}
-          selection={goals.skillRouterModel}
-          accounts={accounts}
-          controls={controls}
-          onChange={(selection) => ({ _tag: "SetSkillRouterModel", selection })}
-        />
-      </SettingsSection>
-      <MemorySections settings={settings} controls={controls} />
-      <ToolSections kagi={settings.kagi} controls={controls} />
-      <SettingsSection title={gt("Improvements")}>
-        <ModelRow
-          searchId="context-agent-improvement-model"
-          title={gt("Improvement scan model")}
-          description={gt("The model that reads a project and proposes improvements to it.")}
-          unsetLabel={gt("Default model", { $context: "the context-agent app's default model" })}
-          selection={goals.improvementModel}
-          accounts={accounts}
-          controls={controls}
-          onChange={(selection) => ({ _tag: "SetImprovementModel", selection })}
-        />
-        <ImprovementScanRows target={target} />
-      </SettingsSection>
-    </>
+    <AppSettingsContext.Provider
+      value={{
+        target,
+        settings: update.settings,
+        accounts: accountsQuery.data?._tag === "Available" ? accountsQuery.data.accounts : null,
+        controls: { run, disabled: pending },
+      }}
+    >
+      {props.children}
+    </AppSettingsContext.Provider>
+  );
+}
+
+/** Renders a page's sections with the app's settings, once the panel around it has read them. */
+function AppSettingsPage(props: {
+  readonly children: (app: AppSettingsContextValue) => ReactNode;
+}) {
+  const app = useContext(AppSettingsContext);
+  return app === null ? null : props.children(app);
+}
+
+/** How the app runs Goals: how many cards at once, which project first, and each role's model. */
+export function ContextAgentGoalsPage() {
+  return (
+    <AppSettingsPage>
+      {({ settings, accounts, controls }) => (
+        <GoalsSection goals={settings.goals} accounts={accounts} controls={controls} />
+      )}
+    </AppSettingsPage>
+  );
+}
+
+/** What the app remembers of conversations, how it searches that, and what it imports. */
+export function ContextAgentMemoryPage() {
+  return (
+    <AppSettingsPage>
+      {({ settings, controls }) => <MemorySections settings={settings} controls={controls} />}
+    </AppSettingsPage>
+  );
+}
+
+/** The tools the app's models call: the skill search and Kagi's web search. */
+export function ContextAgentToolsPage() {
+  const gt = useGT();
+  return (
+    <AppSettingsPage>
+      {({ settings, accounts, controls }) => (
+        <>
+          <SettingsSection title={gt("Skills")}>
+            <ModelRow
+              searchId="context-agent-skill-router"
+              title={gt("Skill picker model")}
+              description={gt(
+                "When a model searches skills, this model keeps only the results that fit the task. It is called once per search, for every project.",
+              )}
+              unsetLabel={gt("Off", { $context: "skill picker model" })}
+              selection={settings.goals.skillRouterModel}
+              accounts={accounts}
+              controls={controls}
+              onChange={(selection) => ({ _tag: "SetSkillRouterModel", selection })}
+            />
+          </SettingsSection>
+          <ToolSections kagi={settings.kagi} controls={controls} />
+        </>
+      )}
+    </AppSettingsPage>
+  );
+}
+
+/** The scan for corrections and failures repeated in the open projects, and the model it runs. */
+export function ContextAgentImprovementsPage() {
+  const gt = useGT();
+  return (
+    <AppSettingsPage>
+      {({ target, settings, accounts, controls }) => (
+        <SettingsSection title={gt("Improvements")}>
+          <ModelRow
+            searchId="context-agent-improvement-model"
+            title={gt("Improvement scan model")}
+            description={gt("The model that reads a project and proposes improvements to it.")}
+            unsetLabel={gt("Default model", { $context: "the context-agent app's default model" })}
+            selection={settings.goals.improvementModel}
+            accounts={accounts}
+            controls={controls}
+            onChange={(selection) => ({ _tag: "SetImprovementModel", selection })}
+          />
+          <ImprovementScanRows target={target} />
+        </SettingsSection>
+      )}
+    </AppSettingsPage>
   );
 }
 

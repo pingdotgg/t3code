@@ -10,14 +10,14 @@ import type { Controls } from "./contextAgentSettingsControls";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-/** The tools the app's models call on their own: Kagi's web search and page reading. */
+/** The web search the app's models call on their own: Kagi's search and page reading. */
 export function ToolSections(props: {
   readonly kagi: ContextAgentKagiSettings;
   readonly controls: Controls;
 }) {
   const gt = useGT();
   return (
-    <SettingsSection title={gt("Tools", { $context: "tools the context-agent app's models call" })}>
+    <SettingsSection title={gt("Web search")}>
       <KagiRow kagi={props.kagi} controls={props.controls} />
       {props.kagi._tag === "KeyRegistered" ? (
         <KagiKeyRow controls={props.controls} />

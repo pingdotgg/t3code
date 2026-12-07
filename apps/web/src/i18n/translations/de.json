@@ -13562,7 +13562,6 @@
   "da53fb0350e4dc12": "Kein context-agent-Anbieter hat mehr diese ID.",
   "5acaf61225717fe3": "Standard verwenden",
   "35ced012e68e3992": "Die context-agent-App hat noch keine Projekte.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent Ziel Kanban Board Karten gleichzeitig parallel Plätze",
   "1e9db5c8c67f739c": "context-agent Ziel Kanban Board Projekte Priorität Reihenfolge",
   "c69c89143ae088f0": "Rollenmodelle für Ziele",
@@ -13677,7 +13676,6 @@
   "f494f74de4776fed": "context-agent Gedächtnis Import beobachten alle fünf Minuten",
   "22308a34f6a0e300": "Importierte Äußerungen interpretieren",
   "0fd508c3996a93cf": "context-agent Gedächtnis Import interpretieren Themen Korrekturen",
-  "8fc4188dce13d936": "Werkzeuge",
   "7049d9cd1d95b278": "Modelle durchsuchen das Web mit Kagi und lesen Seiten, wenn sie es brauchen, in jedem Projekt. Kagi berechnet jeden Aufruf. Ein fehlgeschlagener Aufruf wird nicht wiederholt, und Ausschalten stoppt schon den nächsten Aufruf.",
   "934a0d248a412b5d": "Registriere unten zuerst einen API-Schlüssel, um es einzuschalten.",
   "fd6d4b1c1a409a0d": "Die context-agent-App konnte den Schlüsselbund dieses Rechners nicht lesen und weiß daher nicht, ob ein Schlüssel gespeichert ist.",
@@ -13746,5 +13744,10 @@
   "2dedf76e88bd58eb": "Basis-URL des neuen Endpunkts",
   "70817acbd2231582": "Schlüssel des neuen Endpunkts",
   "d1069233023b439f": "Hinzufügen",
-  "60f4c9e4f0f33ec5": "Endpunkt hinzufügen"
+  "60f4c9e4f0f33ec5": "Endpunkt hinzufügen",
+  "a99f97522f45df1c": "Ziele",
+  "ba5701092ed117b5": "Gedächtnis",
+  "bf63334a6ba85ff5": "Werkzeuge",
+  "05574eef63d9131f": "Verbesserungen",
+  "7e6470fc638f2945": "Context Agent"
 }

@@ -25,6 +25,7 @@ import {
 import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
+  isContextAgentSettingsPath,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
 } from "../components/settings/settingsSearch";
@@ -194,7 +195,7 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/context-agent"
+        isContextAgentSettingsPath(pathname)
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

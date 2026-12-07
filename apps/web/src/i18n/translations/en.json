@@ -13570,7 +13570,6 @@
   "da53fb0350e4dc12": "No context-agent provider has this id any more.",
   "5acaf61225717fe3": "Use default",
   "35ced012e68e3992": "The context-agent app has no projects yet.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent goal kanban board cards concurrency parallel slots",
   "1e9db5c8c67f739c": "context-agent goal kanban board projects priority order",
   "c69c89143ae088f0": "Goal role models",
@@ -13685,7 +13684,6 @@
   "f494f74de4776fed": "context-agent memory import watch every five minutes",
   "22308a34f6a0e300": "Interpret imported statements",
   "0fd508c3996a93cf": "context-agent memory import interpret topics corrections",
-  "8fc4188dce13d936": "Tools",
   "7049d9cd1d95b278": "Models search the web and read pages with Kagi when they need to, in every project. Kagi charges for every call. A failed call is not tried again, and turning this off stops the very next call.",
   "934a0d248a412b5d": "Register an API key below to turn it on.",
   "fd6d4b1c1a409a0d": "The context-agent app could not read this computer's keychain, so it cannot tell whether a key is saved.",
@@ -13754,5 +13752,10 @@
   "2dedf76e88bd58eb": "New endpoint's base URL",
   "70817acbd2231582": "New endpoint's key",
   "d1069233023b439f": "Add",
-  "60f4c9e4f0f33ec5": "Add endpoint"
+  "60f4c9e4f0f33ec5": "Add endpoint",
+  "a99f97522f45df1c": "Goals",
+  "ba5701092ed117b5": "Memory",
+  "bf63334a6ba85ff5": "Tools",
+  "05574eef63d9131f": "Improvements",
+  "7e6470fc638f2945": "Context Agent"
 }

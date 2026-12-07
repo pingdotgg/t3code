@@ -13562,7 +13562,6 @@
   "da53fb0350e4dc12": "Aucun fournisseur context-agent n’a plus cet identifiant.",
   "5acaf61225717fe3": "Utiliser la valeur par défaut",
   "35ced012e68e3992": "L’app context-agent n’a pas encore de projets.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent objectif kanban tableau cartes simultanées parallèle places",
   "1e9db5c8c67f739c": "context-agent objectif kanban tableau projets priorité ordre",
   "c69c89143ae088f0": "Modèles des rôles d’objectif",
@@ -13677,7 +13676,6 @@
   "f494f74de4776fed": "context-agent mémoire import surveiller toutes les cinq minutes",
   "22308a34f6a0e300": "Interpréter les messages importés",
   "0fd508c3996a93cf": "context-agent mémoire import interpréter sujets corrections",
-  "8fc4188dce13d936": "Outils",
   "7049d9cd1d95b278": "Les modèles cherchent sur le web et lisent des pages avec Kagi quand ils en ont besoin, dans tous les projets. Kagi facture chaque appel. Un appel échoué n’est pas retenté, et désactiver arrête dès l’appel suivant.",
   "934a0d248a412b5d": "Enregistrez d’abord une clé API ci-dessous pour l’activer.",
   "fd6d4b1c1a409a0d": "L’app context-agent n’a pas pu lire le trousseau de cet ordinateur ; elle ne sait donc pas si une clé est enregistrée.",
@@ -13746,5 +13744,10 @@
   "2dedf76e88bd58eb": "URL de base du nouveau point de terminaison",
   "70817acbd2231582": "Clé du nouveau point de terminaison",
   "d1069233023b439f": "Ajouter",
-  "60f4c9e4f0f33ec5": "Ajouter un point de terminaison"
+  "60f4c9e4f0f33ec5": "Ajouter un point de terminaison",
+  "a99f97522f45df1c": "Objectifs",
+  "ba5701092ed117b5": "Mémoire",
+  "bf63334a6ba85ff5": "Outils",
+  "05574eef63d9131f": "Améliorations",
+  "7e6470fc638f2945": "Context Agent"
 }

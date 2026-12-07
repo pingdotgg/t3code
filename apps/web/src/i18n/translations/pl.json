@@ -13570,7 +13570,6 @@
   "da53fb0350e4dc12": "Żaden dostawca context-agent nie ma już tego identyfikatora.",
   "5acaf61225717fe3": "Użyj domyślnej",
   "35ced012e68e3992": "Aplikacja context-agent nie ma jeszcze projektów.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent cel kanban tablica karty jednocześnie równolegle miejsca",
   "1e9db5c8c67f739c": "context-agent cel kanban tablica projekty priorytet kolejność",
   "c69c89143ae088f0": "Modele ról celów",
@@ -13685,7 +13684,6 @@
   "f494f74de4776fed": "context-agent pamięć import obserwacja co pięć minut",
   "22308a34f6a0e300": "Interpretuj zaimportowane wypowiedzi",
   "0fd508c3996a93cf": "context-agent pamięć import interpretacja tematy korekty",
-  "8fc4188dce13d936": "Narzędzia",
   "7049d9cd1d95b278": "Modele przeszukują sieć i czytają strony przez Kagi, gdy tego potrzebują, w każdym projekcie. Kagi pobiera opłatę za każde wywołanie. Nieudane wywołanie nie jest ponawiane, a wyłączenie blokuje już następne wywołanie.",
   "934a0d248a412b5d": "Aby to włączyć, najpierw zarejestruj poniżej klucz API.",
   "fd6d4b1c1a409a0d": "Aplikacja context-agent nie mogła odczytać pęku kluczy tego komputera, więc nie wie, czy klucz jest zapisany.",
@@ -13754,5 +13752,10 @@
   "2dedf76e88bd58eb": "Bazowy adres URL nowego punktu końcowego",
   "70817acbd2231582": "Klucz nowego punktu końcowego",
   "d1069233023b439f": "Dodaj",
-  "60f4c9e4f0f33ec5": "Dodaj punkt końcowy"
+  "60f4c9e4f0f33ec5": "Dodaj punkt końcowy",
+  "a99f97522f45df1c": "Cele",
+  "ba5701092ed117b5": "Pamięć",
+  "bf63334a6ba85ff5": "Narzędzia",
+  "05574eef63d9131f": "Ulepszenia",
+  "7e6470fc638f2945": "Context Agent"
 }

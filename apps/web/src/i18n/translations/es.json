@@ -13557,7 +13557,6 @@
   "da53fb0350e4dc12": "Ya no hay ningún proveedor context-agent con este ID.",
   "5acaf61225717fe3": "Usar valor predeterminado",
   "35ced012e68e3992": "La app context-agent todavía no tiene proyectos.",
-  "4f9fb6d8d494b74a": "context-agent",
   "a069ea62c7f3fea2": "context-agent objetivo kanban tablero tarjetas simultáneas paralelo huecos",
   "1e9db5c8c67f739c": "context-agent objetivo kanban tablero proyectos prioridad orden",
   "c69c89143ae088f0": "Modelos de los roles de objetivos",
@@ -13672,7 +13671,6 @@
   "f494f74de4776fed": "context-agent memoria importar vigilar cada cinco minutos",
   "22308a34f6a0e300": "Interpretar los mensajes importados",
   "0fd508c3996a93cf": "context-agent memoria importar interpretar temas correcciones",
-  "8fc4188dce13d936": "Herramientas",
   "7049d9cd1d95b278": "Los modelos buscan en la web y leen páginas con Kagi cuando lo necesitan, en todos los proyectos. Kagi cobra cada llamada. Una llamada fallida no se reintenta, y al desactivarlo se detiene la siguiente llamada.",
   "934a0d248a412b5d": "Registra primero una clave de API abajo para activarlo.",
   "fd6d4b1c1a409a0d": "La app context-agent no pudo leer el llavero de este equipo, así que no sabe si hay una clave guardada.",
@@ -13741,5 +13739,10 @@
   "2dedf76e88bd58eb": "URL base del nuevo endpoint",
   "70817acbd2231582": "Clave del nuevo endpoint",
   "d1069233023b439f": "Añadir",
-  "60f4c9e4f0f33ec5": "Añadir endpoint"
+  "60f4c9e4f0f33ec5": "Añadir endpoint",
+  "a99f97522f45df1c": "Objetivos",
+  "ba5701092ed117b5": "Memoria",
+  "bf63334a6ba85ff5": "Herramientas",
+  "05574eef63d9131f": "Mejoras",
+  "7e6470fc638f2945": "Context Agent"
 }

@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
@@ -81,7 +82,13 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 
-import { ContextAgentSettingsPanel } from "./ContextAgentSettingsPanel";
+import {
+  ContextAgentGoalsPage,
+  ContextAgentImprovementsPage,
+  ContextAgentMemoryPage,
+  ContextAgentSettingsPanel,
+  ContextAgentToolsPage,
+} from "./ContextAgentSettingsPanel";
 
 const environmentId = EnvironmentId.make("local");
 const instanceId = ProviderInstanceId.make("contextAgent");
@@ -219,8 +226,10 @@ const others: Omit<ContextAgentAppSettings, "goals"> = {
 
 const sent = (index = 0) => state.command.mock.calls[index]?.[0]?.input.command;
 
-const panel = () => (
-  <ContextAgentSettingsPanel environmentId={environmentId} instanceId={instanceId} />
+const panel = (page: ReactNode) => (
+  <ContextAgentSettingsPanel environmentId={environmentId} instanceId={instanceId}>
+    {page}
+  </ContextAgentSettingsPanel>
 );
 
 function setup() {
@@ -243,12 +252,11 @@ const withKagi = (kagi: ContextAgentKagiSettings): ContextAgentAppSettingsUpdate
 describe("ContextAgentSettingsPanel", () => {
   it("saves how many cards run at once, or goes back to the device's default", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentGoalsPage />));
     const count = screen.getByRole("spinbutton", { name: "Cards at once" });
     await expect.element(count).toHaveValue(2);
     await expect.element(screen.getByText("Now 2.")).toBeVisible();
-    // The summary start below has a Save button too.
-    const save = screen.getByRole("button", { name: "Save" }).nth(0);
+    const save = screen.getByRole("button", { name: "Save" });
     // The number already set saves nothing.
     await expect.element(save).toBeDisabled();
     await count.fill("40");
@@ -262,7 +270,7 @@ describe("ContextAgentSettingsPanel", () => {
 
   it("moves a project up or down the order Goals run in", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentGoalsPage />));
     await expect.element(screen.getByRole("button", { name: "Move web up" })).toBeDisabled();
     await expect.element(screen.getByRole("button", { name: "Move docs down" })).toBeDisabled();
     await screen.getByRole("button", { name: "Move api up" }).click();
@@ -274,7 +282,7 @@ describe("ContextAgentSettingsPanel", () => {
 
   it("chooses each role's model, account and effort, and sends nothing for the one set", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentGoalsPage />));
     await expect
       .element(screen.getByRole("combobox", { name: "Verifier model", exact: true }))
       .toHaveTextContent("claude-fable-5-2 · Claude (not available now)");
@@ -304,30 +312,35 @@ describe("ContextAgentSettingsPanel", () => {
       role: "executor",
       selection: { provider: "openai", account: null, model: "gpt-5.5", reasoningEffort: "medium" },
     });
+    await userEvent.keyboard("{Escape}");
+  });
 
+  it("chooses the skill picker's account, or turns the picker off", async () => {
+    setup();
+    await using screen = await render(panel(<ContextAgentToolsPage />));
     await screen.getByRole("combobox", { name: "Skill picker model's account" }).click();
     await browserPage.getByRole("option", { name: "Work" }).click();
-    expect(sent(2)).toEqual({
+    expect(sent()).toEqual({
       _tag: "SetSkillRouterModel",
       selection: { provider: "openai", account: "p2", model: "gpt-5.5", reasoningEffort: "medium" },
     });
     await screen.getByRole("combobox", { name: "Skill picker model", exact: true }).click();
     await browserPage.getByRole("option", { name: "Off" }).click();
-    expect(sent(3)).toEqual({ _tag: "SetSkillRouterModel", selection: null });
+    expect(sent(1)).toEqual({ _tag: "SetSkillRouterModel", selection: null });
     await userEvent.keyboard("{Escape}");
   });
 
   it("changes when summaries start and whether memory search looks in other projects", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentMemoryPage />));
     const percent = screen.getByRole("spinbutton", {
       name: "Summary start, in percent of the context",
     });
     await expect.element(percent).toHaveValue(25);
     await percent.fill("60");
-    await expect.element(screen.getByRole("button", { name: "Save" }).nth(1)).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await percent.fill("30");
-    await screen.getByRole("button", { name: "Save" }).nth(1).click();
+    await screen.getByRole("button", { name: "Save" }).click();
     expect(sent()).toEqual({ _tag: "SetSummaryStart", percent: 30 });
     await screen.getByRole("switch", { name: "Search other projects' memory" }).click();
     expect(sent(1)).toEqual({ _tag: "SetCrossProjectRecall", enabled: false });
@@ -335,7 +348,7 @@ describe("ContextAgentSettingsPanel", () => {
 
   it("chooses where embedding runs, checks WebGPU and retries what failed", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentMemoryPage />));
     await expect.element(screen.getByText(/GPU mode, running on the CPU/)).toBeVisible();
     await expect
       .element(screen.getByText(/After the app restarts it runs in CPU mode/))
@@ -358,7 +371,7 @@ describe("ContextAgentSettingsPanel", () => {
 
   it("imports conversations, restarts a stalled watch and lists what was not imported", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentMemoryPage />));
     await expect.element(screen.getByText(/Stopped retrying after the same failure/)).toBeVisible();
     await expect
       .element(
@@ -389,15 +402,14 @@ describe("ContextAgentSettingsPanel", () => {
   it("saves a Kagi key without showing it, and turns search on only once a key is saved", async () => {
     setup();
     state.appSettings = withKagi({ _tag: "NoKey" });
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentToolsPage />));
     await expect
       .element(screen.getByText("Register an API key below to turn it on."))
       .toBeVisible();
     await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
     const key = screen.getByLabelText("Kagi API key");
     await expect.element(key).toHaveAttribute("type", "password");
-    // The concurrency and the summary start have Save buttons above it.
-    const save = screen.getByRole("button", { name: "Save" }).nth(2);
+    const save = screen.getByRole("button", { name: "Save" });
     await expect.element(save).toBeDisabled();
     await key.fill("  kagi-key  ");
     await save.click();
@@ -407,7 +419,7 @@ describe("ContextAgentSettingsPanel", () => {
 
   it("turns Kagi on and removes its key only when confirmed", async () => {
     setup();
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentToolsPage />));
     await expect
       .element(
         screen.getByText("Saved in the context-agent app's keychain. It is not shown again."),
@@ -426,7 +438,7 @@ describe("ContextAgentSettingsPanel", () => {
   it("says when the app cannot read the keychain, and still takes a key", async () => {
     setup();
     state.appSettings = withKagi({ _tag: "KeychainUnavailable" });
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentToolsPage />));
     await expect.element(screen.getByText(/could not read this computer's keychain/)).toBeVisible();
     await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
     await expect.element(screen.getByLabelText("Kagi API key")).toBeEnabled();
@@ -473,7 +485,7 @@ describe("ContextAgentSettingsPanel", () => {
         ],
       },
     };
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentImprovementsPage />));
     await expect.element(screen.getByText(/These are the results of the scan at/)).toBeVisible();
     await expect.element(screen.getByText("2 items")).toBeVisible();
     await expect.element(screen.getByText("Repeated correction")).toBeVisible();
@@ -507,7 +519,7 @@ describe("ContextAgentSettingsPanel", () => {
       scan: null,
     };
     {
-      await using screen = await render(panel());
+      await using screen = await render(panel(<ContextAgentImprovementsPage />));
       await expect
         .element(
           screen.getByText(
@@ -525,7 +537,7 @@ describe("ContextAgentSettingsPanel", () => {
     };
     {
       // With no earlier result there is none to keep.
-      await using screen = await render(panel());
+      await using screen = await render(panel(<ContextAgentImprovementsPage />));
       await expect
         .element(screen.getByText("The scan was stopped. No scan has run yet."))
         .toBeVisible();
@@ -536,12 +548,12 @@ describe("ContextAgentSettingsPanel", () => {
       scan: null,
     };
     {
-      await using screen = await render(panel());
+      await using screen = await render(panel(<ContextAgentImprovementsPage />));
       await expect.element(screen.getByText(/No model can read the items/)).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Find improvements" })).toBeEnabled();
     }
     state.improvements = { _tag: "Unreadable", failure: "storage" };
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentImprovementsPage />));
     await expect
       .element(screen.getByText("The context-agent app could not read the projects' history."))
       .toBeVisible();
@@ -558,7 +570,7 @@ describe("ContextAgentSettingsPanel", () => {
         }),
       ),
     });
-    await using screen = await render(panel());
+    await using screen = await render(panel(<ContextAgentGoalsPage />));
     await screen.getByRole("button", { name: "Move docs up" }).click();
     expect(state.toast).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -573,7 +585,7 @@ describe("ContextAgentSettingsPanel", () => {
     setup();
     state.appSettings = { _tag: "Unreachable" };
     {
-      await using screen = await render(panel());
+      await using screen = await render(panel(<ContextAgentGoalsPage />));
       await expect
         .element(
           screen.getByText(/The context-agent app did not answer\. Check that it is running/),
@@ -581,7 +593,7 @@ describe("ContextAgentSettingsPanel", () => {
         .toBeVisible();
     }
     state.scopes = new Set();
-    await using hidden = await render(panel());
+    await using hidden = await render(panel(<ContextAgentGoalsPage />));
     await expect.element(hidden.getByText(/lacks permission to manage providers/)).toBeVisible();
     await expect.element(hidden.getByText("Goals")).not.toBeInTheDocument();
   });
