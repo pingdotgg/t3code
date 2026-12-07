@@ -1156,9 +1156,7 @@ export const select = async (
   // Options are picked by index: labels can share a value, and a value would select the first.
   const indexes = input.values.map((entry) => {
     const byValue = options.findIndex((option) => option.value === entry);
-    return byValue === -1
-      ? options.findIndex((option) => option.label === entry.trim())
-      : byValue;
+    return byValue === -1 ? options.findIndex((option) => option.label === entry.trim()) : byValue;
   });
   return {
     selected: await locator.selectOption(
