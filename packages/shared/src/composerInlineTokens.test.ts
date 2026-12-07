@@ -241,5 +241,8 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
+    expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
+      "Review [package.json](package.json). ",
+    );
   });
 });
