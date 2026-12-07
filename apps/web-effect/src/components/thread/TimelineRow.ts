@@ -241,6 +241,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
+  windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
@@ -2152,7 +2154,7 @@ function renderLiveWorkGroup(
       ? liveThoughtPreview(latest) || thinking
       : read !== null
         ? threadReadText(m, read)
-        : liveWorkEntryLabel(latest, m, props.cwd, active);
+        : liveWorkEntryLabel(latest, m, props.cwd, active, props.windowsHost === true);
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")

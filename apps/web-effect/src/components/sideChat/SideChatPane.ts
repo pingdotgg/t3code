@@ -952,6 +952,10 @@ const SideChatPaneBase = Html.component({
                         modelNames: modelNamesOf(
                           Option.getOrNull(AsyncResult.value(h.queries.config)),
                         ),
+                        ...(Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
+                          .platform.os === "windows"
+                          ? { windowsHost: true }
+                          : {}),
                         cwd: snapshot.meta.worktreePath ?? props.cwd,
                         environmentId: props.environmentId,
                       },

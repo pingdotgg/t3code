@@ -360,6 +360,26 @@ it("a running turn's last group stays live after its step succeeds, as apps/web"
   );
   assert.isFalse(live.some((row) => row._tag === "Thinking"));
 
+  // On a Windows host a bare relative path names its program, as apps/web's.
+  const venv = projectThreadSnapshot({
+    ...running("running"),
+    visibleTurnItems: [
+      running("running").visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-venv",
+        type: "command_execution",
+        input: String.raw`.venv\Scripts\python.exe -m pytest`,
+        status: "running",
+      }),
+    ],
+  }).rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(
+    venv?._tag === "WorkGroup"
+      ? liveWorkEntryLabel(venv.entries[0]!, mFallback, "", true, true)
+      : "",
+    "Running python.exe",
+  );
+
   // apps/web latestToolKeepsActivityLive: a step that succeeded keeps the row live, no Thinking.
   const done = projectThreadSnapshot(running("completed")).rows.at(-1);
   assert.isTrue(done?._tag === "WorkGroup" && done.live && done.idle !== true);

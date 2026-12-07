@@ -1307,6 +1307,7 @@ export function liveWorkEntryLabel(
   resolve: M,
   workspaceRoot: string,
   active: boolean,
+  windowsHost = false,
 ): string {
   const item = itemByEntry.get(entry);
   if (item === undefined) return entry.label;
@@ -1326,7 +1327,8 @@ export function liveWorkEntryLabel(
   if (tool) return tool.displayName;
   const command = presentation.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    // A bare command on a Windows host runs in cmd or PowerShell, where `\` separates paths.
+    const program = commandProgramName(command, windowsHost);
     if (program == null) return genericCommandStatusLabel(status, resolve);
     return resolve(
       status === "inProgress"

@@ -3431,6 +3431,10 @@ const ThreadViewBase = Html.component({
                                       modelNames: modelNamesOf(
                                         Option.getOrNull(AsyncResult.value(h.queries.config)),
                                       ),
+                                      ...(Option.getOrNull(AsyncResult.value(h.queries.config))
+                                        ?.environment.platform.os === "windows"
+                                        ? { windowsHost: true }
+                                        : {}),
                                       cwd: workspaceCwd,
                                       environmentId: h.props.environmentId,
                                       scrollContainer: "[data-thread-timeline]",
