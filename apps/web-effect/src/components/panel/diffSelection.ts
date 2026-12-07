@@ -26,6 +26,9 @@ export const storedDiffSelection = (threadKey: string) =>
 
 const APPS_WEB_DIFF_PANEL_KEY = "t3code:diff-panel-state:v1";
 
+/** A turn kept by its run, as apps/web keeps it, until the thread's turns load: `run:<id>`. */
+export const RUN_SCOPE_PREFIX = "run:";
+
 const AppsWebSelection = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("branch"), baseRef: Schema.NullOr(Schema.String) }),
   Schema.Struct({ kind: Schema.Literal("unstaged") }),
@@ -35,7 +38,11 @@ const AppsWebSelection = Schema.Union([
     baseRef: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({ kind: Schema.Literal("tool-call"), itemId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("turn") }),
+  Schema.Struct({
+    kind: Schema.Literal("turn"),
+    turnId: Schema.String,
+    repository: Schema.optional(Schema.String),
+  }),
 ]);
 const AppsWebDiffPanels = Schema.Struct({
   byThreadKey: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -49,8 +56,8 @@ const stringOr = (value: unknown, fallback: string) =>
 
 /**
  * apps/web's Diff selection for the thread `threadKey` (its scoped key) in this panel's shape, or
- * null when it kept none. A turn's selection has only the turn's id, which this panel can't
- * place before the thread's turns load, so it opens on the branch's changes.
+ * null when it kept none. A turn's selection names its run, which the panel places among the
+ * thread's turns once they load.
  */
 export const diffSelectionFromAppsWeb = (
   state: Readonly<Record<string, unknown>> | null,
@@ -74,6 +81,12 @@ export const diffSelectionFromAppsWeb = (
             return { scope: `commit:${selection.sha}`, baseRef: selection.baseRef ?? branchBase };
           case "tool-call":
             return { scope: `tool-call:${selection.itemId}`, baseRef: branchBase };
+          case "turn":
+            return {
+              scope: `${RUN_SCOPE_PREFIX}${selection.turnId}`,
+              baseRef: branchBase,
+              ...(selection.repository === undefined ? {} : { repository: selection.repository }),
+            };
           default:
             return { scope: "branch", baseRef: branchBase };
         }

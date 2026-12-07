@@ -40,9 +40,9 @@ describe("apps/web's Diff selection", () => {
     });
   });
 
-  it("a turn opens on the branch with its base kept; an unreadable selection brings nothing", () => {
+  it("a turn is kept by its run, for the panel to place; an unreadable selection brings nothing", () => {
     assert.deepStrictEqual(diffSelectionFromAppsWeb(state, "env:turn"), {
-      scope: "branch",
+      scope: "run:run-1",
       baseRef: "origin/dev",
       gitRepository: null,
     });

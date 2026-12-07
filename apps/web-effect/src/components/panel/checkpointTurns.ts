@@ -10,6 +10,8 @@ import * as Stream from "effect/Stream";
 export const CheckpointTurn = Schema.Struct({
   count: Schema.Number,
   completedAt: Schema.String,
+  /** The run the turn checkpointed, by which apps/web's Diff keeps a selected turn. */
+  runId: Schema.optional(Schema.String),
 });
 export type CheckpointTurn = typeof CheckpointTurn.Type;
 
@@ -23,6 +25,7 @@ export const turnsFromCheckpoints = (
     byCount.set(summary.checkpointTurnCount, {
       count: summary.checkpointTurnCount,
       completedAt: summary.completedAt,
+      runId: summary.runId,
     });
   }
   return [...byCount.values()].toSorted((left, right) => right.count - left.count);
@@ -32,7 +35,9 @@ const sameTurns = (left: ReadonlyArray<CheckpointTurn>, right: ReadonlyArray<Che
   left.length === right.length &&
   left.every(
     (turn, index) =>
-      turn.count === right[index]?.count && turn.completedAt === right[index]?.completedAt,
+      turn.count === right[index]?.count &&
+      turn.completedAt === right[index]?.completedAt &&
+      turn.runId === right[index]?.runId,
   );
 
 /**
