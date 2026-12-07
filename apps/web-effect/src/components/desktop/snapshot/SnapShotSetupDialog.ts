@@ -119,7 +119,8 @@ export function SnapShotSetupDialog(
   const { step } = wizard;
   const busy = wizardBusy(model);
   const actionBusy = model.busy;
-  const error = model.error;
+  // apps/web's `setupError ?? refreshError`.
+  const error = model.error ?? model.refreshError;
   const backend = captureSetupBackend(state);
   const configShortcut = backend === "niri" || backend === "hyprland";
   const desktop = captureSetupDesktopName(state);

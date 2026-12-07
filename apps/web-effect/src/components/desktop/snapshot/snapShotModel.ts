@@ -64,6 +64,17 @@ export const SetupWizard = Schema.Struct({
 });
 export type SetupWizard = typeof SetupWizard.Type;
 
+/** Which step failed, for apps/web's error toast title. */
+export const SetupFailure = Schema.Literals([
+  "check",
+  "setup",
+  "shortcut-permissions",
+  "save",
+  "app-text",
+  "verify",
+]);
+export type SetupFailure = typeof SetupFailure.Type;
+
 export const Message = UiSchema.TaggedEnum({
   ReceivedSettings: {
     enabled: Schema.Boolean,
@@ -90,7 +101,9 @@ export const Message = UiSchema.TaggedEnum({
   PickedSoundMenuItem: { value: Schema.String },
   PressedSetup: { action: DesktopSnapShotSetupAction },
   Settled: { state: Schema.NullOr(DesktopSnapShotState) },
-  Failed: { message: Schema.String },
+  Failed: { failure: SetupFailure, message: Schema.String },
+  /** A background read of the capture state failed; the next one that succeeds clears it. */
+  FailedRefresh: { message: Schema.String },
   PressedRecord: { target: RecorderTarget },
   FailedRecording: { message: Schema.String },
   PressedRecorderKey: {
@@ -164,6 +177,8 @@ export const Model = Schema.Struct({
   state: Schema.NullOr(DesktopSnapShotState),
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
+  /** apps/web's `refreshError`: why the last background read of the capture state failed. */
+  refreshError: Schema.NullOr(Schema.String),
   /** A shortcut recorded but not saved yet. */
   candidate: Schema.NullOr(SnapShotShortcut),
   recording: Schema.NullOr(RecorderTarget),

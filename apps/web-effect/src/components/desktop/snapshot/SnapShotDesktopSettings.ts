@@ -14,6 +14,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { resolveCoreTheme } from "../../../domain/settings/CoreThemes.ts";
 import { I18n } from "../../../i18n/I18n.ts";
@@ -31,6 +32,7 @@ import {
   managedShortcut,
   Message,
   Model,
+  type SetupFailure,
   shortcutChanged,
   shortcutStatusText,
   wizardBusy,
@@ -60,6 +62,30 @@ import {
   sameSnapShotShortcut,
   snapShotKeybindingConflict,
 } from "./snapShotShortcut.ts";
+
+/** A failed step: a failed read of the capture state is apps/web's "check" failure wherever it happens. */
+const failed = (error: SnapShots.SnapShotError, failure: SetupFailure) =>
+  Message.Failed({
+    failure: error.operation === "getSnapShotState" ? "check" : failure,
+    message: error.message,
+  });
+
+const failureTitle = (failure: SetupFailure, m: M): string => {
+  switch (failure) {
+    case "check":
+      return m(msg("Couldn't check capture setup"));
+    case "setup":
+      return m(msg("Couldn't complete capture setup"));
+    case "shortcut-permissions":
+      return m(msg("Couldn't open shortcut permissions"));
+    case "save":
+      return m(msg("Couldn't save capture settings"));
+    case "app-text":
+      return m(msg("Couldn't allow app text capture"));
+    case "verify":
+      return m(msg("Couldn't verify capture access"));
+  }
+};
 
 export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSettings", {
   args: {
@@ -115,7 +141,11 @@ export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/S
               ? Message.ClosedSetup({ state })
               : Message.Settled({ state });
         }).pipe(
-          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
+          Effect.catch((error) =>
+            Effect.succeed(
+              failed(error, error.operation === "requestSnapShotPermissions" ? "app-text" : "save"),
+            ),
+          ),
         );
     }),
   );
@@ -140,7 +170,11 @@ export class RunSetup extends Command.Service<RunSetup>()("t3/snapShot/RunSetup"
           if (action !== null) yield* snapShots.setup(action);
           return Message.Settled({ state: yield* snapShots.read });
         }).pipe(
-          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
+          Effect.catch((error) =>
+            Effect.succeed(
+              failed(error, action === "retry-shortcut" ? "shortcut-permissions" : "setup"),
+            ),
+          ),
         );
     }),
   );
@@ -192,9 +226,7 @@ export class PrepareSetup extends Command.Service<PrepareSetup>()("t3/snapShot/P
               ),
             ),
           );
-        }).pipe(
-          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
-        );
+        }).pipe(Effect.catch((error) => Effect.succeed(failed(error, "check"))));
     }),
   );
 }
@@ -255,9 +287,7 @@ export class EnableForSetup extends Command.Service<EnableForSetup>()(
           if (turnOn) yield* core.updateClientSettings({ snapShotEnabled: true });
           const state = yield* snapShots.read;
           return Message.EnabledForSetup({ state, verified: captureSetupAccessReady(state) });
-        }).pipe(
-          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
-        );
+        }).pipe(Effect.catch((error) => Effect.succeed(failed(error, "verify"))));
     }),
   );
 }
@@ -367,10 +397,8 @@ export class CopyBinding extends Command.Service<CopyBinding>()("t3/snapShot/Cop
 }
 
 /** apps/web's useCopyToClipboard: "Copied" shows for two seconds after the latest copy. */
-export const WaitCopiedReset = Command.make(
-  "WaitCopiedReset",
-  { args: {}, mode: "switch" },
-  () => Effect.as(Effect.sleep("2 seconds"), Message.ResetCopiedBinding()),
+export const WaitCopiedReset = Command.make("WaitCopiedReset", { args: {}, mode: "switch" }, () =>
+  Effect.as(Effect.sleep("2 seconds"), Message.ResetCopiedBinding()),
 );
 
 /**
@@ -488,6 +516,7 @@ export const SnapShotDesktopSettings = Html.component({
       state: null,
       busy: false,
       error: null,
+      refreshError: null,
       candidate: null,
       recording: null,
       heldCodes: [],
@@ -524,6 +553,7 @@ export const SnapShotDesktopSettings = Html.component({
         $.model.wizard === null && $.model.resume !== null && state.macPermissions
           ? $.evolve({
               state,
+              refreshError: null,
               resume: null,
               config: CLOSED_CONFIG,
               wizard: {
@@ -534,7 +564,7 @@ export const SnapShotDesktopSettings = Html.component({
                 permissionCheckFailed: false,
               },
             })
-          : $.evolve({ state }),
+          : $.evolve({ state, refreshError: null }),
       ToggledEnabled: ($) => {
         const checked = !($.model.enabled || $.model.wizard !== null);
         if (!checked || $.model.state?.windows) {
@@ -593,7 +623,22 @@ export const SnapShotDesktopSettings = Html.component({
         );
       },
       Settled: ($, { state }) => $.evolve({ busy: false, ...(state === null ? {} : { state }) }),
-      Failed: ($, { message }) => $.evolve({ busy: false, error: message }),
+      // apps/web's reportSetupError: setup shows it inline; outside setup it becomes a toast.
+      Failed: ($, { failure, message }) => {
+        const failedStep = $.evolve({ busy: false, error: message });
+        if ($.model.wizard !== null) return failedStep;
+        const m = messagesFor($.reads.i18n.locale);
+        return failedStep.send(
+          Toast.Owner,
+          Toast.add({
+            id: "snap-shot-setup-error",
+            variant: "error",
+            title: failureTitle(failure, m),
+            description: message || m(msg("Try again.")),
+          }),
+        );
+      },
+      FailedRefresh: ($, { message }) => $.evolve({ refreshError: message }),
       PressedRecord: ($, { target }) =>
         $.model.busy || $.model.recording !== null
           ? $.model
@@ -932,7 +977,9 @@ export const SnapShotDesktopSettings = Html.component({
           Effect.map(SnapShots.SnapShots, (snapShots) =>
             snapShots.state.pipe(
               Stream.map((state) => Message.ReceivedState({ state })),
-              Stream.catch((error) => Stream.succeed(Message.Failed({ message: error.message }))),
+              Stream.catch((error) =>
+                Stream.succeed(Message.FailedRefresh({ message: error.message })),
+              ),
             ),
           ),
         ),
@@ -1090,8 +1137,8 @@ export const SnapShotDesktopSettings = Html.component({
               status:
                 model.busy && model.wizard === null
                   ? m(msg("Updating capture settings…"))
-                  : model.wizard === null && model.error !== null
-                    ? model.error
+                  : model.refreshError !== null
+                    ? `${m(msg("Couldn't check capture setup"))}. ${model.refreshError || m(msg("Try again."))}`
                     : snapShotStatus(state, model.enabled, m),
               control: h.div.class("flex items-center gap-2").children(
                 model.enabled && !snapShotSetupComplete(state, model.includeAccessibility)

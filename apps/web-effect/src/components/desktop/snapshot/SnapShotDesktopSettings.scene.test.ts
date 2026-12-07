@@ -434,7 +434,16 @@ describe("Opening and closing SnapShot setup", () => {
       const s = yield* scene(mac, null);
       s.click(button("Manage capture")).expectExact(PrepareSetup);
       assert.deepStrictEqual(s.pending[0]?.command.args, { requested: "resume", enabled: true });
-      s.resolve(PrepareSetup, Message.Failed({ message: "Offline" }));
+      // Outside setup a failure is apps/web's error toast.
+      s.resolve(PrepareSetup, Message.Failed({ failure: "check", message: "Offline" })).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "snap-shot-setup-error",
+          variant: "error",
+          title: "Couldn't check capture setup",
+          description: "Offline",
+        }),
+      );
 
       const niri = yield* scene(
         linux({ linuxDesktop: "niri", linuxBackend: "niri", shortcutRegistered: true }),
@@ -449,7 +458,15 @@ describe("Opening and closing SnapShot setup", () => {
         requested: "shortcut",
         enabled: true,
       });
-      niri.resolve(PrepareSetup, Message.Failed({ message: "Offline" }));
+      niri.resolve(PrepareSetup, Message.Failed({ failure: "check", message: "Offline" })).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "snap-shot-setup-error",
+          variant: "error",
+          title: "Couldn't check capture setup",
+          description: "Offline",
+        }),
+      );
     }),
   );
 
@@ -470,7 +487,7 @@ describe("Opening and closing SnapShot setup", () => {
       const failed = yield* scene(mac, access(false));
       failed
         .click(button("Finish later"))
-        .resolve(SaveSettings, Message.Failed({ message: "Disk full" }))
+        .resolve(SaveSettings, Message.Failed({ failure: "save", message: "Disk full" }))
         .expect(button("Finish later"))
         .toExist()
         .expect(text("Disk full"))
@@ -669,6 +686,47 @@ describe("SnapShot sound and flash", () => {
         .toHaveAttributes({ "aria-checked": "false", disabled: "" })
         .expect(Locator.text("Capture effects aren't available on Niri."))
         .toHaveCount(2);
+    }),
+  );
+});
+
+describe("SnapShot errors outside setup", () => {
+  it.effect("a failed shortcut-permission request is a toast, and the page keeps its status", () =>
+    Effect.gen(function* () {
+      const portal = linux({
+        linuxBackend: "screenshot-portal",
+        shortcutRegistered: true,
+        shortcutCanRetry: true,
+      });
+      const s = yield* scene(portal, null);
+      s.click(button("Shortcut permissions"))
+        .expectExact(RunSetup)
+        .resolve(RunSetup, Message.Failed({ failure: "shortcut-permissions", message: "" }))
+        .sent(
+          Toast.Owner,
+          Toast.add({
+            id: "snap-shot-setup-error",
+            variant: "error",
+            title: "Couldn't open shortcut permissions",
+            description: "Try again.",
+          }),
+        )
+        .expect(text("Ready to capture"))
+        .toBeAbsent()
+        .expect(text("Shortcut saved"))
+        .toExist();
+    }),
+  );
+
+  it.effect("a failed background check shows on the row until a check succeeds", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(mac, null);
+      s.subscription("snap-shot-state", Message.FailedRefresh({ message: "Desktop went away" }))
+        .expect(text("Couldn't check capture setup. Desktop went away"))
+        .toExist()
+        .subscription("snap-shot-state", Message.ReceivedState({ state: mac }))
+        .expect(text("Couldn't check capture setup. Desktop went away"))
+        .toBeAbsent();
     }),
   );
 });
