@@ -99,6 +99,17 @@ describe("wordsHast", () => {
     expect(wordsHtml("Plan for today\nthen tomorrow\n===", { breaks: true })).toBe(
       '<h1 id="user-content-plan-for-todaythen-tomorrow" dir="ltr">Plan for today<br>\nthen tomorrow</h1>',
     );
+    // A heading tag named in code leaves the heading Markdown, raw HTML escaped or not.
+    for (const escapeHtml of [false, true]) {
+      expect(
+        wordsHtml("Plan for today\nthen tomorrow\n===\n\nUse `<h2>` here.", {
+          breaks: true,
+          escapeHtml,
+        }),
+      ).toContain("Plan for today<br>");
+    }
+    // Without breaks a heading keeps main's lines, images included.
+    expect(wordsHtml("Caption\n![x](u)\n===")).not.toContain("<br>");
     // A raw HTML heading keeps its lines as written.
     expect(wordsHtml("<div>\n<h2>\n  Summary\n</h2>\n</div>", { breaks: true })).toBe(
       '<div dir="ltr">\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
