@@ -6631,8 +6631,6 @@
   "3536e53c8aeccfaa": "Restore default settings?",
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirm",
-  "f2bb60b9bb752488": ["Could not read ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Could not read this file.",
   "864ca44018ff0359": "Clear search history",
   "ec7b0cdfbad3781b": "Recent searches",
   "234faf7d865dd9e7": "Couldn't search thread messages",
@@ -7226,6 +7224,7 @@
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",
+  "95edd468c7119d8f": "Could not reopen view",
   "a6a09f42e0a46d4c": "The environment returned an address this page will not open.",
   "c869b4b20ebcd982": "The sign-in could not continue.",
   "8083855caa76e0e9": "Agent sign-in",
@@ -8283,6 +8282,7 @@
   "e08377f02017f8f7": "This file is unavailable or too large to preview.",
   "ff043b6f11a3c75e": "This file is too large to preview.",
   "f4e1658ddcf4dca4": "Could not preview this file.",
+  "083d5ea0ddfdc86c": "Could not read this file.",
   "cdf83c4264ef2b11": "Could not parse this file.",
   "c9c2f962e68c2eae": "This TAR uses an unsupported numeric format.",
   "b902581f83f3cfab": "The TAR header is damaged.",
@@ -8565,7 +8565,53 @@
   "2aa38aa7e943624a": "Scan with your phone to get the app.",
   "a561dea696a57dbd": "T3 Code app for iPhone and Android",
   "d3552539c76d387a": "Scan limit reached. Some projects or conversations may be missing.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread."],
+        "other": ["Imported ", ["count"], " threads."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not be imported."],
+        "other": [["count"], " threads could not be imported."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread. Some thread history could not be imported."],
+        "other": ["Imported ", ["count"], " threads. Some thread history could not be imported."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Could not import thread history.",
   "3db84e4b31c6c2bb": "Ready",
+  "b08f0a4eb88f4f02": "Some history was not imported",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread"],
+        "other": ["Imported ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Could not finish setup",
+  "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
+  "6ac430698dc9d51d": "Finishing setup",
+  "a8ee96b0bd7d584c": "One moment.",
   "5361d09fdf72c0cd": "this computer",
   "2d5fa7601bd821ef": "Also show my usage stats from these agents, which can read their sign-in to check limits",
   "850c0ee1a4e84cdc": ["Set up: ", ["agent"]],
@@ -14106,6 +14152,17 @@
   "5c08b15651d839e7": [["shortcut"], " to undo"],
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "f923e3ed6cf7fd31": "Snooze thread",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminal process running"],
+        "other": [["count"], " terminal processes running"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Handed off from ", ["providers"]],
   "5b43574dce682f85": "Error occurred",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14641,6 +14698,13 @@
   "2fe2e8bfed08e676": "Page unavailable",
   "5ccfc760cd68a2d6": "Open full screen",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
+  "d0caab10e0d663f5": ["Model ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Show details"],
+  "0b63f56d3b1ca80b": "No description is available for this skill.",
+  "d42a2b9261acefcf": "View instructions",
+  "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
+  "d4be63e8cbbd97e6": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
   "78506b3d25672be9": "Provider status unavailable. Open Settings -> Source control & issues and rescan.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -14854,7 +14918,6 @@
   "d8b012879dd4aea8": ["Image attachment, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Video attachment, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["File attachment, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Show details"],
   "32f0cde520fa2f89": "Open automation",
   "6e597eeb80483dda": "Edit from here",
   "de5331276861cb54": "Copy message",

@@ -6837,8 +6837,6 @@
   "3536e53c8aeccfaa": "Restaurer les paramètres par défaut ?",
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirmer",
-  "f2bb60b9bb752488": ["Impossible de lire ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Impossible de lire ce fichier.",
   "864ca44018ff0359": "Effacer l'historique de recherche",
   "ec7b0cdfbad3781b": "Recherches récentes",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
@@ -7465,6 +7463,7 @@
   "172d26ad9ab3c6e3": ["Impossible de supprimer ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Cette connexion ne peut plus supprimer de worktrees.",
   "3599d3336a5a308f": "Worktree supprimé, mais l’actualisation du statut Git a échoué",
+  "95edd468c7119d8f": "Impossible de rouvrir la vue",
   "a6a09f42e0a46d4c": "L’environnement a renvoyé une adresse que cette page n’ouvrira pas.",
   "c869b4b20ebcd982": "La connexion n’a pas pu se poursuivre.",
   "8083855caa76e0e9": "Connexion d’un agent",
@@ -8541,6 +8540,7 @@
   "e08377f02017f8f7": "Ce fichier n’est pas disponible ou est trop volumineux pour l’aperçu.",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour l’aperçu.",
   "f4e1658ddcf4dca4": "Impossible d’afficher l’aperçu de ce fichier.",
+  "083d5ea0ddfdc86c": "Impossible de lire ce fichier.",
   "cdf83c4264ef2b11": "Impossible d’analyser ce fichier.",
   "c9c2f962e68c2eae": "Ce TAR utilise un format numérique non pris en charge.",
   "b902581f83f3cfab": "L’en-tête TAR est endommagé.",
@@ -8831,7 +8831,53 @@
   "2aa38aa7e943624a": "Scannez avec votre téléphone pour obtenir l’app.",
   "a561dea696a57dbd": "App T3 Code pour iPhone et Android",
   "d3552539c76d387a": "Limite d’analyse atteinte. Certains projets ou certaines conversations peuvent manquer.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil importé."],
+        "other": [["count"], " fils importés."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n’a pas pu être importé."],
+        "other": [["count"], " fils n’ont pas pu être importés."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil importé. Une partie de l’historique n’a pas pu être importée."],
+        "other": [["count"], " fils importés. Une partie de l’historique n’a pas pu être importée."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Impossible d’importer l’historique des fils.",
   "3db84e4b31c6c2bb": "Prêt",
+  "b08f0a4eb88f4f02": "Une partie de l’historique n’a pas été importée",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil importé"],
+        "other": [["count"], " fils importés"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Impossible de terminer la configuration",
+  "33d42c9d59f5feb3": "Impossible d’enregistrer vos paramètres. Réessayez.",
+  "6ac430698dc9d51d": "Finalisation de la configuration",
+  "a8ee96b0bd7d584c": "Un instant.",
   "5361d09fdf72c0cd": "cet ordinateur",
   "2d5fa7601bd821ef": "Afficher aussi mes statistiques d’utilisation de ces agents, ce qui peut lire leur connexion pour vérifier les limites",
   "850c0ee1a4e84cdc": ["Configurer : ", ["agent"]],
@@ -14490,6 +14536,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Reporter le fil",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " processus de terminal en cours"],
+        "other": [["count"], " processus de terminal en cours"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Transféré depuis ", ["providers"]],
   "5b43574dce682f85": "Une erreur s’est produite",
   "aba2fe3ecdb4e1ed": [
     [
@@ -15030,6 +15087,13 @@
   "2fe2e8bfed08e676": "Page indisponible",
   "5ccfc760cd68a2d6": "Ouvrir en plein écran",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
+  "d0caab10e0d663f5": ["Modèle ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Afficher les détails"],
+  "0b63f56d3b1ca80b": "Aucune description n’est disponible pour ce skill.",
+  "d42a2b9261acefcf": "Voir les instructions",
+  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "d4be63e8cbbd97e6": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "78506b3d25672be9": "Statut du fournisseur indisponible. Ouvrez Paramètres -> Gestion de versions et tickets et relancez l’analyse.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15243,7 +15307,6 @@
   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Afficher les détails"],
   "32f0cde520fa2f89": "Ouvrir l’automatisation",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "de5331276861cb54": "Copier le message",

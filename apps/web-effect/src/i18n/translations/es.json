@@ -6784,8 +6784,6 @@
   "3536e53c8aeccfaa": "¿Restaurar los ajustes predeterminados?",
   "921adb918d97c345": ["Se restablecerá: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirmar",
-  "f2bb60b9bb752488": ["No se pudo leer ", ["name"], "."],
-  "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "864ca44018ff0359": "Borrar historial de búsqueda",
   "ec7b0cdfbad3781b": "Búsquedas recientes",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
@@ -7411,6 +7409,7 @@
   "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
+  "95edd468c7119d8f": "No se pudo volver a abrir la vista",
   "a6a09f42e0a46d4c": "El entorno devolvió una dirección que esta página no abrirá.",
   "c869b4b20ebcd982": "El inicio de sesión no pudo continuar.",
   "8083855caa76e0e9": "Inicio de sesión del agente",
@@ -8493,6 +8492,7 @@
   "e08377f02017f8f7": "Este archivo no está disponible o es demasiado grande para previsualizarlo.",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para previsualizarlo.",
   "f4e1658ddcf4dca4": "No se pudo previsualizar este archivo.",
+  "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "cdf83c4264ef2b11": "No se pudo analizar este archivo.",
   "c9c2f962e68c2eae": "Este TAR usa un formato numérico no compatible.",
   "b902581f83f3cfab": "La cabecera del TAR está dañada.",
@@ -8779,7 +8779,61 @@
   "2aa38aa7e943624a": "Escanéalo con tu teléfono para obtener la app.",
   "a561dea696a57dbd": "App de T3 Code para iPhone y Android",
   "d3552539c76d387a": "Se alcanzó el límite de escaneo. Puede que falten algunos proyectos o conversaciones.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se importó ", ["count"], " hilo."],
+        "other": ["Se importaron ", ["count"], " hilos."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo importar ", ["count"], " hilo."],
+        "other": ["No se pudieron importar ", ["count"], " hilos."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Se importó ",
+          ["count"],
+          " hilo. Parte del historial de hilos no se pudo importar."
+        ],
+        "other": [
+          "Se importaron ",
+          ["count"],
+          " hilos. Parte del historial de hilos no se pudo importar."
+        ]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "No se pudo importar el historial de hilos.",
   "3db84e4b31c6c2bb": "Listo",
+  "b08f0a4eb88f4f02": "Parte del historial no se importó",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se importó ", ["count"], " hilo"],
+        "other": ["Se importaron ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "No se pudo terminar la configuración",
+  "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
+  "6ac430698dc9d51d": "Terminando la configuración",
+  "a8ee96b0bd7d584c": "Un momento.",
   "5361d09fdf72c0cd": "este equipo",
   "2d5fa7601bd821ef": "Mostrar también mis estadísticas de uso de estos agentes, lo que puede leer su inicio de sesión para consultar límites",
   "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
@@ -14406,6 +14460,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Posponer hilo",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proceso de terminal en ejecución"],
+        "other": [["count"], " procesos de terminal en ejecución"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Traspasado desde ", ["providers"]],
   "5b43574dce682f85": "Se produjo un error",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14946,6 +15011,13 @@
   "2fe2e8bfed08e676": "Página no disponible",
   "5ccfc760cd68a2d6": "Abrir a pantalla completa",
   "7a8be2a02eeeb420": ["Vista previa ampliada de ", ["title"]],
+  "d0caab10e0d663f5": ["Modelo ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
+  "0b63f56d3b1ca80b": "No hay descripción disponible para esta skill.",
+  "d42a2b9261acefcf": "Ver instrucciones",
+  "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
+  "d4be63e8cbbd97e6": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
   "78506b3d25672be9": "El estado del proveedor no está disponible. Abre Ajustes -> Control de versiones e issues y vuelve a escanear.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15159,7 +15231,6 @@
   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Vídeo adjunto, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Archivo adjunto, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
   "32f0cde520fa2f89": "Abrir automatización",
   "6e597eeb80483dda": "Editar desde aquí",
   "de5331276861cb54": "Copiar mensaje",

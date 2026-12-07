@@ -6736,8 +6736,6 @@
   "3536e53c8aeccfaa": "Återställa standardinställningarna?",
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Bekräfta",
-  "f2bb60b9bb752488": ["Kunde inte läsa ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Kunde inte läsa den här filen.",
   "864ca44018ff0359": "Rensa sökhistorik",
   "ec7b0cdfbad3781b": "Senaste sökningar",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
@@ -7351,6 +7349,7 @@
   "172d26ad9ab3c6e3": ["Kunde inte ta bort ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
+  "95edd468c7119d8f": "Kunde inte öppna vyn igen",
   "a6a09f42e0a46d4c": "Miljön returnerade en adress som den här sidan inte öppnar.",
   "c869b4b20ebcd982": "Inloggningen kunde inte fortsätta.",
   "8083855caa76e0e9": "Agentinloggning",
@@ -8425,6 +8424,7 @@
   "e08377f02017f8f7": "Den här filen är inte tillgänglig eller för stor för att förhandsvisas.",
   "ff043b6f11a3c75e": "Den här filen är för stor för att förhandsvisas.",
   "f4e1658ddcf4dca4": "Kunde inte förhandsvisa den här filen.",
+  "083d5ea0ddfdc86c": "Kunde inte läsa den här filen.",
   "cdf83c4264ef2b11": "Kunde inte tolka den här filen.",
   "c9c2f962e68c2eae": "Den här TAR-filen använder ett numeriskt format som inte stöds.",
   "b902581f83f3cfab": "TAR-huvudet är skadat.",
@@ -8707,7 +8707,53 @@
   "2aa38aa7e943624a": "Skanna med telefonen för att skaffa appen.",
   "a561dea696a57dbd": "T3 Code-appen för iPhone och Android",
   "d3552539c76d387a": "Sökgränsen nåddes. Vissa projekt eller konversationer kan saknas.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " tråd."],
+        "other": ["Importerade ", ["count"], " trådar."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte importeras."],
+        "other": [["count"], " trådar kunde inte importeras."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " tråd. En del trådhistorik kunde inte importeras."],
+        "other": ["Importerade ", ["count"], " trådar. En del trådhistorik kunde inte importeras."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Kunde inte importera trådhistorik.",
   "3db84e4b31c6c2bb": "Redo",
+  "b08f0a4eb88f4f02": "En del historik importerades inte",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " tråd"],
+        "other": ["Importerade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Kunde inte slutföra konfigurationen",
+  "33d42c9d59f5feb3": "Dina inställningar kunde inte sparas. Försök igen.",
+  "6ac430698dc9d51d": "Slutför konfigurationen",
+  "a8ee96b0bd7d584c": "Ett ögonblick.",
   "5361d09fdf72c0cd": "den här datorn",
   "2d5fa7601bd821ef": "Visa även min användningsstatistik från dessa agenter, vilket kan läsa deras inloggning för att kontrollera gränser",
   "850c0ee1a4e84cdc": ["Konfigurera: ", ["agent"]],
@@ -14296,6 +14342,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Snooza tråd",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminalprocess körs"],
+        "other": [["count"], " terminalprocesser körs"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Överlämnad från ", ["providers"]],
   "5b43574dce682f85": "Ett fel uppstod",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14834,6 +14891,13 @@
   "2fe2e8bfed08e676": "Sidan är inte tillgänglig",
   "5ccfc760cd68a2d6": "Öppna i helskärm",
   "7a8be2a02eeeb420": ["Expanderad förhandsvisning av ", ["title"]],
+  "d0caab10e0d663f5": ["Modell ", ["label"]],
+  "40e1974e273b1144": ["Färdighet ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Visa detaljer"],
+  "0b63f56d3b1ca80b": "Ingen beskrivning finns för den här färdigheten.",
+  "d42a2b9261acefcf": "Visa instruktioner",
+  "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"],
+  "d4be63e8cbbd97e6": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
   "78506b3d25672be9": "Leverantörsstatus är inte tillgänglig. Öppna Inställningar -> Versionshantering och ärenden och sök igen.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15047,7 +15111,6 @@
   "d8b012879dd4aea8": ["Bildbilaga, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Videobilaga, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Filbilaga, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Visa detaljer"],
   "32f0cde520fa2f89": "Öppna automatisering",
   "6e597eeb80483dda": "Redigera härifrån",
   "de5331276861cb54": "Kopiera meddelande",

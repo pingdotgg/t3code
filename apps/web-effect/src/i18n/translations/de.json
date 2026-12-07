@@ -6846,8 +6846,6 @@
   "3536e53c8aeccfaa": "Standardeinstellungen wiederherstellen?",
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Bestätigen",
-  "f2bb60b9bb752488": [["name"], " konnte nicht gelesen werden."],
-  "083d5ea0ddfdc86c": "Diese Datei konnte nicht gelesen werden.",
   "864ca44018ff0359": "Suchverlauf löschen",
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
@@ -7473,6 +7471,7 @@
   "172d26ad9ab3c6e3": [["path"], " konnte nicht entfernt werden. ", ["message"]],
   "0ee960d023f87dd9": "Diese Verbindung kann keine Worktrees mehr entfernen.",
   "3599d3336a5a308f": "Worktree gelöscht, aber der Git-Status konnte nicht aktualisiert werden",
+  "95edd468c7119d8f": "Ansicht konnte nicht wieder geöffnet werden",
   "a6a09f42e0a46d4c": "Die Umgebung hat eine Adresse zurückgegeben, die diese Seite nicht öffnet.",
   "c869b4b20ebcd982": "Die Anmeldung konnte nicht fortgesetzt werden.",
   "8083855caa76e0e9": "Agenten-Anmeldung",
@@ -8562,6 +8561,7 @@
   "e08377f02017f8f7": "Diese Datei ist nicht verfügbar oder zu groß für die Vorschau.",
   "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "f4e1658ddcf4dca4": "Für diese Datei konnte keine Vorschau erstellt werden.",
+  "083d5ea0ddfdc86c": "Diese Datei konnte nicht gelesen werden.",
   "cdf83c4264ef2b11": "Diese Datei konnte nicht geparst werden.",
   "c9c2f962e68c2eae": "Dieses TAR verwendet ein nicht unterstütztes numerisches Format.",
   "b902581f83f3cfab": "Der TAR-Header ist beschädigt.",
@@ -8851,7 +8851,59 @@
   "2aa38aa7e943624a": "Scanne mit deinem Smartphone, um die App zu holen.",
   "a561dea696a57dbd": "T3-Code-App für iPhone und Android",
   "d3552539c76d387a": "Suchlimit erreicht. Einige Projekte oder Unterhaltungen fehlen möglicherweise.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread importiert."],
+        "other": [["count"], " Threads importiert."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht importiert werden."],
+        "other": [["count"], " Threads konnten nicht importiert werden."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Thread importiert. Ein Teil des Thread-Verlaufs konnte nicht importiert werden."
+        ],
+        "other": [
+          ["count"],
+          " Threads importiert. Ein Teil des Thread-Verlaufs konnte nicht importiert werden."
+        ]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Thread-Verlauf konnte nicht importiert werden.",
   "3db84e4b31c6c2bb": "Bereit",
+  "b08f0a4eb88f4f02": "Ein Teil des Verlaufs wurde nicht importiert",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread importiert"],
+        "other": [["count"], " Threads importiert"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Einrichtung konnte nicht abgeschlossen werden",
+  "33d42c9d59f5feb3": "Deine Einstellungen konnten nicht gespeichert werden. Versuche es erneut.",
+  "6ac430698dc9d51d": "Einrichtung wird abgeschlossen",
+  "a8ee96b0bd7d584c": "Einen Moment.",
   "5361d09fdf72c0cd": "dieser Computer",
   "2d5fa7601bd821ef": "Auch meine Nutzungsstatistiken dieser Agents anzeigen, wofür ihre Anmeldung gelesen werden kann, um Limits abzufragen",
   "850c0ee1a4e84cdc": ["Einrichten: ", ["agent"]],
@@ -14472,6 +14524,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Thread zurückstellen",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Terminal-Prozess läuft"],
+        "other": [["count"], " Terminal-Prozesse laufen"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Übergeben von ", ["providers"]],
   "5b43574dce682f85": "Fehler aufgetreten",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14996,6 +15059,13 @@
   "2fe2e8bfed08e676": "Seite nicht verfügbar",
   "5ccfc760cd68a2d6": "Vollbild öffnen",
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
+  "d0caab10e0d663f5": ["Modell ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Details anzeigen"],
+  "0b63f56d3b1ca80b": "Für diesen Skill ist keine Beschreibung verfügbar.",
+  "d42a2b9261acefcf": "Anweisungen anzeigen",
+  "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
+  "d4be63e8cbbd97e6": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
   "78506b3d25672be9": "Anbieterstatus nicht verfügbar. Öffne Einstellungen -> Versionskontrolle & Issues und suche erneut.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15209,7 +15279,6 @@
   "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Details anzeigen"],
   "32f0cde520fa2f89": "Automatisierung öffnen",
   "6e597eeb80483dda": "Ab hier bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",

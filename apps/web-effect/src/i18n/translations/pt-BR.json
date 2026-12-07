@@ -6789,8 +6789,6 @@
   "3536e53c8aeccfaa": "Restaurar as configurações padrão?",
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirmar",
-  "f2bb60b9bb752488": ["Não foi possível ler ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Não foi possível ler este arquivo.",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
@@ -7413,6 +7411,7 @@
   "172d26ad9ab3c6e3": ["Não foi possível remover ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Esta conexão não pode mais remover worktrees.",
   "3599d3336a5a308f": "Worktree excluído, mas a atualização do status do Git falhou",
+  "95edd468c7119d8f": "Não foi possível reabrir a visualização",
   "a6a09f42e0a46d4c": "O ambiente retornou um endereço que esta página não vai abrir.",
   "c869b4b20ebcd982": "Não foi possível continuar o login.",
   "8083855caa76e0e9": "Login do agente",
@@ -8487,6 +8486,7 @@
   "e08377f02017f8f7": "Este arquivo não está disponível ou é grande demais para pré-visualizar.",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para pré-visualizar.",
   "f4e1658ddcf4dca4": "Não foi possível pré-visualizar este arquivo.",
+  "083d5ea0ddfdc86c": "Não foi possível ler este arquivo.",
   "cdf83c4264ef2b11": "Não foi possível analisar este arquivo.",
   "c9c2f962e68c2eae": "Este TAR usa um formato numérico não suportado.",
   "b902581f83f3cfab": "O cabeçalho do TAR está danificado.",
@@ -8773,7 +8773,53 @@
   "2aa38aa7e943624a": "Escaneie com o celular para baixar o app.",
   "a561dea696a57dbd": "App do T3 Code para iPhone e Android",
   "d3552539c76d387a": "Limite de varredura atingido. Alguns projetos ou conversas podem estar faltando.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada."],
+        "other": [["count"], " threads importadas."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível importar ", ["count"], " thread."],
+        "other": ["Não foi possível importar ", ["count"], " threads."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada. Parte do histórico não pôde ser importada."],
+        "other": [["count"], " threads importadas. Parte do histórico não pôde ser importada."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Não foi possível importar o histórico de threads.",
   "3db84e4b31c6c2bb": "Pronto",
+  "b08f0a4eb88f4f02": "Parte do histórico não foi importada",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada"],
+        "other": [["count"], " threads importadas"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Não foi possível concluir a configuração",
+  "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
+  "6ac430698dc9d51d": "Concluindo a configuração",
+  "a8ee96b0bd7d584c": "Um momento.",
   "5361d09fdf72c0cd": "este computador",
   "2d5fa7601bd821ef": "Mostrar também minhas estatísticas de uso desses agentes, o que pode ler o login deles para verificar limites",
   "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
@@ -14395,6 +14441,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Adiar thread",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " processo de terminal em execução"],
+        "other": [["count"], " processos de terminal em execução"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Transferida de ", ["providers"]],
   "5b43574dce682f85": "Ocorreu um erro",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14971,6 +15028,13 @@
   "2fe2e8bfed08e676": "Página indisponível",
   "5ccfc760cd68a2d6": "Abrir em tela cheia",
   "7a8be2a02eeeb420": ["Pré-visualização expandida de ", ["title"]],
+  "d0caab10e0d663f5": ["Modelo ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
+  "0b63f56d3b1ca80b": "Não há descrição disponível para esta skill.",
+  "d42a2b9261acefcf": "Ver instruções",
+  "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
+  "d4be63e8cbbd97e6": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
   "78506b3d25672be9": "Status do provedor indisponível. Abra Configurações -> Controle de versão e issues e verifique novamente.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15184,7 +15248,6 @@
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
   "32f0cde520fa2f89": "Abrir automação",
   "6e597eeb80483dda": "Editar a partir daqui",
   "de5331276861cb54": "Copiar mensagem",

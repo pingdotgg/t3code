@@ -7498,8 +7498,6 @@
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Potwierdź",
-  "f2bb60b9bb752488": ["Nie udało się odczytać ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Nie udało się odczytać tego pliku.",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
@@ -8119,6 +8117,7 @@
   "172d26ad9ab3c6e3": ["Nie udało się usunąć ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "To połączenie nie może już usuwać worktree.",
   "3599d3336a5a308f": "Worktree usunięty, ale odświeżenie statusu Gita nie powiodło się",
+  "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "a6a09f42e0a46d4c": "Środowisko zwróciło adres, którego ta strona nie otworzy.",
   "c869b4b20ebcd982": "Logowanie nie mogło być kontynuowane.",
   "8083855caa76e0e9": "Logowanie agenta",
@@ -9224,6 +9223,7 @@
   "e08377f02017f8f7": "Ten plik jest niedostępny lub zbyt duży do podglądu.",
   "ff043b6f11a3c75e": "Ten plik jest zbyt duży do podglądu.",
   "f4e1658ddcf4dca4": "Nie udało się wyświetlić podglądu tego pliku.",
+  "083d5ea0ddfdc86c": "Nie udało się odczytać tego pliku.",
   "cdf83c4264ef2b11": "Nie udało się przeanalizować tego pliku.",
   "c9c2f962e68c2eae": "Ten plik TAR używa nieobsługiwanego formatu liczbowego.",
   "b902581f83f3cfab": "Nagłówek TAR jest uszkodzony.",
@@ -9526,7 +9526,77 @@
   "2aa38aa7e943624a": "Zeskanuj telefonem, aby pobrać aplikację.",
   "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
   "d3552539c76d387a": "Osiągnięto limit skanowania. Niektóre projekty lub rozmowy mogą nie zostać uwzględnione.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaimportowano ", ["count"], " wątki."],
+        "many": ["Zaimportowano ", ["count"], " wątków."],
+        "one": ["Zaimportowano ", ["count"], " wątek."],
+        "other": ["Zaimportowano ", ["count"], " wątków."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Nie udało się zaimportować ", ["count"], " wątków."],
+        "many": ["Nie udało się zaimportować ", ["count"], " wątków."],
+        "one": ["Nie udało się zaimportować ", ["count"], " wątku."],
+        "other": ["Nie udało się zaimportować ", ["count"], " wątków."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Zaimportowano ",
+          ["count"],
+          " wątki. Część historii wątków nie została zaimportowana."
+        ],
+        "many": [
+          "Zaimportowano ",
+          ["count"],
+          " wątków. Część historii wątków nie została zaimportowana."
+        ],
+        "one": [
+          "Zaimportowano ",
+          ["count"],
+          " wątek. Część historii wątków nie została zaimportowana."
+        ],
+        "other": [
+          "Zaimportowano ",
+          ["count"],
+          " wątków. Część historii wątków nie została zaimportowana."
+        ]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Nie udało się zaimportować historii wątków.",
   "3db84e4b31c6c2bb": "Gotowe",
+  "b08f0a4eb88f4f02": "Część historii nie została zaimportowana",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaimportowano ", ["count"], " wątki"],
+        "many": ["Zaimportowano ", ["count"], " wątków"],
+        "one": ["Zaimportowano ", ["count"], " wątek"],
+        "other": ["Zaimportowano ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Nie udało się ukończyć konfiguracji",
+  "33d42c9d59f5feb3": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
+  "6ac430698dc9d51d": "Kończenie konfiguracji",
+  "a8ee96b0bd7d584c": "Chwileczka.",
   "5361d09fdf72c0cd": "ten komputer",
   "2d5fa7601bd821ef": "Pokaż też moje statystyki użycia z tych agentów, co może odczytać ich dane logowania w celu sprawdzenia limitów",
   "850c0ee1a4e84cdc": ["Skonfiguruj: ", ["agent"]],
@@ -15508,6 +15578,19 @@
   "5c08b15651d839e7": [["shortcut"], ", aby cofnąć"],
   "5516c7d05e9e9565": [["date"], ", ", ["time"]],
   "f923e3ed6cf7fd31": "Uśpij wątek",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " uruchomione procesy terminala"],
+        "many": [["count"], " uruchomionych procesów terminala"],
+        "one": [["count"], " uruchomiony proces terminala"],
+        "other": [["count"], " uruchomionych procesów terminala"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Przekazany z ", ["providers"]],
   "5b43574dce682f85": "Wystąpił błąd",
   "aba2fe3ecdb4e1ed": [
     [
@@ -16226,6 +16309,13 @@
   "2fe2e8bfed08e676": "Strona niedostępna",
   "5ccfc760cd68a2d6": "Otwórz na pełnym ekranie",
   "7a8be2a02eeeb420": ["Rozwinięty podgląd: ", ["title"]],
+  "d0caab10e0d663f5": ["Model ", ["label"]],
+  "40e1974e273b1144": ["Umiejętność ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Pokaż szczegóły"],
+  "0b63f56d3b1ca80b": "Brak opisu dla tej umiejętności.",
+  "d42a2b9261acefcf": "Zobacz instrukcje",
+  "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
+  "d4be63e8cbbd97e6": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
   "78506b3d25672be9": "Status dostawcy niedostępny. Otwórz Ustawienia -> Kontrola wersji i zgłoszenia i przeskanuj ponownie.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -16441,7 +16531,6 @@
   "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Pokaż szczegóły"],
   "32f0cde520fa2f89": "Otwórz automatyzację",
   "6e597eeb80483dda": "Edytuj od tego miejsca",
   "de5331276861cb54": "Kopiuj wiadomość",
