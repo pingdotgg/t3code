@@ -139,10 +139,9 @@ export const makePullRequestRoutingPermissions = Effect.fn("makePullRequestRouti
         }),
       );
     return PullRequestRoutingPermissions.of({
-      get: Effect.fn("PullRequestRoutingPermissions.get")(function (entry) {
-        return SubscriptionRef.get(state).pipe(
-          Effect.map((permissions) => pullRequestRoutingPermissionFor(entry, permissions)),
-        );
+      // Untraced: routing checks call it for every registered environment on each request.
+      get: Effect.fnUntraced(function* (entry) {
+        return pullRequestRoutingPermissionFor(entry, yield* SubscriptionRef.get(state));
       }),
       changes: SubscriptionRef.changes(state),
       set: Effect.fn("PullRequestRoutingPermissions.set")(function (entry, permission) {

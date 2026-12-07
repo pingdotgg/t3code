@@ -158,7 +158,8 @@ function rejectedBeforeDispatch(error: unknown): boolean {
   );
 }
 
-const routingAllowed = Effect.fn("PullRequestRouting.allowed")(function* (
+// Untraced: requests run it once per registered environment, so spans would fill the trace.
+const routingAllowed = Effect.fnUntraced(function* (
   registry: EnvironmentRegistry.EnvironmentRegistry["Service"],
   originId: EnvironmentId,
   destinationId: EnvironmentId,
