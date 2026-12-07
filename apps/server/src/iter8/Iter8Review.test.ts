@@ -617,7 +617,7 @@ it.live(
         ["pg1", alternate?.id, 51, true],
       ]);
       if (primary === undefined || alternate === undefined)
-        throw new Error("Expected both instances");
+        return yield* Effect.die("Expected both instances");
       for (const call of [
         review.createNote({ ...createInput, instanceId: primary.id }),
         review.updateNote({ ...updateInput, instanceId: primary.id }),

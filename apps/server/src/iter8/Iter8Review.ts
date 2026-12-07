@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -53,6 +54,8 @@ const WATCHED_FILES = new Set(["iter8.db", "iter8.db-wal", "service.lock", "cont
 const ATTACHED_SEND_HISTORY = 512;
 
 const unavailableError = new Iter8ReviewError({ reason: "unavailable" });
+
+const encodeSendKey = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 export const unavailable: Iter8Review["Service"] = {
   subscribe: Stream.make({ available: false, sessions: [], pages: [] }),
@@ -299,7 +302,12 @@ const make = Effect.fn("Iter8Review.make")(function* () {
   ) {
     const generation = input.generation ?? page.generation;
     if (input.attachOwnerId === undefined) return { outcome: "accepted", generation } as const;
-    const key = JSON.stringify([instance.id, page.pageId, page.token, input.idempotencyKey]);
+    const key = yield* encodeSendKey([
+      instance.id,
+      page.pageId,
+      page.token,
+      input.idempotencyKey,
+    ]).pipe(Effect.mapError(() => unavailableError));
     const previous = attachedSends.get(key);
     if (previous !== undefined) return { outcome: "accepted", generation: previous } as const;
     const snapshot = yield* readInstanceSnapshot(instance);
