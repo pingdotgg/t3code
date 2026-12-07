@@ -1,5 +1,7 @@
 const ANNOUNCE = [
-  /\b(I'?ll|I will|I'?m going to|I'?m starting|I start|I begin|I'?m moving on|I move on|next,? I'?ll)\b(?!\s+(leave|keep|wait|hold|let|stay|need))[^.?!\n]{0,140}\b(now|next|right away|straight away|first|today|soon|shortly)\b/i,
+  /\b(I'?ll|I will|I'?m going to|I'?m starting|I start|I begin|I'?m moving on|I move on)\b(?!\s+(leave|keep|wait|hold|let|stay|need))[^.?!\n]{0,140}\b(now|next|right away|straight away|first|today|soon|shortly)\b/i,
+  /^(next|now|first|then),? (I'?ll|I will|I'?m going to|I'?m)\b(?!\s+(leave|keep|wait|waiting|hold|let|stay|need))/i,
+  /\bI'?m (starting|moving on)\b/i,
   /\bunless you'?d (rather|prefer)\b/i,
   /\bif you (want|like)\b[^.?!\n]{0,80},? I(?:'ll| will)? (start|do|build|add|write|fix|make|run|take)\b/i,
   /\b(shall|should) I (start|begin|go ahead|proceed|build|do|continue|add|implement|fix|write|run|make|set up|take)\b/i,

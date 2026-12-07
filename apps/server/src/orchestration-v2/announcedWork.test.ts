@@ -11,6 +11,10 @@ const STALLS = [
   "Still open: should I start fresh agents for the two unfinished forum reader sets?",
   "That's a small engine change, and I'll build it next.",
   "Shall I go ahead with the test?",
+  "Next I'll mock that bar on the real layout, in two versions: a thin slide strip between the rows, and a line only. I'll also look for why `b` and `v` get cancelled so often.",
+  "Next, I will wire the parser into the importer.",
+  "First I'll rebuild the index.",
+  "I'm moving on to the editor designers.",
   "My own remaining part is about a day. I'll ask dotfiles today to schedule the rules path switch (step 1), because steps 2 and 3 wait on it.",
 ];
 
@@ -24,6 +28,8 @@ const LEGITIMATE_ENDINGS = [
   "I'll tell you as soon as it's live.",
   "Mocks: [A](file:///a.html), [B](file:///b.html), [C](file:///c.html).\n\n**Which direction, or what should I take from which?**",
   "I'll leave the deploy waiting, without `--now`.",
+  "Next I'll check the result once the release is green.",
+  "Now I'm waiting for pc0's deploy.",
   "The build is green and the release is out. Ctrl+K lists threads first.",
   "I'll start on the parser now.\n\n" + "The parser is done and its tests pass. ".repeat(40),
   "",
