@@ -382,18 +382,21 @@ const make = Effect.gen(function* () {
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
       // An import whose reply was lost may have landed; the checkout it packed may be gone since.
-      if (handoff.confirmingImport === true) {
-        const landed = yield* importedThreadId({
+      // Re-sending it without the bundle still starts the continuation the first one may not have.
+      const landedThere =
+        handoff.confirmingImport === true &&
+        (yield* importedThreadId({
           environmentId: hereId,
           threadId,
           handoffId: handoff.handoffId,
-        }).pipe(Effect.provideService(Digest.Digest, digest));
-        // Any failure to read leaves the retry to send the import again.
-        const read = yield* Effect.result(
-          forwarding.readThread(scope, handoff.environmentId, { threadId: landed, limit: 1 }),
-        );
-        if (read._tag === "Success") return { threadId: landed };
-      }
+        }).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.flatMap((landed) =>
+            forwarding.readThread(scope, handoff.environmentId, { threadId: landed, limit: 1 }),
+          ),
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -445,7 +448,7 @@ const make = Effect.gen(function* () {
         ),
       );
       const packed =
-        cwd === undefined
+        cwd === undefined || landedThere
           ? undefined
           : yield* git
               .pack({
@@ -480,7 +483,7 @@ const make = Effect.gen(function* () {
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
-            (packed === undefined
+            (cwd === undefined
               ? "This thread was moved here with its conversation. Continue where it left off."
               : DEFAULT_CONTINUATION),
           ...(packed === undefined || attachmentId === undefined
