@@ -753,17 +753,22 @@ export async function openEpub(archive: JSZip) {
           stylePaths.delete(target);
         }
       }
-      if (css.trim())
+      if (css.trim()) {
+        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        const namespaces = /^(?:\s*(?:\/\*[\s\S]*?\*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
-          css: nested
-            .reduceRight(
+          css: (
+            namespaces +
+            nested.reduceRight(
               (inner, condition) => `@media ${condition}{${inner}}`,
-              await cssUrls(css, base),
+              await cssUrls(css.slice(namespaces.length), base),
             )
+          )
             .replaceAll(/\bepub\|type\b/g, "epub\\:type")
             .replaceAll(/<(?=\/style)/gi, "\\3c "),
           media: query,
         });
+      }
     }
 
     async function attributes(node: XmlNode, attrs: readonly string[], base: string) {

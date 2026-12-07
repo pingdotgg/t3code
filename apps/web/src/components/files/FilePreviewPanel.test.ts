@@ -458,10 +458,10 @@ describe("document preview contents", () => {
         '<html><head><link rel="stylesheet" href="book.css" media="screen"/></head><body><p>Text</p></body></html>',
       )
       .file("book.css", '@import url("fonts.css") screen;\nh1{color:blue}')
-      .file("fonts.css", "p{color:red}");
+      .file("fonts.css", '@namespace x "urn:x";x|p{color:red}');
     const page = await (await openEpub(archive)).page(0);
     expect(page.styles).toEqual([
-      { css: "@media screen{p{color:red}}", media: "screen" },
+      { css: '@namespace x "urn:x";@media screen{x|p{color:red}}', media: "screen" },
       { css: "\nh1{color:blue}", media: "screen" },
     ]);
   });
