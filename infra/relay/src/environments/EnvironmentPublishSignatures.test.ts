@@ -8,7 +8,6 @@ import type {
   RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
 import { RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
-import { stableStringify } from "@t3tools/shared/relaySigning";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,7 +16,6 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentPublishSignatures from "./EnvironmentPublishSignatures.ts";
 
@@ -86,57 +84,26 @@ const freshRequest = Effect.gen(function* () {
   } satisfies RelayAgentActivityPublishRequest;
 });
 
-function layer(replay?: Partial<DpopProofs.DpopProofReplay["Service"]>) {
-  return EnvironmentPublishSignatures.layer.pipe(
-    Layer.provide(
-      Layer.merge(
-        RelayConfiguration.layer(config),
-        Layer.succeed(DpopProofs.DpopProofReplay, {
-          verifyAndConsume:
-            replay?.verifyAndConsume ?? (() => Effect.die("unexpected DPoP proof verification")),
-          consume: replay?.consume ?? (() => Effect.succeed(true)),
-          pruneExpired: replay?.pruneExpired ?? Effect.void,
-        }),
-      ),
-    ),
+const layer = () =>
+  EnvironmentPublishSignatures.layer.pipe(
+    Layer.provide(RelayConfiguration.layer(config)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
   );
-}
 
 describe("EnvironmentPublishSignatures", () => {
-  it.effect("verifies activity JWTs and scopes replay storage to the environment key", () => {
-    let replayThumbprint: string | null = null;
-    return Effect.gen(function* () {
+  it.effect("verifies activity JWTs and returns their issue time", () =>
+    Effect.gen(function* () {
       const request = yield* freshRequest;
       const signatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
-      yield* signatures.verify({
+      const proof = yield* signatures.verify({
         environmentId: state.environmentId,
         environmentPublicKey: keyPair.publicKey,
         threadId: state.threadId,
         request,
       });
-      expect(replayThumbprint).toBe(
-        `env-publish:${NodeCrypto.createHash("sha256")
-          .update(
-            stableStringify({
-              environmentId: state.environmentId,
-              environmentPublicKey: keyPair.publicKey,
-            }),
-          )
-          .digest("base64url")}`,
-      );
-    }).pipe(
-      Effect.provide(
-        layer({
-          consume: (input) =>
-            Effect.sync(() => {
-              replayThumbprint = input.thumbprint;
-              return true;
-            }),
-        }),
-      ),
-    );
-  });
+      expect(proof.issuedAt).toBe(Math.floor((yield* DateTime.now).epochMilliseconds / 1_000));
+    }).pipe(Effect.provide(layer())),
+  );
 
   it.effect("rejects top-level state tampering", () =>
     Effect.gen(function* () {
@@ -163,32 +130,5 @@ describe("EnvironmentPublishSignatures", () => {
         }
       }
     }).pipe(Effect.provide(layer())),
-  );
-
-  it.effect("rejects replayed activity JWT ids", () =>
-    Effect.gen(function* () {
-      const request = yield* freshRequest;
-      const signatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
-      const result = yield* Effect.result(
-        signatures.verify({
-          environmentId: state.environmentId,
-          environmentPublicKey: keyPair.publicKey,
-          threadId: state.threadId,
-          request,
-        }),
-      );
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(isEnvironmentPublishSignatureInvalid(result.failure)).toBe(true);
-        if (isEnvironmentPublishSignatureInvalid(result.failure)) {
-          expect(result.failure).toMatchObject({
-            environmentId: state.environmentId,
-            threadId: state.threadId,
-            reason: "replayed_nonce",
-            stage: "consume_nonce",
-          });
-        }
-      }
-    }).pipe(Effect.provide(layer({ consume: () => Effect.succeed(false) }))),
   );
 });

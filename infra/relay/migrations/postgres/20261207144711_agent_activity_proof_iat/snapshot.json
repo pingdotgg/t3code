@@ -1,0 +1,37 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "217f3518-db40-4206-bd69-4da4a891a4c0",
+  "prevIds": ["d1d96f84-d617-4b9b-8301-4849eb81cd21"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_agent_activity_rows", "last_proof_iat"],
+      "writes": [
+        "s|col|public.relay_agent_activity_rows.last_proof_iat",
+        "n|col|public.relay_agent_activity_rows.last_proof_iat",
+        "e|col|public.relay_agent_activity_rows.last_proof_iat"
+      ],
+      "reads": ["n|tbl|public.relay_agent_activity_rows", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_agent_activity_rows",
+        "name": "last_proof_iat",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}
