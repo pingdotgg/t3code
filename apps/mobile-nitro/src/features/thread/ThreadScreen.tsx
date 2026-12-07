@@ -122,6 +122,7 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
+import { hasThreadPullActions } from "@t3tools/client-runtime/thread-pull-settings";
 import { createPullController } from "./threadPull.ts";
 import { ThreadPullBar } from "./ThreadPullBar.tsx";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
@@ -350,6 +351,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   };
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const pullSettings = useAtomValue(preferencesAtom, (p) => p.threadPull);
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
 
   useEffect(() => {
@@ -1124,7 +1126,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ]);
 
   const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
-  const showsPullBar = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  const showsPullBar =
+    !isProviderSubagent &&
+    !handoffClosesComposer &&
+    canOperate &&
+    hasThreadPullActions(pullSettings);
   // Back would close the inspector's host thread, or empty the detail column beside the list.
   const returnToList =
     inspectorPreview !== undefined || splitExpanded ? undefined : () => navigation.goBack();
@@ -1344,6 +1350,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     controller={pullController}
                     threadRef={threadRef}
                     onReturnToList={returnToList}
+                    settings={pullSettings}
+                    pinned={shell?.pinnedAt != null}
                   />
                 ) : undefined
               }

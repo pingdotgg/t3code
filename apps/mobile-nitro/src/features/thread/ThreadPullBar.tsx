@@ -1,4 +1,9 @@
 import { PULL_THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
+import {
+  THREAD_PULL_DEFAULT_INDEX,
+  THREAD_PULL_DIRECTIONS,
+  type ThreadPullSettings,
+} from "@t3tools/client-runtime/thread-pull-settings";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -18,9 +23,7 @@ import {
 } from "./threadPull.ts";
 import {
   runThreadPullAction,
-  THREAD_PULL_ACTIONS,
-  THREAD_PULL_DEFAULT_ACTION,
-  THREAD_PULL_SNOOZE,
+  threadPullBarActions,
   threadPullEnabledMask,
   type ThreadPullAction,
 } from "./threadPullActions.ts";
@@ -32,7 +35,7 @@ type Animatable = Pick<
 type Animator = ReturnType<ViewRef["animate"]>;
 
 const GLASS = Platform.OS === "ios" && isLiquidGlassSupported;
-const COUNT = THREAD_PULL_ACTIONS.length;
+const COUNT = THREAD_PULL_DIRECTIONS.length;
 const GAP_ABOVE_COMPOSER = 12;
 const DISABLED_OPACITY = 0.35;
 
@@ -56,7 +59,7 @@ const TONAL_ALPHA = 0.18;
 const INITIAL_VIEW: PullBarView = {
   stage: PULL_STAGE_HIDDEN,
   selected: -1,
-  shown: THREAD_PULL_DEFAULT_ACTION,
+  shown: THREAD_PULL_DEFAULT_INDEX,
   ready: false,
   enabledMask: 0,
 };
@@ -90,8 +93,18 @@ function isEnabled(view: PullBarView, index: number) {
 
 function tonePalette(theme: Theme) {
   return {
-    tone: { primary: theme.primary, success: theme.online, warning: theme.warningForeground },
-    onFill: { primary: theme.primaryForeground, success: theme.screen, warning: theme.screen },
+    tone: {
+      primary: theme.primary,
+      success: theme.online,
+      warning: theme.warningForeground,
+      neutral: theme.foreground,
+    },
+    onFill: {
+      primary: theme.primaryForeground,
+      success: theme.screen,
+      warning: theme.screen,
+      neutral: theme.screen,
+    },
   };
 }
 
@@ -121,24 +134,37 @@ function animateToolbar(toolbar: Animatable, stage: number) {
 }
 
 /**
- * apps/mobile's pull bar, above the composer: Settle, New and Snooze, picked by the pull's lean
- * and filled once letting go would run it. It never takes touches.
+ * apps/mobile's pull bar, above the composer: the chosen actions, picked by the pull's lean and
+ * filled once letting go would run it. It never takes touches.
  */
 export function ThreadPullBar(props: {
   readonly controller: PullController;
   readonly threadRef: ScopedThreadRef;
   readonly onReturnToList: (() => void) | undefined;
+  readonly settings: ThreadPullSettings;
+  readonly pinned: boolean;
 }) {
   const theme = useTheme();
   const [view, setView] = useState(INITIAL_VIEW);
-  const shown = THREAD_PULL_ACTIONS[view.shown];
+  const actions = threadPullBarActions(props.settings, props.pinned);
+  const shown = actions[view.shown];
   const lensTint =
-    view.selected >= 0 && view.ready && shown !== undefined && isEnabled(view, view.shown)
+    view.selected >= 0 && view.ready && shown != null && isEnabled(view, view.shown)
       ? tonePalette(theme).tone[shown.tone]
       : undefined;
-  const latest = useRef({ threadRef: props.threadRef, onReturnToList: props.onReturnToList });
+  const latest = useRef({
+    threadRef: props.threadRef,
+    onReturnToList: props.onReturnToList,
+    actions,
+    snooze: props.settings.snooze,
+  });
   useLayoutEffect(() => {
-    latest.current = { threadRef: props.threadRef, onReturnToList: props.onReturnToList };
+    latest.current = {
+      threadRef: props.threadRef,
+      onReturnToList: props.onReturnToList,
+      actions,
+      snooze: props.settings.snooze,
+    };
   });
   const accent = useRef<Animatable | null>(null);
   const { controller } = props;
@@ -152,8 +178,14 @@ export function ThreadPullBar(props: {
       applyDistance(root, 0);
       const detach = controller.attach({
         count: COUNT,
-        defaultIndex: THREAD_PULL_DEFAULT_ACTION,
-        enabledMask: () => threadPullEnabledMask(latest.current.threadRef, THREAD_PULL_SNOOZE),
+        defaultIndex: THREAD_PULL_DEFAULT_INDEX,
+        enabledMask: () =>
+          threadPullEnabledMask(
+            latest.current.actions,
+            latest.current.threadRef,
+            latest.current.snooze,
+            latest.current.onReturnToList !== undefined,
+          ),
         distance: (distance) => {
           animator?.stopAnimation(true);
           animator = null;
@@ -178,12 +210,12 @@ export function ThreadPullBar(props: {
           animator.startAnimation();
         },
         run: (index) => {
-          const action = THREAD_PULL_ACTIONS[index];
-          if (action === undefined) return;
+          const action = latest.current.actions[index];
+          if (action == null) return;
           runThreadPullAction(
-            action,
+            action.id,
             latest.current.threadRef,
-            THREAD_PULL_SNOOZE,
+            latest.current.snooze,
             latest.current.onReturnToList,
           );
         },
@@ -266,9 +298,16 @@ export function ThreadPullBar(props: {
             />
           </View>
           <View layout={{ flexDirection: "row" }}>
-            {THREAD_PULL_ACTIONS.map((action, index) => (
-              <GlassItem key={action.id} view={view} action={action} index={index} />
-            ))}
+            {actions.map((action, index) =>
+              action === null ? (
+                <View
+                  key={THREAD_PULL_DIRECTIONS[index]}
+                  layout={{ width: ITEM, height: BAR_HEIGHT }}
+                />
+              ) : (
+                <GlassItem key={action.id} view={view} action={action} index={index} />
+              ),
+            )}
           </View>
         </View>
       ) : (
@@ -293,9 +332,16 @@ export function ThreadPullBar(props: {
             borderWidth: 1,
           }}
         >
-          {THREAD_PULL_ACTIONS.map((action, index) => (
-            <PlainItem key={action.id} view={view} action={action} index={index} />
-          ))}
+          {actions.map((action, index) =>
+            action === null ? (
+              <View
+                key={THREAD_PULL_DIRECTIONS[index]}
+                layout={{ width: TOOL_WIDTH, height: TOOL_HEIGHT }}
+              />
+            ) : (
+              <PlainItem key={action.id} view={view} action={action} index={index} />
+            ),
+          )}
         </View>
       )}
     </View>

@@ -257,8 +257,8 @@ function offerUndo(
   });
 }
 
-export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+export function archiveThread(thread: Thread, onStarted?: () => void) {
+  return executeAction("archive", liveThread(thread), onStarted === undefined ? {} : { onStarted });
 }
 
 export async function confirmDeleteThread(thread: Thread) {

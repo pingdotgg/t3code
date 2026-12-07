@@ -318,6 +318,7 @@ export type SettingsRoutes = {
   ThreadRows: undefined;
   NavigationTabs: undefined;
   Chat: undefined;
+  PullActions: undefined;
   Keyboard: undefined;
   Voice: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };

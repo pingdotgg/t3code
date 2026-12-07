@@ -38,11 +38,10 @@ import {
   readSystemColorPalettes,
   type MaterialYouPalettes,
 } from "../../ui/materialYou.ts";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, MenuRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
   { id: "auto", label: msg({ context: "appearance follows the system" })`System` },
@@ -430,45 +429,27 @@ function FontMenuRow<Id extends string>(props: {
   readonly selected: Id;
   readonly onSelect: (id: Id) => void;
 }) {
-  const theme = useTheme();
   const m = useMessages();
   const selected = props.choices.find((choice) => choice.id === props.selected);
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 14,
-        minHeight: 48,
-        paddingLeft: 18,
-        paddingRight: 18,
+    <MenuRow
+      icon={props.icon}
+      label={props.label}
+      value={selected === undefined ? "" : m(selected.label)}
+      items={props.choices.map((choice) => ({
+        id: choice.id,
+        title:
+          choice.detail === undefined
+            ? m(choice.label)
+            : `${m(choice.label)} · ${typeof choice.detail === "string" ? choice.detail : m(choice.detail)}`,
+        group: "",
+        on: choice.id === props.selected,
+      }))}
+      onSelect={(id) => {
+        const choice = props.choices.find((entry) => entry.id === id);
+        if (choice) props.onSelect(choice.id);
       }}
-    >
-      <Icon name={props.icon} size={20} color={theme.icon} />
-      <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
-        {props.label}
-      </Text>
-      <Text fontSize={15} color={theme.secondary}>
-        {selected === undefined ? "" : m(selected.label)}
-      </Text>
-      <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
-      <MenuOverlay
-        accessibilityTitle={props.label}
-        items={props.choices.map((choice) => ({
-          id: choice.id,
-          title:
-            choice.detail === undefined
-              ? m(choice.label)
-              : `${m(choice.label)} · ${typeof choice.detail === "string" ? choice.detail : m(choice.detail)}`,
-          group: "",
-          on: choice.id === props.selected,
-        }))}
-        onSelect={(id) => {
-          const choice = props.choices.find((entry) => entry.id === id);
-          if (choice) props.onSelect(choice.id);
-        }}
-      />
-    </View>
+    />
   );
 }
 

@@ -5,6 +5,7 @@ import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -104,6 +105,38 @@ export function ChoiceRow(props: {
     />
   );
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
+}
+
+export function MenuRow(props: {
+  readonly icon: string;
+  readonly label: string;
+  readonly value: string;
+  readonly items: ReadonlyArray<MenuItem>;
+  readonly onSelect: (id: string) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 14,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+    >
+      <Icon name={props.icon} size={20} color={theme.icon} />
+      <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+        {props.label}
+      </Text>
+      <Text fontSize={15} color={theme.secondary}>
+        {props.value}
+      </Text>
+      <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
+      <MenuOverlay accessibilityTitle={props.label} items={props.items} onSelect={props.onSelect} />
+    </View>
+  );
 }
 
 /**

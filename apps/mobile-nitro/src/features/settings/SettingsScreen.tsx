@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadPullSummary } from "@t3tools/client-runtime/thread-pull-settings";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -46,6 +47,7 @@ interface SettingsListRow {
   readonly title: string;
   readonly terms?: ReadonlyArray<string | Msg>;
   readonly detail?: string;
+  readonly subtitle?: string;
   /** Greyed out and inert, like apps/mobile's server pages while no environment is connected. */
   readonly disabled?: boolean;
   /** Unset for a page that needs native work the trial does not have yet. */
@@ -96,6 +98,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "navigation-tabs";
     case "Chat":
       return "chat";
+    case "PullActions":
+      return "pull-actions";
     case "Keyboard":
       return "keyboard";
     case "Voice":
@@ -155,6 +159,7 @@ function settingsSections(input: {
   readonly accountLabel: string;
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
+  readonly pullSummary: string;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -296,6 +301,22 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`while the agent is running`,
           ],
           open: openPage("Chat"),
+        },
+        {
+          id: "pull-actions",
+          icon: "arrow.up.circle",
+          title: m(msg({ context: "settings page title" })`Pull actions`),
+          subtitle: input.pullSummary,
+          terms: [
+            msg({ context: "settings search keyword" })`pull bar`,
+            msg({ context: "settings search keyword" })`gesture`,
+            msg({ context: "settings search keyword" })`settle`,
+            msg({ context: "settings search keyword" })`snooze`,
+            msg({ context: "settings search keyword" })`archive`,
+            msg({ context: "settings search keyword" })`pin`,
+            msg({ context: "settings search keyword" })`new thread`,
+          ],
+          open: openPage("PullActions"),
         },
         {
           id: "keyboard",
@@ -515,6 +536,7 @@ export function SettingsScreen() {
           : (account.email ?? m(msg("Signed in"))),
       accountLoaded,
       noServerTargets: environmentMenu.noServerTargets,
+      pullSummary: threadPullSummary(preferences.threadPull, m),
       m,
     }),
     query,
@@ -575,6 +597,7 @@ export function SettingsScreen() {
                       selected={selectedRowId === row.id}
                       {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
                       {...(row.detail === undefined ? {} : { detail: row.detail })}
+                      {...(row.subtitle === undefined ? {} : { subtitle: row.subtitle })}
                       chevron
                       {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
                     />
