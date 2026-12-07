@@ -392,6 +392,10 @@ function buildWholeWordRegex(searchQuery: string): string {
 // fff cuts `lineContent` at this many bytes, at a character boundary, and reports no ranges past it.
 const FFF_LINE_PREVIEW_BYTES = 512;
 
+function mayHaveMoreLineContent(line: string): boolean {
+  return Buffer.byteLength(line) > FFF_LINE_PREVIEW_BYTES - 4;
+}
+
 // The JS word check decides, on every hit in the line.
 function findWordRanges(
   line: string,
@@ -425,10 +429,11 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
   cwd: string,
   path: Path.Path,
   items: ReadonlyArray<GrepMatch>,
+  byteLimit = FFF_LINE_PREVIEW_BYTES,
 ) {
   return yield* Effect.promise(async (signal) => {
     const rawLines = new Map<GrepMatch, Buffer>();
-    const buffer = Buffer.allocUnsafe(CONTENT_LINE_MAX_LENGTH);
+    const buffer = Buffer.allocUnsafe(byteLimit);
     for (const [relativePath, fileMatches] of Map.groupBy(items, (match) => match.relativePath)) {
       if (signal.aborted) break;
       try {
@@ -453,8 +458,11 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
             let raw = lf === -1 ? slice : slice.subarray(0, lf);
             if (atLineEnd) while (raw.at(-1) === 0x0d) raw = raw.subarray(0, -1);
             const decoded = raw.toString("utf8");
+            const mayBeTruncated = !atLineEnd || byteLimit > FFF_LINE_PREVIEW_BYTES;
             if (
-              (atLineEnd ? decoded === match.lineContent : decoded.startsWith(match.lineContent)) &&
+              (mayBeTruncated
+                ? decoded.startsWith(match.lineContent)
+                : decoded === match.lineContent) &&
               match.matchRanges.every(([, end]) => end <= raw.length)
             ) {
               rawLines.set(match, Buffer.from(raw));
@@ -1832,6 +1840,34 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
         ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
       );
+      if (input.wholeWord) {
+        const edgeMatches = new Map<GrepMatch, number>();
+        for (const [index, match] of visibleItems.entries()) {
+          if (
+            itemRanges[index]!.some((range) => range.end === match.lineContent.length) &&
+            mayHaveMoreLineContent(match.lineContent)
+          ) {
+            edgeMatches.set(match, index);
+          }
+        }
+        if (edgeMatches.size > 0) {
+          // A UTF-8 character can straddle the cut. Read enough bytes to check it in full.
+          const extendedLines = yield* readRawLinesForMatches(
+            cwd,
+            path,
+            [...edgeMatches.keys()],
+            FFF_LINE_PREVIEW_BYTES + 4,
+          );
+          for (const [match, index] of edgeMatches) {
+            const line = extendedLines.get(match)?.toString("utf8");
+            itemRanges[index] = itemRanges[index]!.filter(
+              (range) =>
+                range.end < match.lineContent.length ||
+                (line !== undefined && isWholeWordRange(line, range)),
+            );
+          }
+        }
+      }
       // A hit past the preview has no range to check, so fff checks the whole line instead, over
       // the same page. A line it does not return again is dropped, as before.
       const confirmedLines = new Set<string>();
@@ -1840,8 +1876,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         result.regexFallbackError === undefined &&
         visibleItems.some(
           (match, index) =>
-            itemRanges[index]!.length === 0 &&
-            Buffer.byteLength(match.lineContent) > FFF_LINE_PREVIEW_BYTES - 4,
+            itemRanges[index]!.length === 0 && mayHaveMoreLineContent(match.lineContent),
         )
       ) {
         // A plain query is checked as the same text, escaped, with the case rule plain search takes.
