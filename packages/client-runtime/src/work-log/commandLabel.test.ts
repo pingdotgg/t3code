@@ -73,12 +73,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each([["timeout 10s python3 script.py", "python3"]])(
-    "unwraps process-launch wrappers: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
+  it.each([
+    ["timeout 10s python3 script.py", "python3"],
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
+    ["script -q -a /dev/null git status", "git"],
+  ])("unwraps process-launch wrappers: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it.each(["command -v git"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",
