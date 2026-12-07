@@ -70,6 +70,7 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 export function LabsScreen() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const threadGroupsEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.threadGroupsEnabled);
   const environments = useConnectedEnvironments();
   const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
   const fastCheckout = environments.filter(
@@ -93,6 +94,20 @@ export function LabsScreen() {
           title={m(msg("Boring sidebar (group by project)"))}
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="groups"
+        footer={m(
+          msg(
+            "Keep related threads together in the thread list, across projects and machines. Create and edit groups on web or desktop.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Thread groups"))}
+          value={threadGroupsEnabled}
+          onChange={(value) => void savePreferences({ threadGroupsEnabled: value })}
         />
       </GroupedSection>
       {peerLinks.length === 0 ? null : (

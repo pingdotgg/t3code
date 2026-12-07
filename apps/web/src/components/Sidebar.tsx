@@ -75,6 +75,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { withoutThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
@@ -1033,6 +1034,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const threadGroupsEnabled = useClientSettings((settings) => settings.threadGroupsEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1167,7 +1169,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const quietThreads = useQuietThreadShells(isSearchingThreads);
+  const threads = threadGroupsEnabled ? quietThreads : withoutThreadGroups(quietThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -2661,15 +2664,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timestampFormat,
         selectedThreads[0]!.environmentId,
       );
-      const groups = joinableGroups(selectedThreads);
+      const groups = threadGroupsEnabled ? joinableGroups(selectedThreads) : null;
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
-            ...buildGroupMenuItems({
-              grouped: selectedThreads.some((thread) => thread.group),
-              groups,
-              disabled: !canOperateThreads(selectedThreads),
-            }),
+            ...(groups
+              ? buildGroupMenuItems({
+                  grouped: selectedThreads.some((thread) => thread.group),
+                  groups,
+                  disabled: !canOperateThreads(selectedThreads),
+                })
+              : []),
             ...(unpinMenuItem
               ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
               : []),
@@ -2750,7 +2755,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value))
       )
         return;
-      const joined = groups.find((group) => clicked.value === `group:${group.id}`);
+      const joined = groups?.find((group) => clicked.value === `group:${group.id}`);
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
         clearSelection();
         if (joined)
@@ -2973,7 +2978,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
-        const groups = joinableGroups([thread]);
+        const groups = threadGroupsEnabled ? joinableGroups([thread]) : null;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -2982,8 +2987,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
-              grouped: !!thread.group,
-              groups,
+              ...(groups ? { grouped: !!thread.group, groups } : {}),
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
               projectFilter:
@@ -3045,7 +3049,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        const joined = groups.find((group) => clicked.value === `group:${group.id}`);
+        const joined = groups?.find((group) => clicked.value === `group:${group.id}`);
         if (joined) {
           void setThreadGroups([{ thread, group: joined }]);
           return;
@@ -3387,7 +3391,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarChromeHeader
         isElectron={isElectron}
         onOrganize={
-          projectFolders === null && searchableThreads.length > 0
+          threadGroupsEnabled && projectFolders === null && searchableThreads.length > 0
             ? () =>
                 openThreadGroupDialog({
                   kind: "organize",

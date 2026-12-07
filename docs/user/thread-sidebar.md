@@ -45,9 +45,9 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
 
-### Thread groups
+### Thread groups (beta)
 
-A group keeps threads with a shared goal together in the sidebar. Its threads can be in different projects and on different machines.
+Enable **Settings → Labs → Thread groups** on web, desktop, or mobile (per device). A group keeps threads with a shared goal together in the sidebar. Its threads can be in different projects and on different machines.
 
 - **Add threads** (web/desktop): Open **Add to group** in a thread's menu and pick a group, or choose **New group…** to name one. Select several threads first to add them together. **Remove from group** takes a thread out.
 - **Organize** (web/desktop): **Organize** at the top of the sidebar sends the titles of your ungrouped threads to the text generation model on the machine you pick. Review the suggested groups before you apply them. Agents can group threads too, so a scheduled task can keep your sidebar organized.
@@ -55,7 +55,7 @@ A group keeps threads with a shared goal together in the sidebar. Its threads ca
 - **Act on the group** (web/desktop): The group's **⋯** menu renames or ungroups all of its threads. Settle, reopen, snooze, and wake act on the threads under that heading. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls.
 - **Working section**: While one thread in a group is running, the group's active threads wait in **Working** with it. They return when every thread finishes or one needs your input. Snoozed and settled threads stay in their sections. Pin any thread in the group to keep the group in view.
 
-Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it.
+Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it. A device with the setting off lists grouped threads as normal threads.
 
 ### Group threads by project (beta)
 
