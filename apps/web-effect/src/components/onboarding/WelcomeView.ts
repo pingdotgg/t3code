@@ -1109,7 +1109,7 @@ export const WelcomeView = Html.component({
                                                   .children(
                                                     picked.length > 0
                                                       ? m(
-                                                          msg`${plural({ count: picked.length }, { one: gtPart`Import ${{ count: picked.length }} project and their threads`, other: gtPart`Import ${{ count: picked.length }} projects and their threads` })}`,
+                                                          msg`${plural({ count: picked.length }, { one: gtPart`Import ${{ count: picked.length }} project and its threads`, other: gtPart`Import ${{ count: picked.length }} projects and their threads` })}`,
                                                         )
                                                       : m(msg("Import projects and their threads")),
                                                   ),
