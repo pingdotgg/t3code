@@ -37,7 +37,12 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import {
+  APP_VERSION,
+  HOSTED_APP_CHANNEL,
+  HOSTED_APP_CHANNEL_LABEL,
+  SOURCE_REPOSITORY_URL,
+} from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -2547,8 +2552,21 @@ export function AboutSettingsPanel() {
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
+          {...setting("source-code")}
+          description={gt`An unofficial fork based on the T3 Code source code.`}
+          control={
+            <Button
+              render={<a href={SOURCE_REPOSITORY_URL} rel="noreferrer noopener" target="_blank" />}
+              size="sm"
+              variant="outline"
+            >
+              <T context="verb, opens a web page">View on GitHub</T>
+            </Button>
+          }
+        />
+        <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Context Agent.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

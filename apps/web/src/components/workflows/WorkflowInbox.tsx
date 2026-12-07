@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { USER_DOCS_URL } from "../../branding";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -96,7 +97,7 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
+const WORKFLOWS_GUIDE_URL = `${USER_DOCS_URL}/workflows.md`;
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&

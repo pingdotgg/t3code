@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "T3 Code kunde inte starta",
+  "794537853c3a4e94": "Context Agent kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
   "be924a534cb8ecc5": [
@@ -8,17 +8,17 @@
     " är tillgänglig. Den kan innehålla en korrigering."
   ],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
-  "f5d6ce2d99bfd656": [
+  "049f3c4130595b72": [
     "Laddar ner ",
     ["version"],
-    ". T3 Code startar om när nedladdningen är klar."
+    ". Context Agent startar om när nedladdningen är klar."
   ],
-  "0bd4046617777107": [
+  "1fd30befe7dc6e03": [
     "Laddar ner ",
     ["version"],
     " (",
     ["percent"],
-    " %). T3 Code startar om när nedladdningen är klar."
+    " %). Context Agent startar om när nedladdningen är klar."
   ],
   "bf2b26aeee1552f1": [
     "Version ",
@@ -28,69 +28,69 @@
   "518893f91e445430": ["Ladda ner ", ["version"]],
   "60372d4553a730fd": "Hämta en annan version från versionssidan.",
   "c53bda742e62e95f": "Öppna versioner",
-  "d9798df2bfdb7606": "Din organisations hanterade policy hindrade T3 Code från att starta. Skicka informationen nedan till din IT-administratör.",
-  "c92718b6fe31d19d": "T3 Code kunde inte starta",
+  "c908016b3567d9c8": "Din organisations hanterade policy hindrade Context Agent från att starta. Skicka informationen nedan till din IT-administratör.",
+  "785b2a4bfb241718": "Context Agent kunde inte starta",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
-  "c7854618856ecd2f": [
+  "652207346cd7c37e": [
     "Version ",
     ["version"],
-    ". T3 Code försöker igen i bakgrunden. Loggar: ",
+    ". Context Agent försöker igen i bakgrunden. Loggar: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
-  "1f0546c43b56fda7": "T3 Code använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
+  "eb2ce7d5b0fa3cb5": "Context Agent använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
-  "c3833e8fb4e7d79b": "Faller tillbaka på Windows-backend så att T3 Code kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "f2fcf18e12c0e62e": "En annan T3 Code-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "f8a451b31416092a": [
-    "T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "ba001602af10aafc": "Faller tillbaka på Windows-backend så att Context Agent kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
+  "08ed7619ff86d606": "En annan Context Agent-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
+  "1d7b53e9731ec298": [
+    "Context Agents bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "d330689bf4d09b3c": [
-    "T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "10d715f6ccaa9017": [
+    "Context Agents bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "57a607f86f2e172e": [
-    "En annan T3 Code-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "3468c374b54b44fd": [
+    "En annan Context Agent-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Om en T3 Code-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Om en Context Agent-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "ced465c680b76749": [
-    "En annan T3 Code-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "9e1fa6b8a3d302bd": [
+    "En annan Context Agent-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Om en T3 Code-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Om en Context Agent-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Context Agent igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
   "90ccaf218f2b1927": "Konfigurera skärminspelning",
   "bec9cd92b8557fb9": "Konfigurera hjälpmedel",
   "b4083a48aa3b4572": "Konfigurera Full skivåtkomst",
   "399c67c8d01fcfa7": "Stäng behörighetshjälpen",
-  "66f4021184b218f3": "↑ Dra T3 Code till listan ovan",
-  "0ba0dfc92fae4ea6": "Dra T3 Code till Systeminställningar eller klicka för att visa i Finder",
+  "9f24255afb8cff89": "↑ Dra Context Agent till listan ovan",
+  "e16e85cd797122a2": "Dra Context Agent till Systeminställningar eller klicka för att visa i Finder",
   "8930286b4c6e67d8": "Ingen betrodd utfärdare utfärdade det här certifikatet.",
   "fafa28a9a0c86ad8": "Det här certifikatet gäller inte den här adressen.",
   "534feb3050ddeb82": "Det här certifikatet har gått ut eller är inte giltigt än.",
   "b5c3a0e2519a5be0": [["origin"], " vill använda din kamera och mikrofon"],
   "b1ae3d5ae4066f18": [["origin"], " vill använda din mikrofon"],
   "fae6dfa023d0a4a4": [["origin"], " vill använda din kamera"],
-  "30a8ef3bc97aaaae": "macOS har blockerat T3 Code från att använda din kamera och mikrofon",
-  "124158efd50f261b": "macOS har blockerat T3 Code från att använda din mikrofon",
-  "f000bce73720651f": "macOS har blockerat T3 Code från att använda din kamera",
+  "e5f185ba56ee5eae": "macOS har blockerat Context Agent från att använda din kamera och mikrofon",
+  "ebe2599ed585fbdb": "macOS har blockerat Context Agent från att använda din mikrofon",
+  "2b0a5167efdf5b80": "macOS har blockerat Context Agent från att använda din kamera",
   "c345d00924a92be1": "Öppna",
   "744985ab3a0d1e4e": "Avbryt",
   "7fbe6d61df6b59b8": ["Öppna den här ", ["protocol"], "-länken?"],
@@ -103,13 +103,13 @@
   "b6885e2f5a4dda1a": ["Fingeravtryck: ", ["fingerprint"]],
   "adb80c5e0028772a": "Lita bara på det om du vet att certifikatet tillhör webbplatsen. Om du rensar cookies i den här webbläsarprofilen glöms det.",
   "08b5d738539b7463": ["Kunde inte lita på certifikatet för ", ["host"]],
-  "ee00a5e4bf95c9bf": "T3 Code kunde inte spara det här godkännandet, så sidan förblir blockerad. Kontrollera att disken inte är full och att datamappen är skrivbar och försök sedan igen.",
+  "1d52ecf399a4689f": "Context Agent kunde inte spara det här godkännandet, så sidan förblir blockerad. Kontrollera att disken inte är full och att datamappen är skrivbar och försök sedan igen.",
   "68efd8afc5acda41": "Tillåt",
   "b99b41c2bbd45a69": "Blockera",
   "50f30c68d9047924": [["origin"], " vill veta var du befinner dig"],
   "d2531b5fc19c58b3": [["origin"], " vill se text och bilder som kopierats till urklipp"],
   "e65bbe9fcd576a10": "OK",
-  "3e5d36d1fd7f2bf4": "Tillåt T3 Code i Systeminställningar › Integritet och säkerhet och starta sedan om T3 Code.",
+  "0535b069610b7762": "Tillåt Context Agent i Systeminställningar › Integritet och säkerhet och starta sedan om Context Agent.",
   "2605288cfd106cc8": ["Förhandsvisning · ", ["title"]],
   "5fc83e63e028cfed": "Förhandsvisning i webbläsaren",
   "9a977b37cce7d9ea": "Namnlös lösenordsnyckel",
@@ -117,20 +117,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du har den senaste versionen!",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " är den senaste tillgängliga versionen."],
+  "1c9b2c6cc22301ee": ["Context Agent ", ["version"], " är den senaste tillgängliga versionen."],
   "bc180ba81f137d59": "Uppdatering tillgänglig",
-  "a26766a65f6111e3": "En ny version av T3 Code är tillgänglig.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " är tillgänglig."],
-  "ea99dc48faea2f7d": ["Du kör T3 Code ", ["version"], "."],
+  "0b0b2b9cf975fbf8": "En ny version av Context Agent är tillgänglig.",
+  "2f992fa3282174f1": ["Context Agent ", ["version"], " är tillgänglig."],
+  "5448415c8ab51a79": ["Du kör Context Agent ", ["version"], "."],
   "716c7a6c7bba40ad": "Ladda ned",
   "e821adbeb7085e2f": "Senare",
   "6b1b0f96f8c91702": "Uppdateringen laddas ner",
-  "c9d7dc5db1cde9e3": "En ny version av T3 Code laddas redan ner.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " laddas redan ner."],
+  "d4cfc91e1119934e": "En ny version av Context Agent laddas redan ner.",
+  "fb08e27e93e54f02": ["Context Agent ", ["version"], " laddas redan ner."],
   "e53efea34895f488": "Uppdatering klar",
-  "5565c71b971fc3dd": "En ny version av T3 Code är redo att installeras.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " är redo att installeras."],
-  "20e91b9d22c2f46f": "T3 Code startar om för att installera den. Uppgifter som körs avbryts.",
+  "58481e258f509979": "En ny version av Context Agent är redo att installeras.",
+  "b2d08e417099fcd7": ["Context Agent ", ["version"], " är redo att installeras."],
+  "a3c3fad8ba35cf9c": "Context Agent startar om för att installera den. Uppgifter som körs avbryts.",
   "2a756fa33474e953": "Starta om",
   "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",

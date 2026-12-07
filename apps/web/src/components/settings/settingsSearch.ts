@@ -1147,6 +1147,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "source-code",
+    title: msg("Source code"),
+    to: "/settings/about",
+    searchTerms: [msg("fork repository GitHub upstream T3 Code")],
+  },
+  {
     id: "open-source-licenses",
     title: msg("Open source licenses"),
     to: "/settings/about",
@@ -1357,7 +1363,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in Context Agent"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
