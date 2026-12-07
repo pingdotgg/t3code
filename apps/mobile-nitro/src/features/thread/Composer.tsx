@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -46,6 +47,7 @@ import {
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -559,6 +561,11 @@ export function Composer(props: {
     replaceDraft("");
     clearComposerDraft(composerKey);
   };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
+  };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
   useLayoutEffect(() => {
@@ -699,7 +706,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = draftRef.current.trim();
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -780,8 +787,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -833,8 +839,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }

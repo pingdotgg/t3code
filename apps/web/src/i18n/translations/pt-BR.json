@@ -1706,6 +1706,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
+        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
+        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configurou ", ["count"], " servidor MCP"],
+        "other": ["Configurou ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
+        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removeu ", ["count"], " servidor MCP"],
+        "other": ["Removeu ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou remover ", ["count"], " servidor MCP"],
+        "other": ["Tentou remover ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -2792,7 +2852,6 @@
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "91944040850cf263": "O rótulo do ambiente não pode ficar vazio.",
   "b621c5f18bf15dbe": [
     "Atualize o T3 Code em ",
     ["host"],
@@ -2819,7 +2878,6 @@
     ", que já está salvo. Adicione-o como uma rota nas configurações desse ambiente."
   ],
   "dbd54874f8c4c135": "A ordem das rotas precisa listar cada rota salva uma vez.",
-  "29c315e16c5b92cc": "Ambientes do T3 Connect não podem ser renomeados aqui.",
   "35ae3cbd471897be": ["O perfil de conexão ", ["connectionId"], " não é uma conexão bearer."],
   "da5aa1c1c5cb3638": ["O perfil de conexão ", ["connectionId"], " não é uma conexão SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -3756,7 +3814,6 @@
   "89e943b7b71b1bef": "Esta conexão não tem acesso ao diagnóstico e ao uso.",
   "9f57a1daf0a75a15": "Histórico de sessões e login",
   "a8c1a1e41c6653b5": "Banco de dados de uso e chave do Go",
-  "a3bf51268bc1a6eb": "Histórico de conversas",
   "38d3b175ee996092": "Uso da conta obtido da Cursor",
   "991b6ef93df44316": "Histórico de sessões",
   "ffe2543835965fb9": ["Atualizando ", ["provider"], "…"],
@@ -5316,6 +5373,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou os servidores MCP",
+        "declined": "Listagem de servidores MCP recusada",
+        "failed": "Não foi possível listar os servidores MCP",
+        "inProgress": "Listando servidores MCP",
+        "other": "Listando servidores MCP",
+        "stopped": "Listagem de servidores MCP interrompida"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configurou um servidor MCP",
+        "declined": "Configuração de servidor MCP recusada",
+        "failed": "Não foi possível configurar um servidor MCP",
+        "inProgress": "Configurando um servidor MCP",
+        "other": "Configurando um servidor MCP",
+        "stopped": "Configuração de servidor MCP interrompida"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removeu um servidor MCP",
+        "declined": "Remoção de servidor MCP recusada",
+        "failed": "Não foi possível remover um servidor MCP",
+        "inProgress": "Removendo um servidor MCP",
+        "other": "Removendo um servidor MCP",
+        "stopped": "Remoção de servidor MCP interrompida"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -5745,6 +5844,9 @@
   "4dd1e2dd1d52ded5": "Atualizar as preferências do ambiente",
   "ed540e076c53684e": "Ler os temas",
   "d2adc348f98c2ee6": "Definir o tema",
+  "97c5edf5963a188d": "Listar servidores MCP",
+  "eb9a5eca00ab1289": "Configurar um servidor MCP",
+  "8c543c73a3b7c3f5": "Remover um servidor MCP",
   "5d0073f8f89c6872": "Iniciar uma thread de projeto",
   "4409a4deca3eda41": "Listar os projetos",
   "f9e808763f69d497": "Ler um projeto",
@@ -6498,6 +6600,7 @@
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
   "48b6684ebd5e0190": "Disponível quando o worktree da thread estiver configurado.",
   "f8abce94738017ae": "Falha ao compactar o contexto.",
+  "b5c3bd0f05b3cde3": "O chat não está pronto para receber entrada agora.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -7612,6 +7715,7 @@
   "875970433cb2726c": "Nome da aba do dispositivo",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Abrir na visualização principal",
+  "5ecf4ad2b003c0c6": "Manter aberta",
   "c8f1a564df775b96": "Renomear",
   "59ae8adc37d6edc8": "Duplicar",
   "0d1065ad89bd06ba": "Fechar as abas selecionadas",
@@ -7905,6 +8009,7 @@
   "fdfb7966ab932a7c": "Resposta necessária",
   "c14ef1651db95d7f": "Abrir thread",
   "70bdebaa3d291d3b": "Thread indisponível",
+  "f3de0e2fedbaace6": "Não foi possível carregar este thread",
   "a351ebbdcf1a3f7a": "Esta thread está em um ambiente ao qual este app não está conectado.",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Você:",
@@ -9711,6 +9816,8 @@
   "ddb7e6f8ce99e657": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
   "03c1eb603c112f47": "Não enviar",
   "653405e4ed498d9f": "Enviar",
+  "a2d36524ccd2b5fb": ["Linhas ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Conteúdo do arquivo",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9939,8 +10046,10 @@
       "v": "v"
     }
   ],
-  "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "247271111f0b1553": ["Entrar em ", ["server"]],
+  "03266c0790a8be16": ["Você entrou em ", ["server"]],
+  "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
+  "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "2281dc87b05d4a4c": "Iniciando o login…",
   "f91296e641fed934": "Abrir a página de login",
@@ -10169,6 +10278,12 @@
   "459bdd06ca72b5c2": "Nenhum modelo disponível para este provedor.",
   "76b7c1e02f8274aa": ["O provedor ", ["provider"], " não está disponível."],
   "41d6c5d93adb0138": ["O provedor ", ["provider"], " tem disponibilidade limitada."],
+  "5361d09fdf72c0cd": "este computador",
+  "54fa0bbc8be95432": [["provider"], " não está configurado em ", ["computer"]],
+  "6b73fbb752c59656": [["provider"], " não está conectado em ", ["computer"]],
+  "4a14ba73f6dafbae": "Instale e entre. Leva cerca de um minuto.",
+  "dee784c753004b05": "Entre para usá-lo aqui.",
+  "c363944848453019": ["Dispensar configuração de ", ["provider"]],
   "dce129cd3f56619c": [["provider"], " não está autenticado"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " tem problemas conhecidos"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " não é compatível"],
@@ -10266,7 +10381,6 @@
   "80c1884a08d542b2": "interrompido",
   "a004925201ea5f96": ["Trecho do terminal, ", ["label"]],
   "f983c86e40757526": ["Linha ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Linhas ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Saída do terminal capturada",
   "557a3ede45db441c": ["Trecho do terminal, ", ["label"], ", expirado"],
   "ebd68575d384a0ee": [
@@ -10407,8 +10521,6 @@
   "1c528b5b00db717f": [["available"], " disponíveis"],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "b4d3e3d43fd03323": "Disco",
-  "76e2fbdd0af19a6b": [["free"], " livres"],
-  "b1f5101e4ce5006d": "Onde o T3 Code guarda seus dados e worktrees",
   "8ab1235557b08956": "Escolha o que mostrar",
   "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
   "14f9582ca9470f21": "A tarefa está no editor de mensagens. Revise e envie.",
@@ -12103,7 +12215,6 @@
   "6c987c36a20ce867": "Tente novamente.",
   "e274c08be3f8a92b": "Não foi possível carregar o áudio.",
   "54e576947cb7f528": "Não foi possível carregar o vídeo.",
-  "cc9dd50b81f36873": "Não foi possível carregar a imagem.",
   "516b62bc2668a2d5": "Anexo",
   "2986641f41a54a69": "Desativar quebra automática",
   "cd5b9b44450869c0": "Ativar quebra automática",
@@ -12226,7 +12337,6 @@
   "9b06e8601b5b3727": "Copiar menção",
   "b0e67819483ba238": "Falha ao copiar a menção",
   "95acc5776c80a51d": "Abra um chat deste projeto e tente novamente.",
-  "b5c3bd0f05b3cde3": "O chat não está pronto para receber entrada agora.",
   "da538f16f19de0d3": "Carregando…",
   "4a60f865b23293c1": ["Pesquisar arquivos de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Clique para tentar novamente."],
@@ -12238,6 +12348,7 @@
   "6e121d73fc197357": "Redimensionar o explorador de arquivos",
   "d4f11bddd5433567": "Senha do arquivo",
   "51cbb1c3dc221ce0": "Desbloquear",
+  "d3712f31ab236465": "Este arquivo não está disponível.",
   "7cf00bd57f039338": "Arquivo",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
   "9fff0b93f46f5dc7": "Abrir o arquivo no navegador de pré-visualização",
@@ -12261,7 +12372,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Conteúdo do arquivo",
   "ae286e68c57057fb": "Não foi possível ler o arquivo",
   "ef170ae189520528": "Não foi possível carregar a pré-visualização do arquivo.",
   "bc03e11dd5872fd5": "Não foi possível carregar a imagem do workspace.",
@@ -12345,7 +12455,6 @@
   ],
   "d999fe8cc29e31e4": "Só saídas salvas. O código nunca é executado.",
   "c0dcfa827c8c6fc1": "Este notebook está vazio.",
-  "f1437ead1647b865": "Não foi possível carregar o arquivo. Feche-o e tente novamente.",
   "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
   "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
   "59328be299fd24dc": [["error"], " Salve-o ou abra-o em outro app."],
@@ -12415,6 +12524,7 @@
   "d97b3b273277772c": "Ajustar imagem",
   "ad44ecf88755e999": "Tamanho real da imagem",
   "e45372c7581bd054": ["Zoom em ", ["name"]],
+  "cc9dd50b81f36873": "Não foi possível carregar a imagem.",
   "7d1e0ed3a3316d2c": "Pesquisando arquivos do workspace…",
   "a0badd802045c16c": "Indexando arquivos do workspace…",
   "496930dfc50ced50": "Nenhum arquivo correspondente.",
@@ -12435,8 +12545,8 @@
   "18f26fa9b4f77e2a": "Não foi possível acessar a pasta do workspace.",
   "623482ca8f86ccef": "Não foi possível acessar ou ler o arquivo. Ele pode não existir ou estar inacessível.",
   "ae5369a4ed8ad286": "Carregando o arquivo",
-  "d3712f31ab236465": "Este arquivo não está disponível.",
   "e94ce5cca0d498b3": "Carregar mesmo assim",
+  "f1437ead1647b865": "Não foi possível carregar o arquivo. Feche-o e tente novamente.",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para pré-visualizar.",
   "f4e1658ddcf4dca4": "Não foi possível pré-visualizar este arquivo.",
   "cdf83c4264ef2b11": "Não foi possível analisar este arquivo.",
@@ -12894,9 +13004,68 @@
   "a57764994115b134": "Não foi possível carregar suas configurações salvas.",
   "ea18b97c64846a15": "O T3 Code não conseguiu confirmar este workspace.",
   "cc423ba542c74378": "Recarregar",
+  "148cf2b3cf1dc68a": "A API da área de transferência não está disponível ao copiar o código de login.",
+  "462408c0af7ee994": "Não foi possível copiar o código de login para a área de transferência.",
+  "9b69b797e414b981": ["Não foi possível iniciar o login em ", ["agent"], "."],
+  "4591b4cd227d043e": "Instalado · a seguir",
+  "0275eb1124b6ad4a": "A seguir",
+  "8eacea665a81477b": "Não configurado",
+  "2fd5c6bab62300f4": "Atualizar",
+  "c1e424b1544bf550": "Detalhes",
+  "5104a3fd52b9baa2": ["Configurar ", ["agent"]],
+  "263bbf1f89b24081": ["Instalando · ", ["downloaded"], " de ", ["total"], " MB"],
+  "dda722035074c27b": ["Etapa ", ["step"], " de ", ["total"]],
+  "b7a51955fca275ca": ["Cancelar configuração: ", ["agent"]],
+  "c870f332717d2183": "Não foi possível fazer login. Tente novamente.",
+  "8301f8ff80b05204": "Não foi possível abrir a página de login. Copie o link e abra-o no navegador.",
+  "fca4fee455eb9f83": ["Instalado · ", ["version"]],
+  "621605b2a21e3ef5": "Instalado",
+  "f05e14274ba999ff": ["Instalar ", ["agent"]],
+  "b9c52595a28114dd": "Não foi possível instalar.",
+  "3cb18bcc0f51cfd2": "Iniciando o instalador oficial…",
+  "fafa2027faa4bc6f": "Instala com o instalador oficial.",
+  "1f9bc880de61009e": "Instalar",
+  "f171602fc732804c": "Ocultar comando",
+  "baeff3aad0343559": "Mostrar comando",
+  "173661b658bcef5b": ["Entrar no ", ["agent"]],
+  "80a8c489bfe923f6": "Não foi possível fazer login.",
+  "da3538849237eff4": "Verificando o login…",
+  "30e0e6c6c14637ab": "Login interrompido.",
+  "1dc0940634d324a9": "Preparando a página de login…",
+  "7b87ecd5d1497d56": "a página de login",
+  "e960190b2d7ffefd": [["host"], " aberto"],
+  "32f61b4fa30d9d3e": ["Entre em ", ["host"]],
+  "f1163af4ee00a757": [
+    "Termine de entrar em ",
+    ["host"],
+    ". Esta página é atualizada quando você terminar."
+  ],
+  "2cf71d200399706e": [
+    "Isso abre ",
+    ["host"],
+    " em uma nova aba. Entre com sua conta e depois volte aqui."
+  ],
+  "68cefbce5ffdea09": ["Abrir ", ["host"]],
+  "d06020f3ae92e53d": [["host"], " mostra um código quando você terminar. Cole-o aqui."],
+  "f7fb3d2fbe739eec": "Concluir",
+  "842e4cebfe93d23f": ["Código de ", ["host"]],
+  "e59a86a0ed250222": ["Digite-o em ", ["host"]],
+  "a8ada2e08c85bfec": ["Termine em ", ["host"], ". Esta página é atualizada quando você terminar."],
+  "c5425ea5ecdf5fcf": ["Isso abre ", ["host"], " em uma nova aba. Cole seu código lá."],
+  "0c9ac171477867e2": "Seu código",
+  "38d0ce562f196c74": "Copie seu código",
+  "2eb756ce7da7d95d": "Pronto",
+  "4ed27bf946e504db": "Configurar",
+  "c89526a757823139": "Este servidor não pode instalá-lo para você. Instale-o aqui em um terminal.",
+  "245104e37f2b1ee4": "Entre aqui por um terminal. Esta página é atualizada quando você terminar.",
+  "6a33b3b66c6e7b3a": "Começar de novo",
+  "9f273d9038db2df4": "Abrir novamente",
+  "5925b078f4b29d31": "Primeira vez? Ative o login por código de dispositivo nas configurações de segurança do ChatGPT.",
+  "be77eeb30301c795": "Copiar código",
+  "334f545e31230af8": "Outras formas de entrar",
+  "082d6b5048cbd8b4": "Usar um terminal",
   "d3552539c76d387a": "Limite de varredura atingido. Alguns projetos ou conversas podem estar faltando.",
   "27e2c59b9e59f246": "Esta conexão não pode importar projetos nem histórico de threads.",
-  "5361d09fdf72c0cd": "este computador",
   "6ac430698dc9d51d": "Concluindo a configuração",
   "a8ee96b0bd7d584c": "Um momento.",
   "b08f0a4eb88f4f02": "Parte do histórico não foi importada",
@@ -12913,6 +13082,7 @@
   "b56e9401514cd4dd": "Não foi possível concluir a configuração",
   "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
   "271368293f28803c": "Boas-vindas",
+  "6736fa884520a914": "Projetos · depois que seu primeiro agente estiver pronto",
   "20ef7845b99603bb": "Importando…",
   "e15b25bd53fb80a4": [
     [
@@ -12926,13 +13096,24 @@
   ],
   "642ecfa8af2c8496": "Importar threads e começar",
   "ac9167d5a510730a": "Começar",
+  "6bb4f61dd7ada5b5": "Tudo pronto.",
+  "7d5509b89344d487": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente pronto."],
+        "other": [["count"], " agentes prontos."]
+      }
+    ]
+  ],
+  "43849f5989514f7f": "Configure seus agentes.",
+  "5305bbc5e369b63b": ["Configure seus agentes em ", ["computer"], "."],
+  "379879dcccc4b8de": "Instale, entre, cole um código.",
   "1c91c20dd24869e1": ["Não foi possível ativar ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Ativar: ", ["agent"]],
-  "2fd5c6bab62300f4": "Atualizar",
-  "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
   "d2c60c72dce56502": "Entrar",
-  "c1e424b1544bf550": "Detalhes",
   "c3d8d2c3bec5635f": "Configurar",
   "5efc72c86adec3f5": "Esta conexão não pode controlar terminais.",
   "441292fac46ad155": "Esta conexão não pode gerenciar agentes.",
@@ -12979,11 +13160,9 @@
   "d555ef79e7e50037": "Verificar o T3 Connect",
   "13cf23e550bff7c3": "O T3 Connect está ativado, mas o app não consegue acessar este computador.",
   "2a87380f9cfca8b4": "Conectado. Compartilhe este computador para que o app consiga acessá-lo.",
-  "1f756cddcf5cbbd2": "Não foi possível salvar a configuração do Codex",
   "cbd74fb932556cd7": "Revise o comando e pressione Enter para executá-lo.",
   "e0d076c5eb27f9e9": "Não foi possível abrir o terminal de configuração.",
   "3bc215a0bf819a72": "Preparando o comando...",
-  "f05e14274ba999ff": ["Instalar ", ["agent"]],
   "b4279af606b15e73": [
     [
       "count",
@@ -13026,22 +13205,7 @@
     ]
   ],
   "e91952ce5869d80c": "agora",
-  "edf393ff951b533a": "Boas-vindas ao T3 Code",
-  "85e54785ad23f0a9": [
-    "Configurando",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
   "216ab7514aea1d61": "Começar sem agente",
-  "501ce2d99da8bfd1": "Configure um agente para começar.",
   "b089e0792d542bed": [
     "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para recusar, consulte a",
     " ",
@@ -13063,7 +13227,7 @@
     "."
   ],
   "f77d000c0710f066": "Ativar",
-  "4ed27bf946e504db": "Configurar",
+  "867aad9fa51d58df": "Configurar todos",
   "d45aa3e45e1f98e3": [
     "Verificando ",
     {
@@ -13106,7 +13270,6 @@
   "7b10d40dd15938e5": "Seu celular consegue acessar este computador. Entre no app com a mesma conta.",
   "8330812e7b81f020": "O T3 Connect está ativado neste computador. Entre no app com a mesma conta.",
   "b625d6ba3be34a56": "Entre no T3 Connect aqui e depois no app com a mesma conta.",
-  "2eb756ce7da7d95d": "Pronto",
   "fc05a3512bf05489": "Verificando…",
   "8ea6b18a95b11d41": [
     "Execute",
@@ -15542,6 +15705,7 @@
   "92dc35c84197a455": "Cor de destaque",
   "a32bedfa7112003e": "Marcador opcional exibido no seletor.",
   "a48b34d1adb829b6": "Adicionando...",
+  "2d83ef9a9653d5cc": "Entrar no Codex",
   "90678cefd1e1704a": "Continuar para o login",
   "8e7ed4a9fd24edb6": "Adicionar instância",
   "7d7b55d8d56519b0": [
@@ -15552,6 +15716,7 @@
     },
     "."
   ],
+  "ad7e13b5449c0e58": "Conectar uma conta do ChatGPT",
   "87885e38700e366f": "Ou escolha no ACP Registry",
   "2b69552f9e747c4e": "Pesquisar no registro",
   "9588289bb956e0d6": "Documentação",
@@ -15706,7 +15871,6 @@
   "95e792b0c8b0121a": "Crie um novo link para compartilhar a partir deste cliente.",
   "c70997735272aa6c": "Copie o token e faça o pareamento em outro cliente usando o host acessível deste backend.",
   "13488d9b83ff07dc": "Compartilhar",
-  "be77eeb30301c795": "Copiar código",
   "5adbfd44f824ee4e": "Acessar esta máquina via",
   "8da0cf9e4d783da6": "Copiar só o código",
   "ee9a4237b04b3cf5": "Sem QR code para este endpoint. Outro dispositivo que escaneasse um link de loopback chamaria a si mesmo; copie a URL para usar nesta máquina.",
@@ -16029,7 +16193,6 @@
   "73076e4b1abe7154": "Modelo do OpenRouter",
   "3dd684fce2f7fd48": "Pesquisar modelos de transcrição",
   "d6a83a50104ff552": "Não foi possível salvar esta alteração. Verifique sua conexão e tente novamente.",
-  "5b0a41a3a0a0caba": "Substituir chave de API",
   "e1a304bf7c2b8eb1": "Chave de API",
   "4c5ece9751576cc4": ["Chave de API da ", ["company"]],
   "0dc44541671c825b": ["Referência da chave de API da ", ["company"]],
@@ -16037,13 +16200,7 @@
   "715783d9968a9d2d": "Informe uma chave de API, não uma URL nem uma referência de segredo.",
   "8edea18701ee8b41": "Atualizar a chave mantém o ditado ativado.",
   "92c8d5032c9246f6": "Deixe em branco para manter a chave salva.",
-  "5b2c6347bde9c5e5": [
-    "Qualquer pessoa com acesso ao ditado em ",
-    ["environment"],
-    " pode gerar cobranças nesta chave."
-  ],
   "822380c2ff0a8309": ["Remover a chave da ", ["company"], "?"],
-  "e22c03de4e764460": "Gerenciar o ditado do OpenRouter",
   "4be7d75a16e7a2a4": ["Gerenciar a chave da ", ["company"]],
   "1802ae99e5708939": ["Usar ", ["name"], " para ditado?"],
   "157d15b1d1012d1b": [
@@ -16114,12 +16271,6 @@
       "v": "v"
     }
   ],
-  "ed66a38561f3551f": "Alternar a visibilidade do e-mail da conta",
-  "b7dfcbdfda54b4e4": "Clique para revelar o e-mail",
-  "7d0ec1fcdf687fe3": "Clique para ocultar o e-mail",
-  "8198a326afacb515": "Conectado com seu Codex CLI.",
-  "3910d7460bbb090c": "Verificando seu Codex CLI...",
-  "d231933c667aec40": "Programe com sua assinatura do ChatGPT.",
   "a875ca0320fde4a2": "Conta do ChatGPT",
   "96e0b0d8c9ffbc58": "Preparando o login.",
   "94906bc2c1703d86": "Falha na configuração do Codex. Tente novamente.",
@@ -16138,6 +16289,9 @@
   "66f98835467ce801": "Concluindo o login...",
   "222f13f4adfb81ed": ["Continue como ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Conclua o login no seu navegador.",
+  "ed66a38561f3551f": "Alternar a visibilidade do e-mail da conta",
+  "b7dfcbdfda54b4e4": "Clique para revelar o e-mail",
+  "7d0ec1fcdf687fe3": "Clique para ocultar o e-mail",
   "41fced39ff944767": "Conectado com o ChatGPT.",
   "fad27a16da82f2b0": "Use sua assinatura do ChatGPT.",
   "d5f214a66343da58": "Tentar conectar novamente",
@@ -16147,11 +16301,9 @@
   "4013359d1e4b68ef": "URL de redirecionamento do login do ChatGPT",
   "7199856a5d1f82f9": "Cole a URL da aba de login",
   "28b88ea0d7fa181a": "Problemas para entrar?",
-  "b44b7feeda729d88": "Não foi possível ler o status da configuração. Reconecte e tente novamente.",
-  "6d23170d98e6ecbb": "Conectado ao ChatGPT.",
+  "9556324c52e143d4": "Configuração do Codex",
   "e9f0097131f9f67a": "Configurando...",
   "06356117a40f80ea": "Reconectar conta",
-  "9556324c52e143d4": "Configuração do Codex",
   "564d9e9e3de4ea8d": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "9a12ec418f919ea5": "Caminho do binário",
   "1e1898a41b16669f": "Selecionado pelo T3 Code.",
@@ -16176,10 +16328,6 @@
     },
     "."
   ],
-  "a697d09d9d25dd04": "Pronto",
-  "71adc93e24141120": "Verificando...",
-  "adb02e7b08c65a4a": "Continuar com o ChatGPT",
-  "ad6392ce4488c5dc": "Usar o CLI existente",
   "631ca7968ee42f73": "Se o login não voltar ao T3 Code, cole a URL da página final do localhost.",
   "90f46dbf8782cfde": "Conectar",
   "2c2103f711ffceb5": "Tente entrar pelo navegador",
@@ -16188,6 +16336,7 @@
   "ee07cdc25d1562d0": "Atualizar o Codex",
   "c4e68ca143d1cb28": "Trocar de conta",
   "d356add77d113720": "Desconectar",
+  "ad6392ce4488c5dc": "Usar o CLI existente",
   "a7c971fa72a5be93": "Dispositivos do T3 Connect",
   "9cadf972da80c2d7": ["Revogar ", ["name"], "?"],
   "495adccdce09ec07": "Não foi possível revogar o dispositivo",
@@ -16392,6 +16541,7 @@
   ],
   "2b382086196fdd96": "Distro padrão",
   "dd2ebe5b11195240": "Mudanças na exposição na rede reiniciam o backend e precisam ser controladas onde o processo do servidor é iniciado.",
+  "a7f525695195f5b3": "Renomear…",
   "5efa21c55ba2ac54": "Esta conexão pode criar links de acesso, mas não pode ver os clientes autorizados.",
   "40335d08877bc746": "Aplicando…",
   "84fc63fcbcce915e": "Desativar o Tailscale HTTPS?",
@@ -17310,6 +17460,8 @@
   "bb45f1f3e73b1a88": "Misto",
   "1fdf38562bbcf86e": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
+  "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
+  "889c35cc22f62748": "Gateway MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
@@ -17500,6 +17652,60 @@
   "e23483a27292247a": "O T3 Code vai reiniciar e voltar a executar um servidor neste computador.",
   "ad4c0dc7cb149010": "Reiniciar e desativar",
   "6cf55bab5d92fa90": "Reiniciar e ativar",
+  "46d479d1b152442f": [["server"], " salvo"],
+  "d4a54e392cc7b9aa": [["server"], " adicionado"],
+  "f59c4eab59b5c8dd": "Adicionar um servidor MCP",
+  "d3262164682ff1f5": ["Editar ", ["server"]],
+  "66436082d2f0231b": ["Adicionar ", ["server"], " ao T3 Code"],
+  "8c7e8e15a62e2dea": "Como o T3 Code o acessa",
+  "b9c4c7d3dfe7987e": "Registro do cliente",
+  "e97d4e7821636f8b": "Salvo. Digite para substituir.",
+  "29dd981bf838aad1": "Só se o cliente tiver um",
+  "a09e9567c6f08d66": ["O T3 Code não mantém estas configurações: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nome do cabeçalho",
+  "1894118c5ac15892": "Nome da variável",
+  "3bcdb4aa83c99ebf": "Valor",
+  "427ae6ae4b00ea39": ["Valor do cabeçalho ", ["name"]],
+  "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
+  "305dbd9eab931373": "Remover cabeçalho",
+  "a8f1086a51ee475d": "Remover variável",
+  "6c0859dc1af3b156": "Todo agente o recebe do T3 Code. A configuração do próprio agente continua como está.",
+  "c6441dec648218e1": "Todo agente deste ambiente o recebe.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Argumentos, um por linha",
+  "6447d18e36447191": "Cabeçalhos",
+  "9cdd790f59a62a8e": "Variáveis de ambiente",
+  "c9ecf66bcd100d79": "Adicionar cabeçalho",
+  "68a76cecbc1e0b6d": "Adicionar variável",
+  "51084dc8b78ed141": [
+    "Escreva ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " para ler um valor das variáveis do ambiente em vez de salvá-lo aqui."
+  ],
+  "8bc4b2121710b2ea": "Registro do cliente",
+  "5f35cdb6701a255d": "Automático",
+  "503855211a14e0ae": "Manual",
+  "f119b08bc6441449": "Use um cliente que você registrou no servidor, para servidores como os do Google que não deixam o T3 Code registrar um.",
+  "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso.",
+  "43c1f0f9ff920a00": "ID do cliente",
+  "c684ff9c409fc8c0": "Segredo do cliente",
+  "2645be659a9140fb": "Emissor, se não for o do servidor",
+  "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
+  "27b44316eab62b46": "Adicionar servidor",
+  "47ad995f980033f7": "O T3 Code já tem um servidor com este nome.",
+  "d5ae1220fef464ca": "Use letras minúsculas, dígitos, - e _, começando com uma letra.",
+  "b8f689eb90bde889": "Digite o comando que inicia o servidor.",
+  "5997d8db800cf069": "Digite a URL do servidor.",
+  "eed34bc76fe74838": "Digite uma URL http:// ou https://.",
+  "7c9b0b2119661b39": "Digite o ID do cliente que você registrou.",
+  "c2ac0eee8da337ef": "Dê um nome sem espaços.",
+  "25a4a012dd886310": "Este nome já está em uso acima.",
+  "00d8e3b4b0df9b81": "Digite um valor ou remova-o.",
+  "5528dc2da8d80128": "Secreto",
   "cf6dd5eb5d624b4b": "Microfones, preferido primeiro",
   "77ed3a8ee4c895f3": ["Mover ", ["name"], " para cima"],
   "efea9381e4240de0": ["Mover ", ["name"], " para baixo"],
@@ -17796,7 +18002,6 @@
   "3447b7e316cd3161": ["Entre em ", ["environment"], "."],
   "2ff57f87e8109ebd": "O login no provedor falhou. Tente novamente.",
   "445d87468187ff0e": "Este link de login não é um endereço web, então não foi aberto.",
-  "8301f8ff80b05204": "Não foi possível abrir a página de login. Copie o link e abra-o no navegador.",
   "fc4d22d805be5987": "Conta",
   "50528e41401a698f": "Método de login",
   "1327f20ad8a52cb1": "Padrão do provedor",
@@ -17890,7 +18095,6 @@
   "35ec87449559ba42": "Configuração",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Modelos",
-  "68a76cecbc1e0b6d": "Adicionar variável",
   "e141c49816ed7a1f": "Substituído neste projeto",
   "efdd729d1ffcfa07": [
     "Autenticado como",
@@ -18075,19 +18279,19 @@
   "8692642720160391": ["Redefinir as configurações do provedor ", ["provider"], " para o padrão"],
   "1a0c999db1e9896a": "Adicionar provedor",
   "5f4280344b1853ea": "Atualizar status do provedor",
-  "4cf0b3f33d06a841": "Configuração do Antigravity",
+  "2aa206bd0360e04e": ["Configuração do ", ["name"]],
   "adee23dfba3ea5b5": "Dispositivo que executa este provedor.",
+  "1d487dc5b3bc2704": ["Ativar ", ["name"]],
   "c5dc359ae97ce1e9": "Configuração indisponível",
   "a7480b33edca5a5a": "A configuração do provedor é somente leitura.",
   "4a5322248e3eb6a1": "Atualização necessária",
-  "27d6b47d06fe4af6": "Atualize este ambiente para gerenciar o Antigravity.",
-  "fd92bce32a0965f3": "Verificando o runtime do Antigravity.",
+  "fb86ececef091faa": ["Atualize este ambiente para gerenciar o ", ["name"], "."],
+  "4737b0dad5c901c7": ["Verificando o ", ["name"], "."],
   "194825587b4774fd": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB."],
-  "d072dc45541c7eba": "Extraindo o Antigravity.",
-  "4a5552a96b6b96c3": "Verificando o runtime baixado.",
+  "db6a463e0ab588d4": ["Extraindo o ", ["name"], "."],
   "0d638292306b307d": "Instalado.",
-  "1ec29f1f7d559e0f": "O runtime do Antigravity configurado não está disponível.",
-  "df1177f86abd8b79": "O runtime do Antigravity configurado ainda não foi verificado.",
+  "724c25945d4c04d5": ["O binário configurado do ", ["name"], " não está disponível."],
+  "15ad1883cffd8252": ["O binário configurado do ", ["name"], " ainda não foi verificado."],
   "c43633124300955f": ["Download de ", ["size"], " MB."],
   "a910641d182b4244": "Não instalado.",
   "cd5668bfc4cbc581": "A configuração do provedor falhou. Tente novamente.",
@@ -18098,17 +18302,16 @@
     "? O login do Google e o histórico das threads são mantidos."
   ],
   "f4bdaf05eef27e2a": "Removendo runtime",
-  "74c54131272cc171": "Instale e gerencie o Antigravity.",
-  "d272c89b1bd1efcf": "Download do Antigravity",
+  "5238c68d252eb7bf": ["Instale e gerencie o ", ["name"], "."],
+  "eacca1311c486942": ["Download do ", ["name"]],
   "0f617530b2649b5d": "Cancelando instalação",
   "69c610cad71bf4d5": "Iniciando instalação",
-  "bc85bb8d4aef91a2": "Atualizar Antigravity",
-  "71d9dcb4ac0430f8": "Reinstalar Antigravity",
+  "dd3b83e636657ab8": ["Atualizar ", ["name"]],
+  "94a0ee4100b8c7f5": ["Reinstalar ", ["name"]],
   "60e3ffec40c4e36a": "Tentar instalar novamente",
   "d0fc32ed0bc10add": "Instalar runtime gerenciado",
-  "9171a17ebce5bfc3": "Instalar Antigravity",
+  "b262e505f1757e67": ["Instalar ", ["name"]],
   "d7e47f109b65f645": "Remover runtime baixado",
-  "1608adbee6a360c8": "Ativar Antigravity",
   "38ba1e4df20cf7d1": "Usa o caminho de binário personalizado abaixo. A instalação mantém esse caminho.",
   "562e6d8722eaec1e": "Instalação automática indisponível. Defina um caminho de binário ou use outro ambiente.",
   "b66d68c080ce9070": "Cancelar instalação",
@@ -18123,10 +18326,10 @@
   "db1e3734340dd332": "Não foi possível salvar a permissão de roteamento de pull requests",
   "e91d7f236678f00d": ["Roteamento de pull requests de ", ["environment"]],
   "ae4761ddc038b102": "As máquinas em que você confia aqui podem ler dados de PRs pelo acesso ao controle de versão umas das outras. Ative nas duas máquinas. \"Ler e agir\" pode usar permissões mais amplas que as da máquina dona delas. Isso vale só para este dispositivo.",
-  "e5998552f8cae195": "Não foi possível renomear o ambiente",
-  "f0e9c50b8128116f": "O rótulo não foi salvo.",
+  "add9fe899cdbb545": "Conecte-se a este ambiente para renomeá-lo.",
+  "b628f596e7e9e45d": "Atualize o T3 Code neste ambiente para renomeá-lo.",
+  "d9b307729a2ddeaf": "Nome da máquina",
   "7a5b4572ef7aeae7": "Renomear ambiente",
-  "12213bee093a9859": "Rótulo",
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "min"],
   "23fe7d8dce85d3f8": [["value"], "h"],
@@ -18379,7 +18582,6 @@
   "74e07ef595e2da40": "Para editar estas configurações, pareie esta conexão com as permissões View relay e Manage relay.",
   "381a8aa201ad37bb": "Clique em “Adicionar ambiente” para parear outro ambiente ou conecte um pelo T3 Connect.",
   "65bd4de1da736b95": "Clique em “Adicionar ambiente” para parear outro ambiente.",
-  "a7f525695195f5b3": "Renomear…",
   "579a261154e2db62": "Copiar URL do MCP",
   "4a1e6124e121d54f": "Copiar ID de rastreamento",
   "ffd3cdd328e21c9d": "Copiar",
@@ -19165,7 +19367,20 @@
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ativados"
+  ],
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
   "333f3ccf5decfe2b": "Redefinir as linhas de thread da barra lateral para o padrão",
   "5493cf82a84deb83": [["item"], " removido."],
@@ -19987,7 +20202,6 @@
   "797a847b60405422": "Adicione uma API de modelo para escrever títulos de threads, mensagens de commit e outros textos curtos sem iniciar um agente de código.",
   "6cd8b646b9e46f4f": "Desativado · ",
   "9f06f839d33cb550": ["Mais ações para ", ["name"]],
-  "1d487dc5b3bc2704": ["Ativar ", ["name"]],
   "0faf99576edf98ea": "Adicionar um gerador de texto",
   "cb48e98d00817f82": "Escreve títulos de threads, mensagens de commit e outros textos curtos sem iniciar um agente de código. Sua chave de API é armazenada neste ambiente.",
   "cb36fd455e309749": "Serviço",
@@ -20154,7 +20368,7 @@
   "962f37a526531b9b": "Não foi possível salvar o tema.",
   "693e114c9f789723": "Não foi possível criar o tema.",
   "c167a54bfb678882": "Nome do tema",
-  "0be9c94f32dd62cd": "ex.: Aurora",
+  "84eb7b3d58c53952": "ex.: Rosewood",
   "8f4856b31829e80b": "Aparência do tema",
   "879a50cb8891852d": "Filtrar cores",
   "bf893040e7e8c981": "Usar cores avançadas do tema",
@@ -20256,9 +20470,7 @@
   "3d5a80b3632103bb": "Um tema de cores da comunidade para o seu editor.",
   "f02a82691ebf5309": ["Ver o código-fonte de ", ["name"]],
   "7db56829d11fb697": ["Atualizando ", ["name"]],
-  "dd3b83e636657ab8": ["Atualizar ", ["name"]],
   "1edeca56924fd717": ["Instalando ", ["name"]],
-  "b262e505f1757e67": ["Instalar ", ["name"]],
   "ea5bf68561e439e3": "Atualizando...",
   "99e00c68ff416064": "Instalando...",
   "b2fa8f0ed78a0d2f": "Pesquisar temas da comunidade",
@@ -20341,21 +20553,66 @@
   "fa7d4ad3c25e571f": "Escolha o que o cartão de detalhes da conversa mostra. No cartão, clique com o botão direito para ver esta lista ou arraste um item para movê-lo.",
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
   "6376ba05eace0f70": ["Detalhes da thread: ", ["enabled"], " de ", ["total"], " ativados"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ativados"
-  ],
   "101fae6e491fcc9e": "Acrescentado ao prompt de títulos de threads novos e regenerados.",
   "c8d5543577ecec87": "Redefinir as instruções de título da thread para o padrão",
   "4a1a459e284d0d3e": "Mantenha os títulos com poucas palavras. Comece pelo assunto principal.",
+  "66029954dc3532cb": "Servidores MCP",
+  "c5f83d20a9dc96d6": "Servidores MCP se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "f0636125267e255b": ["Não foi possível sair de ", ["server"]],
+  "7f29049c25857579": ["Você saiu de ", ["server"]],
+  "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
+  "e63d54d19bfab6c5": [["server"], " removido"],
+  "3945df5ce3096fc9": ["Sair de ", ["server"]],
+  "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
+  "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
+  "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
+  "ed16b7112186fcee": "Encontrados nos seus agentes",
+  "ac0e43322ffe0fa7": "Mostrar servidores de",
+  "79a8700babd53540": "Já está no T3 Code.",
+  "4d1ac47e59ac5c68": "Usa SSE, que o T3 Code não suporta.",
+  "62f675cebd956a18": "Desativado",
+  "e2ee6e4a9f2bcaaa": "Desativado nas configurações. O T3 Code ainda mantém o login.",
+  "0462bb0803bc46c8": "Local",
+  "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
+  "4fb23f60717d69d3": "HTTP simples",
+  "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "eb18941d08cbd941": "Inacessível",
+  "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
+  "6e26e63dc5feafca": "Usa cabeçalhos",
+  "f32721eb9465ffc3": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
+  "599789f783e8fee1": "Sem login",
+  "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
+  "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
+  "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
+  "87f474254f5564fe": "Desativado nas configurações.",
+  "d7bf7c4fdd617190": "Verificando seus servidores MCP…",
+  "0b5843cf39b250c2": "Não foi possível verificar seus servidores MCP",
+  "91024f68f8908901": "Nenhum servidor MCP",
+  "cdbde8a55afbeccc": "Adicione um aqui ou a partir dos servidores que seus agentes usam, abaixo.",
+  "dd2e77252c30ab9d": "Nenhum servidor MCP configurado neste ambiente.",
+  "d2186474e9a34805": "Servidor",
+  "e0f1789c4964d62c": "Endereço ou comando",
+  "27e7ad8e58037a82": "O Gateway MCP está desativado, então você não pode fazer login aqui.",
+  "19eb5d33bba23381": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
+  "412211be51fc42c1": "O Gateway MCP está desativado. Ative-o em Labs para usar logins aqui.",
+  "96a93da2b0cbb58c": "Abrir Labs",
+  "1513719fec2eab1c": "Conectado",
+  "09699211838572a5": "Precisa de login",
+  "4cfc9c05b5b568d7": "Outros servidores",
+  "ce3e67b64d87bb9c": "Saindo…",
+  "b8754f7527d78d38": "Os agentes deixam de recebê-lo do T3 Code, e o T3 Code sai da conta nele.",
+  "e1c877654d08f0ac": "Os agentes deixam de recebê-lo do T3 Code.",
+  "871c4d2ef9412bb1": "Servidores das configurações dos seus agentes. Adicionar um copia para o T3 Code sem alterar os arquivos deles.",
+  "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
+  "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",
+  "afa0931235ed3081": "Nenhum servidor MCP encontrado",
+  "4002187b09b9de57": "Nem Claude, Codex, Grok Build, Kiro, Antigravity nem fx citam algum na configuração.",
+  "3a47c1420ef44a91": "Todos os agentes",
+  "e9f4c03a60bb16e0": "Origem",
+  "1c5d25b5c3efcf91": "Transporte SSE",
+  "21e94917129d1ec8": "Adicionado",
+  "3b7f35692d960ae2": "Não suportado",
+  "954a6cf2ca4a8afd": "Adicionar",
   "885c3f0f158e54e3": "Monoespaçada do sistema",
   "fcb3d30a4941a9ff": "Redefinir a fonte da interface para o padrão",
   "cd06083d34011f56": "Tudo fora dos blocos de código e do terminal.",
@@ -20515,7 +20772,6 @@
   "8315d9aff8b15b04": "Nenhuma fala reconhecida. Tente novamente.",
   "170505c0489f4421": "Fechar teste do modelo",
   "a836a4f621b15434": "Apple Speech (indisponível)",
-  "b12c91a8ad1a965e": "Gerenciar OpenRouter",
   "f08f50f15e5fb4d4": "Gerenciar chave",
   "84f46bbfb6d142e3": "Entrada",
   "c24ee4d1a8a1787a": "A entrada de voz usa o primeiro microfone conectado desta lista.",
@@ -20739,6 +20995,7 @@
   "057b5e3a90013be0": "Diffs e pull requests",
   "6cc80e231e32f6d3": "Atalhos de teclado",
   "c1d65ff684515b18": "Tarefas agendadas",
+  "6d094f19f872ffda": "Ferramentas",
   "d539069ef50b4453": "Controle de versão e issues",
   "e3c934558953f8ae": "Compartilhamento e acesso",
   "cb42df13dee0dc91": "Segredos",
@@ -20805,6 +21062,7 @@
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
+  "68cb5aca87d53d1d": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
@@ -20891,6 +21149,8 @@
   "4789486105d5b4aa": "modelo api chave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de threads mensagens de commit",
   "ba742ef27be1950e": "Intervalo de verificação de saúde",
   "17705d2a5c2f4986": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
+  "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
+  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
   "9218dce2812c9f0d": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
   "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",
@@ -21636,7 +21896,7 @@
   "c23c1f8ee3808edb": "Permitir",
   "bdce0ad68690fdc1": "Lê o histórico de sessões e o login para associar os limites à sua conta e consultar na Anthropic seus créditos de redefinição.",
   "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
-  "53e3445f40979e50": "Lê o histórico de conversas.",
+  "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
   "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
   "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
@@ -22542,210 +22802,245 @@
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
-  "889c35cc22f62748": "Gateway MCP",
-  "68cb5aca87d53d1d": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
-  "f0636125267e255b": ["Não foi possível sair de ", ["server"]],
-  "7f29049c25857579": ["Você saiu de ", ["server"]],
-  "3945df5ce3096fc9": ["Sair de ", ["server"]],
-  "d7bf7c4fdd617190": "Verificando seus servidores MCP…",
-  "0b5843cf39b250c2": "Não foi possível verificar seus servidores MCP",
-  "91024f68f8908901": "Nenhum servidor MCP",
-  "ce3e67b64d87bb9c": "Saindo…",
-  "17362e8085667426": "Roda nesta máquina; os agentes o iniciam por conta própria.",
-  "03e5beb5c9f04c32": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
-  "473f599abfbde3ca": "Conectado. Ative Labs → Gateway MCP para os agentes usarem.",
-  "541922f7002fad01": "Ative Labs → Gateway MCP para entrar aqui.",
-  "6d094f19f872ffda": "Ferramentas",
-  "e9527838e38b52d1": "Desativado nas configurações. O T3 Code ainda mantém o login.",
-  "3c68f10b11e4853c": "Desativado nas configurações.",
-  "46d479d1b152442f": [["server"], " salvo"],
-  "d4a54e392cc7b9aa": [["server"], " adicionado"],
-  "f59c4eab59b5c8dd": "Adicionar um servidor MCP",
-  "d3262164682ff1f5": ["Editar ", ["server"]],
-  "66436082d2f0231b": ["Adicionar ", ["server"], " ao T3 Code"],
-  "8c7e8e15a62e2dea": "Como o T3 Code o acessa",
-  "a09e9567c6f08d66": ["O T3 Code não mantém estas configurações: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nome do cabeçalho",
-  "1894118c5ac15892": "Nome da variável",
-  "e97d4e7821636f8b": "Salvo. Digite para substituir.",
-  "3bcdb4aa83c99ebf": "Valor",
-  "427ae6ae4b00ea39": ["Valor do cabeçalho ", ["name"]],
-  "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
-  "305dbd9eab931373": "Remover cabeçalho",
-  "a8f1086a51ee475d": "Remover variável",
-  "6c0859dc1af3b156": "Todo agente o recebe do T3 Code. A configuração do próprio agente continua como está.",
-  "c6441dec648218e1": "Todo agente deste ambiente o recebe.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumentos, um por linha",
-  "6447d18e36447191": "Cabeçalhos",
-  "9cdd790f59a62a8e": "Variáveis de ambiente",
-  "c9ecf66bcd100d79": "Adicionar cabeçalho",
-  "51084dc8b78ed141": [
-    "Escreva ",
+  "60b223a4ed49fb07": "A chave desta máquina mudou. Atualize e compare o código novamente.",
+  "93cd1976850fed52": ["O relay rejeitou a solicitação da máquina (", ["reason"], ")."],
+  "2bd26446508bc312": "Esta solicitação de máquina não existe mais.",
+  "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
+  "6fc38d4f0413a5d5": "Há máquinas demais aguardando para este endereço.",
+  "ee5ae0984a30bebf": "O carregamento das solicitações de máquinas expirou.",
+  "d9496b9763a7f3b3": "A adição da máquina expirou.",
+  "54466884913fc9fd": "A rejeição da máquina expirou.",
+  "3fee85a44fb6e14e": "Não foi possível carregar as solicitações de máquinas.",
+  "56aab9a5adf8bd92": "Não foi possível carregar as solicitações de máquinas:",
+  "64d07c90396d11ae": "Não foi possível adicionar a máquina.",
+  "d94081fe7365f85b": "Não foi possível adicionar a máquina:",
+  "a91876ba6f77c9da": "Não foi possível rejeitar a máquina.",
+  "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
+  "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
+  "f86e7e678621647e": "Não foi possível adicionar a máquina",
+  "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
+  "d87189f4efe88d9a": "Tente novamente em instantes.",
+  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
+  "d0f0ffdbc8828415": [
+    "Informado: ",
     {
-      "t": "code",
       "i": 1,
-      "c": "${NAME}"
+      "v": "v"
     },
-    " para ler um valor das variáveis do ambiente em vez de salvá-lo aqui."
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
   ],
-  "27b44316eab62b46": "Adicionar servidor",
-  "47ad995f980033f7": "O T3 Code já tem um servidor com este nome.",
-  "d5ae1220fef464ca": "Use letras minúsculas, dígitos, - e _, começando com uma letra.",
-  "b8f689eb90bde889": "Digite o comando que inicia o servidor.",
-  "5997d8db800cf069": "Digite a URL do servidor.",
-  "eed34bc76fe74838": "Digite uma URL http:// ou https://.",
-  "c2ac0eee8da337ef": "Dê um nome sem espaços.",
-  "25a4a012dd886310": "Este nome já está em uso acima.",
-  "00d8e3b4b0df9b81": "Digite um valor ou remova-o.",
-  "5528dc2da8d80128": "Secreto",
-  "66029954dc3532cb": "Servidores MCP",
-  "ed16b7112186fcee": "Encontrados nos seus agentes",
-  "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
-  "e63d54d19bfab6c5": [["server"], " removido"],
-  "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
-  "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
-  "7146ffd6532f52e0": ["Já está no T3 Code. De ", ["agents"], "."],
-  "2df577e0378886e8": ["Usa SSE, que o T3 Code não suporta. De ", ["agents"], "."],
-  "79f1be4f3baf28e9": ["De ", ["agents"], "."],
-  "cdbde8a55afbeccc": "Adicione um aqui ou a partir dos servidores que seus agentes usam, abaixo.",
-  "b8754f7527d78d38": "Os agentes deixam de recebê-lo do T3 Code, e o T3 Code sai da conta nele.",
-  "e1c877654d08f0ac": "Os agentes deixam de recebê-lo do T3 Code.",
-  "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
-  "14f96c8b70800339": "Não foi possível ler as configurações dos seus agentes",
-  "afa0931235ed3081": "Nenhum servidor MCP encontrado",
-  "4002187b09b9de57": "Nem Claude, Codex, Grok Build, Kiro, Antigravity nem fx citam algum na configuração.",
-  "11d647aba8edc375": "Adicionar ao T3 Code",
-  "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
-  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
-  "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
-  "3813b5c58b2276b0": "Login feito. Todo agente o acessa pelo T3 Code.",
-  "b693502ec1a40dde": "Faz login com OAuth. Faça login uma vez e todo agente poderá usá-lo.",
-  "42c76af5160f47ba": "Não foi possível acessá-lo para verificar se pede login.",
-  "eda816c2b93ad4bc": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
-  "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe.",
-  "29dd981bf838aad1": "Só se o cliente tiver um",
-  "43c1f0f9ff920a00": "ID do cliente",
-  "c684ff9c409fc8c0": "Segredo do cliente",
-  "2645be659a9140fb": "Emissor, se não for o do servidor",
-  "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
-  "7c9b0b2119661b39": "Digite o ID do cliente que você registrou.",
-  "b9c4c7d3dfe7987e": "Registro do cliente",
-  "8bc4b2121710b2ea": "Registro do cliente",
-  "5f35cdb6701a255d": "Automático",
-  "503855211a14e0ae": "Manual",
-  "f119b08bc6441449": "Use um cliente que você registrou no servidor, para servidores como os do Google que não deixam o T3 Code registrar um.",
-  "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso.",
-  "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "a50daba49bf3deeb": "Servidores que seus agentes carregam da própria configuração. Adicione um ao T3 Code e todo agente o recebe, com um único login mantido pelo T3 Code. A configuração do próprio agente continua como está.",
-  "3a47c1420ef44a91": "Todos os agentes",
-  "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
-  "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
-  "8c543c73a3b7c3f5": "Remover um servidor MCP",
-  "97c5edf5963a188d": "Listar servidores MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
-        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
+  "e68641b96cc3941d": [
+    "Visto de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "51963f5d0bd9ccdf": [
+  "b8993e80e33c44b6": [
+    "Solicitado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Rejeitar",
+  "826346d0d6895dd7": "Adicionar máquina",
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
+  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
+  "90dc1a10c5f91071": ["Não foi possível listar os destinos fixados: ", ["cause"]],
+  "a76c815f75905b7c": ["Não foi possível fixar a conexão: ", ["cause"]],
+  "2738331b829934c0": "Não foi possível fixar o ambiente",
+  "97f8c83ea826b655": "Não foi possível desafixar o ambiente",
+  "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
+  "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
+  "70cf445fcddd0a13": "Desafixar",
+  "a0264063c718257f": "Fixar",
+  "3f48a92617b7e6ce": "Fixados",
+  "f505b62311ba6476": "Outros ambientes",
+  "36fe056f9e13d36f": ["Desafixar ", ["label"]],
+  "b71568956ab7ff02": ["Fixar ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "Não foi possível carregar a atividade ",
     [
-      "status",
+      "term",
       "select",
       {
-        "completed": "Listou os servidores MCP",
-        "declined": "Listagem de servidores MCP recusada",
-        "failed": "Não foi possível listar os servidores MCP",
-        "inProgress": "Listando servidores MCP",
-        "other": "Listando servidores MCP",
-        "stopped": "Listagem de servidores MCP interrompida"
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
       }
     ]
   ],
-  "b4bd920198f2446f": [
+  "6e3c8364346c2462": ["Quase sem espaço em disco · ", ["free"], " livres"],
+  "dc7dde9e5aa8c55e": "Os agentes falham quando o disco enche. Libere espaço ou remova worktrees sem uso.",
+  "58a95270c996a4c9": ["Pouco espaço em disco · ", ["free"], " livres"],
+  "db135655b9ec1f23": [["percent"], "% usado · 1 disco · ", ["name"]],
+  "378baf0052fef265": [
+    ["free"],
+    " livres em ",
     [
       "count",
       "plural",
       {
-        "one": ["Removeu ", ["count"], " servidor MCP"],
-        "other": ["Removeu ", ["count"], " servidores MCP"]
+        "one": [["count"], " disco"],
+        "other": [["count"], " discos"]
       }
     ]
   ],
-  "eb9a5eca00ab1289": "Configurar um servidor MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Configurou um servidor MCP",
-        "declined": "Configuração de servidor MCP recusada",
-        "failed": "Não foi possível configurar um servidor MCP",
-        "inProgress": "Configurando um servidor MCP",
-        "other": "Configurando um servidor MCP",
-        "stopped": "Configuração de servidor MCP interrompida"
-      }
-    ]
+  "0ac46648469c172c": [["used"], " / ", ["total"], " usados (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " livres de ", ["total"]],
+  "5e392fe6184a9cfd": [["percent"], "% usado"],
+  "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " livres"],
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
+  "efe351f7ec99eea8": "Não foi possível ler esta resposta.",
+  "15dd6ee655517763": "Não foi possível retomar a leitura.",
+  "f6b33f6c6ccc404d": "Ações da seleção",
+  "a64fc1719e73c34e": "Ler a partir daqui",
+  "96596a9c1cf43dcc": "Não foi possível ler em voz alta",
+  "a5f0bcfda41e0b8c": "Retomar leitura",
+  "945aec5c9eb93728": "Pausar a leitura",
+  "da71f3e542e592d1": "Preparando a leitura",
+  "1651b2b4470b3502": "Lendo em voz alta",
+  "ee5965c6551e270b": "Ir para o trecho atual",
+  "3156457de567e2e3": "Velocidade de leitura em voz alta",
+  "88e63f144acff25e": "Parar leitura",
+  "912fdb97fe4427d7": "Cancelar geração de voz",
+  "09b131a81b2a523b": "Não foi possível iniciar o login com o OpenRouter. Tente novamente.",
+  "02157f2744ed96c4": "O OpenRouter não aceitou este login. Entre novamente.",
+  "293d38ac52586556": "Não foi possível acessar o OpenRouter. Tente novamente.",
+  "e395a22746810e5d": "Este login do OpenRouter expirou. Entre novamente.",
+  "f4abbd30baa9742f": "O OpenRouter não aceitou este código. Entre novamente.",
+  "3b93e2367d454a12": "Código do OpenRouter",
+  "efe494823426a7f9": "Entrar novamente",
+  "fa06965dfd9ea0d0": "Entrar com o OpenRouter",
+  "afbadb4e8f9cf280": "Conclua o login no OpenRouter e depois volte aqui.",
+  "394673f8222519ae": "ou cole uma chave de API",
+  "06b1ecea7b15828d": ["Ler respostas em voz alta com ", ["name"], "?"],
+  "bee4ec4cd3cfddf7": "Atualizar a chave mantém a leitura em voz alta ativada.",
+  "d714166664a03cf0": [
+    "Todos que usam ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para ditado ou leitura em voz alta em ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " perderão o acesso."
   ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Configurou ", ["count"], " servidor MCP"],
-        "other": ["Configurou ", ["count"], " servidores MCP"]
-      }
-    ]
+  "6a2aa7285096e11d": [
+    "As respostas que você reproduz são enviadas à ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " por meio de ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", que cobra na chave de API dele. A chave é compartilhada com o ditado."
   ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Removeu um servidor MCP",
-        "declined": "Remoção de servidor MCP recusada",
-        "failed": "Não foi possível remover um servidor MCP",
-        "inProgress": "Removendo um servidor MCP",
-        "other": "Removendo um servidor MCP",
-        "stopped": "Remoção de servidor MCP interrompida"
-      }
-    ]
+  "82c3fa468dc6423c": [
+    "Conecte-se a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para continuar."
   ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
-        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
-      }
-    ]
+  "b0900f4938210634": "Chave de API",
+  "d36051f565e7adbe": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
+  "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
+  "71c234bec79ffadf": "Sincronização de palavras",
+  "3c7e71927fd34fac": "Acompanha exatamente cada palavra falada e começa a ler bem na palavra que você escolher. Sem ela, o destaque é estimado. O modelo é apenas para uso não comercial.",
+  "6824eba4ad58e35a": "Cancelar o download da sincronização de palavras",
+  "6914a3bab90407f8": "Excluir o modelo de sincronização de palavras",
+  "28b12cbfd2d8ff59": ["Baixar ", ["size"]],
+  "5980af7915ca477f": "Nenhum arquivo de modelo de voz foi encontrado nesse caminho.",
+  "7cf85962765685ae": "Baixado uma vez no ambiente selecionado, que lê as respostas sem que o texto saia dele.",
+  "5022f68899d7f68b": "Pesquisar modelos de voz",
+  "a895ce2cca36dcc5": "Modelos de leitura em voz alta",
+  "885e0aee8c35a656": "Não foi possível carregar os modelos de voz. Verifique o ambiente selecionado e a configuração do provedor.",
+  "261386581f512a13": "Provedor de voz",
+  "9ed2e7d282523c0e": [
+    ["environment"],
+    " não tem uma chave de API da ",
+    ["company"],
+    ". Adicione uma com o botão de chave."
   ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou remover ", ["count"], " servidor MCP"],
-        "other": ["Tentou remover ", ["count"], " servidores MCP"]
-      }
-    ]
+  "effc8d20d853fff8": [
+    "Este ambiente não tem uma chave de API da ",
+    ["company"],
+    ". Adicione uma com o botão de chave."
   ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
-        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
+  "281d3070965b1ad3": "Leia respostas concluídas com o botão de reproduzir ao lado de Copiar. Provedores hospedados recebem o texto pelo ambiente selecionado; um modelo local é executado nele.",
+  "6245b7bc0bbe2c25": "Provedor de leitura em voz alta",
+  "16686b85fec51704": "Vozes do sistema",
+  "dae732e30148d98c": "Desativado",
+  "d5d3f2346f187a20": "Gerenciar chave de leitura em voz alta",
+  "b4ce3aedbbaf7da7": "Modelo",
+  "22ad648f364e866c": ["O modelo da ", ["company"], " que lê as respostas em voz alta."],
+  "46358e5ef2c56554": "Modelo de leitura em voz alta",
+  "19e2a9ff13a49122": "Voz",
+  "eebf4c72cea52c81": "Um valor vazio usa a voz padrão do provedor.",
+  "3a00471c7a24c9ca": "Padrão",
+  "191adbb054026bc0": "Voz de leitura em voz alta",
+  "97f5396b2104de65": "Pesquisar vozes",
+  "95392c8b9041ca83": "Voz padrão",
+  "b971c34c2a6001c1": "Velocidade",
+  "b406fdff78ca6204": "Velocidade de reprodução.",
+  "06159fe223ae0433": "Pular blocos de código",
+  "8e581086faee8a75": "Lê o texto e os identificadores em linha sem narrar os blocos de código.",
+  "a7ed9f047a895afc": "Pular blocos de código ao ler",
+  "c4bc14284dfb850e": "Prévia",
+  "327315889483ee44": "Reproduz uma amostra curta com o provedor de voz selecionado.",
+  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "95be9183d2878d55": "Parar prévia",
+  "92d17671e6a4dff8": "Reproduzir prévia",
+  "3b7e02db063aee0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "c": [
+        "via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ],
+      "i": 2,
+      "t": "span"
+    }
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "26aafec418058787": "Neste dispositivo",
+  "6793112a0a873441": "Gerenciar chave",
+  "172bd168010e1783": "Nenhum modelo de voz corresponde.",
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "466fedece1f482ae": "Modelo",
+  "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
+  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs"
 }

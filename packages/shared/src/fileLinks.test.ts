@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildFileLinkParentSuffixByPath,
+  fileLinkLabel,
+  fileLinkLabelParts,
   parseFileUrlHref,
   splitFilePathPosition,
   resolveMarkdownLinkPath,
@@ -25,6 +27,28 @@ describe("buildFileLinkParentSuffixByPath", () => {
     },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
+  });
+});
+
+describe("fileLinkLabelParts", () => {
+  it.each([
+    { file: { path: "/repo/src/app.ts" }, folder: undefined, parts: ["app.ts"] },
+    { file: { path: "/repo/src/app.ts", line: 12 }, folder: "repo/src", parts: ["app.ts", "12"] },
+    {
+      file: { path: "/repo/L1.ts", line: 3, endLine: 40 },
+      folder: undefined,
+      parts: ["L1.ts", "3", "40"],
+    },
+    {
+      file: { path: "/repo/a b.ts", line: 7, column: 9 },
+      folder: undefined,
+      parts: ["a b.ts", "7"],
+    },
+  ])("finds the name and lines in the label of $file", ({ file, folder, parts }) => {
+    const label = fileLinkLabel(file, new Map(folder ? [[file.path, folder]] : []));
+    expect(fileLinkLabelParts(label).map((part) => label.slice(part.start, part.end))).toEqual(
+      parts,
+    );
   });
 });
 
