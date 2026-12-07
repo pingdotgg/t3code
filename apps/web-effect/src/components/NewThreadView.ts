@@ -871,18 +871,22 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
                       provider.availability !== "unavailable",
                   ),
               });
-              if (!runsProvider) return null;
+              // apps/web: a machine that is often offline is picked only when no other can take it.
+              const alwaysOn = Option.getOrUndefined(config)?.environment.alwaysOn;
+              if (!runsProvider) return { resources: null, alwaysOn };
               const client = yield* Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client);
-              return yield* client[WS_METHODS.serverGetHostResources]({});
+              const resources = yield* client[WS_METHODS.serverGetHostResources]({});
+              return { resources, alwaysOn };
             }),
           )
           .pipe(
             Effect.timeout("5 seconds"),
-            Effect.flatMap((resources) =>
+            Effect.flatMap(({ resources, alwaysOn }) =>
               Effect.map(Clock.currentTimeMillis, (receivedAt) => ({
                 resources,
                 receivedAt,
                 failed: false,
+                alwaysOn,
               })),
             ),
             Effect.orElseSucceed(() => ({ resources: null, receivedAt: 0, failed: true })),
