@@ -17,7 +17,7 @@ import { Toast } from "./ui/index.ts";
 // A reply's Read aloud button beside the player the composer shows above it.
 const Host = Html.component({
   name: "ReadAloudHost",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ locale: Schema.optional(Schema.String) }),
   model: Schema.Null,
   message: Schema.Never,
 }).make({
@@ -25,7 +25,7 @@ const Host = Html.component({
   update: ($) => $.model,
   view: (h) =>
     I18n(h, {
-      props: {},
+      props: h.props.locale === undefined ? {} : { locale: h.props.locale },
       view: () =>
         Toast.Provider(h, {
           children: [
@@ -80,4 +80,19 @@ it.effect("a reply that cannot be read says why", () =>
       ),
     ),
   ),
+);
+
+it.effect(
+  "the player's speeds use the app language's decimal separator, as apps/web (#50025)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Host, { locale: "de" });
+      yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
+        api.updateClientSettings({
+          readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system", speed: 1.25 },
+        }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Read aloud" }));
+      yield* play.expect(Locator.text("1,25×", { exact: true })).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTest())),
 );

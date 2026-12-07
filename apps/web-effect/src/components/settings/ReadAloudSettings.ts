@@ -1271,6 +1271,7 @@ export const ReadAloudSettingsSection = Html.component({
               name: modelEntry?.voiceNames?.[voice] ?? voice,
             }));
       const previewing = state?.id === PREVIEW_ID && state.status !== "error";
+      const speedFormat = new Intl.NumberFormat(h.reads.i18n.locale);
       const manageLabel = m(msg("Manage read-aloud key"));
       return Settings.Section(h, {
         id: "read-aloud-section",
@@ -1444,7 +1445,7 @@ export const ReadAloudSettingsSection = Html.component({
                     value: String(settings.speed),
                     options: READ_ALOUD_SPEEDS.map((speed) => ({
                       value: String(speed),
-                      label: `${speed}×`,
+                      label: `${speedFormat.format(speed)}×`,
                     })),
                     onChange: (value) =>
                       ReadAloudSettingsMessage.PickedSpeed({ speed: Number(value) }),

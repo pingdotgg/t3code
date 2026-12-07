@@ -373,9 +373,10 @@ export const ReadAloudBar = Html.component({
       const away = AsyncResult.isSuccess(h.queries.away) ? h.queries.away.value : null;
       const paused = state.status === "paused";
       const toggle = paused ? m(msg("Resume reading")) : m(msg("Pause reading"));
+      const speedFormat = new Intl.NumberFormat(h.reads.i18n.locale);
       const speeds = READ_ALOUD_SPEEDS.map((speed) => ({
         value: String(speed),
-        label: `${speed}×`,
+        label: `${speedFormat.format(speed)}×`,
       }));
       const barButton = (
         key: string,
