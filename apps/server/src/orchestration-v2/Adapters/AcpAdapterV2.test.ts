@@ -71,6 +71,7 @@ import {
   ACP_LITERAL_EMPTY_OPTION_VALUE,
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -2296,6 +2297,72 @@ describe("AcpAdapterV2", () => {
           assert.equal(retries.at(-1)?.title, "Provider recovered");
         }
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // fx parks a turn on an account out of credits and answers its prompt only after a cancel,
+  // which the runtime reads on the same stdin reader that delivered the parking update.
+  it.live("fails a turn the agent parks on an exhausted account as a usage limit", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-parked-turn");
+      const threadId = ThreadId.make("thread-acp-parked-turn");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          parkedTurnFailure: (notification) =>
+            notification.update.sessionUpdate === "session_info_update" &&
+            notification.update._meta?.["parked"] === "quota"
+              ? makeProviderFailure({ class: "usage_limit", message: "Out of credits" })
+              : undefined,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            cancelBehavior: "wait-for-prompt",
+            environment: { T3_ACP_PARK_PROMPT_META: '{"parked":"quota"}' },
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-acp-parked-turn"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runHead,
+        // A cancel stuck behind its own reader stalls until the runtime is killed after 15 s.
+        Effect.timeout("5 seconds"),
+      );
+      if (Option.isNone(terminal) || terminal.value.type !== "turn.terminal") {
+        return yield* Effect.die("Missing terminal");
+      }
+      assert.equal(terminal.value.status, "failed");
+      assert.equal(terminal.value.failure?.class, "usage_limit");
+      assert.equal(terminal.value.failure?.message, "Out of credits");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live.each([

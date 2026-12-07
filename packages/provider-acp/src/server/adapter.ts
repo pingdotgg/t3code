@@ -7663,7 +7663,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const parked = flavor.parkedTurnFailure(notification, yield* DateTime.now);
             if (parked !== undefined) {
               context.parkedFailure = parked;
-              yield* runtime.cancel.pipe(Effect.ignore({ log: true }));
+              // This runs on the reader that delivers the prompt's answer, which a cancel may await.
+              yield* runtime.cancel.pipe(Effect.ignore({ log: true }), Effect.forkIn(sessionScope));
             }
           }
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
@@ -11542,8 +11543,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   yield* finalizeTurn(
                     context,
-                    interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
+                    interrupted && context.parkedFailure === undefined ? "interrupted" : "failed",
+                    context.parkedFailure ??
+                      flavor.promptFailure?.(failure) ??
                       makeProviderFailure({
                         cause: failure,
                         class: "provider_error",

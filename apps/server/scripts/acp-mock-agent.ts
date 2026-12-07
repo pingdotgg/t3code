@@ -106,6 +106,13 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+// `_meta` of a session_info_update the prompt sends, then waits on until the session is cancelled.
+const parkPromptMeta =
+  process.env.T3_ACP_PARK_PROMPT_META === undefined
+    ? undefined
+    : Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))(
+        process.env.T3_ACP_PARK_PROMPT_META,
+      );
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
@@ -482,6 +489,7 @@ function modelState(): AcpCompat.SessionModelState {
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
+  const parkedPromptCancelled = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
   const publishAntigravityCommands = (targetSessionId: string) =>
@@ -907,6 +915,7 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       const cancelledSessionId = String(sessionId ?? "mock-session-1");
       cancelledSessions.add(cancelledSessionId);
+      yield* Deferred.succeed(parkedPromptCancelled, undefined);
       if (completeFirstPromptOnCancel) {
         yield* Deferred.succeed(nativeCancelRequested, undefined);
         yield* agent.client.sessionUpdate({
@@ -931,6 +940,14 @@ const program = Effect.gen(function* () {
       }
       beginAcpMockPrompt(cancelledSessions, requestedSessionId);
       promptCount += 1;
+      if (parkPromptMeta !== undefined) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: { sessionUpdate: "session_info_update", _meta: parkPromptMeta },
+        });
+        yield* Deferred.await(parkedPromptCancelled);
+        return yield* finishPrompt(requestedSessionId, "cancelled");
+      }
       if (idleError !== undefined && promptCount === 1) {
         const toolCallId = "tool-call-idle-error-1";
         writeJsonRpcNotification("session/update", {
