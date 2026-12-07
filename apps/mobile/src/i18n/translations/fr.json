@@ -7371,6 +7371,7 @@
   "f1b60a28c714227b": "Ce navigateur ne peut pas décoder le flux Android (WebCodecs indisponible).",
   "65dacd78e64ee408": "Ce navigateur ne peut pas décoder le flux de cet appareil (WebCodecs indisponible).",
   "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
+  "3945bcdfea44d57c": "T3 Connect est peut-être lent en ce moment, ou votre réseau le bloque peut-être. Réessayez dans quelques minutes ou essayez un autre réseau.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "43f8b64a91308514": "URL Git",

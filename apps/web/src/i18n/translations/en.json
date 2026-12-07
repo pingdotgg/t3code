@@ -2871,6 +2871,7 @@
   "f1b60a28c714227b": "This browser cannot decode the Android stream (WebCodecs unavailable).",
   "65dacd78e64ee408": "This browser cannot decode this device's stream (WebCodecs unavailable).",
   "d3136d981487784d": "Your DNS or firewall may be blocking T3 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "3945bcdfea44d57c": "T3 Connect may be slow right now, or your network may be blocking it. Try again in a few minutes, or try another network.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
   "94bf1f38fc8b649e": [["host"], " did not confirm the message within 60 seconds."],
   "43f8b64a91308514": "Git URL",

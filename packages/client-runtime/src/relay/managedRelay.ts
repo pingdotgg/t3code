@@ -49,7 +49,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { msg } from "gt-i18n";
-import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
+import { NETWORK_BLOCKING_HINT, RELAY_TIMEOUT_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
 
@@ -172,7 +172,7 @@ export class ManagedRelayRequestTimeoutError extends Schema.TaggedError<ManagedR
   }
 
   get i18nMessage(): MarkedText {
-    return [REQUEST_TIMED_OUT_TEXT[this.activity], NETWORK_BLOCKING_HINT];
+    return [REQUEST_TIMED_OUT_TEXT[this.activity], RELAY_TIMEOUT_HINT];
   }
 }
 

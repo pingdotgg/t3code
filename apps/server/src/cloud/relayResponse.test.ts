@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -37,6 +38,14 @@ it("reports a transport failure category without exposing request or cause detai
   expect(error.message).toContain("network connection");
   expect(error.message).not.toContain("relay.example.test");
   expect(error.message).not.toContain("private");
+  expect(shouldRetryRelayRequest(error)).toBe(true);
+});
+
+it("reports a relay request that timed out as a timeout, not an unexpected response", () => {
+  const error = relayRequestError(new Cause.TimeoutError());
+
+  expect(error.message).toContain("did not respond in time");
+  expect(error.message).not.toContain("unexpected response");
   expect(shouldRetryRelayRequest(error)).toBe(true);
 });
 
