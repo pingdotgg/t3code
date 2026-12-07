@@ -8,6 +8,7 @@ import {
 import { isShownUnderParent, movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as React from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -699,24 +700,32 @@ export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
   };
 }
 
-/** Whether the current modifier combination, including none, has been held unchanged for `delayMs`. */
-function createModifierHoldStore(delayMs: number): ClockStore<boolean> {
+/** Whether the selected modifier state has been held unchanged for `delayMs`. */
+function createModifierHoldStore(
+  delayMs: number,
+  select: () => unknown = shortcutModifierStore.getSnapshot,
+): ClockStore<boolean> {
   const listeners = new Set<() => void>();
   let held = false;
   let stopDeadline = () => {};
   let stopModifiers: (() => void) | null = null;
+  let selected: unknown;
 
   const setHeld = (next: boolean) => {
     if (held === next) return;
     held = next;
     for (const listener of listeners) listener();
   };
-  const onModifiersChange = () => {
+  const updateDeadline = () => {
+    selected = select();
     stopDeadline();
     const deadline = deadlineStore(deadlineAfter(delayMs));
     stopDeadline = deadline.subscribe(() => setHeld(true));
     // A deadline another subscriber already passed never notifies a late joiner.
     setHeld(deadline.getSnapshot());
+  };
+  const onModifiersChange = () => {
+    if (select() !== selected) updateDeadline();
   };
 
   return {
@@ -724,7 +733,7 @@ function createModifierHoldStore(delayMs: number): ClockStore<boolean> {
       listeners.add(listener);
       if (stopModifiers === null) {
         stopModifiers = shortcutModifierStore.subscribe(onModifiersChange);
-        onModifiersChange();
+        updateDeadline();
       }
       return () => {
         listeners.delete(listener);
@@ -741,6 +750,10 @@ function createModifierHoldStore(delayMs: number): ClockStore<boolean> {
 }
 
 const threadJumpModifierHold = createModifierHoldStore(THREAD_JUMP_HINT_SHOW_DELAY_MS);
+const workingJumpModifierHold = createModifierHoldStore(THREAD_JUMP_HINT_SHOW_DELAY_MS, () => {
+  const { metaKey } = shortcutModifierStore.getSnapshot();
+  return metaKey;
+});
 
 function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
   const unsubscribeHold = threadJumpModifierHold.subscribe(listener);
@@ -778,6 +791,35 @@ export function useThreadJumpHintsVisible(
         context: threadShortcutContext(routeThreadRef),
       }),
   );
+}
+
+function subscribeToWorkingJumpHintInputs(listener: () => void): () => void {
+  const unsubscribeHold = workingJumpModifierHold.subscribe(listener);
+  const unsubscribeModifiers = shortcutModifierStore.subscribe(listener);
+  const unsubscribeFocus = subscribeToTerminalFocusChanges(listener);
+  const unsubscribeModelPicker = subscribeToModelPickerVisibility(listener);
+  return () => {
+    unsubscribeHold();
+    unsubscribeModifiers();
+    unsubscribeFocus();
+    unsubscribeModelPicker();
+  };
+}
+
+export function useWorkingJumpHintsVisible(enabled: boolean): boolean {
+  return React.useSyncExternalStore(subscribeToWorkingJumpHintInputs, () => {
+    const { metaKey, shiftKey, altKey } = shortcutModifierStore.getSnapshot();
+    return (
+      enabled &&
+      workingJumpModifierHold.getSnapshot() &&
+      metaKey &&
+      !shiftKey &&
+      !altKey &&
+      isMacPlatform(navigator.platform) &&
+      !isTerminalFocused() &&
+      !isModelPickerOpen()
+    );
+  });
 }
 
 export function resolveThreadLastVisitedAt(

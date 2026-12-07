@@ -70,8 +70,8 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
-    { key: "ctrl+1", command: "thread.jumpWorking.1", when: "isMac" },
-    { key: "ctrl+2", command: "thread.jumpWorking.2", when: "isMac" },
+    { key: "cmd+ctrl+1", command: "thread.jumpWorking.1", when: "isMac" },
+    { key: "cmd+ctrl+2", command: "thread.jumpWorking.2", when: "isMac" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -331,6 +331,8 @@ describe("sidebar numbered jumps", () => {
     await expect.element(workingIcons.nth(1)).toHaveAccessibleName("Thread 1, web");
     await expect.element(projects).not.toBeInTheDocument();
     const stripElement = strip.element();
+    const header = stripElement.parentElement!;
+    header.style.width = "240px";
     const stripBounds = stripElement.getBoundingClientRect();
     const searchBounds = search.element().getBoundingClientRect();
     const pencilBounds = screen
@@ -343,14 +345,41 @@ describe("sidebar numbered jumps", () => {
     expect(stripBounds.right).toBeLessThanOrEqual(pencilBounds.left);
     expect(stripElement.scrollWidth).toBeGreaterThan(stripElement.clientWidth);
 
+    header.style.width = "365px";
+    expect(stripElement.scrollWidth).toBe(stripElement.clientWidth);
+    header.style.removeProperty("width");
+
+    {
+      using _timers = fakeTimers();
+      await userEvent.keyboard("{Meta>}");
+      expect(strip.element().querySelector("kbd")).toBeNull();
+      await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
+      const firstRow = workingIcons.nth(0).element();
+      expect(strip.element().getBoundingClientRect().top).toBeGreaterThan(searchBounds.bottom);
+      expect(firstRow.textContent).toMatch(/webThread 2⌃⌘1$/);
+      expect(workingIcons.nth(1).element().textContent).toMatch(/webThread 1⌃⌘2$/);
+
+      await userEvent.keyboard("{Control>}");
+      expect(workingIcons.nth(0).element()).toBe(firstRow);
+      await userEvent.keyboard("{/Control}");
+      await userEvent.click(workingIcons.nth(0).getByText("Thread 2", { exact: true }), {
+        modifiers: ["Meta"],
+      });
+      await userEvent.keyboard("{/Meta}");
+      expect(strip.element().querySelector("kbd")).toBeNull();
+    }
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${newer.id}`),
+    );
+
     await workingIcons.nth(1).click();
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${older.id}`),
     );
 
     for (const [keys, target] of [
-      ["{Control>}1{/Control}", newer],
-      ["{Control>}2{/Control}", older],
+      ["{Meta>}{Control>}1{/Control}{/Meta}", newer],
+      ["{Meta>}{Control>}2{/Control}{/Meta}", older],
       ["{Meta>}1{/Meta}", inbox],
     ] as const) {
       await userEvent.keyboard(keys);

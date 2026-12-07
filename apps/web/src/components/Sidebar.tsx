@@ -3151,40 +3151,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
-              workingThreadIcons={
+              keybindings={keybindings}
+              routeThreadRef={routeThreadRef}
+              workingThreads={
                 !isSearchingThreads &&
                 !projectScopeMenuState.open &&
-                scopedProjectGroups.length === 0 &&
-                workingThreads.length > 0
+                scopedProjectGroups.length === 0
                   ? workingThreads.map((thread) => {
                       const ref = scopeThreadRef(thread.environmentId, thread.id);
                       const key = scopedThreadKey(ref);
                       const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
                       const project = projectByKey.get(projectKey);
+                      const projectName = projectDisplayNameByKey.get(projectKey) ?? null;
                       const isActive = routeRowThreadKey === key;
                       const { label, current } = resolveSidebarRowAccessibility({
                         title: thread.title,
                         statusLabel: null,
-                        projectDisplayName: projectDisplayNameByKey.get(projectKey) ?? null,
+                        projectDisplayName: projectName,
                         isActive,
                       });
-                      return (
-                        <SidebarHeaderIconButton
-                          key={key}
-                          label={label}
-                          aria-current={current}
-                          isActive={isActive}
-                          onClick={() => void navigateToThread(ref)}
-                        >
-                          {project ? (
-                            <ProjectFavicon project={project} className="size-3.5 shrink-0" />
-                          ) : (
-                            <FolderCodeIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                          )}
-                        </SidebarHeaderIconButton>
-                      );
+                      return {
+                        key,
+                        label,
+                        current,
+                        projectName,
+                        title: thread.title,
+                        onSelect: () => void navigateToThread(ref),
+                        icon: project ? (
+                          <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+                        ) : (
+                          <FolderCodeIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                        ),
+                      };
                     })
-                  : null
+                  : []
               }
               projectScope={
                 <Combobox

@@ -1,6 +1,11 @@
 import { useGT } from "gt-react";
 import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
+  WORKING_THREAD_JUMP_KEYBINDING_COMMANDS,
+  type ResolvedKeybindingsConfig,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -9,14 +14,29 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { threadShortcutContext, useWorkingJumpHintsVisible } from "../Sidebar.logic";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+interface WorkingThreadHeaderItem {
+  key: string;
+  label: string;
+  current: "page" | undefined;
+  projectName: string | null;
+  title: string;
+  icon: ReactNode;
+  onSelect: () => void;
+}
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
-  workingThreadIcons: ReactNode;
+  workingThreads: WorkingThreadHeaderItem[];
+  keybindings: ResolvedKeybindingsConfig;
+  routeThreadRef: ScopedThreadRef | null;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -35,7 +55,9 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
-  workingThreadIcons,
+  workingThreads,
+  keybindings,
+  routeThreadRef,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -51,6 +73,10 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const showWorkingJumpHints = useWorkingJumpHintsVisible(workingThreads.length > 0);
+  const shortcutOptions = showWorkingJumpHints
+    ? { context: threadShortcutContext(routeThreadRef) }
+    : undefined;
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -59,8 +85,8 @@ export function SidebarThreadHeader({
     : gt("New thread");
 
   return (
-    <div className="flex items-center gap-1">
-      <div className="flex h-8 min-w-22 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+    <div className={cn("flex items-center gap-1", showWorkingJumpHints && "flex-wrap")}>
+      <div className="flex h-8 min-w-24 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={searchInputRef}
@@ -99,19 +125,67 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      {workingThreadIcons ? (
+      {workingThreads.length > 0 ? (
         <div
           role="group"
           aria-label={gt("Working", { $context: "sidebar section" })}
-          className="flex min-w-0 max-w-[130px] items-center gap-0.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
+          className={cn(
+            "scrollbar-gutter-both flex min-w-0 gap-0.5",
+            showWorkingJumpHints
+              ? "order-2 max-h-[40vh] w-full flex-col overflow-y-auto overscroll-y-contain"
+              : "items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
+          )}
         >
-          {workingThreadIcons}
+          {workingThreads.map(
+            ({ key, label, current, projectName, title, icon, onSelect }, index) => {
+              const shortcut = showWorkingJumpHints
+                ? shortcutLabelForCommand(
+                    keybindings,
+                    WORKING_THREAD_JUMP_KEYBINDING_COMMANDS[index] ?? null,
+                    shortcutOptions,
+                  )
+                : null;
+              return (
+                <SharedTooltipTrigger
+                  key={key}
+                  label={label}
+                  render={
+                    <SidebarMenuButton
+                      type="button"
+                      size={showWorkingJumpHints ? "sm" : "icon"}
+                      aria-label={label}
+                      aria-current={current}
+                      isActive={current !== undefined}
+                      onClick={onSelect}
+                      className={cn("shrink-0", !showWorkingJumpHints && "size-7")}
+                    />
+                  }
+                >
+                  {icon}
+                  {showWorkingJumpHints && projectName ? (
+                    <span className="max-w-[38%] shrink-0 truncate font-normal text-sidebar-muted-foreground">
+                      {projectName}
+                    </span>
+                  ) : null}
+                  {showWorkingJumpHints ? (
+                    <span className="min-w-0 flex-1 truncate text-sidebar-foreground">{title}</span>
+                  ) : null}
+                  {shortcut ? (
+                    <Kbd aria-hidden className="shrink-0">
+                      {shortcut}
+                    </Kbd>
+                  ) : null}
+                </SharedTooltipTrigger>
+              );
+            },
+          )}
         </div>
       ) : hasProjects ? (
         projectScope
       ) : null}
       <SidebarHeaderIconButton
         label={gt("New thread")}
+        className="order-1"
         tooltip={
           showNewThreadInProjectHint ? (
             <span className="flex flex-col gap-0.5">

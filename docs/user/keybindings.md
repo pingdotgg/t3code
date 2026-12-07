@@ -36,6 +36,10 @@ environment. Rebind **Composer: Toggle Sol / Opus** in Keybindings.
 
 Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
 
+## Jump to a working thread
+
+On macOS, hold `Cmd` to see working threads below sidebar search. Use `Cmd+Ctrl+1` through `Cmd+Ctrl+9` to open the corresponding thread, or click its row.
+
 ## Find
 
 - **Current thread** (`chat.find`, default `mod+f` outside terminals/previews): Searches all messages and plans in the thread (requires an up-to-date server). Use `Enter` / `Shift+Enter` to step through matches and `Esc` to close.

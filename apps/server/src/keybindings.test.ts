@@ -261,7 +261,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         yield* writeKeybindingsConfig(keybindingsConfigPath, [
           { key: "mod+shift+y", command: "terminal.toggle" },
           { key: "mod+shift+r", command: "script.run-tests.run" },
-          { key: "ctrl+1", command: "script.custom-working.run" },
+          { key: "cmd+ctrl+1", command: "script.custom-working.run" },
           { key: "mod+shift+b", command: "script.custom-panel.run" },
           {
             key: "mod+shift+b",
@@ -291,7 +291,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const configState = yield* keybindings.loadConfigState;
         assert.deepEqual(
           configState.keybindings
-            .filter((entry) => entry.shortcut.key === "1" && entry.shortcut.ctrlKey)
+            .filter(
+              (entry) =>
+                entry.shortcut.key === "1" && entry.shortcut.metaKey && entry.shortcut.ctrlKey,
+            )
             .map((entry) => entry.command),
           ["thread.jumpWorking.1", "script.custom-working.run"],
         );
@@ -302,6 +305,44 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           ["threadPanel.toggle", "script.custom-panel.run", "script.custom-composer.run"],
         );
       }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("replaces persisted Working defaults once and keeps custom Working shortcuts", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const oldDefault = {
+        key: "ctrl+1",
+        command: "thread.jumpWorking.1",
+        when: "!terminalFocus && !modelPickerOpen && isDesktop && isMac",
+      } as const;
+      const customized = { key: "alt+2", command: "thread.jumpWorking.2" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [oldDefault, customized]);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter(
+          (rule) => rule.command === oldDefault.command || rule.command === customized.command,
+        ),
+        [
+          {
+            key: "cmd+ctrl+1",
+            command: "thread.jumpWorking.1",
+            when: "!terminalFocus && !modelPickerOpen && isMac",
+          },
+          customized,
+        ],
+      );
+
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [oldDefault, customized]);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const restored = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        restored.filter((rule) => rule.command === oldDefault.command),
+        [oldDefault],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
   );
 
   it.effect("adds a late default to an existing command once", () =>

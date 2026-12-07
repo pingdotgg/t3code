@@ -9,6 +9,7 @@ import {
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
   ServerConfigIssue,
+  WORKING_THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
@@ -131,6 +132,24 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     },
   },
 ];
+
+const WORKING_THREAD_JUMP_MIGRATION = "thread.jumpWorking:cmd+ctrl+number";
+const DEFAULT_KEYBINDING_MIGRATION_IDS = [
+  WORKING_THREAD_JUMP_MIGRATION,
+  ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+];
+
+const workingThreadJumpReplacements = new Map(
+  WORKING_THREAD_JUMP_KEYBINDING_COMMANDS.flatMap((command, index) => {
+    const replacement = DEFAULT_KEYBINDINGS.find((rule) => rule.command === command);
+    const previous = {
+      key: `ctrl+${index + 1}`,
+      command,
+      when: "!terminalFocus && !modelPickerOpen && isDesktop && isMac",
+    };
+    return replacement ? [[keybindingRuleIdentity(previous), replacement] as const] : [];
+  }),
+);
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
@@ -496,10 +515,10 @@ const make = Effect.gen(function* () {
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (pendingLateDefaults.length > 0) {
+        if (DEFAULT_KEYBINDING_MIGRATION_IDS.some((id) => !appliedMigrationIds.has(id))) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
-            ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+            ...DEFAULT_KEYBINDING_MIGRATION_IDS,
           ]);
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
@@ -518,7 +537,21 @@ const make = Effect.gen(function* () {
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
-      const customConfig = runtimeConfig.keybindings;
+      const migrateWorkingJumps = !appliedMigrationIds.has(WORKING_THREAD_JUMP_MIGRATION);
+      let replacedWorkingJumps = false;
+      const customConfig = migrateWorkingJumps
+        ? runtimeConfig.keybindings.map((rule) => {
+            const replacement = workingThreadJumpReplacements.get(keybindingRuleIdentity(rule));
+            if (!replacement) return rule;
+            if (
+              runtimeConfig.keybindings.some((entry) => hasSameShortcutContext(entry, replacement))
+            ) {
+              return rule;
+            }
+            replacedWorkingJumps = true;
+            return replacement;
+          })
+        : runtimeConfig.keybindings;
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
@@ -592,16 +625,17 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
+      if (defaultsToAppend.length > 0 || replacedWorkingJumps) {
         yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
       );
-      if (settledLateDefaults.length > 0) {
+      if (settledLateDefaults.length > 0 || migrateWorkingJumps) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
           ...settledLateDefaults.map((late) => late.id),
+          ...(migrateWorkingJumps ? [WORKING_THREAD_JUMP_MIGRATION] : []),
         ]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);

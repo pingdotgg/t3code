@@ -418,20 +418,26 @@ describe("thread navigation helpers", () => {
     );
   });
 
-  it("reserves Ctrl+number for Working on macOS desktop outside the terminal and model picker", () => {
-    const input = event({ key: "9", ctrlKey: true });
+  it("reserves Cmd+Ctrl+number for Working on macOS web and desktop outside the terminal and model picker", () => {
+    const input = event({ key: "9", code: "Digit9", metaKey: true, ctrlKey: true });
     for (const { platform, context, command } of [
       { platform: "MacIntel", context: { isDesktop: true }, command: "thread.jumpWorking.9" },
-      { platform: "MacIntel", context: { isDesktop: false }, command: null },
+      { platform: "MacIntel", context: { isDesktop: false }, command: "thread.jumpWorking.9" },
       { platform: "MacIntel", context: { isDesktop: true, terminalFocus: true }, command: null },
       { platform: "MacIntel", context: { isDesktop: true, modelPickerOpen: true }, command: null },
-      { platform: "Linux", context: { isDesktop: true }, command: "thread.jump.9" },
+      { platform: "Linux", context: { isDesktop: true }, command: null },
     ]) {
       assert.strictEqual(
         resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context }),
         command,
       );
     }
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "9", ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: true },
+      }),
+    );
   });
 });
 
