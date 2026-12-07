@@ -23913,5 +23913,9 @@
         "other": ["Importera ", ["count"], " projekt och deras trådar"]
       }
     ]
-  ]
+  ],
+  "b6b373dd217d8ca9": "Fråga i sidochatt",
+  "00599d4c3d46849e": "Sök i filen",
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön."
 }

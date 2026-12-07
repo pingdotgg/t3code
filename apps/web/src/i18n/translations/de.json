@@ -24125,5 +24125,9 @@
         "other": [["count"], " Projekte mit ihren Threads importieren"]
       }
     ]
-  ]
+  ],
+  "b6b373dd217d8ca9": "Im Nebenchat fragen",
+  "00599d4c3d46849e": "In Datei suchen",
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
 }
