@@ -7,6 +7,7 @@ import {
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { splitPromptIntoComposerSegments } from "../../composer-editor-mentions";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isMacPlatform } from "../../lib/utils";
 import {
@@ -133,6 +134,35 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
+});
+
+it("keeps a file chip that ends the prompt before a full stop when stashed", async () => {
+  const target = DraftId.make("stash-chip-full-stop");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Review [package.json](package.json)." };
+  await using _screen = await render(<Harness input={queuedEditInput(target, promptRef)} />);
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Review [package.json](package.json). ",
+    ]);
+  });
+  expect(
+    splitPromptIntoComposerSegments(usePromptStashStore.getState().entries[0]!.prompt),
+  ).toContainEqual({
+    type: "mention",
+    path: "package.json",
+    source: "[package.json](package.json)",
+  });
 });
 
 function RestoreHarness({ input }: { input: StashInput }) {
