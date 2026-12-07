@@ -1,7 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  PLANA_DEFAULT_CLIENT_SETTINGS,
   ProviderInstanceId,
+  type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -15,6 +15,17 @@ vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({ persistence: persistenceMocks }),
 }));
 
+const server = vi.hoisted(() => ({
+  policy: null as unknown as import("effect/reactivity").Atom.Writable<
+    ManagedPolicySummary | undefined
+  >,
+}));
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  server.policy = Atom.make<ManagedPolicySummary | undefined>(undefined);
+  return { ...(await importOriginal()), globalManagedPolicyAtom: server.policy };
+});
+
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
@@ -26,6 +37,7 @@ import {
   prepareModelPreferencesPatch,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 beforeEach(() => {
   persistenceMocks.getClientSettings.mockReset().mockResolvedValue(null);
@@ -38,7 +50,6 @@ afterEach(() => {
 });
 
 describe("client settings hydration", () => {
-  const effectiveDefaults = { ...DEFAULT_CLIENT_SETTINGS, ...PLANA_DEFAULT_CLIENT_SETTINGS };
   const savedSettings = {
     ...DEFAULT_CLIENT_SETTINGS,
     timestampFormat: "12-hour" as const,
@@ -59,7 +70,7 @@ describe("client settings hydration", () => {
       setModelFavorites: [{ provider, model: "new", favorite: true }],
       setModelsHidden: [{ provider, model: "new", hidden: true }],
     });
-    expect(getClientSettings()).toEqual(effectiveDefaults);
+    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
     finishRead({
       ...savedSettings,
       providerModelPreferences: {
@@ -83,7 +94,7 @@ describe("client settings hydration", () => {
 
     await expect(persistClientSettingsUpdate(complete)).rejects.toBe(failure);
     expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
-    expect(getClientSettings()).toEqual(effectiveDefaults);
+    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
 
     const completedSettings = { ...savedSettings, onboardingCompletedAt };
     await expect(persistClientSettingsUpdate(complete)).resolves.toEqual(completedSettings);
@@ -107,7 +118,7 @@ describe("client settings hydration", () => {
 
     const hydration = ensureClientSettingsHydrated();
     persistClientSettingsPatch({ wordWrap: false });
-    expect(getClientSettings()).toEqual(effectiveDefaults);
+    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
     expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
 
     finishRead(savedSettings);
@@ -257,6 +268,11 @@ it("keeps an explicitly chosen built-in default value across reload in the Plana
       },
     }),
   );
+  appAtomRegistry.set(server.policy, {
+    organization: "Plana",
+    lockedSettings: [],
+    ui: { shell: "plana" },
+  });
   try {
     let durable = DEFAULT_CLIENT_SETTINGS;
     persistenceMocks.getClientSettings.mockImplementation(async () => durable);
@@ -275,6 +291,7 @@ it("keeps an explicitly chosen built-in default value across reload in the Plana
     await ensureClientSettingsHydrated();
     expect(getClientSettings().language).toBe("en");
   } finally {
+    appAtomRegistry.set(server.policy, undefined);
     vi.unstubAllGlobals();
   }
 });

@@ -159,12 +159,12 @@ export function createInitialPolicyDraft(
   activePolicy: ManagedPolicySummary | undefined,
 ): PolicyAdminDraft {
   // A brand-new policy starts as Plana's; an existing one keeps what it says.
-  const shell = activePolicy === undefined ? "plana" : resolveUiShell(activePolicy.ui);
+  const ui = activePolicy === undefined ? { shell: "plana" as const } : activePolicy.ui;
   return {
     organization: activePolicy?.organization ?? "Plana",
     supportUrl: activePolicy?.supportUrl ?? "",
-    shell,
-    hidden: [...effectiveHiddenSurfaces(activePolicy?.ui)],
+    shell: resolveUiShell(ui),
+    hidden: [...effectiveHiddenSurfaces(ui)],
     maxRuntimeMode: activePolicy?.limits?.maxRuntimeMode ?? "",
     telemetryAllowed: activePolicy?.limits?.telemetry !== false,
     connectAllowed: activePolicy?.limits?.connect !== false,
