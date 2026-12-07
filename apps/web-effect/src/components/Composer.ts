@@ -8628,7 +8628,13 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (finishes ? toggleVoice($) : $.model),
       );
     },
-    DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
+    DeletedStash: ($, { id }) => {
+      const step = $.run(RemoveStash.make({ id }));
+      // apps/web's deleteStashEntry: removing the last entry closes the drawer.
+      return $.model.panel === "stash" && $.model.stash.every((entry) => entry.id === id)
+        ? step.evolve({ panel: "none", stashHighlight: null })
+        : step;
+    },
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) =>
       $.model.voice === "idle" && questionBlocksVoice($) ? $.model : toggleVoice($),

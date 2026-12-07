@@ -2384,3 +2384,37 @@ it("a file added after another landed goes after its chip, not inside it", () =>
   );
   assert.match(s.current.model.draft, /^see \[notes\.txt\]\([^)]+\) \[more\.txt\]\([^)]+\) $/);
 });
+
+it("deleting the last stashed prompt closes the drawer, as apps/web", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  const entry = (id: string) => ({
+    id,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    text: id,
+    attachments: [],
+    previews: {},
+    imageBytes: {},
+  });
+  s.send(
+    ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [entry("a"), entry("b")] }),
+  );
+  settle();
+  s.send(ComposerMessage.ToggledStash());
+  assert.strictEqual(s.current.model.panel, "stash");
+  s.send(ComposerMessage.DeletedStash({ id: "a" }));
+  settle();
+  assert.strictEqual(s.current.model.panel, "stash");
+  s.send(ComposerMessage.StoredStash({ entries: [entry("b")] }));
+  s.send(ComposerMessage.DeletedStash({ id: "b" }));
+  settle();
+  assert.strictEqual(s.current.model.panel, "none");
+});
