@@ -333,6 +333,7 @@ function AssigneeChoices(props: {
   );
   const searching =
     trimmed.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const error = known.error ?? (current ? searched.error : null);
   return (
     <>
       <MenuSearchInput
@@ -364,7 +365,7 @@ function AssigneeChoices(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {visible.length === 0 && !known.isPending && known.error !== null ? (
+        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
           <MenuItem disabled>
             <T>The people could not be read</T>
           </MenuItem>
