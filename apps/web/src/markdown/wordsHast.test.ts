@@ -160,6 +160,19 @@ describe("wordsHast", () => {
     expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
   });
 
+  it("drops the line ending right after a raw HTML <pre>, as an HTML parser does", () => {
+    const preText = (markdown: string) => {
+      const pre = wordsHast(markdown, ASSISTANT).children.find(
+        (node): node is Element => node.type === "element" && node.tagName === "pre",
+      );
+      return pre?.children.map((node) => (node.type === "text" ? node.value : "")).join("");
+    };
+    expect(preText("<pre>\n$ npm install\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
+    expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
+  });
+
   it("shows raw HTML as its text when asked", () => {
     expect(wordsHtml("a <b>x</b> and <https://a.dev>", { escapeHtml: true })).toBe(
       '<p dir="ltr">a &#x3C;b>x&#x3C;/b> and <a href="https://a.dev">https://a.dev</a></p>',
