@@ -45,6 +45,8 @@ import { msg } from "gt-i18n";
 import { loadOrCreateProofKey } from "../../cloud/dpop.ts";
 import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { clearComposerDraftsEnvironment } from "../../components/composer/environmentDrafts.ts";
+import { clearIssueCommentDraftsEnvironment } from "../../components/issue/issueCommentDrafts.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
@@ -186,7 +188,14 @@ export const layerStorage = Layer.effectContext(
       // Removing an environment drops the changes still queued for it, as apps/web.
       Context.add(Persistence.EnvironmentOwnedDataCleanup, {
         clear: (environmentId) =>
-          Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+          Effect.sync(() => {
+            clearComposerDraftsEnvironment(environmentId);
+            clearIssueCommentDraftsEnvironment(environmentId);
+          }).pipe(
+            Effect.andThen(
+              Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+            ),
+          ),
       }),
     );
   }),
