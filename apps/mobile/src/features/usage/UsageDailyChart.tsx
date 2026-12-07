@@ -25,17 +25,15 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
           key={day.day}
           style={[styles.day, { height: max === 0 ? 0 : (day.total / max) * height }]}
         >
-          {day.values.map((entry) =>
-            entry.value === 0 ? null : (
-              <View
-                key={entry.provider}
-                style={{
-                  height: (entry.value / max) * height,
-                  backgroundColor: colors[entry.provider],
-                }}
-              />
-            ),
-          )}
+          {day.values.map((entry) => (
+            <View
+              key={entry.provider}
+              style={{
+                height: (entry.value / max) * height,
+                backgroundColor: colors[entry.provider],
+              }}
+            />
+          ))}
         </View>
       ))}
     </View>

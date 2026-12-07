@@ -16,12 +16,15 @@ export interface UsageDailyChartProps {
 export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
   const colors = useProviderColors();
 
+  // A day with no usage keeps one empty point, so it keeps its slot on the axis.
   const data: ChartDataPoint[] = buildChartDays(days, daily, metric).flatMap((day) =>
-    day.values.map((entry) => ({
-      x: day.day,
-      y: entry.value,
-      color: colors[entry.provider],
-    })),
+    day.values.length === 0
+      ? [{ x: day.day, y: 0, color: colors.claude }]
+      : day.values.map((entry) => ({
+          x: day.day,
+          y: entry.value,
+          color: colors[entry.provider],
+        })),
   );
 
   return (

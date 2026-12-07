@@ -7,6 +7,7 @@ export type UsageChartMetric = "cost" | "tokens";
 
 export interface UsageChartDay {
   readonly day: string;
+  /** Providers with usage that day, in `PROVIDER_ORDER`. */
   readonly values: readonly { readonly provider: UsageProviderKind; readonly value: number }[];
   readonly total: number;
 }
@@ -19,10 +20,10 @@ export function buildChartDays(
   const byDay = new Map(daily.map((totals) => [totals.day, totals]));
   return days.map((day) => {
     const totals = byDay.get(day);
-    const values = PROVIDER_ORDER.map((provider) => {
+    const values = PROVIDER_ORDER.flatMap((provider) => {
       const entry = totals?.byProvider.get(provider);
       const value = entry === undefined ? 0 : metric === "cost" ? entry.costUsd : entry.totalTokens;
-      return { provider, value };
+      return value === 0 ? [] : [{ provider, value }];
     });
     return {
       day,

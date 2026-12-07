@@ -14,6 +14,7 @@ import {
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
+import type { UsageSummaryInput } from "@t3tools/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -35,7 +36,7 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { memo, use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -151,7 +152,7 @@ function UsageScreen(props: {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
+  const { environments, selectedEnvironments, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     !headerOnly,
@@ -160,10 +161,6 @@ function UsageScreen(props: {
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
-  );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
   );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
@@ -176,32 +173,10 @@ function UsageScreen(props: {
     })),
   );
 
-  const days = enumerateDays(window.sinceDay, window.untilDay);
-  const chartDays =
-    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-      ? enumerateHourStarts(window.sinceTime, window.untilTime)
-      : days;
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
-    : merged.daily;
-
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
-  const progress = usageProgress(
-    selectedEnvironments,
-    {
-      refreshing: refreshingUsage,
-      providerLabel,
-    },
-    m,
-  );
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
@@ -226,18 +201,6 @@ function UsageScreen(props: {
       setRefreshingUsage(false);
     });
   };
-
-  const chart = {
-    merged,
-    days: chartDays,
-    daily: chartTotals,
-    metric,
-    sinceDay: window.sinceDay,
-    untilDay: window.untilDay,
-    isPast24Hours,
-    timeZone: window.timeZone,
-  };
-  const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
   const environmentMenu = {
@@ -347,85 +310,15 @@ function UsageScreen(props: {
                     />
                   )}
                   <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
-                  {merged.duplicateSources.length > 0 ? (
-                    <Text className="text-sm text-foreground-muted">
-                      <T>
-                        Counted once across environments sharing a transcript directory:{" "}
-                        <Var>{merged.duplicateSources.join(", ")}</Var>
-                      </T>
-                    </Text>
-                  ) : null}
-                  {isPending ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
-                  ) : selectedEnvironments.length === 0 ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      {environments.length === 0
-                        ? gt`Connect an environment to see usage.`
-                        : gt`Select an environment to see usage.`}
-                    </Text>
-                  ) : !canReadDiagnostics ? (
-                    <View className="gap-2 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                        >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : (
-                    <>
-                      {sourceMessages.map((message) => (
-                        <Text key={message} className="text-sm text-foreground-muted">
-                          {message}
-                        </Text>
-                      ))}
-                      <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
-                        {wide ? (
-                          <View className="flex-row gap-6">
-                            <View className="w-72 gap-6">
-                              <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
-                                <UsageSummary merged={merged} metric={metric} />
-                              </View>
-                              {providers}
-                            </View>
-                            <View className="min-w-0 flex-1">
-                              <ChartCard
-                                {...chart}
-                                height={WIDE_CHART_HEIGHT}
-                                fill
-                                title={
-                                  isPast24Hours
-                                    ? metric === "cost"
-                                      ? gt`Hourly cost`
-                                      : gt`Hourly processed tokens`
-                                    : metric === "cost"
-                                      ? gt`Daily cost`
-                                      : gt`Daily processed tokens`
-                                }
-                              />
-                            </View>
-                          </View>
-                        ) : (
-                          <>
-                            <ChartCard {...chart} height={CHART_HEIGHT} />
-                            {providers}
-                          </>
-                        )}
-                        <TotalsSection
-                          merged={merged}
-                          isPast24Hours={isPast24Hours}
-                          columns={width >= 900 ? 6 : wide ? 3 : 2}
-                        />
-                        <CostSection merged={merged} wide={wide} />
-                        <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
-                      </UsageUpdating>
-                    </>
-                  )}
+                  <UsagePeriodPanes
+                    days={windowDays}
+                    window={window}
+                    selectedEnvironmentIds={selectedEnvironmentIds}
+                    environmentCount={environments.length}
+                    metric={metric}
+                    refreshing={refreshingUsage}
+                    width={width}
+                  />
                 </>
               )}
             </Animated.View>
@@ -435,6 +328,193 @@ function UsageScreen(props: {
     </SettingsScreen>
   );
 }
+
+interface UsagePeriod {
+  readonly days: number;
+  readonly window: UsageSummaryInput;
+}
+
+interface UsagePeriodProps {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  /** Every environment, selected or not. */
+  readonly environmentCount: number;
+  readonly metric: UsageChartMetric;
+  readonly refreshing: boolean;
+  readonly width: number;
+}
+
+/**
+ * Keeps each period opened in this visit mounted, with only the selected one shown, so going
+ * back to a period redraws nothing. A period's window changes when it is picked or refreshed.
+ */
+function UsagePeriodPanes(props: UsagePeriod & UsagePeriodProps) {
+  const { days, window, ...shared } = props;
+  const [opened, setOpened] = useState<readonly UsagePeriod[]>([{ days, window }]);
+  let periods = opened;
+  const current = periods.find((period) => period.days === days);
+  // Picking a period again makes an equal window; keep the one its pane already has.
+  if (current === undefined || !sameUsageWindow(current.window, window)) {
+    periods = [...periods.filter((period) => period.days !== days), { days, window }];
+    setOpened(periods);
+  }
+  return periods.map((period) => (
+    <UsagePeriodPane key={period.days} {...period} {...shared} active={period.days === days} />
+  ));
+}
+
+function sameUsageWindow(a: UsageSummaryInput, b: UsageSummaryInput): boolean {
+  return (
+    a.sinceDay === b.sinceDay &&
+    a.untilDay === b.untilDay &&
+    a.timeZone === b.timeZone &&
+    a.resolution === b.resolution &&
+    a.sinceTime === b.sinceTime &&
+    a.untilTime === b.untilTime
+  );
+}
+
+const HIDDEN_PANE = { display: "none" } as const;
+
+// A hidden period skips renders and holds no usage subscription; it catches up when shown.
+const UsagePeriodPane = memo(
+  function UsagePeriodPane(props: UsagePeriod & UsagePeriodProps & { readonly active: boolean }) {
+    const { window, metric, width, active } = props;
+    const gt = useGT();
+    const m = useMessages();
+    const wide = width >= WIDE_WIDTH;
+    const isPast24Hours = props.days === 1;
+    const { merged, selectedEnvironments, isPending } = useUsage(
+      window,
+      props.selectedEnvironmentIds,
+      true,
+      active,
+    );
+    const sourceMessages = usageSourceMessages(
+      selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+      m,
+    );
+    const canReadDiagnostics = selectedEnvironments.some(
+      (environment) => environment.canReadDiagnostics,
+    );
+    const days = enumerateDays(window.sinceDay, window.untilDay);
+    const chartDays =
+      isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+        ? enumerateHourStarts(window.sinceTime, window.untilTime)
+        : days;
+    const chartTotals: readonly DailyTotals[] = isPast24Hours
+      ? merged.hourly.map((hour) => ({
+          day: hour.hourStart,
+          costUsd: hour.costUsd,
+          totalTokens: hour.totalTokens,
+          byProvider: hour.byProvider,
+        }))
+      : merged.daily;
+    const progress = usageProgress(
+      selectedEnvironments,
+      {
+        refreshing: props.refreshing,
+        providerLabel,
+      },
+      m,
+    );
+    const chart = {
+      merged,
+      days: chartDays,
+      daily: chartTotals,
+      metric,
+      sinceDay: window.sinceDay,
+      untilDay: window.untilDay,
+      isPast24Hours,
+      timeZone: window.timeZone,
+    };
+    const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
+
+    return (
+      <View className="gap-6" style={active ? undefined : HIDDEN_PANE}>
+        {merged.duplicateSources.length > 0 ? (
+          <Text className="text-sm text-foreground-muted">
+            <T>
+              Counted once across environments sharing a transcript directory:{" "}
+              <Var>{merged.duplicateSources.join(", ")}</Var>
+            </T>
+          </Text>
+        ) : null}
+        {isPending ? (
+          <Text className="py-16 text-center text-base text-foreground-muted">
+            <T>Scanning provider transcripts…</T>
+          </Text>
+        ) : selectedEnvironments.length === 0 ? (
+          <Text className="py-16 text-center text-base text-foreground-muted">
+            {props.environmentCount === 0
+              ? gt`Connect an environment to see usage.`
+              : gt`Select an environment to see usage.`}
+          </Text>
+        ) : !canReadDiagnostics ? (
+          <View className="gap-2 py-16">
+            {selectedEnvironments.map((environment) => (
+              <Text
+                key={environment.environmentId}
+                className="text-center text-base text-foreground-muted"
+              >
+                {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
+                {environment.error}
+              </Text>
+            ))}
+          </View>
+        ) : (
+          <>
+            {sourceMessages.map((message) => (
+              <Text key={message} className="text-sm text-foreground-muted">
+                {message}
+              </Text>
+            ))}
+            <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
+              {wide ? (
+                <View className="flex-row gap-6">
+                  <View className="w-72 gap-6">
+                    <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
+                      <UsageSummary merged={merged} metric={metric} />
+                    </View>
+                    {providers}
+                  </View>
+                  <View className="min-w-0 flex-1">
+                    <ChartCard
+                      {...chart}
+                      height={WIDE_CHART_HEIGHT}
+                      fill
+                      title={
+                        isPast24Hours
+                          ? metric === "cost"
+                            ? gt`Hourly cost`
+                            : gt`Hourly processed tokens`
+                          : metric === "cost"
+                            ? gt`Daily cost`
+                            : gt`Daily processed tokens`
+                      }
+                    />
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <ChartCard {...chart} height={CHART_HEIGHT} />
+                  {providers}
+                </>
+              )}
+              <TotalsSection
+                merged={merged}
+                isPast24Hours={isPast24Hours}
+                columns={width >= 900 ? 6 : wide ? 3 : 2}
+              />
+              <CostSection merged={merged} wide={wide} />
+              <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
+            </UsageUpdating>
+          </>
+        )}
+      </View>
+    );
+  },
+  (previous, next) => !previous.active && !next.active,
+);
 
 function UsageUpdating({
   dimmed,

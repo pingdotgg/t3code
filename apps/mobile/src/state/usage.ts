@@ -15,7 +15,7 @@ import {
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { mFallback, msg, useMessages } from "gt-react-native";
-import { use, useCallback, useMemo } from "react";
+import { use, useCallback, useMemo, useState } from "react";
 
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
@@ -110,6 +110,30 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
   })),
 ).pipe(Atom.withLabel("mobile-usage:environments"));
 
+function sameUsageStatuses(
+  a: readonly EnvironmentUsageStatus[],
+  b: readonly EnvironmentUsageStatus[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((status, index) => {
+      const other = b[index];
+      return (
+        other !== undefined &&
+        status.environmentId === other.environmentId &&
+        status.label === other.label &&
+        status.isPending === other.isPending &&
+        status.isConnected === other.isConnected &&
+        status.canReadDiagnostics === other.canReadDiagnostics &&
+        status.error === other.error &&
+        status.summary === other.summary &&
+        status.accessRequests.length === other.accessRequests.length &&
+        status.accessRequests.every((request, at) => request === other.accessRequests[at])
+      );
+    })
+  );
+}
+
 export interface UsageView {
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
@@ -126,6 +150,8 @@ export function useUsage(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   /** Off, it lists the environments without loading their usage. */
   load = true,
+  /** Off, it holds the last value and no subscription, like a hidden tab. */
+  visible = true,
 ): UsageView {
   const windowKey = useMemo(
     () =>
@@ -149,10 +175,19 @@ export function useUsage(
   const messages = useMessages();
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
   // Usage tab holds its last value until shown.
-  const markedEnvironments = useAtomValueWhileVisible(
+  const latestEnvironments = useAtomValueWhileVisible(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    visible && (use(NativeWorkspaceTabActivityContext)?.active ?? true),
   );
+  // Subscribing again recomputes the atom into equal statuses; keeping the earlier ones lets a
+  // period shown again skip its render.
+  const [markedEnvironments, setMarkedEnvironments] = useState(latestEnvironments);
+  if (
+    markedEnvironments !== latestEnvironments &&
+    !sameUsageStatuses(markedEnvironments, latestEnvironments)
+  ) {
+    setMarkedEnvironments(latestEnvironments);
+  }
   const environments = useMemo(
     () =>
       markedEnvironments.map((environment) =>
