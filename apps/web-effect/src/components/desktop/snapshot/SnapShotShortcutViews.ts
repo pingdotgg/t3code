@@ -49,7 +49,7 @@ export function ShortcutRecorder(
     onPress: Message.PressedRecord({ target }),
   })
     .key(`${target}-recorder`)
-    .attr("data-keybinding-capture", "")
+    .attr("data-keybinding-capture", recording ? "" : undefined)
     .attr("aria-pressed", recording ? "true" : "false")
     .attr(
       "aria-label",

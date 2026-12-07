@@ -109,9 +109,11 @@ export const platformCatalogBackend = (): CatalogBackend =>
 export const makeCatalog = Effect.fn("makeCatalog")(function* (backend: CatalogBackend) {
   const state = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
   const lock = yield* Semaphore.make(1);
-  const load = Effect.gen(function* () {
+  // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
+  // here starts from their changes and does not undo them, such as a removal record.
+  const load = Effect.fnUntraced(function* (stored: boolean) {
     const cached = yield* Ref.get(state);
-    if (Option.isSome(cached)) return cached.value;
+    if (!stored && Option.isSome(cached)) return cached.value;
     const raw = yield* backend.read.pipe(Effect.orElseSucceed(() => null));
     const catalog =
       raw === null || raw.trim() === ""
@@ -125,18 +127,19 @@ export const makeCatalog = Effect.fn("makeCatalog")(function* (backend: CatalogB
     yield* Ref.set(state, Option.some(catalog));
     return catalog;
   });
-  const read = lock.withPermits(1)(load);
+  const read = lock.withPermits(1)(load(false));
+  const readStored = lock.withPermits(1)(load(true));
   const update = (
     transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument,
     sshTunnelClaim?: string,
   ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        const next = transform(yield* load);
+        const next = transform(yield* load(true));
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(storageError));
         yield* backend.write(raw, sshTunnelClaim);
         yield* Ref.set(state, Option.some(next));
       }),
     );
-  return { read, update };
+  return { read, readStored, update };
 });

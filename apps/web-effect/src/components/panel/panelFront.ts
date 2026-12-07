@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";
+import { pullRequestPath, pullRequestTab } from "./panelSurface.ts";
 
 /** The key DiffView saves a thread's right-panel tabs under. */
 export const rightPanelStorageKey = (threadId: string) => `t3code.effect.rightPanel.${threadId}`;
@@ -21,15 +22,6 @@ export const rightPanelFrontKind = (threadId: string): Effect.Effect<string | nu
         surfaces.find((surface) => surface.id === activeId)?.kind ?? null,
     }),
   );
-
-/** A pull request tab's `path`: `host\nrepository\nnumber[\nprojectId]`. */
-export const pullRequestPath = (link: {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly projectId?: string | undefined;
-}) =>
-  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
 
 /**
  * A thread's right panel saved with the pull request in front on its Guide, as apps/web's
@@ -56,12 +48,12 @@ export const savePullRequestGuidePanel = (
   ).set({
     surfaces: [
       {
-        id: "pull-request",
+        id: pullRequestTab(link, null).id,
         kind: "pull-request",
         path: pullRequestPath(link),
         revealLine: 0,
         detailTab: "guide",
       },
     ],
-    activeId: "pull-request",
+    activeId: pullRequestTab(link, null).id,
   });
