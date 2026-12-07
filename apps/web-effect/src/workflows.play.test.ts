@@ -16,6 +16,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
 import { AppNoDeps } from "./components/App.ts";
+import { AppMessage } from "./components/app/appSchema.ts";
 import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
@@ -793,6 +794,50 @@ it.effect("leaving a workflow file with unsaved changes asks first", () =>
     // The page's addresses pin the environment they are on, as apps/web's.
     assert.strictEqual(router.location().url, "/workflows?env=local");
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect(
+  "files dropped on a thread while a workflow file is unsaved are attached on Leave",
+  () => {
+    const history = Router.memoryHistory("/workflows");
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const thread = HtmlLocator.role("button", { name: /^Try Effect UI/ });
+      const button = (name: string) => HtmlLocator.role("button", { name });
+      yield* play.click(button("Definitions"));
+      yield* play.click(button("New file"));
+      yield* play.type(HtmlLocator.label("File name"), "draft.ts");
+      yield* play.click(button("Create"));
+      yield* play.expect(HtmlLocator.label("Source of draft.ts")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /^Toggle main sidebar/ }));
+
+      yield* play.drop(thread, {
+        files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+      });
+      yield* play
+        .expect(Locator.text("Leave without saving? Your changes to this file are lost."))
+        .toExist();
+      yield* play.click(button("Leave"));
+      yield* play.expect(HtmlLocator.label("Source of draft.ts")).toBeAbsent();
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      // The drop's files reach the thread's composer.
+      yield* play.expect(Locator.text("notes.txt")).toExist();
+      // Nothing of the drop is left in the address, nor in what Settings returns to.
+      assert.strictEqual(router.location().hash, "");
+      yield* play.click(button("Settings"));
+      yield* play.click(button("Close settings"));
+      play.root.send(AppMessage.RequestedCloseAppModal());
+      yield* play.expect(button("Close settings")).toBeAbsent();
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.strictEqual(router.location().hash, "");
+      assert.isFalse(history.entries().some((entry) => entry.includes("#")));
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith({ url: "/workflows", history }, TestMediaQueries.layer),
+      ),
+    );
+  },
 );
 
 it.effect("shows usage totals, switches metrics, opens a model, and lists limits", () =>
