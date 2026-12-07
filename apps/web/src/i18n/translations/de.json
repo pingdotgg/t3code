@@ -9546,10 +9546,6 @@
   "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
-  "0cebac0a2a6bdc99": "iPhone und iPad",
-  "d797c9687a256a50": "Verbinde dich von deinem Smartphone oder Tablet mit deinem Server.",
-  "c21858dee1b62639": "{store}-Link",
-  "cdcdc54a444a3636": "Mit der Kamera deines Smartphones scannen.",
   "73da41e93823fd71": [
     "Wir raten davon ab, mehrere ",
     {
@@ -13164,5 +13160,6 @@
   "8adb9396563b5bf4": "HTTPS in Tailscale aktivieren",
   "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern.",
   "880ae6fdaeccb857": "Einrichtung erneut versuchen",
-  "a873207f8485c1f7": "Neu starten und erneut versuchen"
+  "a873207f8485c1f7": "Neu starten und erneut versuchen",
+  "2480f7a1bd24cd5e": "Die mobilen Apps des Forks werden noch nicht verteilt. Öffne die Kopplungs-URL deines Servers im Browser deines Smartphones oder Tablets, um den mitgelieferten Webclient zu nutzen."
 }

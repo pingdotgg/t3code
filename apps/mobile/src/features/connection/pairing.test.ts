@@ -23,16 +23,44 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it("unwraps mobile deep links that carry an encoded pairing url", () => {
-    expect(
-      extractPairingUrlFromQrPayload(
-        "t3code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
-      ),
-    ).toBe("https://remote.example.com/pair#token=pairing-token");
+  it.each([
+    "https://remote.example.com/pair#token=pairing-token",
+    "t3code://pair?pairingUrl=https%3A%2F%2Fremote.example.com",
+    "t3codejp://other?pairingUrl=https%3A%2F%2Fremote.example.com",
+    "t3codejp://pair/other?pairingUrl=https%3A%2F%2Fremote.example.com",
+    "t3codejp://pair?pairingUrl=",
+    "not a URL",
+  ])("preserves payloads that are not supported pairing app links: %s", (payload) => {
+    expect(extractPairingUrlFromQrPayload(`  ${payload}  `)).toBe(payload);
   });
+
+  it.each(["t3codejp", "t3codejp-dev"])(
+    "unwraps %s deep links that carry an encoded pairing url",
+    (scheme) => {
+      expect(
+        extractPairingUrlFromQrPayload(
+          `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
+        ),
+      ).toBe("https://remote.example.com/pair#token=pairing-token");
+    },
+  );
 });
 
 describe("parsePairingUrl", () => {
+  it.each(["t3codejp", "t3codejp-dev"])(
+    "reads pasted %s pairing links into backend host fields",
+    (scheme) => {
+      expect(
+        parsePairingUrl(
+          `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
+        ),
+      ).toEqual({
+        host: "https://remote.example.com",
+        code: "pairing-token",
+      });
+    },
+  );
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(

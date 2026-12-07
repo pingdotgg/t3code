@@ -9554,10 +9554,6 @@
   "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
-  "0cebac0a2a6bdc99": "iPhone and iPad",
-  "d797c9687a256a50": "Connect to your server from your phone or tablet.",
-  "c21858dee1b62639": "{store} link",
-  "cdcdc54a444a3636": "Scan with your phone camera.",
   "73da41e93823fd71": [
     "We do not recommend managing multiple ",
     {
@@ -13173,5 +13169,6 @@
   "8adb9396563b5bf4": "Enable HTTPS in Tailscale",
   "4cd23223fba652a3": "On another PC on the same Tailscale network, open this one-time link or paste it into Add environment to view and operate threads.",
   "880ae6fdaeccb857": "Retry setup",
-  "a873207f8485c1f7": "Restart and retry"
+  "a873207f8485c1f7": "Restart and retry",
+  "2480f7a1bd24cd5e": "Fork mobile apps are not yet distributed. Open your server's pairing URL in your phone or tablet browser to use the bundled web client."
 }

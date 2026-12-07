@@ -9545,10 +9545,6 @@
   "0be6b2546df12f66": "Parar",
   "7dbd7e8943e8931f": "Abrindo microfone…",
   "efa31f38b611e912": "Não foi possível reproduzir esta gravação. Tente gravar novamente.",
-  "0cebac0a2a6bdc99": "iPhone e iPad",
-  "d797c9687a256a50": "Conecte-se ao seu servidor pelo celular ou tablet.",
-  "c21858dee1b62639": "Link da {store}",
-  "cdcdc54a444a3636": "Escaneie com a câmera do celular.",
   "73da41e93823fd71": [
     "Não recomendamos gerenciar várias contas ",
     {
@@ -13164,5 +13160,6 @@
   "8adb9396563b5bf4": "Ativar HTTPS no Tailscale",
   "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
   "880ae6fdaeccb857": "Tentar configurar novamente",
-  "a873207f8485c1f7": "Reiniciar e tentar novamente"
+  "a873207f8485c1f7": "Reiniciar e tentar novamente",
+  "2480f7a1bd24cd5e": "Os aplicativos móveis do fork ainda não são distribuídos. Abra a URL de pareamento do seu servidor no navegador do celular ou tablet para usar o cliente web incluído."
 }

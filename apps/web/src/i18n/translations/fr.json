@@ -9546,10 +9546,6 @@
   "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
-  "0cebac0a2a6bdc99": "iPhone et iPad",
-  "d797c9687a256a50": "Connectez-vous à votre serveur depuis votre téléphone ou votre tablette.",
-  "c21858dee1b62639": "Lien {store}",
-  "cdcdc54a444a3636": "Scannez avec l’appareil photo de votre téléphone.",
   "73da41e93823fd71": [
     "Nous déconseillons de gérer plusieurs comptes ",
     {
@@ -13164,5 +13160,6 @@
   "8adb9396563b5bf4": "Activer HTTPS dans Tailscale",
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
-  "a873207f8485c1f7": "Redémarrer et réessayer"
+  "a873207f8485c1f7": "Redémarrer et réessayer",
+  "2480f7a1bd24cd5e": "Les applications mobiles du fork ne sont pas encore distribuées. Ouvrez l’URL d’appairage de votre serveur dans le navigateur de votre téléphone ou tablette pour utiliser le client web inclus."
 }
