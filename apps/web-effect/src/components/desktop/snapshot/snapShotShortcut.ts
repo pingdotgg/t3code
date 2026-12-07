@@ -108,30 +108,3 @@ export function recorderStep(
   const shortcut = input === null ? null : parseKeybindingShortcut(input);
   return shortcut === null ? { _tag: "Ignore" } : { _tag: "Record", shortcut };
 }
-
-export interface ConfigChangeLine {
-  readonly kind: "context" | "removed" | "added";
-  readonly text: string;
-}
-
-/** The changed lines of a config edit with a little context, for review before it is saved. */
-export function configChangeLines(before: string, after: string, context = 3): ConfigChangeLine[] {
-  const a = before.split("\n");
-  const b = after.split("\n");
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const lines = (from: ReadonlyArray<string>, kind: ConfigChangeLine["kind"]) =>
-    from.map((text) => ({ kind, text }));
-  return [
-    ...lines(a.slice(Math.max(0, start - context), start), "context"),
-    ...lines(a.slice(start, endA), "removed"),
-    ...lines(b.slice(start, endB), "added"),
-    ...lines(a.slice(endA, endA + context), "context"),
-  ];
-}

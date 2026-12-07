@@ -80,6 +80,7 @@ export const Message = UiSchema.TaggedEnum({
     ),
   },
   ReceivedState: { state: DesktopSnapShotState },
+  ReceivedAppearance: { appearance: Schema.Literals(["light", "dark"]) },
   ToggledEnabled: {},
   ToggledAccessibility: {},
   ToggledAnimations: {},
@@ -173,6 +174,8 @@ export const Model = Schema.Struct({
     }),
   ),
   config: ConfigPanel,
+  /** The app's light or dark appearance, for the config review's diff. */
+  appearance: Schema.Literals(["light", "dark"]),
   wizard: Schema.NullOr(SetupWizard),
   /**
    * apps/web's resume marker as the page found it: whether capture was on before a setup macOS

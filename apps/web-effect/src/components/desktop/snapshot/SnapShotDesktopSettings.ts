@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
+import { resolveCoreTheme } from "../../../domain/settings/CoreThemes.ts";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
@@ -478,6 +479,7 @@ export const SnapShotDesktopSettings = Html.component({
       heldCodes: [],
       check: null,
       config: CLOSED_CONFIG,
+      appearance: "light",
       wizard: null,
       resume: readSnapShotSetupResume(),
     }),
@@ -501,6 +503,7 @@ export const SnapShotDesktopSettings = Html.component({
         });
       },
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
+      ReceivedAppearance: ($, { appearance }) => $.evolve({ appearance }),
       // Until the user opens or closes setup, an interrupted one reopens at Access on macOS.
       ReceivedState: ($, { state }) =>
         $.model.wizard === null && $.model.resume !== null && state.macPermissions
@@ -866,6 +869,20 @@ export const SnapShotDesktopSettings = Html.component({
                   playSound: settings.snapShotPlaySound,
                   sound: settings.snapShotSound,
                   shortcut: settings.snapShotShortcut,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "snap-shot-appearance",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+            Stream.zipLatest(core.themeState, core.systemDark).pipe(
+              Stream.map(([theme, systemDark]) =>
+                Message.ReceivedAppearance({
+                  appearance: resolveCoreTheme(theme, systemDark).appearance,
                 }),
               ),
             ),

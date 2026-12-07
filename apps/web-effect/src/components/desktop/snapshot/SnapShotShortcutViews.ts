@@ -10,7 +10,8 @@ import type { M } from "gt-i18n";
 import { Button } from "../../../ui/index.ts";
 import { currentPlatform } from "../../settings/CoreKeybindingsLogic.ts";
 import { type H, Message, type Model, type RecorderTarget } from "./snapShotModel.ts";
-import { configChangeLines, formatSnapShotShortcutLabel } from "./snapShotShortcut.ts";
+import { MountPierreDiff } from "../../../lib/pierreDiff.ts";
+import { formatSnapShotShortcutLabel } from "./snapShotShortcut.ts";
 
 const DEFAULT_CONFIG_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2");
 
@@ -142,26 +143,22 @@ export function CaptureShortcutConfig(
                   ? m(msg("There's no capture shortcut to remove."))
                   : m(msg("This shortcut is already set up.")),
             ),
+            // apps/web's FileDiff: a unified, wrapped diff in the app's diff theme.
             changed
-              ? h.pre
-                  .class("max-h-80 overflow-auto rounded-lg border p-2 font-mono text-xs")
+              ? h.div
+                  .class("max-h-80 overflow-auto rounded-lg border text-xs")
                   .attr("aria-label", m(msg("Shortcut changes")))
-                  .children(
-                    configChangeLines(preview.before, preview.after).map((line, index) =>
-                      h.div
-                        .key(`${index}`)
-                        .class(
-                          "whitespace-pre-wrap break-all",
-                          line.kind === "added"
-                            ? "bg-success/10 text-success-foreground"
-                            : line.kind === "removed"
-                              ? "bg-destructive/10 text-destructive-foreground"
-                              : "text-muted-foreground",
-                        )
-                        .children(
-                          `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`,
-                        ),
-                    ),
+                  .onMount(
+                    MountPierreDiff({
+                      fileName: preview.path,
+                      diffStr: "",
+                      oldStr: preview.before,
+                      newStr: preview.after,
+                      theme: model.appearance,
+                      diffStyle: "unified",
+                      overflow: "wrap",
+                      fileHeader: true,
+                    }),
                   )
               : null,
             changed

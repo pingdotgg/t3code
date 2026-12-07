@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../../i18n/I18n.ts";
+import { MountPierreDiff } from "../../../lib/pierreDiff.ts";
 import { PersistStoredValue } from "../../../lib/storage.ts";
 import { Toast } from "../../../ui/index.ts";
 import {
@@ -558,9 +559,24 @@ describe("Opening and closing SnapShot setup", () => {
             keys: null,
             customFile: false,
           },
+          appearance: "dark",
         },
       );
-      s.click(button("Save shortcut"))
+      // apps/web's FileDiff: the edit renders as a wrapped, unified diff with its file header.
+      s.expectMount(
+        Locator.attr("aria-label", "Shortcut changes"),
+        MountPierreDiff({
+          fileName: "~/.config/hypr/hyprland.conf",
+          diffStr: "",
+          oldStr: "",
+          newStr: "bind = CTRL SHIFT, 2, exec, t3",
+          theme: "dark",
+          diffStyle: "unified",
+          overflow: "wrap",
+          fileHeader: true,
+        }),
+      )
+        .click(button("Save shortcut"))
         .expectExact(ConfigCommands)
         .resolve(
           ConfigCommands,

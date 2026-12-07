@@ -172,6 +172,10 @@ export const MountPierreDiff = Mount.make(
       diffStyle: Schema.Literals(["unified", "split"]),
       /** The translated empty-state text; English when the caller has no locale. */
       emptyLabel: Schema.optionalKey(Schema.String),
+      /** `wrap` wraps long lines instead of scrolling them. */
+      overflow: Schema.optionalKey(Schema.Literals(["scroll", "wrap"])),
+      /** Shows Pierre's file header (the path and change counts) above the lines. */
+      fileHeader: Schema.optionalKey(Schema.Boolean),
     },
   },
   (node: HTMLDivElement, _initial, changes) =>
@@ -212,8 +216,8 @@ export const MountPierreDiff = Mount.make(
             theme: themes,
             themeType: args.theme,
             diffStyle: args.diffStyle,
-            disableFileHeader: true,
-            overflow: "scroll",
+            disableFileHeader: args.fileHeader !== true,
+            overflow: args.overflow ?? "scroll",
             preferredHighlighter: PREFERRED_HIGHLIGHTER,
             unsafeCSS: DIFF_SURFACE_CSS,
           });
