@@ -34,9 +34,9 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { normalizeSearchText } from "~/lib/utils";
 import {
   formatDateTimeTimestamp,
   formatRelativeTime,
@@ -413,7 +413,8 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
 }
 
 export function matchesDestinationQuery(title: string, query: string): boolean {
-  return normalizeSearchText(title).includes(normalizeSearchText(query));
+  const fold = (text: string) => foldLatinDiacritics(text).toLocaleLowerCase();
+  return fold(title).includes(fold(query.trim()));
 }
 
 /** Threads a task can move to. The current one is left out; the picker always shows it. */

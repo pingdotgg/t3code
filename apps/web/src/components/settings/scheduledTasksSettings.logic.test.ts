@@ -98,6 +98,7 @@ describe("scheduled task settings scope", () => {
 describe("scheduled task destination search", () => {
   it("finds an accented title typed without its accent", () => {
     expect(matchesDestinationQuery("Café planning", "cafe")).toBe(true);
+    expect(matchesDestinationQuery("किताब", "कताब")).toBe(false);
   });
 });
 
