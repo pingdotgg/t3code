@@ -10,7 +10,11 @@ import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type DetailTab, pullRequestRefKey } from "./pullRequestRef.ts";
-import { askAboutGuideStopHandoff, type PullRequestHandoff } from "./pullRequestHandoff.ts";
+import {
+  addSelectionToAgentHandoff,
+  askAboutGuideStopHandoff,
+  type PullRequestHandoff,
+} from "./pullRequestHandoff.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
@@ -926,6 +930,18 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
+      RequestedAskAboutLinesFromGuide: ($, { comment, request }) => {
+        const detail = readOf($.queries)?.detail;
+        return detail
+          ? $.emit(
+              askInDraft(
+                $.props.reference,
+                detail,
+                addSelectionToAgentHandoff({ ...detail, comment, request }),
+              ),
+            )
+          : $;
+      },
       RequestedAskAboutStopFromGuide: ($, { index, stop, question }) => {
         const detail = readOf($.queries)?.detail;
         return detail
@@ -1362,10 +1378,19 @@ export const PullRequestDetailPanel = Html.component({
                             event._tag === "AddedPendingComment"
                               ? Msg.AddedPendingComment({ comment: event.comment })
                               : event._tag === "RequestedAskAboutStop"
-                                ? Msg.RequestedAskAboutStopFromGuide(event)
-                                : event._tag === "RequestedFinishReview"
-                                  ? Msg.RequestedFinishReviewFromGuide()
-                                  : Msg.SelectedTab({ tab: "code" }),
+                                ? Msg.RequestedAskAboutStopFromGuide({
+                                    index: event.index,
+                                    stop: event.stop,
+                                    question: event.question,
+                                  })
+                                : event._tag === "RequestedAskAboutLines"
+                                  ? Msg.RequestedAskAboutLinesFromGuide({
+                                      comment: event.comment,
+                                      request: event.request,
+                                    })
+                                  : event._tag === "RequestedFinishReview"
+                                    ? Msg.RequestedFinishReviewFromGuide()
+                                    : Msg.SelectedTab({ tab: "code" }),
                         })
                       : tab === "summary"
                         ? SummaryTab(h, state, loaded, h.props.theme, m, h.props.reference)

@@ -29,7 +29,8 @@ import {
 import { PatchFile, splitPatchByFile } from "../../domain/patch.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { RenderReviewDiff } from "../../lib/pierreDiff.ts";
+import { patchReviewComment, RenderReviewDiff } from "../../lib/pierreDiff.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import {
@@ -117,6 +118,11 @@ export const PullRequestGuideTabMessage = UiSchema.TaggedEnum({
   UpdatedDraftBody: { value: Schema.String },
   PressedCancelDraft: {},
   PressedAddToReview: {},
+  PressedAskAgent: {},
+  SucceededBuildLineComment: {
+    comment: Schema.NullOr(ReviewCommentContext),
+    request: Schema.String,
+  },
   RestoredProgress: { key: Schema.String, progress: Schema.NullOr(GuideProgress) },
   FailedLoadGuide: { message: Schema.String },
   PressedWriteGuide: {},
@@ -143,6 +149,8 @@ export const PullRequestGuideTabEvents = UiSchema.TaggedEnum({
     stop: PullRequestReviewGuideStop,
     question: Schema.String,
   },
+  /** apps/web's onAskAboutLines: the reader's request about lines they selected in an excerpt. */
+  RequestedAskAboutLines: { comment: ReviewCommentContext, request: Schema.String },
   /** The tour's last stop: open the review composer, as apps/web's Finish review does. */
   RequestedFinishReview: {},
   /** An excerpt or file asked to be read in the Code tab. */
@@ -153,6 +161,42 @@ export const PullRequestGuideTabEvents = UiSchema.TaggedEnum({
 export type PullRequestGuideTabEvents = typeof PullRequestGuideTabEvents.Type;
 
 const GUIDE_POLL = "3 seconds";
+
+/** apps/web's GuideCommentDraft ask: the selected lines as a review comment carrying the request. */
+export class BuildGuideLineComment extends Command.Service<BuildGuideLineComment>()(
+  "pullRequests/BuildGuideLineComment",
+  {
+    args: {
+      path: Schema.String,
+      patch: Schema.String,
+      side: Schema.Literals(["left", "right"]),
+      start: Schema.Number,
+      end: Schema.Number,
+      request: Schema.String,
+    },
+    success: PullRequestGuideTabMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ path, patch, side, start, end, request }) => {
+      const lineSide = side === "left" ? "deletions" : "additions";
+      return patchReviewComment({
+        id: `pull-request-guide:${path}:${lineSide}:${start}:${lineSide}:${end}`,
+        sectionId: `pull-request-guide:${path}`,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
+        sectionTitle: "Review guide",
+        filePath: path,
+        patch,
+        range: { start, side: lineSide, end, endSide: lineSide },
+        text: request,
+      }).pipe(
+        Effect.map((comment) =>
+          PullRequestGuideTabMessage.SucceededBuildLineComment({ comment, request }),
+        ),
+      );
+    }),
+  );
+}
 
 export class LoadGuide extends Command.Service<LoadGuide>()("pullRequests/LoadGuide", {
   args: {
@@ -435,18 +479,33 @@ function GuideNotes(
   );
 }
 
-/** apps/web's excerpt comment form: the comment joins the pending review. */
+/**
+ * apps/web's GuideCommentDraft: the comment joins the pending review, or goes to an agent; without
+ * the right to comment, the lines can only be asked about.
+ */
 function ExcerptDraftForm(
   h: Html.H<PullRequestGuideTabMessage>,
   body: string,
   error: string | null,
+  canComment: boolean,
   m: M,
 ) {
+  const empty = body.trim().length === 0;
+  const askAgent = (variant: "outline" | undefined) =>
+    Button(h, {
+      ...(variant === undefined ? {} : { variant }),
+      size: "compact",
+      disabled: empty,
+      onPress: PullRequestGuideTabMessage.PressedAskAgent(),
+    }).children(m(msg("Ask agent")));
   return h.div.class("flex flex-col gap-2 rounded-lg border border-border/60 p-2").children(
     Textarea(h, { size: "sm" })
       .attr("rows", "3")
       .attr("aria-label", m(msg("Comment")))
-      .attr("placeholder", m(msg("Leave a comment")))
+      .attr(
+        "placeholder",
+        canComment ? m(msg("Leave a comment")) : m(msg("Ask the agent about these lines…")),
+      )
       .attr("dir", markdownProseDirection(body))
       .value(body)
       .on("input", ({ value }) => PullRequestGuideTabMessage.UpdatedDraftBody({ value })),
@@ -457,11 +516,14 @@ function ExcerptDraftForm(
         size: "compact",
         onPress: PullRequestGuideTabMessage.PressedCancelDraft(),
       }).children(m(msg("Cancel"))),
-      Button(h, {
-        size: "compact",
-        disabled: body.trim().length === 0,
-        onPress: PullRequestGuideTabMessage.PressedAddToReview(),
-      }).children(m(msg("Add to review"))),
+      canComment ? askAgent("outline") : null,
+      canComment
+        ? Button(h, {
+            size: "compact",
+            disabled: empty,
+            onPress: PullRequestGuideTabMessage.PressedAddToReview(),
+          }).children(m(msg("Add to review")))
+        : askAgent(undefined),
     ),
   );
 }
@@ -580,7 +642,7 @@ function GuideStop(
                           excerpt.path,
                           patch,
                           theme,
-                          props.canInlineComment === true ? excerptId : null,
+                          excerptId,
                         )
                       : loading
                         ? h.p
@@ -606,7 +668,15 @@ function GuideStop(
                                 }),
                               }).children(m(msg("Open in Code"))),
                             ),
-                    draft === null ? null : ExcerptDraftForm(h, draft.body, model.commentError, m),
+                    draft === null
+                      ? null
+                      : ExcerptDraftForm(
+                          h,
+                          draft.body,
+                          model.commentError,
+                          props.canInlineComment === true,
+                          m,
+                        ),
                   );
               }),
             )
@@ -847,13 +917,9 @@ export const PullRequestGuideTab = Html.component({
           .run(...saveProgress(read.model))
           .emit(PullRequestGuideTabEvents.RequestedFinishReview());
       },
+      // apps/web's excerpts take a selection to comment on, or, without that right, to ask about.
       PressedExcerptGutter: ($, draft) =>
-        $.props.canInlineComment === true
-          ? $.evolve({
-              draft: { ...draft, body: $.model.draft?.body ?? "" },
-              commentError: null,
-            })
-          : $,
+        $.evolve({ draft: { ...draft, body: $.model.draft?.body ?? "" }, commentError: null }),
       UpdatedDraftBody: ($, { value }) =>
         $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, body: value }) }),
       PressedCancelDraft: ($) => $.evolve({ draft: null, commentError: null }),
@@ -880,6 +946,27 @@ export const PullRequestGuideTab = Html.component({
           }),
         );
       },
+      PressedAskAgent: ($) => {
+        const draft = $.model.draft;
+        const file =
+          draft === null ? undefined : $.model.diffFiles.find((f) => f.path === draft.path);
+        const request = draft?.body.trim() ?? "";
+        if (draft === null || file === undefined || request.length === 0) return $;
+        return $.evolve({ draft: null, commentError: null }).run(
+          BuildGuideLineComment.make({
+            path: file.path,
+            patch: file.diffStr,
+            side: draft.side,
+            start: draft.start,
+            end: draft.end,
+            request,
+          }),
+        );
+      },
+      SucceededBuildLineComment: ($, { comment, request }) =>
+        comment === null
+          ? $
+          : $.emit(PullRequestGuideTabEvents.RequestedAskAboutLines({ comment, request })),
       PressedOpenFile: ($, { path }) =>
         $.emit(PullRequestGuideTabEvents.RequestedOpenFile({ path })),
       SucceededLoadGuideDiff: ($, { files, nextCursor }) => {
@@ -1052,4 +1139,8 @@ export const PullRequestGuideTab = Html.component({
         );
     },
   })
-  .pipe(Component.provide(LoadGuide.layer), Component.provide(LoadGuideDiff.layer));
+  .pipe(
+    Component.provide(LoadGuide.layer),
+    Component.provide(LoadGuideDiff.layer),
+    Component.provide(BuildGuideLineComment.layer),
+  );

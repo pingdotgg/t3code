@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
 import { AskDraft } from "./pullRequestHandoff.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   PullRequestDataCases,
   ReviewThreadId,
@@ -233,6 +234,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   AddedPendingComment: { comment: PendingReviewComment },
   RemovedPendingComment: { id: Schema.String },
   PressedDiscardPending: {},
+  RequestedAskAboutLinesFromGuide: { comment: ReviewCommentContext, request: Schema.String },
   RequestedAskAboutStopFromGuide: {
     index: Schema.Number,
     stop: PullRequestReviewGuideStop,
