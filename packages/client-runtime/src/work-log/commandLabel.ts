@@ -1308,14 +1308,24 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
-      // Single-quoted payloads without a trailing argument can be inline scripts mentioning a .exe.
-      const m =
+      const raw = rawPayload(index);
+      const quotedPath =
         /^\s*("?)"((?:[a-z]:|\.{1,2})?[\\/][^":<>|\r\n]*?\.(?:exe|com|bat|cmd))("(?=$|[\s"<>&|])|\s)/iu.exec(
-          rawPayload(index),
+          raw,
         );
-      const hasArg = index + 2 < tokens.length && !redirections.has(index + 2);
-      if (m?.[3] === '"' && (m[1] || hasArg) && hasWordSeparator(m[2]!)) {
-        const program = staticProgramName(m[2]!);
+      // cmd keeps a lone quoted path only without /s and with exactly two quotes; otherwise it
+      // strips the outer pair. A lone quoted string with no argument may be an inline script.
+      const keepsQuotes =
+        !tokens.slice(start, index).some((token) => token.toLowerCase() === "/s") &&
+        raw.split('"').length === 3 &&
+        index + 2 < tokens.length &&
+        !redirections.has(index + 2);
+      if (
+        quotedPath?.[3] === '"' &&
+        (quotedPath[1] || keepsQuotes) &&
+        hasWordSeparator(quotedPath[2]!)
+      ) {
+        const program = staticProgramName(quotedPath[2]!);
         if (program) return { matched: true, program };
       }
       return {

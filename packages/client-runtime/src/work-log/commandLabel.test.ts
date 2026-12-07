@@ -17,7 +17,7 @@ describe("commandProgramName", () => {
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
     [String.raw`cmd /c "C:\Program Files\nodejs\npm.cmd" test`, "npm.cmd"],
     [String.raw`cmd /c ""C:\Program Files\nodejs\npm.cmd" "arg with spaces""`, "npm.cmd"],
-    [String.raw`cmd /s /c "C:\tools\git diff -- build\app.exe"`, "git"],
+    [String.raw`cmd /s /c "C:\tools\git diff -- build\app.exe" extra`, "git"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
