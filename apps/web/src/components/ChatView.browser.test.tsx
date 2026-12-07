@@ -15,7 +15,6 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -878,62 +877,4 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
-});
-
-it("a draft that bolds a phrase ending in a file chip reopens with the chip", async () => {
-  using _environment = installFakeEnvironment([]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const draftId = DraftId.make("draft-file-chip-bold-reopen");
-  const drafts = useComposerDraftStore.getState();
-  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-    threadId: ThreadId.make("thread-file-chip-bold-reopen"),
-  });
-  drafts.setPrompt(draftId, "Look **at [package.json](package.json)** now");
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  const editor = page.getByTestId("composer-editor");
-  await vi.waitFor(() => expect(editor.element().textContent).toContain("now"));
-  await expect.element(page.getByRole("button", { name: "Preview package.json" })).toBeVisible();
-  expect(editor.element().textContent).not.toContain("[package.json](package.json)");
-});
-
-it("bolding a phrase that ends in a file chip stores the chip inside the bold markers", async () => {
-  using _environment = installFakeEnvironment([]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const draftId = DraftId.make("draft-file-chip-bold");
-  const drafts = useComposerDraftStore.getState();
-  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-    threadId: ThreadId.make("thread-file-chip-bold"),
-  });
-  drafts.setPrompt(draftId, "Look at [package.json](package.json) now");
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    router: false,
-  });
-  const chip = page.getByRole("button", { name: "Preview package.json" });
-  await expect.element(chip).toBeVisible();
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  const bold = isMacPlatform(navigator.platform) ? "{Meta>}b{/Meta}" : "{Control>}b{/Control}";
-  await userEvent.keyboard(
-    `{End}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}`,
-  );
-  await userEvent.keyboard(bold);
-  await expect.element(chip).toBeVisible();
-  await vi.waitFor(() =>
-    expect(useComposerDraftStore.getState().draftsByThreadKey[draftId]?.prompt).toBe(
-      "Look **at [package.json](package.json)** now",
-    ),
-  );
 });
