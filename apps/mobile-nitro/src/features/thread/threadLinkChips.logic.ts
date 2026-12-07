@@ -53,8 +53,12 @@ export function messageChipColor(theme: Theme, accent: string, textColor: string
         ["--color-composer-surface", "--color-foreground"],
       ] as const
     )
-      .filter(([, text]) => isDarkThemeColor(v[text]) === darkText)
-      .map(([surface]) => flattenThemeColor(v[surface], v["--color-screen"]));
+      .map(([surface, text]) => {
+        const backdrop = flattenThemeColor(v[surface], v["--color-screen"]);
+        return { backdrop, dark: isDarkThemeColor(flattenThemeColor(v[text], backdrop)) };
+      })
+      .filter((entry) => entry.dark === darkText)
+      .map((entry) => entry.backdrop);
     color = themeAccentWithContrast(accent, surfaces, 5);
     colors.set(key, color);
   }

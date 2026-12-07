@@ -229,8 +229,12 @@ private constructor(
   }
 
   private fun onImageBitmapLoaded(key: String) {
-    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
+    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap:
+    // the render that asked for the image, and what the view shows now, which may be a prewarmed
+    // entry with the same image and nobody waiting for it.
     renderedCache.remove(key)
+    val density = textView.resources.displayMetrics.density
+    renderedCache.remove(cacheKey(styleJson, linksJson, density, preserveSoftBreaks, markdown))
     applyRenderedMarkdown()
     onLayoutInvalidatedListener?.callAndForget()
   }
