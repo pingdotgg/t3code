@@ -167,8 +167,9 @@ it("keeps the import when setup can't be saved, so Start again resumes it", () =
   assert.deepInclude(again?.command.args, { progress });
 });
 
+const decodeScan = Schema.decodeSync(AgentSessionScanResult);
 const scanOf = (paths: ReadonlyArray<string>) =>
-  Schema.decodeSync(AgentSessionScanResult)({
+  decodeScan({
     candidates: paths.map((path) => ({
       path,
       title: path.slice(path.lastIndexOf("/") + 1),
