@@ -2,10 +2,12 @@ import type {
   LanGroupAiRequest,
   LanGroupDraftId,
   LanGroupId,
+  LanGroupJobRequest,
   LanGroupMember,
   LanGroupMemberId,
   LanGroupSnapshot,
   LanGroupTask,
+  LanGroupTaskChangeProposal,
   LanGroupTaskId,
   LanGroupTaskProgress,
 } from "@t3tools/contracts";
@@ -393,5 +395,59 @@ describe("group board view", () => {
       { kind: "draft", draftId: "draft-1", title: "CSV samples" },
     ]);
     expect(recentTasks(snapshot.tasks, 2).map((entry) => entry.id)).toEqual([mine.id, T1]);
+  });
+
+  it("lists AI requests and task changes I am asked to settle", () => {
+    const pendingRequest = (requestId: string, deciders: ReadonlyArray<LanGroupMemberId>) =>
+      ({
+        jobId: "task-export#0",
+        taskId: T2,
+        requestId,
+        kind: "approval",
+        title: "Run a command",
+        status: "pending",
+        deciders,
+      }) as unknown as LanGroupJobRequest;
+    const proposal = (id: string, status: string) =>
+      ({
+        id,
+        taskId: T3,
+        status,
+        deciders: [ZHANGSAN],
+        before: { title: "补导出测试" },
+      }) as unknown as LanGroupTaskChangeProposal;
+    const snapshot = {
+      group: {
+        id: "group-export" as LanGroupId,
+        name: "导出改造小组",
+        ownerMemberId: ZHANGSAN,
+        createdAt: "2026-12-04T01:00:00.000Z",
+        groupAi: { projectLabel: null, directCommanders: [] },
+      },
+      me: ZHANGSAN,
+      members,
+      messages: [],
+      tasks: board02,
+      drafts: [],
+      jobRequests: [
+        pendingRequest("req-1", [ZHANGSAN, LISI]),
+        pendingRequest("req-2", [LISI]),
+        { ...pendingRequest("req-3", [ZHANGSAN]), status: "approved" },
+      ],
+      taskChanges: [proposal("change-1", "pending"), proposal("change-2", "declined")],
+      lastSeq: 1,
+      readSeq: 1,
+      inviteUrl: null,
+    } satisfies LanGroupSnapshot;
+    expect(todoItems(snapshot, [])).toEqual([
+      {
+        kind: "request",
+        taskId: T2,
+        jobId: "task-export#0",
+        requestId: "req-1",
+        title: board02[1]!.title,
+      },
+      { kind: "change", taskId: T3, proposalId: "change-1", title: "补导出测试" },
+    ]);
   });
 });

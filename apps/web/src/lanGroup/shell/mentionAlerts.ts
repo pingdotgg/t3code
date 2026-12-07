@@ -180,7 +180,7 @@ export function clearMessageFocus(token: number): void {
   if (focusRequest?.token === token) publishFocus(null);
 }
 
-// How many screens of each group are mounted: the chat and the group page both hold it.
+// How many screens of each group are mounted, e.g. the same group open in two places.
 const viewedGroups = new Map<LanGroupId, number>();
 
 /** The group page on screen (any tab) holds this while mounted, so its messages raise no alert. */
@@ -194,11 +194,6 @@ export function holdViewedGroup(groupId: LanGroupId): () => void {
     if (left > 0) viewedGroups.set(groupId, left);
     else viewedGroups.delete(groupId);
   };
-}
-
-/** The chat's hold, from before the whole group page held it; the two count together. */
-export function holdViewedChat(groupId: LanGroupId): () => void {
-  return holdViewedGroup(groupId);
 }
 
 export function isViewingGroup(groupId: LanGroupId): boolean {

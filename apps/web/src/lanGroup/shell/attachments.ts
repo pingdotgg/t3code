@@ -55,7 +55,10 @@ export function loadLanGroupFile(groupId: LanGroupId, attachmentId: string): Pro
   const client = getLanGroupClient();
   if (client.kind === "browser") return Promise.resolve(browserFileUrl(groupId, attachmentId));
   if (client.kind === "fake") {
-    return Promise.reject(new Error(m(msg("Files are not available in the demo data."))));
+    const url = client.fileUrl?.(attachmentId) ?? null;
+    return url === null
+      ? Promise.reject(new Error(m(msg("Files are not available in the demo data."))))
+      : Promise.resolve(url);
   }
   const key = `${groupId}/${attachmentId}`;
   const cached = loaded.get(key);

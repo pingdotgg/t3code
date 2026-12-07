@@ -21,7 +21,6 @@ import { sendLanGroupCommand } from "../client/hooks";
 import { mentionsMember, type LanGroupViewState } from "../client/reduce";
 import { readSeqToMark } from "./chatRead";
 import { LanGroupComposer } from "./LanGroupComposer";
-import { holdViewedChat } from "./mentionAlerts";
 import { LanGroupMessageFiles } from "./LanGroupFiles";
 import { LanGroupMarkdown } from "./LanGroupMarkdown";
 import { mentionCandidates, mentionKey, type MentionCandidate } from "./mentions";
@@ -214,9 +213,6 @@ export function LanGroupChat({
   const latestId = messages.at(-1)?.id ?? null;
   const lastIsMine = messages.at(-1) !== undefined && isMine(messages.at(-1)!, snapshot);
   const nowMs = Date.parse(`${nowMinute}Z`);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the @ alerts which chat is on screen while this one is mounted
-  useEffect(() => holdViewedChat(groupId), [groupId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches whether the end of the scrolling list is on screen
   useEffect(() => {

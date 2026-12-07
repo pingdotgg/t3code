@@ -47,6 +47,8 @@ export interface LanGroupClient {
   ): Unsubscribe;
   updatePersonalAi(settings: LanGroupPersonalAiSettings): Promise<LanGroupPersonalAiState>;
   decidePersonalAi(input: LanGroupPersonalAiDecideInput): Promise<void>;
+  /** Only the fake client: where a file uploaded to it is shown from; null for any other file. */
+  fileUrl?(attachmentId: string): string | null;
 }
 
 /** An id for one command; the host answers a repeated id with the first result. */

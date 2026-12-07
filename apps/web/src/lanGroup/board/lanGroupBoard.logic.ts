@@ -3,11 +3,13 @@ import type {
   LanGroupAiRequest,
   LanGroupAssignee,
   LanGroupDraftId,
+  LanGroupJobId,
   LanGroupJobStage,
   LanGroupMember,
   LanGroupMemberId,
   LanGroupSnapshot,
   LanGroupTask,
+  LanGroupTaskChangeId,
   LanGroupTaskId,
 } from "@t3tools/contracts";
 import { LAN_GROUP_HOST_PREFIX } from "@t3tools/contracts";
@@ -302,13 +304,29 @@ export function recentTasks(tasks: ReadonlyArray<LanGroupTask>, count: number) {
 /** Something on the group page that waits for me, newest first within each kind. */
 export type TodoItem =
   | { readonly kind: "approve"; readonly taskId: LanGroupTaskId; readonly title: string }
+  /** An AI at work waits for my yes or my answer (a `job-request` card). */
+  | {
+      readonly kind: "request";
+      readonly taskId: LanGroupTaskId;
+      readonly jobId: LanGroupJobId;
+      readonly requestId: string;
+      readonly title: string;
+    }
+  /** An AI proposes to change or delete a task, and I decide (a `task-change` card). */
+  | {
+      readonly kind: "change";
+      readonly taskId: LanGroupTaskId;
+      readonly proposalId: LanGroupTaskChangeId;
+      readonly title: string;
+    }
   | { readonly kind: "review"; readonly taskId: LanGroupTaskId; readonly title: string }
   | { readonly kind: "draft"; readonly draftId: LanGroupDraftId; readonly title: string }
   | { readonly kind: "task"; readonly taskId: LanGroupTaskId; readonly title: string };
 
 /**
- * What waits for me in this group: jobs my machine waits for my yes on, reviews ready for me,
- * drafts I as the owner confirm, and my own tasks that can start.
+ * What waits for me in this group: jobs my machine waits for my yes on, AI requests and task
+ * changes I am asked to settle, reviews ready for me, drafts I as the owner confirm, and my own
+ * tasks that can start.
  */
 export function todoItems(
   snapshot: LanGroupSnapshot,
@@ -328,6 +346,31 @@ export function todoItems(
         ? [{ kind: "approve", taskId: task.id, title: task.title }]
         : [];
     }),
+    ...(snapshot.jobRequests ?? []).flatMap((request): Array<TodoItem> =>
+      request.status === "pending" && request.deciders.includes(snapshot.me)
+        ? [
+            {
+              kind: "request",
+              taskId: request.taskId,
+              jobId: request.jobId,
+              requestId: request.requestId,
+              title: byId.get(request.taskId)?.title ?? request.title,
+            },
+          ]
+        : [],
+    ),
+    ...(snapshot.taskChanges ?? []).flatMap((proposal): Array<TodoItem> =>
+      proposal.status === "pending" && proposal.deciders.includes(snapshot.me)
+        ? [
+            {
+              kind: "change",
+              taskId: proposal.taskId,
+              proposalId: proposal.id,
+              title: byId.get(proposal.taskId)?.title ?? proposal.before.title,
+            },
+          ]
+        : [],
+    ),
     ...open.flatMap((task): Array<TodoItem> =>
       task.kind === "review" && isMine(task) && task.column === "review"
         ? [{ kind: "review", taskId: task.id, title: task.title }]
