@@ -24,7 +24,10 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { type KiroAdapterV2DriverEnv, makeKiroAdapterV2Driver } from "./adapter.ts";
+import { makeLazyProviderAdapterV2 } from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type { KiroAdapterV2DriverEnv } from "./adapter.ts";
+import { KiroProviderCapabilitiesV2 } from "./constants.ts";
 import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
@@ -129,28 +132,26 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     );
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
-    const orchestrationAdapter = yield* makeKiroAdapterV2Driver(
-      snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
-    )
-      .create({
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: effectiveConfig,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: DRIVER_KIND,
-              instanceId,
-              detail: "Failed to build Kiro orchestration adapter.",
-              cause,
-            }),
+    const orchestrationAdapter = yield* makeLazyProviderAdapterV2({
+      instanceId,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(KiroProviderCapabilitiesV2),
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      load: Effect.promise(() => import("./adapter.ts")).pipe(
+        Effect.flatMap(({ makeKiroAdapterV2Driver }) =>
+          makeKiroAdapterV2Driver(
+            snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
+          ).create({
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: effectiveConfig,
+          }),
         ),
-      );
+      ),
+    });
 
     return {
       instanceId,
