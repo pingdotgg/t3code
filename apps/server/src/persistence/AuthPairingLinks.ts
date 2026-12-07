@@ -110,6 +110,19 @@ export const RevokeUnspentByProofKeyInput = Schema.Struct({
 });
 export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.Type;
 
+export const RevokeUnspentBySubjectInput = Schema.Struct({
+  subject: Schema.String,
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type RevokeUnspentBySubjectInput = typeof RevokeUnspentBySubjectInput.Type;
+
+export const HasActiveAuthPairingLinksBySubjectInput = Schema.Struct({
+  subject: Schema.String,
+  now: Schema.DateTimeUtcFromString,
+});
+export type HasActiveAuthPairingLinksBySubjectInput =
+  typeof HasActiveAuthPairingLinksBySubjectInput.Type;
+
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
   client: Schema.fromJsonString(AuthClientMetadata),
@@ -167,6 +180,12 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    readonly revokeUnspentBySubject: (
+      input: RevokeUnspentBySubjectInput,
+    ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    readonly hasActiveBySubject: (
+      input: HasActiveAuthPairingLinksBySubjectInput,
+    ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
   }
 >()("t3/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
 
@@ -523,6 +542,60 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.id)),
     );
 
+  const revokeUnspentBySubjectRows = SqlSchema.findAll({
+    Request: RevokeUnspentBySubjectInput,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ subject, revokedAt }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET revoked_at = ${revokedAt}
+        WHERE subject = ${subject}
+          AND revoked_at IS NULL
+          AND consumed_at IS NULL
+        RETURNING id AS "id"
+      `,
+  });
+
+  const revokeUnspentBySubject: AuthPairingLinkRepository["Service"]["revokeUnspentBySubject"] = (
+    input,
+  ) =>
+    revokeUnspentBySubjectRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.revokeUnspentBySubject:query",
+          "AuthPairingLinkRepository.revokeUnspentBySubject:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map((row) => row.id)),
+    );
+
+  const hasActiveBySubjectRows = SqlSchema.findAll({
+    Request: HasActiveAuthPairingLinksBySubjectInput,
+    Result: Schema.Struct({ active: Schema.Number }),
+    execute: ({ subject, now }) =>
+      sql`
+        SELECT 1 AS "active"
+        FROM auth_pairing_links
+        WHERE subject = ${subject}
+          AND revoked_at IS NULL
+          AND consumed_at IS NULL
+          AND expires_at > ${now}
+        LIMIT 1
+      `,
+  });
+
+  const hasActiveBySubject: AuthPairingLinkRepository["Service"]["hasActiveBySubject"] = (input) =>
+    hasActiveBySubjectRows(input).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.hasActiveBySubject:query",
+          "AuthPairingLinkRepository.hasActiveBySubject:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const create: AuthPairingLinkRepository["Service"]["create"] = (input) =>
     createPairingLinkRow(input).pipe(
       Effect.mapError(
@@ -633,6 +706,8 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    revokeUnspentBySubject,
+    hasActiveBySubject,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 

@@ -149,6 +149,7 @@ const withService = <A, E>(
             connectCredentialRequests.push(input);
             return { credential: "pairing-credential", expiresAt: DateTime.makeUnsafe(120_000) };
           }),
+        revokeCloudConnectAccess: () => Effect.void,
       }),
       Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
       Layer.mock(HttpServer.HttpServer)({
@@ -289,7 +290,10 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
         limits: { connect: false },
       }),
       Layer.mock(ConnectReachability.ConnectReachability)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        revokeCloudConnectAccess: () => Effect.void,
+        hasActiveCloudConnectAccess: () => Effect.succeed(false),
+      }),
       Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),

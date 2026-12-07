@@ -18,7 +18,14 @@ export const RELAY_ENVIRONMENT_CREDENTIAL_SECRET = "cloud-relay-environment-cred
 export const PUBLISH_AGENT_ACTIVITY_SECRET = "cloud-publish-agent-activity";
 export const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET = "cloud-hold-webhooks-while-offline";
 export const CLOUD_LINK_REVOKED = "cloud-link-revoked";
+export const CLOUD_LINK_REVOKED_CONFIRMED = "confirmed";
 export const CLOUD_HOST_REQUEST_SECRET = "cloud-host-request";
+
+export function isCloudLinkConfirmedRevoked(value: Option.Option<Uint8Array>): boolean {
+  return (
+    Option.isSome(value) && new TextDecoder().decode(value.value) === CLOUD_LINK_REVOKED_CONFIRMED
+  );
+}
 
 export const encodeEndpointRuntimeConfigJson = Schema.encodeEffect(
   Schema.fromJsonString(RelayManagedEndpointRuntimeConfig),
@@ -87,14 +94,28 @@ const readSecretString = (name: string) =>
     Effect.orElseSucceed(() => null),
   );
 
-export const readRelayConnection = Effect.all([
-  readSecretString(RELAY_URL_SECRET),
-  readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-]).pipe(
-  Effect.map(([url, environmentCredential]) =>
-    url && environmentCredential ? { url, environmentCredential } : null,
-  ),
-);
+const readSecretBytes = (name: string) =>
+  ServerSecretStore.ServerSecretStore.pipe(
+    Effect.flatMap((secrets) => secrets.get(name)),
+    Effect.asSome,
+    Effect.orElseSucceed(() => Option.none<Option.Option<Uint8Array>>()),
+  );
+
+// Read URL and credential sequentially and re-verify both so a concurrent relay switch
+// (which removes RELAY_URL_SECRET first and writes it last) cannot pair an old URL with a
+// replacement credential or return a confirmed-revoked link.
+export const readRelayConnection = Effect.gen(function* () {
+  const url = yield* readSecretString(RELAY_URL_SECRET);
+  if (!url) return null;
+  const environmentCredential = yield* readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  if (!environmentCredential) return null;
+  const revoked = yield* readSecretBytes(CLOUD_LINK_REVOKED);
+  if (Option.isNone(revoked) || isCloudLinkConfirmedRevoked(revoked.value)) return null;
+  const urlAfter = yield* readSecretString(RELAY_URL_SECRET);
+  const credentialAfter = yield* readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  if (urlAfter !== url || credentialAfter !== environmentCredential) return null;
+  return { url, environmentCredential };
+});
 
 export const readHoldWebhooksWhileOffline = readSecretString(
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,

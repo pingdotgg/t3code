@@ -8,9 +8,11 @@ import { readHoldWebhooksWhileOffline, readRelayConnection } from "../cloud/conf
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { makeRelayEnvironmentClient } from "./relayEnvironmentClient.ts";
 
-const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* () {
+const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* (
+  runtime: CloudManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"],
+) {
   if (!(yield* readHoldWebhooksWhileOffline)) return false;
-  const connection = yield* readRelayConnection;
+  const connection = yield* runtime.withLinkStateLock(readRelayConnection);
   if (connection === null) return false;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const client = yield* makeRelayEnvironmentClient(connection);
@@ -22,7 +24,7 @@ const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* () {
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const runtime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
-    const wake = wakeHeldHooks().pipe(
+    const wake = wakeHeldHooks(runtime).pipe(
       Effect.timeout("10 seconds"),
       Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: 3 }),
       Effect.tap((pending) =>

@@ -289,6 +289,12 @@ export class PairingGrantStore extends Context.Service<
     readonly revokeConnectDevicesExcept: (
       keepProofKeyThumbprint: string | null,
     ) => Effect.Effect<number, BootstrapCredentialInternalError>;
+    readonly revokeUnspentBySubject: (
+      subject: string,
+    ) => Effect.Effect<number, BootstrapCredentialInternalError>;
+    readonly hasActiveBySubject: (
+      subject: string,
+    ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly listActive: () => Effect.Effect<
       ReadonlyArray<AuthPairingLink>,
       BootstrapCredentialInternalError
@@ -855,6 +861,27 @@ const make = Effect.gen(function* () {
       return removed;
     });
 
+  const revokeUnspentBySubject: PairingGrantStore["Service"]["revokeUnspentBySubject"] = Effect.fn(
+    "PairingGrantStore.revokeUnspentBySubject",
+  )(function* (subject) {
+    const revokedAt = yield* DateTime.now;
+    const ids = yield* pairingLinks
+      .revokeUnspentBySubject({ subject, revokedAt })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
+    yield* Effect.forEach(ids, emitRemoved, { discard: true });
+    return ids.length;
+  });
+
+  const hasActiveBySubject: PairingGrantStore["Service"]["hasActiveBySubject"] = Effect.fn(
+    "PairingGrantStore.hasActiveBySubject",
+  )(
+    function* (subject) {
+      const now = yield* DateTime.now;
+      return yield* pairingLinks.hasActiveBySubject({ subject, now });
+    },
+    Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })),
+  );
+
   return PairingGrantStore.of({
     issueOneTimeToken,
     findPendingConnect,
@@ -865,6 +892,8 @@ const make = Effect.gen(function* () {
     listConnectDevices,
     revokeConnectDevice,
     revokeConnectDevicesExcept,
+    revokeUnspentBySubject,
+    hasActiveBySubject,
     listActive,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);

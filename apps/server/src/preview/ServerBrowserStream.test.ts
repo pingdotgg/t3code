@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -7,22 +8,47 @@ import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   AuthSessionId,
+  EnvironmentId,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientResponse, HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as CloudLink from "../cloud/CloudLink.ts";
+import * as ConnectReachability from "../cloud/ConnectReachability.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import {
+  CLOUD_LINKED_USER_ID,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
@@ -547,6 +573,164 @@ it.effect.each([
       { type: "hostSetup", need, command: error.setupCommand },
     ]);
   }),
+);
+
+it.effect.each(["relay-revoke", "cli-out-of-band-disconnect"] as const)(
+  "terminates a stream-only cloud-connect preview WebSocket immediately on %s without any RPC socket",
+  (mode) =>
+    Effect.gen(function* () {
+      const linkStateLock = yield* Semaphore.make(1);
+      const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+      yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
+      const browser = ServerBrowser.ServerBrowser.of({
+        clearProfile: () => Effect.void,
+        profileReporter: Effect.succeed(() => Effect.void),
+        openDownload: () => Effect.succeedNone,
+        answerFileChooser: () => Effect.succeed(false),
+        attachViewer: () =>
+          Effect.succeed({ output, setPaused: () => Effect.void, input: () => Effect.void }),
+      });
+
+      const baseStorage = Layer.mergeAll(
+        SqlitePersistence.layerMemory,
+        ServerSecretStore.layer,
+        ServerEnvironment.layerIdentity,
+        ManagedPolicy.layerTest(),
+        ServerSettings.ServerSettingsService.layerTest(),
+      ).pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-stream-revoke-test-" }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+
+      const authLayer = EnvironmentAuth.layer.pipe(Layer.provideMerge(baseStorage));
+
+      const cloudLinkLayer = CloudLink.layer.pipe(
+        Layer.provide(EnvironmentKeys.layer),
+        Layer.provide(
+          Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+        ),
+        Layer.provide(Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({})),
+        Layer.provide(Layer.mock(CliTokenManager.CloudCliTokenManager)({})),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("env_stream")),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+            applyConfig: () => Effect.succeed({ status: "disabled" as const }),
+            recoveryRequests: Stream.empty,
+            requestRecovery: () => Effect.void,
+            restartConnector: () => Effect.succeed(false),
+            tunnelConnected: Stream.empty,
+            inspectConnector: Effect.succeed(null),
+            readinessChanged: Stream.empty,
+            withLinkStateLock: linkStateLock.withPermits(1),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(HttpServer.HttpServer)({
+            address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    {
+                      _tag: "RelayAuthInvalidError",
+                      code: "auth_invalid",
+                      reason: "invalid_bearer",
+                      traceId: "trace-stream-revoked",
+                    },
+                    { status: 401 },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+          ),
+        ),
+      );
+
+      const httpLayer = HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(NodeHttpPlatform.layer),
+        ),
+        { disableListenLog: true },
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest));
+
+      const services = yield* Layer.build(
+        cloudLinkLayer.pipe(Layer.provideMerge(httpLayer), Layer.provideMerge(authLayer)),
+      );
+
+      const server = Context.get(services, HttpServer.HttpServer);
+      const sessions = Context.get(services, SessionStore.SessionStore);
+      const secrets = Context.get(services, ServerSecretStore.ServerSecretStore);
+      const cloudLink = Context.get(services, CloudLink.CloudLink);
+      const sql = Context.get(services, SqlClient.SqlClient);
+
+      const encode = (value: string) => new TextEncoder().encode(value);
+      yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example.test"));
+      yield* secrets.set(CLOUD_LINKED_USER_ID, encode("user-1"));
+      yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("env-cred-1"));
+
+      // Issue a cloud-connect session and open ONLY a preview stream (no RPC WebSocket, no markConnected).
+      const cloudSession = yield* sessions.issue({
+        subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+        method: "dpop-access-token",
+        scopes: [AuthOrchestrationReadScope],
+        proofKeyThumbprint: "stream-only-device-jkt",
+        ttl: Duration.hours(1),
+      });
+      const mediaTicket = yield* sessions.issueWebSocketToken(cloudSession.sessionId, {
+        audience: "media",
+      });
+
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const receivedViewport = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${encodeURIComponent(mediaTicket.token)}`,
+            ),
+        ),
+        (ws) => Effect.sync(() => ws.close()),
+      );
+      socket.addEventListener("message", () => receivedViewport.resolve(), { once: true });
+      socket.addEventListener("close", () => closed.resolve(), { once: true });
+      yield* Effect.promise(() => receivedViewport.promise);
+
+      if (mode === "relay-revoke") {
+        expect(yield* cloudLink.checkLinkStatus()).toEqual({ status: "revoked" });
+      } else {
+        // Simulate CLI disconnectCloud revoking SQLite and removing link secrets out-of-band.
+        const revokedAtIso = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          UPDATE auth_sessions
+          SET revoked_at = ${revokedAtIso}
+          WHERE session_id = ${cloudSession.sessionId}
+        `;
+        yield* secrets.remove(CLOUD_LINKED_USER_ID);
+        yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+        expect(yield* cloudLink.checkLinkStatus()).toEqual({ status: "not_linked" });
+      }
+
+      yield* Effect.promise(() => closed.promise);
+    }),
 );
 
 it.effect("pauses and resumes frame streaming over the wire for read-only viewers", () =>

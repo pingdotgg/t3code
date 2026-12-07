@@ -85,6 +85,8 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       pid: number,
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
+    /** Waits for any in-flight background relay-client install and its post-install reconciliation. */
+    readonly drainPendingInstall: Effect.Effect<void>;
     readonly tunnelConnected: Stream.Stream<void>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
@@ -253,7 +255,7 @@ export const make = Effect.gen(function* () {
   const restartDelayRef = yield* Ref.make(0);
   const linkStateSemaphore = yield* Semaphore.make(1);
   const runtimeScope = yield* Effect.scope;
-  const installInFlightRef = yield* Ref.make(false);
+  const installDoneRef = yield* Ref.make<Deferred.Deferred<void> | null>(null);
   const lastInstallFailureAtRef = yield* Ref.make<number | null>(null);
   const prunedRef = yield* Ref.make(false);
   const retryLoopRunningRef = yield* Ref.make(false);
@@ -440,7 +442,11 @@ export const make = Effect.gen(function* () {
 
   // Keep the old connector until its replacement registers, preserving the relay connection.
   const installPinnedRelayClient = Effect.gen(function* () {
-    if (yield* Ref.getAndSet(installInFlightRef, true)) return;
+    const done = yield* Deferred.make<void>();
+    const acquired = yield* Ref.modify(installDoneRef, (current) =>
+      current !== null ? ([false, current] as const) : ([true, done] as const),
+    );
+    if (!acquired) return;
     yield* Effect.logInfo("Installing the pinned relay client", {
       version: RelayClient.CLOUDFLARED_VERSION,
     });
@@ -511,7 +517,9 @@ export const make = Effect.gen(function* () {
             ),
           ),
       }),
-      Effect.ensuring(Ref.set(installInFlightRef, false)),
+      Effect.ensuring(
+        Ref.set(installDoneRef, null).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+      ),
     );
   });
 
@@ -1022,6 +1030,9 @@ export const make = Effect.gen(function* () {
       return Queue.offer(recoveryRequests, config).pipe(Effect.asVoid);
     }),
     restartConnector,
+    drainPendingInstall: Ref.get(installDoneRef).pipe(
+      Effect.flatMap((done) => (done ? Deferred.await(done) : Effect.void)),
+    ),
     tunnelConnected: Stream.fromQueue(tunnelConnections),
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });

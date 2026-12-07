@@ -12,7 +12,12 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "../cloud/config.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
@@ -327,37 +332,84 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const hadCliDesiredBefore = hasCloudPublicConfig
+    ? yield* CliState.readCliDesiredCloudLink
+    : false;
+  const priorCliMode = hadCliDesiredBefore ? yield* CliState.readCliDesiredLinkMode : null;
+  const hadReplaceRevokedBefore = hasCloudPublicConfig
+    ? yield* CliState.readCliReplaceRevokedLink
+    : false;
+  const hadStoredLinkBefore =
+    hasCloudPublicConfig &&
+    (Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
+      Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+      Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)));
+  let linkedForConnect = false;
+  let markedReplaceRevoked = false;
   if (routes.connect && !current.connect) {
     const linked = yield* linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
     });
     if (linked === null) return;
+    linkedForConnect = true;
     yield* Console.log(
       `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
     );
+  } else if (
+    routes.connect &&
+    current.connect &&
+    Option.getOrNull(flags.connect) === true &&
+    (!before.service.installed || stopped)
+  ) {
+    if (hadStoredLinkBefore) {
+      yield* requireConnectAllowed;
+      if (hadCliDesiredBefore) {
+        yield* CliState.setCliReplaceRevokedLink(true);
+        markedReplaceRevoked = true;
+      } else {
+        const linked = yield* linkEnvironmentForConnect({
+          headless: flags.headless,
+          installRelayClient: true,
+        });
+        if (linked === null) return;
+        linkedForConnect = true;
+        yield* Console.log(
+          `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
+        );
+      }
+    }
   }
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
-  // Also with no service manager: the file records the choice that `t3 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
+  const restorePriorCliIntent = (
+    hadCliDesiredBefore && priorCliMode !== null
+      ? CliState.setCliDesiredCloudLink(true, priorCliMode)
+      : CliState.setCliDesiredCloudLink(false)
+  ).pipe(Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)));
+  const restoreConnectState = linkedForConnect
+    ? hadStoredLinkBefore || priorPublishOnly
+      ? restorePriorCliIntent
+      : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
+    : markedReplaceRevoked
+      ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
+      : Effect.void;
+  const previousLan = yield* CliService.readServiceEnv(baseDir).pipe(
+    Effect.map((result) => result.entries.T3CODE_LAN),
+    Effect.tap(() => CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) })),
+    Effect.onError(() => restoreConnectState.pipe(Effect.ignore)),
+  );
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
-        Effect.andThen(
-          !routes.connect || current.connect
-            ? Effect.void
-            : priorPublishOnly
-              ? CliState.setCliDesiredCloudLink(true, "publish_only")
-              : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
-        ),
+        Effect.ensuring(restoreConnectState.pipe(Effect.ignore)),
       )
     : Effect.void;
   // A failed update or restart may still have started the service with the new

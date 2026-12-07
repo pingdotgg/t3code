@@ -571,4 +571,77 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       }
     }).pipe(Effect.provide(layerSessionStore())),
   );
+
+  it.effect(
+    "revokeBySubject wakes stream-only waiters without markConnected and after out-of-band SQLite revocation",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const sql = yield* SqlClient.SqlClient;
+        const owner = yield* sessions.issue({ subject: "owner" });
+        const streamOnly = yield* sessions.issue({
+          subject: "cloud-connect",
+          method: "dpop-access-token",
+          proofKeyThumbprint: "connect-key-1",
+          ttl: Duration.hours(1),
+        });
+        const outOfBandRevoked = yield* sessions.issue({
+          subject: "cloud-connect",
+          method: "dpop-access-token",
+          proofKeyThumbprint: "connect-key-2",
+          ttl: Duration.hours(1),
+        });
+
+        expect(yield* sessions.hasActiveBySubject("cloud-connect")).toBe(true);
+        expect(yield* sessions.hasActiveBySubject("other-subject")).toBe(false);
+
+        const ownerInvalidated = yield* Deferred.make<void>();
+        yield* sessions
+          .awaitInvalidation(owner.sessionId)
+          .pipe(
+            Effect.andThen(Deferred.succeed(ownerInvalidated, undefined)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+
+        // Neither cloud-connect session calls markConnected (matching ServerBrowserStream).
+        const streamOnlyWaiter = yield* sessions
+          .awaitInvalidation(streamOnly.sessionId)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const outOfBandWaiter = yield* sessions
+          .awaitInvalidation(outOfBandRevoked.sessionId)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        expect(yield* sessions.hasInvalidationWaiterBySubject("cloud-connect")).toBe(true);
+
+        // Simulate CLI disconnectCloud revoking the SQLite row out-of-band in another process.
+        const revokedAtIso = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          UPDATE auth_sessions
+          SET revoked_at = ${revokedAtIso}
+          WHERE session_id = ${outOfBandRevoked.sessionId}
+        `;
+
+        const newlyRevoked = yield* sessions.revokeBySubject("cloud-connect");
+        expect(newlyRevoked).toBe(1);
+
+        yield* Fiber.join(streamOnlyWaiter);
+        yield* Fiber.join(outOfBandWaiter);
+        expect(yield* Deferred.isDone(ownerInvalidated)).toBe(false);
+        expect(yield* sessions.hasActiveBySubject("cloud-connect")).toBe(false);
+        expect(yield* sessions.hasInvalidationWaiterBySubject("cloud-connect")).toBe(false);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            SessionStore.layer.pipe(
+              Layer.provideMerge(SqlitePersistence.layerMemory),
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+              Layer.provide(layerServerConfig()),
+            ),
+            TestClock.layer(),
+          ),
+        ),
+      ),
+  );
 });

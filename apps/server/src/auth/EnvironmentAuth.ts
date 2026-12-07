@@ -584,6 +584,10 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeConnectDevice: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
+    /** True when any unexpired cloud-connect session or unspent cloud-connect grant exists. */
+    readonly hasActiveCloudConnectAccess: () => Effect.Effect<boolean, ServerAuthInternalError>;
+    /** Revokes all cloud-connect sessions and unspent grants, waking every active stream waiter. */
+    readonly revokeCloudConnectAccess: () => Effect.Effect<void, ServerAuthInternalError>;
     readonly issuePairingCredential: (
       input?: AuthCreatePairingCredentialInput,
     ) => Effect.Effect<
@@ -1370,6 +1374,41 @@ export const make = Effect.gen(function* () {
     }).pipe(connectTrustLock.withPermits(1));
   });
 
+  const hasActiveCloudConnectAccess: EnvironmentAuth["Service"]["hasActiveCloudConnectAccess"] =
+    Effect.fn("EnvironmentAuth.hasActiveCloudConnectAccess")(function* () {
+      const hasSession = yield* sessions
+        .hasActiveBySubject(CLOUD_CONNECT_SUBJECT)
+        .pipe(Effect.mapError((cause) => new ServerAuthSessionsListError({ cause })));
+      if (hasSession) return true;
+      return yield* bootstrapCredentials
+        .hasActiveBySubject(CLOUD_CONNECT_SUBJECT)
+        .pipe(Effect.mapError((cause) => new ServerAuthPairingLinksListError({ cause })));
+    });
+
+  const revokeCloudConnectAccess: EnvironmentAuth["Service"]["revokeCloudConnectAccess"] =
+    Effect.fn("EnvironmentAuth.revokeCloudConnectAccess")(function* () {
+      return yield* Effect.gen(function* () {
+        const hasGrants = yield* bootstrapCredentials
+          .hasActiveBySubject(CLOUD_CONNECT_SUBJECT)
+          .pipe(Effect.mapError((cause) => new ServerAuthPairingLinksListError({ cause })));
+        if (hasGrants) {
+          yield* bootstrapCredentials
+            .revokeUnspentBySubject(CLOUD_CONNECT_SUBJECT)
+            .pipe(Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })));
+        }
+        const hasSessionsOrWaiters =
+          (yield* sessions.hasInvalidationWaiterBySubject(CLOUD_CONNECT_SUBJECT)) ||
+          (yield* sessions
+            .hasActiveBySubject(CLOUD_CONNECT_SUBJECT)
+            .pipe(Effect.mapError((cause) => new ServerAuthSessionsListError({ cause }))));
+        if (hasSessionsOrWaiters) {
+          yield* sessions
+            .revokeBySubject(CLOUD_CONNECT_SUBJECT)
+            .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+        }
+      }).pipe(connectTrustLock.withPermits(1));
+    });
+
   const connectDevicesShowingCode: EnvironmentAuth["Service"]["connectDevicesShowingCode"] =
     Effect.fn("EnvironmentAuth.connectDevicesShowingCode")(function* (verificationCode) {
       const wanted = normalizeVerificationCode(verificationCode);
@@ -1778,6 +1817,8 @@ export const make = Effect.gen(function* () {
     connectRequestsShowingCode,
     listConnectDevices,
     revokeConnectDevice,
+    hasActiveCloudConnectAccess,
+    revokeCloudConnectAccess,
     connectDevicesShowingCode,
     issuePairingCredential,
     issueStartupPairingCredential,

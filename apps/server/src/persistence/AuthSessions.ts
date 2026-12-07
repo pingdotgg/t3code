@@ -102,6 +102,19 @@ export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
 });
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
 
+export const RevokeAuthSessionsBySubjectInput = Schema.Struct({
+  subject: Schema.String,
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type RevokeAuthSessionsBySubjectInput = typeof RevokeAuthSessionsBySubjectInput.Type;
+
+export const HasActiveAuthSessionsBySubjectInput = Schema.Struct({
+  subject: Schema.String,
+  now: Schema.DateTimeUtcFromString,
+  connectedSessionIds: Schema.optionalKey(Schema.Array(AuthSessionId)),
+});
+export type HasActiveAuthSessionsBySubjectInput = typeof HasActiveAuthSessionsBySubjectInput.Type;
+
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
   lastConnectedAt: Schema.DateTimeUtcFromString,
@@ -145,6 +158,12 @@ export class AuthSessionRepository extends Context.Service<
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
+    readonly revokeBySubject: (
+      input: RevokeAuthSessionsBySubjectInput,
+    ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
+    readonly hasActiveBySubject: (
+      input: HasActiveAuthSessionsBySubjectInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
   }
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
 
@@ -402,6 +421,33 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const revokeBySubjectRows = SqlSchema.findAll({
+    Request: RevokeAuthSessionsBySubjectInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ subject, revokedAt }) =>
+      sql`
+        UPDATE auth_sessions
+        SET revoked_at = ${revokedAt}
+        WHERE subject = ${subject}
+          AND revoked_at IS NULL
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
+  const hasActiveBySubjectRows = SqlSchema.findAll({
+    Request: HasActiveAuthSessionsBySubjectInput,
+    Result: Schema.Struct({ active: Schema.Number }),
+    execute: ({ subject, now, connectedSessionIds = [] }) =>
+      sql`
+        SELECT 1 AS "active"
+        FROM auth_sessions
+        WHERE subject = ${subject}
+          AND revoked_at IS NULL
+          AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
+        LIMIT 1
+      `,
+  });
+
   const revokeOtherSessionRows = SqlSchema.findAll({
     Request: RevokeOtherAuthSessionsInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
@@ -586,6 +632,29 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
+  const revokeBySubject: AuthSessionRepository["Service"]["revokeBySubject"] = (input) =>
+    revokeBySubjectRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.revokeBySubject:query",
+          "AuthSessionRepository.revokeBySubject:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map((row) => row.sessionId)),
+    );
+
+  const hasActiveBySubject: AuthSessionRepository["Service"]["hasActiveBySubject"] = (input) =>
+    hasActiveBySubjectRows(input).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.hasActiveBySubject:query",
+          "AuthSessionRepository.hasActiveBySubject:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   return {
     create,
     createReplacingActive,
@@ -598,6 +667,8 @@ export const make = Effect.gen(function* () {
     setLastConnectedAt,
     getProofKeyThumbprint,
     revokeByProofKey,
+    revokeBySubject,
+    hasActiveBySubject,
   } satisfies AuthSessionRepository["Service"];
 });
 

@@ -26,6 +26,7 @@ export type ManagedTunnelStartupAction =
 
 export function managedTunnelStartupAction(input: {
   readonly wantsCliLink: boolean;
+  readonly replaceRevokedLink?: boolean;
   readonly registration: ManagedTunnelRegistrationResult;
 }): ManagedTunnelStartupAction {
   if (input.registration.status === "recovery_required") {
@@ -34,7 +35,11 @@ export function managedTunnelStartupAction(input: {
       config: input.registration.config,
     };
   }
-  if (input.wantsCliLink && input.registration.status === "not_linked") {
+  if (
+    input.wantsCliLink &&
+    (input.registration.status === "not_linked" ||
+      (input.replaceRevokedLink === true && input.registration.status === "revoked"))
+  ) {
     return { action: "reconcile_link" };
   }
   return { action: "none" };

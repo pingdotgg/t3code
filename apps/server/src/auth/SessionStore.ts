@@ -379,6 +379,18 @@ export class ProofKeySessionsError extends Schema.TaggedError<ProofKeySessionsEr
   }
 }
 
+export class SubjectSessionsError extends Schema.TaggedError<SubjectSessionsError>()(
+  "SubjectSessionsError",
+  {
+    operation: Schema.Literals(["lookup", "revoke"]),
+    ...sessionCredentialInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return `Failed to ${this.operation} sessions by subject.`;
+  }
+}
+
 export const SessionCredentialInternalError = Schema.Union([
   SessionClaimsEncodingError,
   SessionCredentialIssueError,
@@ -389,6 +401,7 @@ export const SessionCredentialInternalError = Schema.Union([
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
+  SubjectSessionsError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
@@ -483,6 +496,14 @@ export class SessionStore extends Context.Service<
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** Revokes every session with this subject and wakes all active invalidation waiters for it. */
+    readonly revokeBySubject: (
+      subject: string,
+    ) => Effect.Effect<number, SessionCredentialInternalError>;
+    readonly hasActiveBySubject: (
+      subject: string,
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
+    readonly hasInvalidationWaiterBySubject: (subject: string) => Effect.Effect<boolean>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
@@ -565,6 +586,9 @@ const make = Effect.gen(function* () {
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
+  const invalidationWaitersRef = yield* Ref.make(
+    new Map<AuthSessionId, { readonly subject: string; readonly count: number }>(),
+  );
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
@@ -1223,6 +1247,76 @@ const make = Effect.gen(function* () {
     return revokedSessionIds.length;
   });
 
+  const revokeBySubject: SessionStore["Service"]["revokeBySubject"] = Effect.fn(
+    "SessionStore.revokeBySubject",
+  )(function* (subject) {
+    const revokedAt = yield* DateTime.now;
+    const revokedSessionIds = yield* authSessions
+      .revokeBySubject({ subject, revokedAt })
+      .pipe(Effect.mapError((cause) => new SubjectSessionsError({ operation: "revoke", cause })));
+
+    const idsToNotify = new Set<AuthSessionId>(revokedSessionIds);
+    const waiters = yield* Ref.get(invalidationWaitersRef);
+    for (const [sessionId, entry] of waiters) {
+      if (entry.subject === subject) {
+        idsToNotify.add(sessionId);
+      }
+    }
+    const connectedSessions = yield* Ref.get(connectedSessionsRef);
+    for (const sessionId of connectedSessions.keys()) {
+      if (idsToNotify.has(sessionId)) continue;
+      const row = yield* authSessions
+        .getById({ sessionId })
+        .pipe(Effect.mapError((cause) => new SubjectSessionsError({ operation: "lookup", cause })));
+      if (Option.isSome(row) && row.value.subject === subject) {
+        idsToNotify.add(sessionId);
+      }
+    }
+
+    if (idsToNotify.size > 0) {
+      for (const [proofKey, latestId] of latestSessionByProofKey) {
+        if (idsToNotify.has(latestId)) {
+          latestSessionByProofKey.delete(proofKey);
+        }
+      }
+      yield* Ref.update(connectedSessionsRef, (current) => {
+        const next = new Map(current);
+        for (const sessionId of idsToNotify) next.delete(sessionId);
+        return next;
+      });
+      yield* Effect.forEach(idsToNotify, emitRemoved, {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    }
+    return revokedSessionIds.length;
+  });
+
+  const hasActiveBySubject: SessionStore["Service"]["hasActiveBySubject"] = Effect.fn(
+    "SessionStore.hasActiveBySubject",
+  )(function* (subject) {
+    const now = yield* DateTime.now;
+    const connectedSessions = yield* Ref.get(connectedSessionsRef);
+    return yield* authSessions
+      .hasActiveBySubject({
+        subject,
+        now,
+        connectedSessionIds: Array.from(connectedSessions.keys()),
+      })
+      .pipe(Effect.mapError((cause) => new SubjectSessionsError({ operation: "lookup", cause })));
+  });
+
+  const hasInvalidationWaiterBySubject: SessionStore["Service"]["hasInvalidationWaiterBySubject"] =
+    (subject) =>
+      Ref.get(invalidationWaitersRef).pipe(
+        Effect.map((waiters) => {
+          for (const entry of waiters.values()) {
+            if (entry.subject === subject) return true;
+          }
+          return false;
+        }),
+      );
+
   const revokeAllExcept: SessionStore["Service"]["revokeAllExcept"] = Effect.fn(
     "SessionStore.revokeAllExcept",
   )(function* (sessionId) {
@@ -1275,6 +1369,32 @@ const make = Effect.gen(function* () {
             );
         const original = yield* readRow(sessionId);
         if (Option.isNone(original)) return;
+        const originalSubject = original.value.subject;
+        // Track every active invalidation waiter (including stream-only sockets that never call
+        // markConnected) so revokeBySubject wakes them even when SQLite was revoked out-of-band.
+        yield* Effect.acquireRelease(
+          Ref.update(invalidationWaitersRef, (current) => {
+            const next = new Map(current);
+            const existing = next.get(sessionId);
+            next.set(sessionId, {
+              subject: originalSubject,
+              count: (existing?.count ?? 0) + 1,
+            });
+            return next;
+          }),
+          () =>
+            Ref.update(invalidationWaitersRef, (current) => {
+              const existing = current.get(sessionId);
+              if (existing === undefined) return current;
+              const next = new Map(current);
+              if (existing.count > 1) {
+                next.set(sessionId, { subject: existing.subject, count: existing.count - 1 });
+              } else {
+                next.delete(sessionId);
+              }
+              return next;
+            }),
+        );
         // Media tickets carry no proof key, so their streams follow the session's own.
         const renewalKey =
           proofKeyThumbprint ??
@@ -1356,6 +1476,9 @@ const make = Effect.gen(function* () {
     revokeAllExcept,
     proofKeyThumbprintOf,
     revokeByProofKey,
+    revokeBySubject,
+    hasActiveBySubject,
+    hasInvalidationWaiterBySubject,
     markConnected,
     markDisconnected,
   });

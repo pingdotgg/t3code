@@ -16,18 +16,23 @@ import {
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -163,6 +168,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   options: {
     readonly respond?: (attempt: number) => Response;
     readonly failSecretRead?: (name: string) => boolean;
+    readonly onSecretRead?: (name: string, values: Map<string, Uint8Array>) => void;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
@@ -192,7 +198,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
             }),
           );
         }
-        return Effect.succeed(Option.fromUndefinedOr(values.get(name)));
+        const value = Option.fromUndefinedOr(values.get(name));
+        options.onSecretRead?.(name, values);
+        return Effect.succeed(value);
       }),
     create: (name, value) => Effect.sync(() => void values.set(name, value)),
     set: (name, value) => Effect.sync(() => void values.set(name, value)),
@@ -308,9 +316,25 @@ const makeTestRelay = Effect.fnUntraced(function* (
     updatedAt: NOW,
     deletedAt: null,
   };
+  const linkStateLock = yield* Semaphore.make(1);
+  const withLinkStateLock = linkStateLock.withPermits(1);
   const relay = yield* AgentAwarenessRelay.make.pipe(
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+    Effect.provideService(
+      CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
+      CloudManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+        applyConfig: unused,
+        recoveryRequests: Stream.empty,
+        requestRecovery: unused,
+        restartConnector: unused,
+        drainPendingInstall: Effect.void,
+        tunnelConnected: Stream.empty,
+        inspectConnector: Effect.succeed(null),
+        readinessChanged: Stream.empty,
+        withLinkStateLock,
+      }),
+    ),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
@@ -333,7 +357,16 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    shellReads,
+    publications,
+    catchUp,
+    withLinkStateLock,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
@@ -685,4 +718,148 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications.length, 2);
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
+);
+
+it.effect(
+  "does not publish CLI publish-only activity when T3CODE_RELAY_URL is invalid or differs, and publishes once URL and credential commit together",
+  () =>
+    Effect.gen(function* () {
+      // Invalid T3CODE_RELAY_URL (contains a path) must fail closed rather than publishing to the former relay.
+      yield* Effect.gen(function* () {
+        const { relay, secrets, publications } = yield* makeTestRelay({
+          catchUpThreads: [shell()],
+        });
+        yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 0);
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: { T3CODE_RELAY_URL: "https://new-relay.example.test/api" },
+            }),
+          ),
+        ),
+      );
+
+      // Valid new T3CODE_RELAY_URL blocks publishing to the former relay until the new credential
+      // and URL commit in order (remove URL -> write new credential -> write new URL).
+      yield* Effect.gen(function* () {
+        const { relay, secrets, publications } = yield* makeTestRelay({
+          catchUpThreads: [shell()],
+        });
+        yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 0);
+
+        yield* secrets.remove(RELAY_URL_SECRET);
+        yield* secrets.set(
+          RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+          new TextEncoder().encode("credential-new-relay"),
+        );
+        yield* secrets.set(
+          RELAY_URL_SECRET,
+          new TextEncoder().encode("https://new-relay.example.test"),
+        );
+        yield* relay.requestCatchUp();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+        assert.equal(
+          publications[0]?.url,
+          `https://new-relay.example.test/v1/environments/relay-environment/threads/${THREAD_ID}/agent-activity`,
+        );
+        assert.equal(publications[0]?.authorization, "Bearer credential-new-relay");
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://new-relay.example.test" } }),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "never sends a replacement relay credential to the former relay during an overlapping switch",
+  () =>
+    Effect.gen(function* () {
+      const encode = (value: string) => new TextEncoder().encode(value);
+      // Case 1: unserialized external switch occurring mid-read causes readRelayConfig to return null.
+      let switched = false;
+      const midRead = yield* makeTestRelay({
+        onSecretRead: (name, values) => {
+          if (name === RELAY_URL_SECRET && !switched) {
+            switched = true;
+            values.delete(RELAY_URL_SECRET);
+            values.set(RELAY_ISSUER_SECRET, encode("https://new-relay.example.test"));
+            values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential-new-relay"));
+            values.set(RELAY_URL_SECRET, encode("https://new-relay.example.test"));
+          }
+        },
+      });
+      yield* midRead.relay.publishThread(THREAD_ID);
+      yield* midRead.relay.drain;
+      assert.equal(midRead.publications.length, 0);
+
+      // Case 2: in-process switch holding withLinkStateLock blocks publishThread until the
+      // replacement URL, issuer, and credential commit together.
+      const workerReadPreference = yield* Deferred.make<void>();
+      const serialized = yield* makeTestRelay({
+        onSecretRead: (name) => {
+          if (name === PUBLISH_AGENT_ACTIVITY_SECRET) {
+            Deferred.doneUnsafe(workerReadPreference, Exit.void);
+          }
+        },
+      });
+      const midSwitch = yield* Deferred.make<void>();
+      const releaseSwitch = yield* Deferred.make<void>();
+      const switchFiber = yield* Effect.forkScoped(
+        serialized.withLinkStateLock(
+          Effect.gen(function* () {
+            yield* serialized.secrets.remove(RELAY_URL_SECRET);
+            yield* serialized.secrets.set(
+              RELAY_ISSUER_SECRET,
+              encode("https://new-relay.example.test"),
+            );
+            yield* serialized.secrets.set(
+              RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+              encode("credential-new-relay"),
+            );
+            yield* Deferred.succeed(midSwitch, undefined);
+            yield* Deferred.await(releaseSwitch);
+            yield* serialized.secrets.set(
+              RELAY_URL_SECRET,
+              encode("https://new-relay.example.test"),
+            );
+          }),
+        ),
+      );
+      yield* Deferred.await(midSwitch);
+
+      const publishFiber = yield* Effect.forkScoped(serialized.relay.publishThread(THREAD_ID));
+      yield* Deferred.await(workerReadPreference);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      // The publish worker has read PUBLISH_AGENT_ACTIVITY_SECRET and must now be parked on
+      // withLinkStateLock before reading RELAY_URL_SECRET.
+      assert.isFalse(serialized.secretReads.includes(RELAY_URL_SECRET));
+      assert.equal(serialized.publications.length, 0);
+
+      yield* Deferred.succeed(releaseSwitch, undefined);
+      yield* Fiber.join(switchFiber);
+      yield* Fiber.join(publishFiber);
+      yield* serialized.relay.drain;
+
+      assert.equal(serialized.publications.length, 1);
+      assert.equal(
+        serialized.publications[0]?.url,
+        `https://new-relay.example.test/v1/environments/relay-environment/threads/${THREAD_ID}/agent-activity`,
+      );
+      assert.equal(serialized.publications[0]?.authorization, "Bearer credential-new-relay");
+    }),
 );

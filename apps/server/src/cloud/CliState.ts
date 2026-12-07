@@ -16,15 +16,34 @@ import {
 } from "./config.ts";
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
+export const CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET = "cloud-cli-replace-revoked-link";
+export const CLOUD_CLI_RECONCILED_ENDPOINT_SECRET = "cloud-cli-reconciled-endpoint";
 
 export type CliDesiredLinkMode = "managed" | "publish_only";
 
 const MANAGED_BYTES = new TextEncoder().encode("managed");
 const PUBLISH_ONLY_BYTES = new TextEncoder().encode("publish_only");
+const TRUE_BYTES = new TextEncoder().encode("true");
 
 export const readCliDesiredCloudLink = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   return Option.isSome(yield* secrets.get(CLOUD_CLI_DESIRED_LINK_SECRET));
+});
+
+export const readCliReplaceRevokedLink = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  return Option.isSome(yield* secrets.get(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET));
+});
+
+export const setCliReplaceRevokedLink = Effect.fn("cloud.cli_state.set_replace_revoked")(function* (
+  replace: boolean,
+) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  if (replace) {
+    yield* secrets.set(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET, TRUE_BYTES);
+  } else {
+    yield* secrets.remove(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET);
+  }
 });
 
 export const readCliDesiredLinkMode = Effect.gen(function* () {
@@ -50,6 +69,7 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
     );
   } else {
     yield* secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET);
+    yield* secrets.remove(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET);
   }
 });
 
@@ -70,6 +90,8 @@ export const dropRevokedCloudLink = Effect.gen(function* () {
   );
   // Last, so a failed removal above leaves the mark for the next attempt.
   yield* secrets.remove(CLOUD_LINK_REVOKED);
+  yield* secrets.remove(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET);
+  yield* secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET);
   return true;
 });
 
@@ -78,6 +100,8 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
   yield* Effect.all(
     [
       secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET),
+      secrets.remove(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET),
+      secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET),
       secrets.remove(CLOUD_LINKED_USER_ID),
       secrets.remove(RELAY_URL_SECRET),
       secrets.remove(RELAY_ISSUER_SECRET),
