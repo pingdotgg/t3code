@@ -154,6 +154,29 @@ const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
     return Number(/socks5:\/\/127\.0\.0\.1:(\d+)/.exec(proxyRules)![1]);
   });
 
+it.effect("keeps the system proxy for public hosts when a session is tunnelled", () =>
+  Effect.gen(function* () {
+    const tunnel = yield* makeTunnel(null);
+    const configs: Array<Electron.ProxyConfig> = [];
+    const session = {
+      setProxy: async (config: Electron.ProxyConfig) => {
+        configs.push(config);
+      },
+      closeAllConnections: async () => undefined,
+      webRequest: { onBeforeRequest: () => undefined },
+    };
+    yield* tunnel.route({
+      environmentId: "remote",
+      session: session as unknown as Electron.Session,
+      tunnelled: true,
+    });
+    const config = configs.at(-1)!;
+    // A `*` bypass in a fixed proxy sends every public host direct, skipping the OS proxy or PAC
+    // script that a proxy-only network needs.
+    expect(config.proxyBypassRules?.split(",")).not.toContain("*");
+  }),
+);
+
 /**
  * The real TCP tables with 127.0.0.1 in one column rewritten to 127.0.0.2. The rows keep their
  * ports and owner, so only an address mismatch can refuse them.
