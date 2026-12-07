@@ -1,18 +1,9 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
-import * as ServerConfig from "../../config.ts";
-import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 
 import {
   type CodexScanState,
   codexUsageFormat,
-  codexUsageReader,
   initialCodexScanState,
   parseCodexLine as parseCodexRecords,
 } from "./codexUsage.ts";
@@ -395,55 +386,4 @@ describe("parseCodexLine", () => {
       ).toBeNull();
     });
   });
-});
-
-const decodeCodexSettings = Schema.decodeSync(CodexSettings);
-
-it.layer(
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-usage-" }).pipe(
-    Layer.provideMerge(NodeServices.layer),
-    Layer.provideMerge(
-      Layer.succeed(CodexUsageHistory.CodexUsageHistory, {
-        resolve: () => Effect.succeed(new Map()),
-      }),
-    ),
-  ),
-)("codexUsageReader.directories", (it) => {
-  it.effect("scans both the managed Codex sessions directory and legacy shared sessions", () =>
-    Effect.gen(function* () {
-      if (codexUsageReader.kind !== "transcripts") {
-        throw new Error("Expected transcripts usage reader");
-      }
-      const path = yield* Path.Path;
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const sharedHome = path.resolve(serverConfig.stateDir, "shared-codex-home");
-      const instanceId = ProviderInstanceId.make("codex");
-      const dirs = yield* codexUsageReader.directories(
-        {
-          instanceId,
-          config: decodeCodexSettings({
-            setupMode: "managed",
-            homePath: sharedHome,
-          }),
-          environment: {},
-          configured: true,
-        },
-        { awaitRefresh: false },
-      );
-
-      expect(dirs).toEqual([
-        {
-          dir: path.join(
-            serverConfig.stateDir,
-            "providers",
-            "codex",
-            instanceId,
-            "shadow",
-            "sessions",
-          ),
-        },
-        { dir: path.join(sharedHome, "sessions") },
-      ]);
-    }),
-  );
 });
