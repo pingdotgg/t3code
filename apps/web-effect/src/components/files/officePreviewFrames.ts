@@ -58,6 +58,7 @@ export const DOCUMENT_ATTRIBUTES = [
   "colspan",
   "rowspan",
   "start",
+  "reversed",
   "value",
   "data-odf-whitespace",
   "data-odf-normal-weight",

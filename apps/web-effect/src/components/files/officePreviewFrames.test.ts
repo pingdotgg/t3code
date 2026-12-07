@@ -12,3 +12,7 @@ it("keeps OpenDocument's normal weight and style on any element, headings includ
     expect(style).toContain("}[data-odf-normal-style]{font-style:normal}");
   }
 });
+
+it("keeps a reversed list's numbering in document pages and notebook HTML outputs", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("reversed");
+});
