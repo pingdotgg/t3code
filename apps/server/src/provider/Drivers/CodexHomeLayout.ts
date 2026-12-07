@@ -765,7 +765,7 @@ const readCompleteFirstLine = (
       }),
   );
 
-export type CodexRolloutSessionMetaResult =
+type CodexRolloutSessionMetaResult =
   | {
       readonly _tag: "Meta";
       readonly id: string | undefined;
@@ -774,7 +774,7 @@ export type CodexRolloutSessionMetaResult =
   | { readonly _tag: "None" }
   | { readonly _tag: "ReadError"; readonly cause: unknown };
 
-export const readCodexRolloutSessionMeta = Effect.fn("CodexHomeLayout.readCodexRolloutSessionMeta")(
+const readCodexRolloutSessionMeta = Effect.fn("CodexHomeLayout.readCodexRolloutSessionMeta")(
   function* (filePath: string): Effect.fn.Return<CodexRolloutSessionMetaResult> {
     const firstLine = yield* readCompleteFirstLine(filePath);
     if (firstLine._tag === "Missing") return { _tag: "None" };
@@ -829,9 +829,12 @@ const publishMigratedRolloutExclusive = Effect.fn(
   return yield* Effect.tryPromise({
     try: async () => {
       try {
+        const sourceStat = await NodeFSP.stat(input.sourcePath);
         await NodeFSP.copyFile(input.sourcePath, tempPath);
+        const tempStat = await NodeFSP.stat(tempPath);
+        await NodeFSP.utimes(tempPath, sourceStat.atime, sourceStat.mtime).catch(() => undefined);
         try {
-          // Hard link publishes atomically and fails with EEXIST without overwriting.
+          // Hard link publishes atomically with preserved timestamps and fails with EEXIST without overwriting.
           await NodeFSP.link(tempPath, input.destPath);
         } catch (linkError) {
           const code =
@@ -841,6 +844,12 @@ const publishMigratedRolloutExclusive = Effect.fn(
           if (code === "EEXIST") return "exists" as const;
           if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
             await NodeFSP.copyFile(tempPath, input.destPath, NodeFS.constants.COPYFILE_EXCL);
+            const destStat = await NodeFSP.stat(input.destPath).catch(() => undefined);
+            if (destStat !== undefined && destStat.size === tempStat.size) {
+              await NodeFSP.utimes(input.destPath, sourceStat.atime, sourceStat.mtime).catch(
+                () => undefined,
+              );
+            }
           } else {
             throw linkError;
           }

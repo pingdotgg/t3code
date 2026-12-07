@@ -43,10 +43,7 @@ import {
   MANAGED_CODEX_MODEL_PROVIDER,
   resolveManagedCodexHomeLayout,
 } from "../provider/CodexManagedHome.ts";
-import {
-  readCodexRolloutSessionMeta,
-  resolveCodexHomeLayout,
-} from "../provider/Drivers/CodexHomeLayout.ts";
+import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
@@ -177,12 +174,15 @@ const decodePiEntryLinks = Schema.decodeUnknownOption(
   }),
 );
 const selectTranscriptPath = createTranscriptJsonSelector(TranscriptRecord);
-// Only the fields extractCwd reads, so a cwd record carrying a large image stays small in memory.
+// Only the fields extractCwd / Codex reconciliation read, so records carrying large instructions or images stay small in memory.
 const selectCwdPath = createTranscriptJsonSelector(
   Schema.Struct({
     cwd: Schema.String,
     type: Schema.String,
     payload: Schema.Struct({
+      id: Schema.String,
+      session_id: Schema.String,
+      model_provider: Schema.String,
       cwd: Schema.String,
       source: Schema.Struct({ subagent: Schema.Null, subAgent: Schema.Null }),
     }),
@@ -913,6 +913,34 @@ function isT3ManagedWorktree(
   );
 }
 
+interface CodexRolloutSessionMeta {
+  readonly id?: string | undefined;
+  readonly modelProvider?: string | undefined;
+}
+
+interface TranscriptMetadata {
+  readonly cwd: string | false | null;
+  readonly codexSessionMeta?: CodexRolloutSessionMeta | undefined;
+}
+
+function extractCodexSessionMeta(parsed: unknown): CodexRolloutSessionMeta | undefined {
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (record.type !== "session_meta") return undefined;
+  const payload = record.payload;
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const payloadRecord = payload as Record<string, unknown>;
+  const id =
+    typeof payloadRecord.id === "string"
+      ? payloadRecord.id
+      : typeof payloadRecord.session_id === "string"
+        ? payloadRecord.session_id
+        : undefined;
+  const modelProvider =
+    typeof payloadRecord.model_provider === "string" ? payloadRecord.model_provider : undefined;
+  return { id, modelProvider };
+}
+
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
 function extractCwd(parsed: unknown, source: AgentSessionSource): string | null | false {
   if (typeof parsed !== "object" || parsed === null) return null;
@@ -1289,22 +1317,30 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const readCwd = Effect.fn("AgentSessionScanner.readCwd")(function* (
+  const readTranscriptMetadata = Effect.fn("AgentSessionScanner.readTranscriptMetadata")(function* (
     source: AgentSessionSource,
     transcript: TranscriptCandidate,
     budget: MetadataReadBudget,
-  ) {
-    if (transcript.identity.size === 0) return null;
+    cache: Map<string, TranscriptMetadata>,
+  ): Effect.fn.Return<TranscriptMetadata> {
+    const cached = cache.get(transcript.filePath);
+    if (cached !== undefined) return cached;
+    if (transcript.identity.size === 0) {
+      const empty: TranscriptMetadata = { cwd: null };
+      cache.set(transcript.filePath, empty);
+      return empty;
+    }
     if (
       budget.bytesRemaining === 0 ||
       budget.operationsRemaining < 2 ||
       budget.recordsRemaining === 0
     ) {
       budget.truncated = true;
-      return null;
+      return { cwd: null };
     }
     budget.operationsRemaining -= 1;
-    return yield* Effect.scoped(
+    let budgetExhausted = false;
+    const metadata = yield* Effect.scoped(
       fileSystem.open(transcript.filePath, { flag: "r" }).pipe(
         Effect.flatMap((file) =>
           Effect.gen(function* () {
@@ -1315,6 +1351,7 @@ export const make = Effect.gen(function* () {
             let bytesRead = 0;
             let recordsRead = 0;
             let selectedBytes = 0;
+            let codexSessionMeta: CodexRolloutSessionMeta | undefined;
             const reserveSelected = (bytes: number) => {
               selectedBytes += bytes;
               if (selectedBytes > MAX_TRANSCRIPT_SCAN_BYTES) {
@@ -1343,6 +1380,7 @@ export const make = Effect.gen(function* () {
                 budget.recordsRemaining === 0
               ) {
                 budget.truncated = true;
+                budgetExhausted = true;
                 return false;
               }
               recordsRead += 1;
@@ -1356,9 +1394,12 @@ export const make = Effect.gen(function* () {
               decoder = new TextDecoder();
               recordStarted = false;
               selectedBytes = 0;
+              if (source === "codex" && codexSessionMeta === undefined) {
+                codexSessionMeta = extractCodexSessionMeta(value);
+              }
               return extractCwd(value, source);
             };
-            const scanChunk = (chunk: Uint8Array): string | false | null | undefined => {
+            const scanChunk = (chunk: Uint8Array): TranscriptMetadata | undefined => {
               let start = 0;
               while (start < chunk.byteLength) {
                 const newline = chunk.indexOf(10, start);
@@ -1366,12 +1407,16 @@ export const make = Effect.gen(function* () {
                 if (end > start) {
                   recordStarted = true;
                   reader.write(decoder.decode(chunk.subarray(start, end), { stream: true }));
-                  if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
+                  if (topLevelCwd !== null) {
+                    return reserveRecord()
+                      ? { cwd: topLevelCwd, codexSessionMeta }
+                      : { cwd: null, codexSessionMeta };
+                  }
                 }
                 if (newline === -1) return undefined;
-                if (!reserveRecord()) return null;
+                if (!reserveRecord()) return { cwd: null, codexSessionMeta };
                 const cwd = finishRecord();
-                if (cwd !== null) return cwd;
+                if (cwd !== null) return { cwd, codexSessionMeta };
                 start = newline + 1;
               }
               return undefined;
@@ -1382,14 +1427,17 @@ export const make = Effect.gen(function* () {
                 catch: (cause) =>
                   new TranscriptParseError({ filePath: transcript.filePath, cause }),
               });
-            const readLastRecord = () =>
-              !recordStarted || !reserveRecord() ? null : finishRecord();
+            const readLastRecord = (): TranscriptMetadata =>
+              !recordStarted || !reserveRecord()
+                ? { cwd: null, codexSessionMeta }
+                : { cwd: finishRecord(), codexSessionMeta };
 
             const maxBytes = Math.min(MAX_TRANSCRIPT_SCAN_BYTES, size);
             while (bytesRead < maxBytes) {
               if (budget.bytesRemaining === 0 || budget.operationsRemaining === 0) {
                 budget.truncated = true;
-                return null;
+                budgetExhausted = true;
+                return { cwd: null, codexSessionMeta };
               }
               const readSize = Math.min(
                 METADATA_READ_BYTES,
@@ -1410,13 +1458,18 @@ export const make = Effect.gen(function* () {
 
             if (bytesRead < size) {
               budget.truncated = true;
-              return null;
+              budgetExhausted = true;
+              return { cwd: null, codexSessionMeta };
             }
             return yield* parse(readLastRecord);
           }),
         ),
       ),
-    ).pipe(Effect.orElseSucceed(() => null));
+    ).pipe(Effect.orElseSucceed((): TranscriptMetadata => ({ cwd: null })));
+    if (!budgetExhausted) {
+      cache.set(transcript.filePath, metadata);
+    }
+    return metadata;
   });
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
@@ -1873,6 +1926,7 @@ export const make = Effect.gen(function* () {
       string,
       ReadonlyArray<{ readonly cwd: string; readonly source: AgentSessionImportSource }>
     >,
+    metadataCache: Map<string, TranscriptMetadata>,
   ) {
     const byOwnerAndCwd = new Map<
       string,
@@ -1897,7 +1951,7 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        )?.cwd ?? (yield* readTranscriptMetadata(source, transcript, budget, metadataCache)).cwd;
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2045,7 +2099,9 @@ export const make = Effect.gen(function* () {
         if (managedLegacySharedHomePath !== undefined) {
           const sharedDirId = yield* directoryIdentity(managedLegacySharedHomePath);
           homeIdByPath.set(managedLegacySharedHomePath, sharedDirId);
-          sharedHomeIdByManagedShadowId.set(dirId, sharedDirId);
+          if (sharedDirId !== dirId) {
+            sharedHomeIdByManagedShadowId.set(dirId, sharedDirId);
+          }
         }
         const homeKey = `${source}\0${dirId}`;
         if (seenHomes.has(homeKey)) continue;
@@ -2108,6 +2164,21 @@ export const make = Effect.gen(function* () {
         truncated ||= result.truncated;
         rawDiscoveredTranscripts.push(...result.transcripts);
       }
+      rawDiscoveredTranscripts.sort(
+        (left, right) =>
+          right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
+      );
+      const metadataBudget: MetadataReadBudget = {
+        bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
+        operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
+        recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
+        truncated: false,
+      };
+      const metadataCache = new Map<string, TranscriptMetadata>();
+      const metadataBudgetExhausted = () =>
+        metadataBudget.bytesRemaining === 0 ||
+        metadataBudget.operationsRemaining < 2 ||
+        metadataBudget.recordsRemaining === 0;
       if (source === "codex" && sharedHomeIdByManagedShadowId.size > 0) {
         const normalizedRelKey = (transcript: TranscriptCandidate) => {
           const rel = path.relative(transcript.homePath, transcript.filePath).replaceAll("\\", "/");
@@ -2127,6 +2198,7 @@ export const make = Effect.gen(function* () {
         }
         const replacedSharedIndices = new Set<number>();
         const mergedByShadowIndex = new Map<number, TranscriptCandidate>();
+        let reconciledShadowPairs = 0;
         for (const [shadowIndex, shadowTranscript] of rawDiscoveredTranscripts.entries()) {
           const shadowDirId = homeIdByPath.get(shadowTranscript.homePath);
           if (shadowDirId === undefined) continue;
@@ -2136,20 +2208,38 @@ export const make = Effect.gen(function* () {
             `${pairedSharedDirId}\0${normalizedRelKey(shadowTranscript)}`,
           );
           if (matches === undefined || matches.length === 0) continue;
-          const shadowMeta = yield* readCodexRolloutSessionMeta(shadowTranscript.filePath);
-          if (
-            shadowMeta._tag !== "Meta" ||
-            shadowMeta.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
-            !shadowMeta.id
-          ) {
+          if (reconciledShadowPairs >= MAX_TRANSCRIPTS_PER_SOURCE) {
+            truncated = true;
+            break;
+          }
+          if (metadataBudgetExhausted()) {
+            metadataBudget.truncated = true;
+            break;
+          }
+          reconciledShadowPairs += 1;
+          const shadowMeta = (yield* readTranscriptMetadata(
+            source,
+            shadowTranscript,
+            metadataBudget,
+            metadataCache,
+          )).codexSessionMeta;
+          if (shadowMeta?.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER || !shadowMeta.id) {
             continue;
           }
           for (const { index: sharedIndex, transcript: sharedTranscript } of matches) {
-            if (replacedSharedIndices.has(sharedIndex)) continue;
-            const sharedMeta = yield* readCodexRolloutSessionMeta(sharedTranscript.filePath);
+            if (sharedIndex === shadowIndex || replacedSharedIndices.has(sharedIndex)) continue;
+            if (metadataBudgetExhausted()) {
+              metadataBudget.truncated = true;
+              break;
+            }
+            const sharedMeta = (yield* readTranscriptMetadata(
+              source,
+              sharedTranscript,
+              metadataBudget,
+              metadataCache,
+            )).codexSessionMeta;
             if (
-              sharedMeta._tag !== "Meta" ||
-              sharedMeta.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
+              sharedMeta?.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
               sharedMeta.id !== shadowMeta.id
             ) {
               continue;
@@ -2189,26 +2279,17 @@ export const make = Effect.gen(function* () {
         transcriptCandidates.push(...rawDiscoveredTranscripts);
       }
 
-      transcriptCandidates.sort(
-        (left, right) =>
-          right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
-      );
       if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
         truncated = true;
       }
       const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
-      const metadataBudget: MetadataReadBudget = {
-        bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
-        operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
-        recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
-        truncated: false,
-      };
       raw.push(
         ...(yield* groupTranscriptsByCwd(
           source,
           selectedTranscripts,
           metadataBudget,
           importedByFile,
+          metadataCache,
         )),
       );
       metadataTruncated ||= metadataBudget.truncated;
@@ -2431,7 +2512,7 @@ export const make = Effect.gen(function* () {
     let bytesRemaining = MAX_IMPORT_BYTES;
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
-    const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
+    const codexRolloutPathsByHome = new Map<string, ReadonlyMap<string, string>>();
     const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
       new Map(
@@ -2442,21 +2523,19 @@ export const make = Effect.gen(function* () {
         }),
       );
     // A history base may have been archived; archived rollouts are only read as bases, never imported.
-    const codexRolloutPath = Effect.fnUntraced(function* (
-      providerInstanceId: ProviderInstanceId,
-      homePath: string,
-      rolloutId: string,
-    ) {
-      let paths = codexRolloutPaths.get(providerInstanceId);
+    const codexRolloutPath = Effect.fnUntraced(function* (homePath: string, rolloutId: string) {
+      let paths = codexRolloutPathsByHome.get(homePath);
       if (paths === undefined) {
         paths = indexCodexRollouts(
           candidates.flatMap((candidate) =>
-            candidate.source === "codex" && candidate.providerInstanceId === providerInstanceId
-              ? candidate.transcripts.map((transcript) => transcript.filePath)
+            candidate.source === "codex"
+              ? candidate.transcripts
+                  .filter((transcript) => transcript.homePath === homePath)
+                  .map((transcript) => transcript.filePath)
               : [],
           ),
         );
-        codexRolloutPaths.set(providerInstanceId, paths);
+        codexRolloutPathsByHome.set(homePath, paths);
       }
       const found = paths.get(rolloutId);
       if (found !== undefined) return found;
@@ -2475,7 +2554,6 @@ export const make = Effect.gen(function* () {
     // Reads the prefixes a rewound rollout inherits, oldest first. Without all of
     // them the rollout is imported on its own, as before.
     const readCodexHistoryBase = Effect.fn("AgentSessionScanner.readCodexHistoryBase")(function* (
-      providerInstanceId: ProviderInstanceId,
       homePaths: ReadonlyArray<string>,
       records: ReadonlyArray<DecodedTranscriptRecord>,
       historyBytes: number,
@@ -2486,7 +2564,7 @@ export const make = Effect.gen(function* () {
         let filePath: string | undefined;
         if (!visited.has(base.thread_id)) {
           for (const homePath of homePaths) {
-            filePath = yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
+            filePath = yield* codexRolloutPath(homePath, base.thread_id);
             if (filePath !== undefined) break;
           }
         }
@@ -2600,7 +2678,6 @@ export const make = Effect.gen(function* () {
           const inheritedRecords =
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
-                  candidate.providerInstanceId,
                   codexLookupHomes,
                   snapshot.records,
                   snapshot.historyBytes,

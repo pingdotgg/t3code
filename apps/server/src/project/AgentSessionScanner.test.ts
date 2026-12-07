@@ -977,6 +977,231 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }),
     );
 
+    it.effect(
+      "charges managed Codex duplicate reconciliation against the metadata budget, caches reads, and reports truncation",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-budget-");
+          const sharedCodexHome = yield* makeTempDir("t3code-codex-budget-shared-");
+          const managedShadowHome = yield* makeTempDir("t3code-codex-budget-shadow-");
+          const workspace = yield* makeTempDir("t3code-workspace-budget-");
+          const managedId = ProviderInstanceId.make("codex");
+          const largeInstructions = "x".repeat(512 * 1024);
+
+          for (let index = 0; index < 66; index += 1) {
+            const id = `019a5f00-0000-7000-8000-${String(index).padStart(12, "0")}`;
+            const contents = `${encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id,
+                cwd: workspace,
+                model_provider: "openai_token_sharing",
+                base_instructions: { text: largeInstructions },
+              },
+            })}\n`;
+            const rel = path.join("sessions", "2026", "11", "08", `rollout-${index}-${id}.jsonl`);
+            for (const home of [sharedCodexHome, managedShadowHome]) {
+              yield* writeTranscript({
+                filePath: path.join(home, rel),
+                contents,
+                mtimeMs: nowMs - index * 1000,
+              });
+            }
+          }
+
+          let totalBytesRead = 0;
+          const opensByFile = new Map<string, number>();
+          const meteredFs = FileSystem.FileSystem.of({
+            ...realFs,
+            open: (target, options) => {
+              if (target.endsWith(".jsonl")) {
+                opensByFile.set(target, (opensByFile.get(target) ?? 0) + 1);
+              }
+              return realFs.open(target, options).pipe(
+                Effect.map((file) => ({
+                  ...file,
+                  read: (buffer) =>
+                    file.read(buffer).pipe(
+                      Effect.tap((bytes) =>
+                        Effect.sync(() => {
+                          totalBytesRead += Number(bytes);
+                        }),
+                      ),
+                    ),
+                  readAlloc: (size) =>
+                    file.readAlloc(size).pipe(
+                      Effect.tap((chunk) =>
+                        Effect.sync(() => {
+                          if (Option.isSome(chunk)) totalBytesRead += chunk.value.byteLength;
+                        }),
+                      ),
+                    ),
+                })),
+              );
+            },
+          });
+
+          const result = yield* runScan({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            providerInstances: {
+              [managedId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "managed",
+                  homePath: sharedCodexHome,
+                  shadowHomePath: managedShadowHome,
+                },
+              },
+            },
+          }).pipe(Effect.provideService(FileSystem.FileSystem, meteredFs));
+
+          expect(result.truncated).toBe(true);
+          expect(totalBytesRead).toBeLessThanOrEqual(64 * 1024 * 1024);
+          expect(opensByFile.size).toBeGreaterThan(0);
+          expect(Math.max(...opensByFile.values())).toBe(1);
+        }),
+    );
+
+    it.effect(
+      "does not self-pair symlinked shadow homes and resolves active CLI-owned legacy history bases",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-base-");
+          const sharedCodexHome = yield* makeTempDir("t3code-codex-base-shared-");
+          const managedShadowHome = yield* makeTempDir("t3code-codex-base-shadow-");
+          const workspace = yield* makeTempDir("t3code-workspace-base-");
+          const managedId = ProviderInstanceId.make("codex");
+          const cliId = ProviderInstanceId.make("codex-cli");
+
+          // Part 1: active history_base in sharedHome/sessions owned by a separate CLI instance.
+          const baseThreadId = "019a5f00-0000-7000-8000-0000000000c1";
+          const childRolloutId = "019a5f00-0000-7000-8000-0000000000c2";
+          const baseHistory = `${[
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: baseThreadId, cwd: workspace, model_provider: "openai" },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T08:00:00.000Z",
+              payload: { type: "user_message", message: "Active CLI base prompt" },
+            }),
+          ].join("\n")}\n`;
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T08-00-00-${baseThreadId}.jsonl`,
+            ),
+            contents: baseHistory,
+            mtimeMs: nowMs - 2 * 60 * 60 * 1000,
+          });
+          const migratedChildContents = [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: baseThreadId,
+                cwd: workspace,
+                model_provider: "openai_token_sharing",
+                history_mode: "paginated",
+                history_base: {
+                  thread_id: baseThreadId,
+                  end_ordinal_exclusive: 2,
+                  end_byte_offset: Buffer.byteLength(baseHistory),
+                },
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T09:00:00.000Z",
+              payload: { type: "user_message", message: "Migrated managed child prompt" },
+            }),
+          ].join("\n");
+          for (const home of [sharedCodexHome, managedShadowHome]) {
+            yield* writeTranscript({
+              filePath: path.join(
+                home,
+                "sessions",
+                "2026",
+                "11",
+                "08",
+                `rollout-2026-11-08T09-00-00-${baseThreadId}_${childRolloutId}.jsonl`,
+              ),
+              contents: migratedChildContents,
+              mtimeMs: nowMs - 60 * 60 * 1000,
+            });
+          }
+
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            workspaceRoot: workspace,
+            providerInstances: {
+              [managedId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "managed",
+                  homePath: sharedCodexHome,
+                  shadowHomePath: managedShadowHome,
+                },
+              },
+              [cliId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {
+                  setupMode: "existing",
+                  homePath: sharedCodexHome,
+                },
+              },
+            },
+          });
+          const managedChild = threads.find(
+            (thread) =>
+              thread.providerInstanceId === managedId && thread.providerSessionId === baseThreadId,
+          );
+          expect(managedChild?.messages.map((message) => message.text)).toEqual([
+            "Active CLI base prompt",
+            "Migrated managed child prompt",
+          ]);
+
+          // Part 2: symlinked shadow home pointing to shared home must not self-pair and drop sessions.
+          const symlinkParent = yield* makeTempDir("t3code-codex-selflink-");
+          const symlinkedShadow = path.join(symlinkParent, "shadow-link");
+          const linked = yield* realFs.symlink(sharedCodexHome, symlinkedShadow).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (linked) {
+            const selfScan = yield* runScan({
+              claudeHomePath,
+              codexHomePath: sharedCodexHome,
+              providerInstances: {
+                [managedId]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: {
+                    setupMode: "managed",
+                    homePath: sharedCodexHome,
+                    shadowHomePath: symlinkedShadow,
+                  },
+                },
+              },
+            });
+            expect(selfScan.candidates.find((c) => c.path === workspace)?.threadCount).toBe(2);
+          }
+        }),
+    );
+
     it.effect("honors provider instance home directory environment variables", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

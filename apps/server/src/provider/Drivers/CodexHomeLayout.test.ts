@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -746,6 +747,10 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
               },
             })}\n{"type":"event_msg"}\n`,
           );
+          const legacyMtimeMs = Date.parse("2026-08-01T00:00:00.000Z");
+          const legacyMtimeSec = legacyMtimeMs / 1000;
+          yield* realFs.utimes(zstManagedPath, legacyMtimeSec, legacyMtimeSec);
+          yield* realFs.utimes(largeHeaderPath, legacyMtimeSec, legacyMtimeSec);
 
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({
@@ -799,23 +804,28 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(
             yield* realFs.exists(path.join(shadowHome, ".t3-legacy-rollouts-migrated.json")),
           ).toBe(true);
-          expect(
-            yield* realFs.exists(
-              path.join(
-                shadowHome,
-                "sessions",
-                "2026",
-                "12",
-                "06",
-                "rollout-zst-managed.jsonl.zst",
-              ),
-            ),
-          ).toBe(true);
-          expect(
-            yield* realFs.exists(
-              path.join(shadowHome, "sessions", "2026", "12", "06", "rollout-large-meta.jsonl"),
-            ),
-          ).toBe(true);
+          const migratedZstPath = path.join(
+            shadowHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            "rollout-zst-managed.jsonl.zst",
+          );
+          const migratedLargePath = path.join(
+            shadowHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            "rollout-large-meta.jsonl",
+          );
+          expect(yield* realFs.exists(migratedZstPath)).toBe(true);
+          expect(yield* realFs.exists(migratedLargePath)).toBe(true);
+          const migratedZstStat = yield* realFs.stat(migratedZstPath);
+          const migratedLargeStat = yield* realFs.stat(migratedLargePath);
+          expect(Option.getOrUndefined(migratedZstStat.mtime)?.getTime()).toBe(legacyMtimeMs);
+          expect(Option.getOrUndefined(migratedLargeStat.mtime)?.getTime()).toBe(legacyMtimeMs);
           expect(
             yield* realFs.exists(
               path.join(
@@ -847,7 +857,14 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             payload: { id: "conc-1", model_provider: "openai_token_sharing" },
           })}\n{"type":"turn","seq":1}\n`;
           const newerTurn = `${oldTurn}{"type":"turn","seq":2}\n`;
+          const sourceMtimeMs = Date.parse("2026-08-01T00:00:00.000Z");
+          const newerMtimeMs = Date.parse("2026-12-01T00:00:00.000Z");
           yield* writeTextFile(path.join(sharedHome, relPath), oldTurn);
+          yield* realFs.utimes(
+            path.join(sharedHome, relPath),
+            sourceMtimeMs / 1000,
+            sourceMtimeMs / 1000,
+          );
 
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({
@@ -881,17 +898,38 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           yield* Deferred.await(stagingReached);
 
-          // A second materialization for the same shadow home waits behind the semaphore,
-          // while an external writer creates the destination with a newer turn.
-          const secondFiber = yield* materializeCodexShadowHome(layout).pipe(Effect.forkChild);
+          // A second materialization for the same shadow home must block behind the semaphore
+          // until the first fiber finishes; verify it does not enter protected FS work early.
+          let secondEnteredProtectedWork = false;
+          const secondFs: FileSystem.FileSystem = {
+            ...realFs,
+            makeDirectory: (target, options) => {
+              secondEnteredProtectedWork = true;
+              return realFs.makeDirectory(target, options);
+            },
+          };
+          const secondFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, secondFs),
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(secondEnteredProtectedWork).toBe(false);
+
+          // While the first fiber is still paused before publication, an external writer creates
+          // the destination with a newer turn and newer mtime.
           yield* writeTextFile(destRolloutPath, newerTurn);
+          yield* realFs.utimes(destRolloutPath, newerMtimeMs / 1000, newerMtimeMs / 1000);
           yield* Deferred.succeed(releaseStaging, undefined);
 
           yield* Fiber.join(firstFiber);
           yield* Fiber.join(secondFiber);
 
-          // Exclusive publication must never clobber the newer destination file.
+          expect(secondEnteredProtectedWork).toBe(true);
+          // Exclusive publication must never clobber the newer destination file or its timestamp.
           expect(yield* realFs.readFileString(destRolloutPath)).toBe(newerTurn);
+          const destStat = yield* realFs.stat(destRolloutPath);
+          expect(Option.getOrUndefined(destStat.mtime)?.getTime()).toBe(newerMtimeMs);
         }),
     );
   });
