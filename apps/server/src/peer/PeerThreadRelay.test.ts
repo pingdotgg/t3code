@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -154,6 +155,49 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reads linked-thread history after the open stream has renewed the link", () =>
+  Effect.gen(function* () {
+    const clock = yield* TestClock.testClockWith(Effect.succeed);
+    let elapsedDays = 0;
+    const now = () =>
+      clock.currentTimeMillisUnsafe() + Duration.toMillis(Duration.days(elapsedDays));
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveBox;
+        const a = yield* makeLaptop;
+        const linked = yield* linkTo(a.links, b, "read-only");
+        const received = yield* Queue.unbounded<unknown>();
+        yield* a.relay.subscribe(input).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+        expect(yield* Queue.take(received)).toMatchObject({ kind: "snapshot" });
+
+        // Advance the date without generating a month of intermediate SSE heartbeats.
+        elapsedDays = 29;
+        yield* TestClock.adjust("30 seconds");
+        elapsedDays = 31;
+        const [session] = yield* b.linkedSessions;
+        expect(DateTime.isLessThan(linked.expiresAt, yield* DateTime.now)).toBe(true);
+        expect(session && DateTime.isGreaterThan(session.expiresAt, yield* DateTime.now)).toBe(
+          true,
+        );
+        yield* Queue.offer(b.live, archived(8));
+        expect(yield* Queue.take(received)).toMatchObject({ kind: "event", sequence: 8 });
+
+        const history = yield* Effect.result(a.relay.historyPage({ ...input, cursor: "cursor-1" }));
+        expect(history._tag === "Failure" ? history.failure.reason : null).toBeNull();
+      }),
+    ).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillisUnsafe: now,
+        currentTimeMillis: Effect.sync(now),
+      }),
+    );
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("tells the client when the linked environment closes the stream", () =>
