@@ -15,6 +15,7 @@ import {
 import {
   isSelectionRectVisible,
   observeSelectionActions,
+  resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import { Button } from "../ui/button";
@@ -55,10 +56,15 @@ export function AssistantSelectionToolbar({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
+    // an earlier position near the right edge would wrap them sooner.
+    toolbar.style.left = "0px";
+    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
+      viewport,
     });
     toolbar.style.left = `${position.x}px`;
     toolbar.style.top = `${position.y}px`;
@@ -217,7 +223,7 @@ export function AssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
