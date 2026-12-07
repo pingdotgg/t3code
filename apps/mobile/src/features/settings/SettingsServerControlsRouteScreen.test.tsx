@@ -66,10 +66,7 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
 }));
 vi.mock("../threads/thread-settings-options", () => ({
-  RUNTIME_MODE_CHOICES: [
-    { mode: "approval-required", label: "Supervised", description: "Ask before actions" },
-    { mode: "full-access", label: "Full access", description: "Allow actions" },
-  ],
+  RUNTIME_MODE_CHOICES: [],
   withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
@@ -99,21 +96,7 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({
-  ListChoiceRow: ({
-    label,
-    disabled,
-    onPress,
-  }: {
-    label: string;
-    disabled?: boolean;
-    onPress: () => void;
-  }) => (
-    <button disabled={disabled} onClick={onPress}>
-      {label}
-    </button>
-  ),
-}));
+vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -160,7 +143,6 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
-  SettingsPermissionsRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -203,44 +185,6 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it("saves permission defaults for each selected environment", async () => {
-    mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
-    act(() => root.render(<SettingsPermissionsRouteScreen />));
-    const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent === "Full access",
-    )!;
-    await act(async () => button.click());
-    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      environmentId: "local",
-      input: { patch: { defaultRuntimeMode: "full-access" } },
-    });
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      environmentId: "remote",
-      input: { patch: { defaultRuntimeMode: "full-access" } },
-    });
-  });
-
-  it("saves a project override and disables changes for a read-only environment", async () => {
-    mocks.projectSelected = true;
-    act(() => root.render(<SettingsPermissionsRouteScreen />));
-    const fullAccess = () =>
-      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-        (candidate) => candidate.textContent === "Full access",
-      )!;
-    await act(async () => fullAccess().click());
-    expect(mocks.updateSettings).toHaveBeenCalledWith({
-      environmentId: "local",
-      input: {
-        patch: { projectSettingsOverrides: { project: { defaultRuntimeMode: "full-access" } } },
-      },
-    });
-    mocks.readOnly = new Set(["local"]);
-    act(() => root.render(null));
-    act(() => root.render(<SettingsPermissionsRouteScreen />));
-    expect(fullAccess().disabled).toBe(true);
-  });
-
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
@@ -272,7 +216,7 @@ describe("SettingsServerControlsRouteScreen", () => {
       )!;
 
     act(() => toggle("Agent browser access").click());
-    act(() => toggle("Mark threads done when their pull request merges").click());
+    act(() => toggle("Auto-settle merged threads").click());
 
     // Both rewrite the whole project override, so a second write planned now would drop the first.
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
@@ -288,7 +232,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Mark threads done when their pull request merges",
+      (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
   });

@@ -335,9 +335,9 @@ describe("resolveThreadListV2Status", () => {
 
 describe("threadListV2ShowMoreAccessibilityLabel", () => {
   it.each([
-    [1, "Show 1 more chat from History"],
-    [2, "Show 2 more chats from History"],
-    [26, "Show 25 more chats from History"],
+    [1, "Show 1 more settled thread"],
+    [2, "Show 2 more settled threads"],
+    [26, "Show 25 more settled threads"],
   ])("announces the next page for %i hidden settled threads", (hiddenCount, expected) => {
     expect(threadListV2ShowMoreAccessibilityLabel(hiddenCount)).toBe(expected);
   });

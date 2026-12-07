@@ -69,7 +69,7 @@ describe("a leading byte-order mark", () => {
     expect(rendered).toContain("Intro text\n\n| a | c |");
     const table = parseMarkdownDocument(rendered).children[1];
     expect(table?.type === "table" && table.children[1]?.children).toMatchObject([
-      { children: [{ type: "link", url: "./a|b.ts", children: [{ value: "a|b.ts" }] }] },
+      { children: [{ type: "link", url: "./a|b.ts", children: [{ value: "./a|b.ts" }] }] },
       { children: [{ type: "text", value: "b" }] },
     ]);
     expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${rendered}`);

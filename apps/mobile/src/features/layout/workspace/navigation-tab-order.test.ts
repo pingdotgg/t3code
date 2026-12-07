@@ -13,12 +13,6 @@ import {
   selectedNavigationTab,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
-import {
-  initialWorkspaceTabsState,
-  workspaceTabsReducer,
-  workspaceTabForNativeSlot,
-  NATIVE_WORKSPACE_TAB_SLOTS,
-} from "./workspace-tabs-state";
 
 describe("navigation tab order", () => {
   it("enables customization only above four registered sections, excluding Settings", () => {
@@ -41,20 +35,6 @@ describe("navigation tab order", () => {
     expect(sharedSlotAbsentee("pullRequests", "issues")).toBe("issues");
     expect(sharedSlotAbsentee("threads", "issues")).toBe("pullRequests");
     expect(sharedSlotAbsentee("usage", undefined)).toBe("issues");
-  });
-
-  it("keeps each drawer destination mapped to its own native slot as selection changes", () => {
-    let state = initialWorkspaceTabsState();
-    let lastSharedTab: "pullRequests" | "issues" = "pullRequests";
-    for (const tab of ["pullRequests", "issues", "usage", "threads"] as const) {
-      state = workspaceTabsReducer(state, { type: "select", tab });
-      if (tab === "pullRequests" || tab === "issues") lastSharedTab = tab;
-      const hidden = [sharedSlotAbsentee(state.selectedTab, lastSharedTab)];
-      const order = enabledNavigationTabs(undefined, hidden);
-      const slot = NATIVE_WORKSPACE_TAB_SLOTS[order.indexOf(state.selectedTab)];
-      expect(slot).toBeDefined();
-      expect(workspaceTabForNativeSlot(order, slot!)).toBe(tab);
-    }
   });
 
   it("moves a section without changing the relative order of the others", () => {

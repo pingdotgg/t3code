@@ -307,7 +307,6 @@ describe("newTaskDestination", () => {
   function destination(options: {
     readonly useLastProject: boolean | undefined;
     readonly projects: ReadonlyArray<EnvironmentProject>;
-    readonly chosen?: EnvironmentProject;
     readonly current?: EnvironmentProject;
     readonly filtered?: EnvironmentProject;
     readonly last?: { readonly environmentId: string; readonly projectId: string };
@@ -316,10 +315,6 @@ describe("newTaskDestination", () => {
       projects: options.projects,
       requestId: "request",
       useLastProject: options.useLastProject,
-      chosenProject: options.chosen && {
-        environmentId: options.chosen.environmentId,
-        projectId: options.chosen.id,
-      },
       currentProject: options.current && {
         environmentId: options.current.environmentId,
         projectId: options.current.id,
@@ -344,20 +339,6 @@ describe("newTaskDestination", () => {
       }),
     ).toEqual({
       draft: { requestId: "request", environmentId: "other-environment", projectId: "current" },
-    });
-  });
-
-  it("starts in a chosen project ahead of every other, even without last-project memory", () => {
-    const projects = [makeProject("chosen"), makeProject("current")];
-    expect(
-      destination({
-        useLastProject: false,
-        projects,
-        chosen: projects[0],
-        current: projects[1],
-      }),
-    ).toEqual({
-      draft: { requestId: "request", environmentId: "environment", projectId: "chosen" },
     });
   });
 

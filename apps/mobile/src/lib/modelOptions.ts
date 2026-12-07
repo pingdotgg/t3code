@@ -287,9 +287,9 @@ export function resolveDefaultableModelSelection(
 export function resolveNewTaskModelSelection(input: {
   readonly draftSelection: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
-  readonly mobileDefaultSelection: ModelSelection | null;
+  readonly mobileDefaultSelection?: ModelSelection | null;
   readonly stickySelection: ModelSelection | null;
-  readonly environmentDefaultSelection: ModelSelection | null;
+  readonly environmentDefaultSelection?: ModelSelection | null;
   readonly modelOptions: ReadonlyArray<ModelOption>;
 }): ModelSelection | null {
   return (

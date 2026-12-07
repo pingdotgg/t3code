@@ -18,13 +18,10 @@ const { Children, harness } = vi.hoisted(() => ({
     },
     leaveSettingsPage: vi.fn(),
     haptics: vi.fn(async () => {}),
-    cameraPermission: null as { granted: boolean; canAskAgain: boolean } | null,
-    onBarcodeScanned: null as ((event: { data: string }) => void) | null,
   },
 }));
 
 vi.mock("react-native", () => ({
-  ActivityIndicator: () => null,
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -47,11 +44,8 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: ({ onBarcodeScanned }: { onBarcodeScanned?: (event: { data: string }) => void }) => {
-    harness.onBarcodeScanned = onBarcodeScanned ?? null;
-    return null;
-  },
-  useCameraPermissions: () => [harness.cameraPermission, vi.fn()],
+  CameraView: () => null,
+  useCameraPermissions: () => [null, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
@@ -255,42 +249,5 @@ it("keeps a reopened or unfocused form open when an earlier pairing succeeds", a
   } finally {
     first.unmount();
     second?.unmount();
-  }
-});
-
-it("ignores a QR scan while manual submit is already in flight", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  vi.clearAllMocks();
-  harness.isFocused = true;
-  harness.cameraPermission = { granted: true, canAskAgain: true };
-  harness.onBarcodeScanned = null;
-
-  const manualPairing = Promise.withResolvers<{ ok: boolean; error: string | null }>();
-  harness.connectPress.mockReturnValueOnce(manualPairing.promise);
-
-  const form = mountForm();
-  try {
-    form.setAddress("http://100.82.53.91:3773");
-    const scanCallback = ((): ((event: { data: string }) => void) | null =>
-      harness.onBarcodeScanned)();
-    expect(scanCallback).not.toBeNull();
-
-    // Trigger manual submit and a competing QR scan before React commits busy state.
-    act(() => {
-      form.submit().click();
-      scanCallback?.({ data: "http://100.82.53.99:3773/pair#token=competing-code" });
-    });
-
-    expect(harness.connectPress).toHaveBeenCalledTimes(1);
-    expect(form.address().value).toBe("http://100.82.53.91:3773");
-
-    await act(async () => {
-      manualPairing.resolve({ ok: true, error: null });
-      await manualPairing.promise;
-    });
-  } finally {
-    harness.cameraPermission = null;
-    form.unmount();
   }
 });

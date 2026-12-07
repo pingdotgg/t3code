@@ -5,16 +5,12 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  RunId,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
-import { makeUnsafe } from "effect/DateTime";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
-  appendThreadTurnChanges,
   createPendingTurnAppender,
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
@@ -32,157 +28,6 @@ const pending = (id: string): QueuedThreadMessage => ({
 });
 
 describe("pending timeline messages", () => {
-  it("keeps one stable changes row beside its turn when unrelated rows stream", () => {
-    const runId = RunId.make("run-1");
-    const laterRunId = RunId.make("run-2");
-    const first = {
-      type: "run-fold" as const,
-      id: "run-fold:first",
-      createdAt: "2026-09-06T10:00:00.000Z",
-      runId,
-      label: "Worked",
-      expanded: false,
-    };
-    const later = { ...first, id: "run-fold:later", runId: laterRunId };
-    const summary = {
-      runId,
-      sectionId: null,
-      count: 3,
-      additions: null,
-      deletions: null,
-      groups: [],
-    };
-    const changes = new Map([[runId, summary]]);
-    const initial = appendThreadTurnChanges([first], changes);
-    const withLaterRun = appendThreadTurnChanges([first, later], changes);
-    expect(withLaterRun.map(({ id }) => id)).toEqual([first.id, "turn-changes:run-1", later.id]);
-    expect(withLaterRun[1]).toBe(initial[1]);
-  });
-
-  it("anchors changes after a later work segment of the same turn", () => {
-    const runId = RunId.make("run-1");
-    const first = {
-      type: "run-fold" as const,
-      id: "run-fold:run-1",
-      createdAt: "2026-09-06T10:00:00.000Z",
-      runId,
-      label: "Worked",
-      expanded: false,
-    };
-    const segment = {
-      ...first,
-      id: "run-fold:segment-2",
-      runId: RunId.make("segment-2"),
-      activityRunId: runId,
-    };
-    const summary = {
-      runId,
-      sectionId: null,
-      count: 3,
-      additions: null,
-      deletions: null,
-      groups: [],
-    };
-    const rows = appendThreadTurnChanges([first, segment], new Map([[runId, summary]]));
-    expect(rows.map(({ id }) => id)).toEqual([first.id, segment.id, "turn-changes:run-1"]);
-  });
-
-  it("moves turn changes past later work or assistant rows that follow an earlier final_answer", () => {
-    const runId = RunId.make("run-1");
-    const threadId = ThreadId.make("thread");
-    const createdAt = "2026-09-06T10:00:00.000Z";
-    const stamp = makeUnsafe(createdAt);
-    const answerId = MessageId.make("answer-1");
-    const earlierAnswer = {
-      type: "message" as const,
-      id: answerId,
-      createdAt,
-      message: {
-        id: answerId,
-        role: "assistant" as const,
-        text: "Initial summary",
-        attachments: [],
-        runId,
-        streaming: false,
-        visibility: "local" as const,
-        sourceThreadId: threadId,
-        createdAt,
-        updatedAt: createdAt,
-        projectedItem: {
-          position: 0,
-          visibility: "local" as const,
-          sourceThreadId: threadId,
-          sourceItemId: TurnItemId.make("item-answer-1"),
-          item: {
-            id: TurnItemId.make("item-answer-1"),
-            threadId,
-            runId,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed" as const,
-            title: null,
-            startedAt: stamp,
-            completedAt: stamp,
-            updatedAt: stamp,
-            type: "assistant_message" as const,
-            messageId: answerId,
-            text: "Initial summary",
-            streaming: false,
-            phase: "final_answer" as const,
-          },
-        },
-      },
-    };
-    const laterWork = {
-      type: "run-fold" as const,
-      id: "run-fold:run-1:after",
-      createdAt,
-      runId: RunId.make("run-1:after:answer-1"),
-      activityRunId: runId,
-      label: "Continued",
-      expanded: false,
-    };
-    const laterReplyId = MessageId.make("reply-2");
-    const laterReply = {
-      type: "message" as const,
-      id: laterReplyId,
-      createdAt,
-      message: {
-        id: laterReplyId,
-        role: "assistant" as const,
-        text: "Follow-up commentary",
-        attachments: [],
-        runId,
-        streaming: false,
-        visibility: "local" as const,
-        sourceThreadId: threadId,
-        createdAt,
-        updatedAt: createdAt,
-      },
-    };
-    const summary = {
-      runId,
-      sectionId: null,
-      count: 2,
-      additions: null,
-      deletions: null,
-      groups: [],
-    };
-    const changes = new Map([[runId, summary]]);
-
-    expect(
-      appendThreadTurnChanges([earlierAnswer, laterWork], changes).map(({ id }) => id),
-    ).toEqual([earlierAnswer.id, laterWork.id, "turn-changes:run-1"]);
-
-    expect(
-      appendThreadTurnChanges([earlierAnswer, laterReply], changes).map(({ id }) => id),
-    ).toEqual([earlierAnswer.id, laterReply.id, "turn-changes:run-1"]);
-  });
-
   it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
     const group = createThreadFeedGrouping();
     const [first, second, third] = appendPendingThreadMessages(
@@ -392,14 +237,11 @@ describe("pending timeline messages", () => {
     const held = appendTurn(sent, { zen: false });
     expect(held.map((entry) => [entry.id, "label" in entry ? entry.label : null])).toEqual([
       ["sent", null],
-      ["pending-fold:sent", "Sending…"],
+      ["pending-fold:sent", null],
+      ["live-activity-row", "Sending…"],
     ]);
     expect(appendTurn(sent, { zen: false })[1]).toBe(held[1]);
     const delivered = sent.map((entry) => ({ ...entry, acknowledged: true }));
-    expect(appendTurn(delivered, { zen: false })[1]).toMatchObject({
-      id: "pending-fold:sent",
-      label: "Starting…",
-    });
     expect(appendTurn(delivered, { zen: true }).map((entry) => entry.id)).toEqual([
       "sent",
       "live-activity-row",

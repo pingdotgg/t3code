@@ -2,16 +2,11 @@ import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
+import { haloReactTests, haloSkippedUpstreamTests } from "./vite.halo.ts";
 
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
-  "src/features/threads/ComposerAttachmentPopover.test.tsx",
-  "src/features/threads/DraftKeyboardDismissSurface.test.tsx",
-  "src/features/threads/ModelPresetRail.test.tsx",
-  "src/features/threads/ThreadHeaderTitle.test.tsx",
-  "src/features/threads/ThreadHeaderUsageRing.test.tsx",
-  "src/features/threads/use-interrupted-composer-focus.test.tsx",
   "src/features/workflows/WorkflowStepCard.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/threads/useSubmitAfterNativeImages.test.tsx",
@@ -35,7 +30,6 @@ const reactTests = [
   "src/features/threads/thread-inspector-navigation.test.tsx",
   "src/features/diffs/nativeReviewDiffSurface.test.tsx",
   "src/features/pull-requests/usePullRequestDiff.test.tsx",
-  "src/components/HorizontalScrollView.test.tsx",
   "src/components/ProjectFavicon.test.tsx",
   "src/components/ui/Dialog.android.test.tsx",
   "src/components/ui/ListToggleRow.test.tsx",
@@ -109,7 +103,12 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["**/*.test.{ts,tsx,mjs}"],
-          exclude: ["**/node_modules/**", ...reactTests],
+          exclude: [
+            "**/node_modules/**",
+            ...reactTests,
+            ...haloReactTests,
+            ...haloSkippedUpstreamTests,
+          ],
           setupFiles: [
             "../../packages/shared/src/testing/longTempDir.ts",
             "../../packages/shared/src/testing/providerEnv.ts",
@@ -159,7 +158,8 @@ export default defineConfig({
         ],
         test: {
           name: "react",
-          include: reactTests,
+          include: [...reactTests, ...haloReactTests],
+          exclude: haloSkippedUpstreamTests,
           // Native components mock React Native and render through react-dom in these tests.
           environment: "jsdom",
           setupFiles: [

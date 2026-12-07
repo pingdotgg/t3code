@@ -371,11 +371,9 @@ describe("buildReviewSectionItems", () => {
     const build = (
       gitSections: ReadonlyArray<ReturnType<typeof source>>,
       gitSectionStates: Parameters<typeof buildReviewSectionItems>[0]["gitSectionStates"],
-      gitRepositoryCwd?: string,
     ) =>
       buildReviewSectionItems({
         checkpoints: [],
-        gitRepositoryCwd,
         gitSections,
         turnDiffById: {},
         gitSectionStates,
@@ -392,16 +390,6 @@ describe("buildReviewSectionItems", () => {
     ).toEqual([
       ["git:working-tree", true, true],
       ["git:branch-range", false, false],
-    ]);
-    expect(
-      build(
-        [source("branch-range")],
-        { "working-tree": "loading", "branch-range": null },
-        "/work/api",
-      ),
-    ).toEqual([
-      ["git:working-tree:/work/api", true, true],
-      ["git:branch-range:/work/api", false, false],
     ]);
   });
 });

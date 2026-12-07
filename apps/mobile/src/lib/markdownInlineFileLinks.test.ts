@@ -5,7 +5,6 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
-  fileLinkText,
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
   markdownWithHtml,
@@ -18,15 +17,15 @@ describe("absolute paths in prose", () => {
   it("become links without corrupting the source around them", () => {
     const path =
       "/tmp/claude-1000/-home-user--t3-worktrees-app-t3-abc123/session/scratchpad/notes.md";
-    expect(rewrite(`Saved to ${path}.`)).toBe(`Saved to [notes.md](<${path}>).`);
+    expect(rewrite(`Saved to ${path}.`)).toBe(`Saved to [${path}](<${path}>).`);
     expect(
       markdownForNativeRendering(
         "Intro /tmp/notes.md\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |",
         ENRICHED_INLINE_FILE_LINK_REGEX,
       ),
-    ).toContain("[notes.md](</tmp/notes.md>)");
+    ).toContain("[/tmp/notes.md](</tmp/notes.md>)");
     expect(rewrite(String.raw`See \* and /tmp/notes.md.`)).toBe(
-      String.raw`See \* and [notes.md](</tmp/notes.md>).`,
+      String.raw`See \* and [/tmp/notes.md](</tmp/notes.md>).`,
     );
     for (const decoded of [String.raw`See /tmp/a\_b.md.`, "See /tmp/a&copy;.md."])
       expect(rewrite(decoded)).toBe(decoded);
@@ -88,26 +87,22 @@ describe("inline code that names a file", () => {
     }
   });
 
-  it("becomes a link to the same path, labelled with the file name and line", () => {
+  it("becomes a link to the same path", () => {
     expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
-    expect(rewrite("See `bin/python3.12`.")).toBe("See [python3.12](<bin/python3.12>).");
+    expect(rewrite("See `bin/python3.12`.")).toBe("See [bin/python3.12](<bin/python3.12>).");
     expect(rewrite("See `src/math.ts:2` and `./README.md`.")).toBe(
-      "See [math.ts:2](<src/math.ts:2>) and [README.md](<./README.md>).",
+      "See [src/math.ts:2](<src/math.ts:2>) and [./README.md](<./README.md>).",
     );
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["src/數學.ts:2", "數學.ts:2"],
-      ["數學/math.ts:2", "math.ts:2"],
-      ["數學.ts:2", "數學.ts:2"],
-      ["src/數學.ts:2-4", "數學.ts:2"],
-      ["docker/Dockerfile", "Dockerfile"],
-      ["/Users/me/Path Test/notes with spaces.md", "notes with spaces.md"],
-      ["~/Library/Mobile Documents/notes.md", "notes.md"],
-      ["C:\\repo\\snake_case.ts:7", "snake\\_case.ts:7"],
-    ];
-    for (const [path, label] of cases) {
-      expect(rewrite(`See \`${path}\`.`), path).toBe(
-        `See [${label}](<${path.replace(/[\\[\]&]/g, "\\$&")}>).`,
-      );
+    for (const path of [
+      "src/數學.ts:2",
+      "數學/math.ts:2",
+      "數學.ts:2",
+      "src/數學.ts:2-4",
+      "docker/Dockerfile",
+      "/Users/me/Path Test/notes with spaces.md",
+      "~/Library/Mobile Documents/notes.md",
+    ]) {
+      expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
     }
   });
 
@@ -123,18 +118,13 @@ describe("inline code that names a file", () => {
   });
 
   it("links to the exact path when it holds backslashes or ampersands", () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["C:\\repo\\_private\\file.ts", "file.ts"],
-      ["./src/a&copy;.ts", "a&copy;.ts"],
-      ["./src/[id].ts", "[id].ts"],
-    ];
-    for (const [path, name] of cases) {
+    for (const path of ["C:\\repo\\_private\\file.ts", "./src/a&copy;.ts", "./src/[id].ts"]) {
       const paragraph = parser.parse(rewrite(`\`${path}\``)).children[0];
       const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
       expect(link?.type === "link" && link.url).toBe(path);
       expect(
         link?.type === "link" && link.children[0]?.type === "text" && link.children[0].value,
-      ).toBe(name);
+      ).toBe(path);
     }
   });
 });
@@ -162,7 +152,7 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
         edits.push({
           start,
           end,
-          content: `[${fileLinkText(node.value)}](<${escaped}>)`,
+          content: `[${escaped}](<${escaped}>)`,
         });
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
       node.children.forEach(visit);

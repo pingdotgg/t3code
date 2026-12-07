@@ -518,9 +518,7 @@ describe("mobile model options", () => {
         resolveNewTaskModelSelection({
           draftSelection: null,
           projectDefaultSelection: resolveDefaultableModelSelection(changedConfig, selection, null),
-          mobileDefaultSelection: null,
           stickySelection: null,
-          environmentDefaultSelection: null,
           modelOptions: options,
         }),
       ).toBe(selection);
@@ -603,65 +601,37 @@ describe("mobile model options", () => {
     expect(resolveDefaultableModelSelection(null, legacy, null)).toBe(legacy);
   });
 
-  it("resolves new tasks from draft, project override, mobile default, sticky, environment default, then provider defaults", () => {
+  it("resolves new tasks from draft, project, sticky, then provider defaults", () => {
     const draft = { instanceId: ProviderInstanceId.make("codex"), model: "draft" };
     const project = { instanceId: ProviderInstanceId.make("codex"), model: "project" };
-    const mobileDefault = { instanceId: ProviderInstanceId.make("codex"), model: "mobile-default" };
     const sticky = { instanceId: ProviderInstanceId.make("codex"), model: "sticky" };
-    const environmentDefault = {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "environment-default",
-    };
     const providerDefault = {
       selection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
       isDefault: true,
     } as ModelOption;
-    const firstAvailable = {
-      selection: { instanceId: ProviderInstanceId.make("codex"), model: "first" },
-      isDefault: false,
-    } as ModelOption;
     const resolve = (
       draftSelection: ModelSelection | null,
       projectDefaultSelection: ModelSelection | null,
-      mobileDefaultSelection: ModelSelection | null,
       stickySelection: ModelSelection | null,
-      environmentDefaultSelection: ModelSelection | null,
     ) =>
       resolveNewTaskModelSelection({
         draftSelection,
         projectDefaultSelection,
-        mobileDefaultSelection,
         stickySelection,
-        environmentDefaultSelection,
-        modelOptions: [firstAvailable, providerDefault],
+        modelOptions: [providerDefault],
       });
 
-    expect(resolve(draft, project, mobileDefault, sticky, environmentDefault)).toBe(draft);
-    expect(resolve(null, project, mobileDefault, sticky, environmentDefault)).toBe(project);
-    expect(resolve(null, null, mobileDefault, sticky, environmentDefault)).toBe(mobileDefault);
-    expect(resolve(null, null, null, sticky, environmentDefault)).toBe(sticky);
-    expect(resolve(null, null, null, null, environmentDefault)).toBe(environmentDefault);
-    expect(resolve(null, null, null, null, null)).toBe(providerDefault.selection);
-
-    expect(
-      resolveNewTaskModelSelection({
-        draftSelection: null,
-        projectDefaultSelection: null,
-        mobileDefaultSelection: null,
-        stickySelection: null,
-        environmentDefaultSelection: null,
-        modelOptions: [firstAvailable],
-      }),
-    ).toBe(firstAvailable.selection);
+    expect(resolve(draft, project, sticky)).toBe(draft);
+    expect(resolve(null, project, sticky)).toBe(project);
+    expect(resolve(null, null, sticky)).toBe(sticky);
+    expect(resolve(null, null, null)).toBe(providerDefault.selection);
 
     const unavailable = { ...providerDefault, isUnavailable: true };
     expect(
       resolveNewTaskModelSelection({
         draftSelection: null,
         projectDefaultSelection: null,
-        mobileDefaultSelection: null,
         stickySelection: null,
-        environmentDefaultSelection: null,
         modelOptions: [unavailable],
       }),
     ).toBeNull();

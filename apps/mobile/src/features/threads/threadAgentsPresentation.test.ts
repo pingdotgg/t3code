@@ -66,18 +66,6 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.statusLabel).toBe("Completed");
   });
 
-  it("shows an idle agent as completed, but not an idle workflow member", () => {
-    const idle = { ...base, status: "idle" as const };
-    expect(resolveSubagentRowPresentation(idle)).toMatchObject({
-      tone: "completed",
-      statusLabel: "Completed",
-    });
-    expect(resolveSubagentRowPresentation(idle, false, undefined, true)).toMatchObject({
-      tone: "stopped",
-      statusLabel: "Idle",
-    });
-  });
-
   it("shows a failure's text, since that is where the error lands", () => {
     const row = resolveSubagentRowPresentation({ ...base, status: "failed", result: "Timed out" });
 

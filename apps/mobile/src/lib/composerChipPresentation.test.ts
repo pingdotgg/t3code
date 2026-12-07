@@ -134,9 +134,7 @@ describe("contextChipAccent", () => {
 
   it("keeps an accent that already reads everywhere", () => {
     const theme = getMobileThemeVariables("t3-code", "dark");
-    const text = theme["--color-md-body"];
-    const readable = contextChipAccent("#009f6e", theme, text)!;
-    expect(contextChipAccent(readable, theme, text)).toBe(readable);
+    expect(contextChipAccent("#009f6e", theme, theme["--color-md-body"])).toBe("#009f6e");
   });
 });
 

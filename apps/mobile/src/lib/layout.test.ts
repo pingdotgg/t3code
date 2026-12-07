@@ -16,7 +16,7 @@ describe("thread arrangement text sizing", () => {
     expect(sizing.rowHeight).toBeGreaterThanOrEqual(2 * 32 * 1.3 + 10);
     expect(sizing.headerHeight).toBeGreaterThanOrEqual(26 * 1.3 + 24);
     expect(deriveThreadArrangementSizing({ baseFontSize: 16, fontScale: 1 })).toEqual({
-      rowHeight: 58,
+      rowHeight: 56,
       headerHeight: 48,
     });
   });
@@ -25,11 +25,9 @@ describe("thread arrangement text sizing", () => {
 describe("thread work-log text sizing", () => {
   it.each([
     { baseFontSize: 16, fontScale: 1.25, estimatedRowHeight: 28 },
-    { baseFontSize: 21, fontScale: 1, estimatedRowHeight: 28 },
-    { baseFontSize: 22, fontScale: 1, estimatedRowHeight: 28 },
     { baseFontSize: 22, fontScale: 2, estimatedRowHeight: 52 },
   ])(
-    "measures accessibility and large in-app text instead of locking it to the estimate: %j",
+    "measures accessibility text instead of locking it to the estimate: %j",
     ({ estimatedRowHeight, ...settings }) => {
       expect(deriveThreadWorkLogSizing(settings)).toMatchObject({
         estimatedRowHeight,

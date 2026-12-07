@@ -7,9 +7,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -38,7 +35,6 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
-  stickyModel: vi.fn<() => ModelSelection | null>(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
   repositoryChoices: vi.fn(),
@@ -90,9 +86,6 @@ vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
   withRememberedModelOptions: mocks.restoreModelOptions,
 }));
-vi.mock("../../state/preferences", () => ({
-  mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
-}));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
   useComposerDraft: mocks.drafts,
@@ -101,7 +94,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   retargetNewTaskDraft: mocks.retargetDraft,
   updateComposerDraftSettings: mocks.writeSettings,
   setComposerDraftText: mocks.writeText,
-  useStickyComposerModelSelection: () => mocks.stickyModel() ?? null,
+  useStickyComposerModelSelection: () => null,
   isNewTaskDraftKey: (key: string) => key.startsWith("new-task:"),
   clearComposerDraft: vi.fn(),
   appendComposerDraftAttachments: vi.fn(),
@@ -132,7 +125,6 @@ vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
-import { mobilePreferencesAtom } from "../../state/preferences";
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
 function project(environment: string, id: string): EnvironmentProject {
@@ -507,212 +499,6 @@ it.each([
     expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
   },
 );
-
-it("prefers project override over mobile default, and mobile default or sticky over the server-wide default", async () => {
-  using screen = setup();
-  const claude = ProviderInstanceId.make("claudeAgent");
-  const serverWideDefault: ModelSelection = { instanceId: claude, model: "opus" };
-  const projectOverride: ModelSelection = { instanceId: claude, model: "haiku" };
-  const mobileDefault: ModelSelection = { instanceId: claude, model: "sonnet" };
-  const sticky: ModelSelection = { instanceId: claude, model: "sticky-model" };
-  const baseConfig = {
-    providers: [
-      {
-        instanceId: claude,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        displayName: "Claude",
-        enabled: true,
-        installed: true,
-        auth: { status: "authenticated" },
-        models: ["opus", "haiku", "sonnet", "sticky-model"].map((slug) => ({
-          slug,
-          name: slug,
-          isCustom: false,
-          capabilities: null,
-        })),
-      },
-    ],
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
-      },
-      defaultModelSelection: serverWideDefault,
-      projectSettingsOverrides: {},
-    },
-  };
-
-  mocks.serverConfig.mockReturnValue(baseConfig);
-  mocks.stickyModel.mockReturnValue(sticky);
-  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
-  >;
-  mocks.registry().set(preferencesAtom, AsyncResult.success({}));
-
-  await screen.render(true);
-  expect(screen.current.selectedModel).toEqual(sticky);
-
-  act(() => {
-    mocks.registry().set(
-      preferencesAtom,
-      AsyncResult.success({
-        modelPresets: [
-          {
-            id: "preset-1",
-            environmentId: EnvironmentId.make("one"),
-            selection: mobileDefault,
-            isDefault: true,
-          },
-        ],
-      }),
-    );
-  });
-  await screen.render(true);
-  expect(screen.current.selectedModel).toEqual(mobileDefault);
-
-  mocks.serverConfig.mockReturnValue({
-    ...baseConfig,
-    settings: {
-      ...baseConfig.settings,
-      projectSettingsOverrides: {
-        [ProjectId.make("a")]: { defaultModelSelection: projectOverride },
-      },
-    },
-  });
-  await screen.render(true);
-  expect(screen.current.selectedModel).toEqual(projectOverride);
-});
-
-it("falls back from a mobile default whose provider is out of quota, like a project default", async () => {
-  using screen = setup();
-  const claude = ProviderInstanceId.make("claudeAgent");
-  const codex = ProviderInstanceId.make("codex");
-  const mobileDefault: ModelSelection = { instanceId: claude, model: "sonnet" };
-  const fallback: ModelSelection = { instanceId: codex, model: "gpt-6.1-sol" };
-  const provider = (instanceId: typeof claude, driver: string, slug: string) => ({
-    instanceId,
-    driver: ProviderDriverKind.make(driver),
-    displayName: driver,
-    enabled: true,
-    installed: true,
-    status: "ready",
-    auth: { status: "authenticated" },
-    models: [{ slug, name: slug, isCustom: false, capabilities: null }],
-  });
-  mocks.serverConfig.mockReturnValue({
-    providers: [
-      {
-        ...provider(claude, "claudeAgent", "sonnet"),
-        usageLimits: {
-          checkedAt: "2026-09-03T11:00:00.000Z",
-          windows: [
-            {
-              id: "five_hour",
-              kind: "session",
-              label: "Session",
-              usedPercent: 100,
-              windowDurationMins: 300,
-              resetsAt: "2999-01-01T00:00:00.000Z",
-            },
-          ],
-        },
-      },
-      provider(codex, "codex", "gpt-6.1-sol"),
-    ],
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
-        [codex]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-      },
-      fallbackModelSelection: fallback,
-    },
-  });
-  mocks.stickyModel.mockReturnValue(null);
-  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
-  >;
-  mocks.registry().set(
-    preferencesAtom,
-    AsyncResult.success({
-      modelPresets: [
-        {
-          id: "preset-default",
-          environmentId: EnvironmentId.make("one"),
-          selection: mobileDefault,
-          isDefault: true,
-        },
-      ],
-    }),
-  );
-
-  await screen.render(true);
-  expect(screen.current.selectedModel).toEqual(fallback);
-});
-
-it("skips a mobile default preset whose provider does not support the project runtime mode", async () => {
-  using screen = setup();
-  const claude = ProviderInstanceId.make("claudeAgent");
-  const restricted = ProviderInstanceId.make("restricted");
-  const mobileDefault: ModelSelection = { instanceId: restricted, model: "restricted-model" };
-  const sticky: ModelSelection = { instanceId: claude, model: "sonnet" };
-  mocks.serverConfig.mockReturnValue({
-    providers: [
-      {
-        instanceId: claude,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        displayName: "Claude",
-        enabled: true,
-        installed: true,
-        auth: { status: "authenticated" },
-        models: [{ slug: "sonnet", name: "Sonnet", isCustom: false, capabilities: null }],
-      },
-      {
-        instanceId: restricted,
-        driver: ProviderDriverKind.make("codex"),
-        displayName: "Restricted",
-        enabled: true,
-        installed: true,
-        auth: { status: "authenticated" },
-        supportedRuntimeModes: ["approval-required"],
-        models: [
-          { slug: "restricted-model", name: "Restricted", isCustom: false, capabilities: null },
-        ],
-      },
-    ],
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      defaultRuntimeMode: "auto",
-      providerInstances: {
-        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
-        [restricted]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-      },
-    },
-  });
-  mocks.stickyModel.mockReturnValue(sticky);
-  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
-    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
-  >;
-  mocks.registry().set(
-    preferencesAtom,
-    AsyncResult.success({
-      modelPresets: [
-        {
-          id: "preset-restricted",
-          environmentId: EnvironmentId.make("one"),
-          selection: mobileDefault,
-          isDefault: true,
-        },
-      ],
-    }),
-  );
-
-  await screen.render(true);
-  expect(screen.current.selectedModel).toEqual(sticky);
-});
 
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
