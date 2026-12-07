@@ -29,6 +29,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/context-agent"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -65,6 +66,7 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
   readonly mcpGatewayOnly?: boolean;
+  readonly contextAgentOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -98,6 +100,8 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  /** An environment running a context-agent provider, which has a settings page of its own. */
+  readonly hasContextAgentEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -110,6 +114,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/context-agent": msg("context-agent", { $context: "the context-agent app's name" }),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -160,6 +165,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/context-agent",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -183,14 +189,16 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools only when some environment has the Labs MCP gateway on.
+ * Tools only when some environment has the Labs MCP gateway on, and context-agent only when some
+ * environment runs a context-agent provider.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
-) {
+  hasContextAgentEnvironment: boolean,
+): ReadonlyArray<SettingsNavGroup> {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${hasContextAgentEnvironment ? 1 : 0}`
   ]!;
 }
 
@@ -202,10 +210,16 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "111": navGroupsWithout(new Set()),
+  "110": navGroupsWithout(new Set(["/settings/context-agent"])),
+  "101": navGroupsWithout(new Set(["/settings/tools"])),
+  "100": navGroupsWithout(new Set(["/settings/tools", "/settings/context-agent"])),
+  "011": navGroupsWithout(new Set(["/settings/secrets"])),
+  "010": navGroupsWithout(new Set(["/settings/secrets", "/settings/context-agent"])),
+  "001": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "000": navGroupsWithout(
+    new Set(["/settings/secrets", "/settings/tools", "/settings/context-agent"]),
+  ),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1630,6 +1644,41 @@ const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "context-agent-concurrency",
+    title: msg("Cards at once"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban board cards concurrency parallel slots")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-project-order",
+    title: msg("Project order"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban board projects priority order")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-role-models",
+    title: msg("Goal role models"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban planner executor verifier model")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-skill-router",
+    title: msg("Skill picker model"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent skill router search model")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-improvement-model",
+    title: msg("Improvement scan model"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent project improvement scan model")],
+    contextAgentOnly: true,
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1652,6 +1701,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/context-agent": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1805,7 +1855,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.contextAgentOnly || availability.hasContextAgentEnvironment === true),
   );
 }
 

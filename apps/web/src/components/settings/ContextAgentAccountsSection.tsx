@@ -18,6 +18,7 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { msg, T, useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
@@ -34,9 +35,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { modelChoiceKey, modelChoiceLabel, SUBSCRIPTION_NAMES } from "./contextAgentModelChoices";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-
-const SUBSCRIPTION_NAMES = { openai: "ChatGPT", anthropic: "Claude" } as const;
 
 /** Runs one account command; a failure is told in a toast and answers null. */
 type RunCommand = (
@@ -124,7 +124,18 @@ export function ContextAgentAccountsSection(props: {
     );
   if (body === null) return null;
   return (
-    <SettingsSection title={gt("Accounts", { $context: "context-agent app accounts" })}>
+    <SettingsSection
+      title={gt("Accounts", { $context: "context-agent app accounts" })}
+      headerAction={
+        <Button
+          size="xs"
+          variant="outline"
+          render={<Link to="/settings/context-agent" search={{ instanceId: props.instanceId }} />}
+        >
+          <T>Open app settings</T>
+        </Button>
+      }
+    >
       {body}
     </SettingsSection>
   );
@@ -157,12 +168,6 @@ function AccountsBody(props: {
   );
 }
 
-const choiceKey = (choice: {
-  readonly provider: string;
-  readonly endpointId: string | null;
-  readonly model: string;
-}) => JSON.stringify([choice.provider, choice.endpointId, choice.model]);
-
 function DefaultModelRow(props: {
   readonly accounts: ContextAgentAccounts;
   readonly controls: Controls;
@@ -172,15 +177,11 @@ function DefaultModelRow(props: {
   const current =
     defaultModel === null
       ? undefined
-      : defaultModelChoices.find((choice) => choiceKey(choice) === choiceKey(defaultModel));
-  const choiceLabel = (choice: ContextAgentDefaultModelChoice) => {
-    const source =
-      choice.endpointId === null
-        ? SUBSCRIPTION_NAMES[choice.provider as keyof typeof SUBSCRIPTION_NAMES]
-        : (endpoints.find((endpoint) => endpoint.id === choice.endpointId)?.label ??
-          choice.endpointId);
-    return `${choice.displayName} · ${source}`;
-  };
+      : defaultModelChoices.find(
+          (choice) => modelChoiceKey(choice) === modelChoiceKey(defaultModel),
+        );
+  const choiceLabel = (choice: ContextAgentDefaultModelChoice) =>
+    modelChoiceLabel(choice, endpoints);
   const select = (choice: ContextAgentDefaultModelChoice, reasoningEffort: string) =>
     void props.controls.run(
       {
@@ -201,11 +202,11 @@ function DefaultModelRow(props: {
       control={
         <div className="flex w-full flex-col gap-2 @min-[32rem]/settings-row:w-64">
           <Select
-            value={current === undefined ? "" : choiceKey(current)}
+            value={current === undefined ? "" : modelChoiceKey(current)}
             disabled={props.controls.disabled || defaultModelChoices.length === 0}
             onValueChange={(value) => {
               const choice = defaultModelChoices.find(
-                (candidate) => choiceKey(candidate) === value,
+                (candidate) => modelChoiceKey(candidate) === value,
               );
               // Choosing the model already set changes nothing, so it sends nothing.
               if (choice !== undefined && choice !== current)
@@ -221,7 +222,7 @@ function DefaultModelRow(props: {
             </SelectTrigger>
             <SelectPopup>
               {defaultModelChoices.map((choice) => (
-                <SelectItem key={choiceKey(choice)} value={choiceKey(choice)}>
+                <SelectItem key={modelChoiceKey(choice)} value={modelChoiceKey(choice)}>
                   {choiceLabel(choice)}
                 </SelectItem>
               ))}
