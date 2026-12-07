@@ -101,7 +101,7 @@ describe("workspaceMcpAppsHttp", () => {
         hasSidebarItems: true,
         uri: "ui://executor/fastigheter/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1&r=2",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1&r=3",
       },
       {
         slug: "mallar",
@@ -110,12 +110,12 @@ describe("workspaceMcpAppsHttp", () => {
         icon: "app-window",
         uri: "ui://executor/mallar/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1&r=2",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1&r=3",
       },
     ]);
   });
 
-  it("hardens MCP App HTML with CSP + document/theme/cookie bootstraps and rejects oversized payloads", () => {
+  it("hardens MCP App HTML with CSP + theme/cookie bootstraps and rejects oversized payloads", () => {
     const hardened = hardenWorkspaceMcpHtml("<!doctype html><html><body>hi</body></html>", {
       csp: { connectDomains: ["https://api.example.test"] },
     });
@@ -123,8 +123,7 @@ describe("workspaceMcpAppsHttp", () => {
     expect(hardened).toContain("connect-src https://api.example.test");
     expect(hardened).toContain("document.documentElement.style.colorScheme");
     expect(hardened).toContain('Object.defineProperty(document,"cookie"');
-    const firstScript = hardened!.slice(hardened!.indexOf("<script>")).split("</script>")[0];
-    expect(firstScript, "the document bootstrap runs before any other script").toContain(
+    expect(hardened, "the frame adds the document bootstrap with its own proof").not.toContain(
       MCP_APP_DOCUMENT_MESSAGE,
     );
     expect(hardened!.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(

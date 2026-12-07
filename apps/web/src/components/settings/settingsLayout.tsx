@@ -5,12 +5,10 @@ import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/sessi
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import {
-  DEFAULT_SERVER_SETTINGS,
   isManagedClientSettingPath,
   isManagedSettingPath,
   type ServerSettings,
 } from "@t3tools/contracts";
-import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
@@ -35,6 +33,7 @@ import {
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
+  isEnvironmentSettingCustomized,
   SettingInheritance,
   type SettingInheritanceState,
   type SettingOverridingProject,
@@ -218,6 +217,7 @@ export function SettingsSection({
   icon,
   titleAction,
   headerAction,
+  description,
   variant = "grouped",
   children,
   className,
@@ -228,6 +228,8 @@ export function SettingsSection({
   icon?: ReactNode;
   titleAction?: ReactNode;
   headerAction?: ReactNode;
+  /** A line under the title on what the section is for, when its rows don't say. */
+  description?: ReactNode;
   variant?: "grouped" | "plain";
   children: ReactNode;
 }) {
@@ -256,6 +258,9 @@ export function SettingsSection({
           </div>
           {headerAction ? (
             <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
+          ) : null}
+          {description ? (
+            <p className="w-full text-xs text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
@@ -484,7 +489,7 @@ export function SettingsRow({
         const environmentSettings = environmentSettingsById.get(candidate.environmentId);
         return (
           environmentSettings !== undefined &&
-          !Equal.equals(environmentSettings[key], DEFAULT_SERVER_SETTINGS[key])
+          isEnvironmentSettingCustomized(environmentSettings, key)
         );
       }),
     );
@@ -540,6 +545,11 @@ export function SettingsRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
+            {renderedReset ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                {renderedReset}
+              </span>
+            ) : null}
             {renderedInheritance ? (
               <span
                 className={cn(
@@ -553,9 +563,6 @@ export function SettingsRow({
                 {renderedInheritance}
               </span>
             ) : null}
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-              {renderedReset}
-            </span>
           </div>
           {description ? (
             <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">

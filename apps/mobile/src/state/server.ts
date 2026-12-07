@@ -12,6 +12,7 @@ import { environmentSession } from "./session";
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   omitKeybindings: true,
+  sparseSettings: true,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
@@ -19,6 +20,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   managedPolicyUpdates: true,
+  modelCapabilityProfiles: true,
   omitRefreshedProviders: true,
 });
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);

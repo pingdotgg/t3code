@@ -12,7 +12,6 @@ import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { useRelayEnvironmentDiscovery } from "../state/environments";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
   INITIAL_SANDBOX_SETUP_STATE,
@@ -158,13 +157,9 @@ function T3ConnectSteps() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  // Adding the first computer unmounts this screen. Wait for all health checks
-  // so every compatible registration is queued before that happens.
-  const [autoAddedComputers] = useState(() => new Set<EnvironmentId>());
+  // The connection runtime adds compatible computers by itself, which unmounts this screen.
+  // A checkbox adds one it left out: a computer removed on this device earlier.
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
-  const discovered = [...useRelayEnvironmentDiscovery().environments.values()];
-  const discoverySettled =
-    discovered.length > 0 && discovered.every(({ availability }) => availability !== "checking");
   return (
     <>
       <SetupStep number={1}>
@@ -192,7 +187,6 @@ function T3ConnectSteps() {
               savedEnvironments={[]}
               refreshWhileEmpty
               selection={{
-                ...(discoverySettled ? { autoSelectedComputers: autoAddedComputers } : {}),
                 selectedIds,
                 onChange: (environmentId, selected) =>
                   setSelectedIds((current) => {

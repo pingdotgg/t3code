@@ -11,12 +11,14 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import { APP_VERSION } from "../branding";
 import { attachMcpAppDocumentLink } from "../components/chat/mcpAppDocumentLink";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { randomUUID } from "../lib/utils";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useHtmlRenderTheme } from "../hooks/useHtmlRenderTheme";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -80,7 +82,8 @@ function StandaloneMcpAppFrameInstance({
   const initializedRef = useRef(false);
   const sentToolInputRef = useRef<string | null>(null);
   const boxSizeRef = useRef<{ width: number; height: number }>({ width: 960, height: 720 });
-  const [html, setHtml] = useState<string | null>(null);
+  const [appDocument, setAppDocument] = useState<{ html: string; proof: string } | null>(null);
+  const html = appDocument?.html ?? null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -227,7 +230,8 @@ function StandaloneMcpAppFrameInstance({
         }
         const text = await res.text();
         if (!cancelled) {
-          setHtml(text);
+          const proof = randomUUID();
+          setAppDocument({ html: injectMcpAppDocumentBootstrap(text, proof), proof });
           setLoading(false);
         }
       })
@@ -246,12 +250,13 @@ function StandaloneMcpAppFrameInstance({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the SEP-1865 postMessage bridge to the mounted iframe's document
   useEffect(() => {
     const frame = frameRef.current;
-    if (!html || !frame) return;
+    if (!appDocument || !frame) return;
     initializedRef.current = false;
     // A confirmation queued on the document port can arrive after unmount.
     let unmounted = false;
     const documentLink = attachMcpAppDocumentLink(
       frame,
+      appDocument.proof,
       (data) => {
         if (unmounted) return;
         if ((data as { method?: unknown } | null)?.method === "ui/notifications/initialized") {
@@ -300,18 +305,16 @@ function StandaloneMcpAppFrameInstance({
     sentToolInputRef.current = JSON.stringify(initialToolInput);
     host.setToolCall({ arguments: initialToolInput, result: undefined });
 
-    window.addEventListener("message", documentLink.receive);
-
     return () => {
       unmounted = true;
-      window.removeEventListener("message", documentLink.receive);
+      documentLink.dispose();
       hostRef.current = null;
       postRef.current = null;
       initializedRef.current = false;
       void host.teardown();
     };
   }, [
-    html,
+    appDocument,
     page.slug,
     page.uri,
     buildHostContext,

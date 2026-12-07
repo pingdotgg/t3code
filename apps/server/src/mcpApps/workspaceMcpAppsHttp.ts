@@ -16,7 +16,6 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppCsp,
-  injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
   MCP_APP_MIME_TYPE,
@@ -58,7 +57,7 @@ const IMMUTABLE = "private, max-age=31536000, immutable";
 const UI_DOCUMENT_SANDBOX = "sandbox allow-scripts allow-forms allow-downloads";
 const UI_PATH = "/api/workspace-mcp-apps/ui";
 // Part of every UI URL and of the immutable check. Bump it whenever hardenWorkspaceMcpHtml changes.
-const UI_DOCUMENT_REVISION = "2";
+const UI_DOCUMENT_REVISION = "3";
 const TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const ROOT_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/index\.html$/i;
 const ITEM_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/items\/(.+)$/i;
@@ -238,10 +237,8 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
     return null;
   }
   const csp = Predicate.isObject(metaUi) ? readMcpAppCsp(metaUi.csp) : undefined;
-  // The document bootstrap goes last so it is the document's first script, as upstream applies it.
-  return injectMcpAppDocumentBootstrap(
-    injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp))),
-  );
+  // The frame adds the document bootstrap with its own proof, so this response stays cacheable.
+  return injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp)));
 }
 
 /** The app's UI document at `uri`, hardened as T3 puts it in the frame. */

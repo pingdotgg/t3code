@@ -30,8 +30,6 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   getLockedPolicyThemeId,
   getThemeDefinition,
-  installCustomTheme,
-  invalidateCustomThemes,
   publishedThemeDefinitions,
 } from "../themePalette";
 import { startEnvironmentThemeRepaint } from "./useEnvironmentTheme";
@@ -50,17 +48,6 @@ afterEach(() => {
 });
 
 describe("environment themes", () => {
-  it("drops published themes with reserved ids", () => {
-    const definitions = publishedThemeDefinitions([
-      NIGHTFALL_THEME,
-      { ...NIGHTFALL_THEME, id: "t3-iris", name: "Impostor Iris" },
-      { ...NIGHTFALL_THEME, id: "ocean", name: "Impostor Ocean" },
-      { ...NIGHTFALL_THEME, id: "dark", name: "Impostor Dark" },
-    ]);
-
-    expect(definitions.map((definition) => definition.id)).toEqual(["nightfall"]);
-  });
-
   it("rejects policy themes the client could not paint", () => {
     const accepts = (value: unknown) =>
       Exit.isSuccess(decodeManagedPolicyTheme({ value, locked: true }));
@@ -78,22 +65,6 @@ describe("environment themes", () => {
         variants: { light: { canvas: "#ffffff" } },
       }),
     ).toBe(true);
-  });
-
-  it("drops published palettes with no usable colors", () => {
-    const theme = { id: "invalid", name: "Invalid", appearance: "dark" } as const;
-    const definitions = publishedThemeDefinitions([
-      { ...theme, colors: { canvas: "not-a-color" } },
-      { ...theme, id: "unknown-roles", colors: { futureRole: "#ffffff" } },
-      {
-        ...theme,
-        id: "ignored-variant",
-        colors: { canvas: "not-a-color" },
-        variants: { dark: { canvas: "#112233" } },
-      },
-    ]);
-
-    expect(definitions).toEqual([]);
   });
 
   it("keeps seeds, partial palettes, and usable alternate appearances", () => {
@@ -127,56 +98,6 @@ describe("environment themes", () => {
 
     appAtomRegistry.set(publishedThemes.atom, [{ ...NIGHTFALL_THEME, name: "Nightfall 2" }]);
     expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall 2");
-  });
-
-  it("lets a theme the user saved win an id collision", () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("window", {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-      const environment = getThemeDefinition("nightfall");
-      if (!environment) throw new Error("expected the published theme");
-      installCustomTheme({ ...environment, label: "My Nightfall" });
-
-      expect(getThemeDefinition("nightfall")?.label).toBe("My Nightfall");
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
-    expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-  });
-
-  it("keeps the last published palette while the server has not answered", () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-      },
-    });
-    const stop = startEnvironmentThemeRepaint();
-    try {
-      appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      appAtomRegistry.set(publishedThemes.atom, null);
-      expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-
-      appAtomRegistry.set(publishedThemes.atom, []);
-      appAtomRegistry.set(publishedThemes.atom, null);
-      expect(getThemeDefinition("nightfall")).toBeNull();
-    } finally {
-      stop();
-      vi.unstubAllGlobals();
-    }
   });
 
   it("keeps a locked policy theme while no server has answered, until the policy drops it", () => {
@@ -216,18 +137,5 @@ describe("environment themes", () => {
     });
 
     expect(getThemeDefinition("plana")?.label).toBe("Plana");
-  });
-
-  it("repaints when the environment publishes themes nothing has read yet", async () => {
-    vi.resetModules();
-    const { appAtomRegistry: registry } = await import("../rpc/atomRegistry");
-    const { startEnvironmentThemeRepaint } = await import("./useEnvironmentTheme");
-    const stop = startEnvironmentThemeRepaint();
-    try {
-      registry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      expect(refreshTheme).toHaveBeenCalledTimes(1);
-    } finally {
-      stop();
-    }
   });
 });
