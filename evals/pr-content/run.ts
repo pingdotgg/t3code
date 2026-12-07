@@ -188,7 +188,10 @@ await Effect.runPromise(
             (fixture.titlePrefix === undefined ||
               generated.title.startsWith(fixture.titlePrefix)) &&
             (fixture.producedBy === undefined ||
-              (fixture.producedBy.every(({ model }) => generated.body.includes(model)) &&
+              (fixture.producedBy.every(
+                ({ model, harness }) =>
+                  generated.body.includes(model) && generated.body.includes(harness),
+              ) &&
                 !generated.body.includes(model))) &&
             (fixture.conventionalTitle === undefined ||
               hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle),
