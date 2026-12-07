@@ -27,6 +27,11 @@ import {
   enrichedThreadLinkPresentation,
 } from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  haloChipIcon,
+  haloLinkVariantDecoration,
+  haloThreadLinkCustomization,
+} from "./useEnrichedLinkVariants.halo";
 
 function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,
@@ -49,20 +54,14 @@ export function enrichedContextLinkCustomization(
 }
 
 export function enrichedThreadLinkCustomization(href: string) {
-  return chipCustomization(enrichedThreadLinkPresentation(href));
+  return haloThreadLinkCustomization(chipCustomization(enrichedThreadLinkPresentation(href)));
 }
 
 export function withChipIcon(
   customization: MarkdownLinkCustomization | undefined,
-  iconUri: string | undefined,
+  _iconUri: string | undefined,
 ): MarkdownLinkCustomization | undefined {
-  return iconUri && customization?.chip
-    ? {
-        ...customization,
-        icon: { uri: iconUri },
-        chip: { ...customization.chip, tintsIcon: false },
-      }
-    : customization;
+  return haloChipIcon(customization);
 }
 
 function presentation(
@@ -160,21 +159,10 @@ export function useEnrichedLinkVariants(
         [...links].map(([url, link]) => {
           const chipForeground = chipForegrounds.get(url);
           const icon = icons.get(url);
-          const inlineIconUri = link.label === undefined && icon?.iconUri;
           return [
             enrichedLinkVariantPattern(url),
             {
-              ...(inlineIconUri
-                ? { inlineIcon: { iconUri: inlineIconUri, iconTintColor: icon.iconTintColor } }
-                : {
-                    pill: {
-                      borderColor: "transparent",
-                      borderWidth: 0,
-                      borderRadius: 6,
-                      paddingHorizontal: 5,
-                      paddingVertical: 2,
-                    },
-                  }),
+              ...haloLinkVariantDecoration(link, icon),
               fontFamily: chipForeground ? fontFamilies.medium : textStyle.fontFamily,
               color: chipForeground ?? link.color ?? textStyle.fileTextColor,
               underline: false,
