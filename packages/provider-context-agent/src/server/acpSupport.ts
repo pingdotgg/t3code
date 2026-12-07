@@ -185,6 +185,16 @@ export const ContextAgentWork = Schema.Struct({
 });
 
 /**
+ * The bridge's list of the agents at work in a conversation (card agents and the agents a chat
+ * started), sent whole each time it changes; an empty list means none is left.
+ */
+export const CONTEXT_AGENT_AGENTS_NOTIFICATION = "_context-agent/agents";
+export const ContextAgentAgents = Schema.Struct({
+  sessionId: Schema.String,
+  agents: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+});
+
+/**
  * What T3 tells the bridge at initialize, under `clientCapabilities._meta`: it answers
  * `session/request_permission` while no prompt is open, in the continuation turn that shows a run
  * the bridge relays. The bridge then asks about the approvals such a run stops for; a client that

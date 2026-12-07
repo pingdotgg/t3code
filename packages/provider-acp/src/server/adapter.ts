@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderCapabilities,
@@ -350,7 +351,25 @@ export interface AcpAdapterV2ExtensionContext {
   >;
   readonly captureProposedPlan: (input: { readonly planMarkdown: string }) => Effect.Effect<void>;
   readonly lastProposedPlanMarkdown: Effect.Effect<string | undefined>;
+  /**
+   * For agents whose own agents work on outside the agent process, such as a board's: the whole
+   * list at work, shown as the thread's background subagents. A Stop with no turn running sends
+   * the agent `session/cancel` for them instead of restarting its process.
+   */
+  readonly reportAgentsAtWork: (notice: {
+    readonly sessionId: string;
+    readonly agents: ReadonlyArray<{ readonly taskId: string; readonly description: string }>;
+  }) => Effect.Effect<void>;
 }
+
+/** The agents a session last reported at work; they stand until it reports again. */
+const reportedAgentsOf = (
+  reported: ReadonlyMap<string, ReadonlyArray<OrchestrationV2PendingBackgroundTask>>,
+  sessionId: string,
+) => {
+  const tasks = reported.get(sessionId);
+  return tasks === undefined ? {} : { pendingBackgroundTasks: tasks };
+};
 
 /**
  * Raised when an agent does not accept the session's model selection: the
@@ -2997,6 +3016,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const providerThreadByNativeSessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThread>(),
         );
+        const reportedAgentsBySessionId = yield* Ref.make(
+          new Map<string, ReadonlyArray<OrchestrationV2PendingBackgroundTask>>(),
+        );
+        // Whether the agents at work began with no turn running, so their roster skips the runs.
+        let agentsAtWorkSessionScoped = false;
         const nativeBuildConfigurationBySessionId = new Map<string, AcpNativeBuildConfiguration>();
         const plansBySessionId = new Map<string, ActiveAcpTurn["plans"]>();
         const initialSessionActivationFailure = yield* Ref.make<{
@@ -3530,6 +3554,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
           context: ActiveAcpTurn | null,
+          options?: { readonly sessionScoped: boolean },
         ) {
           const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
             sessionId,
@@ -3560,7 +3585,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             driver,
             providerThread,
             // Agents like Kimi report usage after the prompt settles, when no run receives it.
-            ...(context === null ? { sessionScoped: true } : {}),
+            ...((options?.sessionScoped ?? context === null) ? { sessionScoped: true } : {}),
+          });
+        });
+        /**
+         * Keeps the agents a session reports at work as its thread's background subagents. As with
+         * OpenCode's, a roster that begins with no turn running is written to the thread directly;
+         * one that begins in a turn goes through that run, which reads on until the roster empties.
+         */
+        const reportAgentsAtWork = Effect.fnUntraced(function* (
+          notice: Parameters<AcpAdapterV2ExtensionContext["reportAgentsAtWork"]>[0],
+        ) {
+          const tasks = notice.agents.map(
+            ({ taskId, description }): OrchestrationV2PendingBackgroundTask => ({
+              taskId,
+              kind: "subagent",
+              description,
+            }),
+          );
+          const reported = yield* Ref.get(reportedAgentsBySessionId);
+          yield* Ref.set(reportedAgentsBySessionId, new Map(reported).set(notice.sessionId, tasks));
+          const active = yield* Ref.get(activeTurn);
+          const context =
+            active !== null && !active.finalized && active.nativeThreadId === notice.sessionId
+              ? active
+              : null;
+          if ((reported.get(notice.sessionId)?.length ?? 0) === 0 && tasks.length > 0)
+            agentsAtWorkSessionScoped = context === null;
+          yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+            const known = current.get(notice.sessionId);
+            return known === undefined
+              ? current
+              : new Map(current).set(notice.sessionId, {
+                  ...known,
+                  pendingBackgroundTasks: tasks,
+                });
+          });
+          yield* publishProviderThreadState(notice.sessionId, context, {
+            sessionScoped: context === null && agentsAtWorkSessionScoped,
           });
         });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
@@ -3665,6 +3727,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+          // The agents may work on, but this session can no longer stop them; its next process
+          // reports them again.
+          for (const [sessionId, tasks] of yield* Ref.get(reportedAgentsBySessionId)) {
+            if (tasks.length > 0) yield* reportAgentsAtWork({ sessionId, agents: [] });
+          }
           yield* endReleasedTools("failed");
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
@@ -9543,6 +9610,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               requestUserInput,
               captureProposedPlan,
               lastProposedPlanMarkdown,
+              reportAgentsAtWork: (notice) =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    if ((yield* Ref.get(activeSessionId)) !== notice.sessionId) return;
+                    yield* reportAgentsAtWork(notice);
+                  }),
+                ).pipe(Effect.asVoid),
               finishSubagent: (notice) =>
                 runRuntimeCallbackAtGeneration(
                   handlerGeneration,
@@ -10717,6 +10792,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             nativeMetadata: context.nativeMetadata,
             ...(goalEnded ? { goal: null } : {}),
             ...(flavor.readGoal === undefined ? {} : { goal: knownGoal ?? null }),
+            ...reportedAgentsOf(yield* Ref.get(reportedAgentsBySessionId), context.nativeThreadId),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -11803,6 +11879,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   : turnInput.providerThread.goal == null
                     ? {}
                     : { goal: null }),
+              ...reportedAgentsOf(yield* Ref.get(reportedAgentsBySessionId), requestedSessionId),
               updatedAt: startedAt,
             };
             yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -12368,7 +12445,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const canReportBackgroundWork =
           continuationRequests !== undefined &&
           (flavor.followAgentWorkState === true || Boolean(flavor.enablePostSettleContinuation));
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+        // The agents the session reports at work outside the agent process (`reportAgentsAtWork`).
+        const sessionHasAgentsAtWork = Effect.gen(function* () {
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          if (rootSessionId === null) return false;
+          return ((yield* Ref.get(reportedAgentsBySessionId)).get(rootSessionId)?.length ?? 0) > 0;
+        });
+        // Work that runs in the agent process and ends with it.
+        const agentProcessHasPendingBackgroundWork = Effect.gen(function* () {
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -12400,6 +12484,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return true;
           }
           return false;
+        });
+        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+          return (yield* sessionHasAgentsAtWork) || (yield* agentProcessHasPendingBackgroundWork);
         });
         const sessionRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: options.instanceId,
@@ -12900,13 +12987,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           context === null &&
                           !hardRestart &&
                           turnInput.requestRuntimeRestart === true &&
-                          (yield* sessionHasPendingBackgroundWork);
+                          (yield* agentProcessHasPendingBackgroundWork);
+                        // Agents at work outside the agent process outlive it; the agent stops them.
+                        const stopAgentsAtWork =
+                          context === null &&
+                          turnInput.requestRuntimeRestart === true &&
+                          (yield* sessionHasAgentsAtWork);
                         yield* Effect.logWarning(
                           containOrphanRuntime
                             ? "ACP Stop raced a soft interrupt that cleared the turn; containing the orphan runtime"
                             : clearSettledBackgroundWork
                               ? "ACP Stop arrived with settled-turn background work; clearing pending work and restarting runtime"
-                              : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
+                              : stopAgentsAtWork
+                                ? "ACP Stop arrived with agents at work outside the agent; asking the agent to stop them"
+                                : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
                           {
                             driver,
                             requestedProviderTurnId: turnInput.providerTurnId,
@@ -12916,6 +13010,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             teardownState: (yield* Ref.get(runtimeTeardownState))._tag,
                           },
                         );
+                        if (stopAgentsAtWork) {
+                          // Sent before a restart below can end the session that names them.
+                          yield* runtime.cancel.pipe(
+                            Effect.catch((cause) =>
+                              Effect.logWarning("ACP agent did not take the stop of its agents", {
+                                driver,
+                                cause,
+                              }),
+                            ),
+                          );
+                        }
                         if (containOrphanRuntime) {
                           const teardownBarrier = yield* Deferred.make<
                             void,

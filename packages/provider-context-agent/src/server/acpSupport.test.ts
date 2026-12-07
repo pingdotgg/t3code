@@ -8,6 +8,7 @@ import {
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
   contextAgentSteersWithPrompt,
+  ContextAgentAgents,
   ContextAgentWork,
 } from "./acpSupport.ts";
 import * as Option from "effect/Option";
@@ -144,5 +145,23 @@ describe("context-agent work reports", () => {
     });
     assert.isTrue(Option.isSome(decode({ sessionId: "s", state: "idle" })));
     assert.isTrue(Option.isNone(decode({ sessionId: "s", state: "done" })));
+  });
+});
+
+describe("context-agent agents reports", () => {
+  const decode = Schema.decodeUnknownOption(ContextAgentAgents);
+
+  it("reads the bridge's whole list of the agents at work", () => {
+    assert.deepEqual(
+      Option.getOrNull(
+        decode({ sessionId: "s", agents: [{ id: "a", title: "카드 작업: 로그인" }] }),
+      ),
+      { sessionId: "s", agents: [{ id: "a", title: "카드 작업: 로그인" }] },
+    );
+    assert.deepEqual(Option.getOrNull(decode({ sessionId: "s", agents: [] })), {
+      sessionId: "s",
+      agents: [],
+    });
+    assert.isTrue(Option.isNone(decode({ sessionId: "s", agents: [{ id: "a" }] })));
   });
 });

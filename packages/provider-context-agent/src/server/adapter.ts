@@ -38,6 +38,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import {
+  CONTEXT_AGENT_AGENTS_NOTIFICATION,
   CONTEXT_AGENT_CLIENT_CAPABILITIES_META,
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
@@ -47,6 +48,7 @@ import {
   contextAgentReportedGoal,
   contextAgentSteersWithPrompt,
   CONTEXT_AGENT_WORK_NOTIFICATION,
+  ContextAgentAgents,
   ContextAgentWork,
   makeContextAgentAcpRuntime,
 } from "./acpSupport.ts";
@@ -227,12 +229,27 @@ export function makeContextAgentAcpAdapterFlavor(
     // A thread forks at a turn into a new engine conversation with the messages through it.
     forkFromTurn: contextAgentForkFromTurn,
     // The bridge says when a run it relays outside a prompt begins and ends, so the
-    // continuation turn that shows the run ends with it.
+    // continuation turn that shows the run ends with it, and which agents are at work, which the
+    // thread shows as its background agents.
     registerExtensions: (context) =>
-      context.runtime.handleExtNotification(
-        CONTEXT_AGENT_WORK_NOTIFICATION,
-        ContextAgentWork,
-        context.reportForegroundWork,
+      Effect.andThen(
+        context.runtime.handleExtNotification(
+          CONTEXT_AGENT_WORK_NOTIFICATION,
+          ContextAgentWork,
+          context.reportForegroundWork,
+        ),
+        context.runtime.handleExtNotification(
+          CONTEXT_AGENT_AGENTS_NOTIFICATION,
+          ContextAgentAgents,
+          (notice) =>
+            context.reportAgentsAtWork({
+              sessionId: notice.sessionId,
+              agents: notice.agents.map((agent) => ({
+                taskId: agent.id,
+                description: agent.title,
+              })),
+            }),
+        ),
       ),
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),

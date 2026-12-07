@@ -88,6 +88,7 @@ import {
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
 import { ContextAgentSettings } from "@t3tools/provider-context-agent/settings";
 import {
+  CONTEXT_AGENT_AGENTS_NOTIFICATION,
   CONTEXT_AGENT_WORK_NOTIFICATION,
   makeContextAgentAcpAdapterFlavor,
 } from "@t3tools/provider-context-agent/testing";
@@ -8611,6 +8612,158 @@ describe("AcpAdapterV2", () => {
             event.message.text.includes("Plan written."),
         ),
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("context-agent shows the agents at work and stops them without a restart", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type AgentsReport = {
+        readonly sessionId: string;
+        readonly agents: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+      };
+      let reportAgents: ((notice: AgentsReport) => Effect.Effect<void>) | undefined;
+      let cancels = 0;
+      let runtimes = 0;
+      const instanceId = ProviderInstanceId.make("context-agent-test");
+      const flavor = makeContextAgentAcpAdapterFlavor({
+        instanceId,
+        settings: CONTEXT_AGENT_SETTINGS,
+        environment: {},
+        selfInvocation,
+        engineCatalog: () => Effect.succeed(new Map()),
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}))),
+        ),
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          ...flavor,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            cancelBehavior: "wait-for-prompt",
+            wrapCancel: (cancel) =>
+              Effect.sync(() => {
+                cancels += 1;
+              }).pipe(Effect.andThen(cancel)),
+            wrapRuntime: (runtime, ordinal) => {
+              runtimes = ordinal;
+              return {
+                ...runtime,
+                // The captured handler delivers the bridge's reports between turns.
+                handleExtNotification: (method, payload, next) =>
+                  Effect.sync(() => {
+                    if (method === CONTEXT_AGENT_AGENTS_NOTIFICATION) {
+                      reportAgents = next as typeof reportAgents;
+                    }
+                  }).pipe(Effect.andThen(runtime.handleExtNotification(method, payload, next))),
+              };
+            },
+          }),
+        },
+        selfInvocation,
+        continuationRequests: { offer: () => Effect.void },
+      });
+      const threadId = ThreadId.make("thread-context-agent-agents-at-work");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "auto-accept-edits",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-context-agent-agents"),
+        modelSelection,
+        runtimePolicy,
+      });
+      if (runtime.hasPendingBackgroundWork === undefined) {
+        return yield* Effect.die("context-agent runtime must report background work");
+      }
+      const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      /** The events up to the first that `found` picks out, which comes last. */
+      const takeUntil = Effect.fn(function* (
+        found: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+      ) {
+        const taken: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (taken.length === 0 || !found(taken.at(-1)!)) taken.push(yield* Queue.take(events));
+        return taken;
+      });
+      const runTurn = Effect.fn(function* (ordinal: number) {
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal }),
+        );
+        const taken = yield* takeUntil((event) => event.type === "turn.terminal");
+        const terminal = taken.at(-1)!;
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Expected a turn end");
+        assert.equal(terminal.status, "completed");
+        return { taken, providerTurnId: terminal.providerTurnId };
+      });
+      const rosterOf = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+        event.type === "provider_thread.updated"
+          ? event.providerThread.pendingBackgroundTasks
+          : null;
+      const cardAgent = {
+        taskId: "card-1",
+        kind: "subagent",
+        description: "카드 작업: 로그인 화면",
+      } as const;
+
+      yield* runTurn(1);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      if (!reportAgents) return yield* Effect.die("context-agent must take the agents report");
+
+      // A card agent starts with no turn running, so the thread takes the roster directly.
+      yield* reportAgents({
+        sessionId: "mock-session-1",
+        agents: [{ id: "card-1", title: "카드 작업: 로그인 화면" }],
+      });
+      const shown = (yield* takeUntil((event) => (rosterOf(event)?.length ?? 0) > 0)).at(-1)!;
+      assert.isTrue(shown.type === "provider_thread.updated" && shown.sessionScoped === true);
+      assert.deepEqual(rosterOf(shown), [cardAgent]);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+
+      // A turn that runs while the agent works keeps it on the thread.
+      const second = yield* runTurn(2);
+      const snapshots = second.taken.flatMap((event) => {
+        const roster = rosterOf(event);
+        return roster === null ? [] : [roster];
+      });
+      assert.isNotEmpty(snapshots);
+      for (const roster of snapshots) assert.deepEqual(roster, [cardAgent]);
+
+      // Stop after the turn asks the bridge to stop its agents instead of ending the bridge, and
+      // the agents show until it reports them gone.
+      const cancelsBefore = cancels;
+      yield* runtime.interruptTurn({
+        providerThread,
+        providerTurnId: second.providerTurnId,
+        requestRuntimeRestart: true,
+      });
+      assert.equal(cancels, cancelsBefore + 1);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* reportAgents({ sessionId: "mock-session-1", agents: [] });
+      const cleared = (yield* takeUntil((event) => rosterOf(event)?.length === 0)).at(-1)!;
+      assert.isTrue(cleared.type === "provider_thread.updated" && cleared.sessionScoped === true);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+
+      yield* runTurn(3);
+      assert.equal(runtimes, 1, "the bridge that runs the agents keeps running");
     }).pipe(Effect.provide(layerTest)),
   );
 
