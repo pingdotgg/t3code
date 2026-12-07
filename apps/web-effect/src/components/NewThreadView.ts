@@ -4779,6 +4779,7 @@ export const NewThreadViewNoDeps = Html.component({
             files: [],
             theme: h.props.theme ?? "dark",
             threadId: model.draftThreadId,
+            draft: true,
             turnCount: 0,
             projectName: project.title,
             terminalOpen,

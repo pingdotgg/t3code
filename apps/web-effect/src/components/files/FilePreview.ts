@@ -142,6 +142,11 @@ export const FilePreviewProps = Schema.Struct({
   commentable: Schema.Boolean,
   /** Signs media URLs against the thread's workspace; empty for a draft workspace. */
   threadId: Schema.optional(ThreadId),
+  /**
+   * The thread is a new-thread draft the server has not created yet: file URLs are signed for
+   * `cwd` instead of the thread, as apps/web's draft-workspace-file.
+   */
+  draft: Schema.optional(Schema.Boolean),
   /** The panel's shown tab: only it answers the open-in-editor shortcut. True when left out. */
   active: Schema.optional(Schema.Boolean),
   /** apps/web's workspace mutation id: a change reads the file again. */
@@ -306,6 +311,10 @@ const showsUndecodedText = (path: string) => {
   );
 };
 
+/** The thread a file URL is signed for; none for a draft, whose thread does not exist yet. */
+const urlThreadId = (props: FilePreviewProps) =>
+  props.draft === true ? null : (props.threadId ?? null);
+
 /** The text an undecodable file shows; a rendered HTML page loads its URL instead. */
 const undecodedArgs = (
   props: FilePreviewProps,
@@ -315,7 +324,7 @@ const undecodedArgs = (
   file?.binary === true &&
   showsUndecodedText(props.relativePath) &&
   !showsPage(props.relativePath, sourceShownOf(props, model))
-    ? { ...fileArgs(props), threadId: props.threadId ?? null }
+    ? { ...fileArgs(props), threadId: urlThreadId(props) }
     : undefined;
 
 const undecodedOf = (result: AsyncResult.AsyncResult<PreviewText, unknown>) =>
@@ -545,7 +554,7 @@ const fileArgs = (props: FilePreviewProps) => ({
 /** Media previews read a signed URL; text reads the file through its query. */
 const createMediaUrl = (props: FilePreviewProps) =>
   CreateFileUrl.make({
-    threadId: props.threadId ?? null,
+    threadId: urlThreadId(props),
     cwd: props.cwd,
     relativePath: props.relativePath,
   });
@@ -830,7 +839,7 @@ export const FilePreviewNoDeps = Html.component({
       return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null
         ? step.run(
             CreateFileUrl.make({
-              threadId: $.props.threadId ?? null,
+              threadId: urlThreadId($.props),
               cwd: $.props.cwd,
               relativePath: $.props.relativePath,
               download: true,
@@ -1306,7 +1315,7 @@ export const FilePreviewNoDeps = Html.component({
           : FileSaveActions(h, {
               key: "save",
               props: {
-                threadId: props.threadId ?? null,
+                threadId: urlThreadId(props),
                 cwd: props.cwd,
                 relativePath: props.relativePath,
                 copyUrl: largeText ? model.mediaUrl : null,

@@ -315,3 +315,51 @@ it.effect("a CSV the server cannot read as text switches table and source with o
       );
   }),
 );
+
+it.effect("a draft's large text file signs its download for the workspace, as apps/web", () =>
+  Effect.gen(function* () {
+    const relativePath = "pnpm-lock.yaml";
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
+      ...props,
+      relativePath,
+      threadId: ThreadId.make("draft-thread"),
+      draft: true,
+    });
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .keepPending("writeAccess")
+      .loaded("file", {
+        relativePath,
+        contents: "lockfileVersion: '9.0'\n",
+        byteLength: 1_090_000,
+        truncated: true,
+        binary: false,
+      });
+    // The draft's thread does not exist yet: a URL signed for it fails to resolve the workspace.
+    assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+      threadId: null,
+      cwd: props.cwd,
+      relativePath,
+      download: true,
+    });
+    // The first megabyte shows meanwhile.
+    s.expectMount(
+      RenderEditableFile({
+        fileName: relativePath,
+        contents: "lockfileVersion: '9.0'\n",
+        theme: "dark",
+        wrap: true,
+        revealLine: 0,
+        commentable: false,
+        slots: [],
+        drafting: null,
+        editable: false,
+      }),
+    )
+      .resolve(CreateFileUrl, FilePreviewMessage.SucceededCreateFileUrl({ url: "/files/lock" }))
+      .expect(HtmlLocator.role("alert"))
+      .toBeAbsent();
+  }),
+);

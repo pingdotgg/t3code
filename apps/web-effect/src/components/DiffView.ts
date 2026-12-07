@@ -159,6 +159,8 @@ export const DiffViewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** Enables checkpoint turn diffs, review comments, browser previews and the device surface. */
   threadId: ThreadId,
+  /** `threadId` is a new-thread draft's, which the server does not have until its first send. */
+  draft: Schema.optional(Schema.Boolean),
   /** Completed turns with checkpoints, newest last, for the Turn scopes. */
   turnCount: Schema.optional(Schema.Number),
   /** Changes when the agent may have changed the workspace, so open files read again. */
@@ -2399,6 +2401,7 @@ export const DiffViewNoDeps = Html.component({
               explorerOpen: model.explorerOpen && surface.id === active?.id,
               commentable: threadId.length > 0,
               threadId,
+              ...(props.draft === true ? { draft: true } : {}),
               active: surface.id === active?.id,
               workspaceRevision: props.workspaceRevision ?? null,
             },
