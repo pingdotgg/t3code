@@ -7193,6 +7193,383 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "rechecks deferred finalization with no pending usage checks when a duplicate prompt commits its error exclusion boundary",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-deferred-nodrain-dup-excl-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        let steerCSettled = false;
+        let steerCRowsCommitted = false;
+        let ownUserInputLookups = 0;
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onOwnUserInputIndexLookup: () =>
+              Effect.sync(() => {
+                if (!steerCSettled || steerCRowsCommitted) return;
+                ownUserInputLookups += 1;
+                steerCRowsCommitted = true;
+                // Steer C's duplicate "continue" + clean reply commit right before deferred
+                // finalization's ownership lookup, with zero pending usage checks to drain.
+                appendStatusSteps([
+                  [14, 3, Buffer.from("continue")],
+                  [15, 3, Buffer.from("Steer C clean reply.")],
+                ]);
+              }),
+            onSteerPrompt: ({ attempt }) =>
+              attempt === 1
+                ? Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  )
+                : Deferred.succeed(steerCStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerCGate)),
+                  ),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steer B sends "continue", then Steer C repeats "continue" before B rejects without inserting.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-deferred-nodrain-b"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-deferred-nodrain-c"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Steer B rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer C clean reply." },
+        });
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Predecessor 502 lands before Steer C's SQLite rows commit; command finishes with no
+        // usage_update so deferred finalization runs with entriesToDrain.length === 0.
+        appendStatusSteps([[17, 3, badGateway]]);
+        steerCSettled = true;
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        const finalizeDebounce = yield* Queue.take(opened.scheduledFinalizes);
+        yield* TestClock.adjust(finalizeDebounce);
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = finished.at(-1);
+        assert.isAtLeast(ownUserInputLookups, 1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "completed",
+          "deferred finalization with zero pending checks must recheck when exact ownership is still unresolved so a duplicate errorExclusionIndex clears the predecessor 502",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "rereads deferred finalization when ownership advances past an older duplicate exclusion boundary and uncovers a real 503",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-deferred-advancing-excl-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const serviceUnavailable = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        let readyForHoldExpiry = false;
+        let steerCCommitted = false;
+        let ownUserInputLookups = 0;
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onOwnUserInputIndexLookup: () =>
+              Effect.sync(() => {
+                if (!readyForHoldExpiry || steerCCommitted) return;
+                ownUserInputLookups += 1;
+                steerCCommitted = true;
+                // Steer C's own "continue" and real 503 commit right between the initial read
+                // (which saw B's "continue" exclusion boundary + B's 502) and ownUserInputIndex().
+                appendStatusSteps([
+                  [14, 3, Buffer.from("continue")],
+                  [17, 3, serviceUnavailable],
+                ]);
+              }),
+            onSteerPrompt: ({ attempt }) =>
+              attempt === 1
+                ? Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  )
+                : Deferred.succeed(steerCStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerCGate)),
+                  ),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steer B sends "continue", inserts its input + 502, and rejects after Steer C starts.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-advancing-excl-b"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-advancing-excl-c"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        appendStatusSteps([
+          [14, 3, Buffer.from("continue")],
+          [17, 3, badGateway],
+        ]);
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Steer B rejected after inserting"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer C started." },
+        });
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        readyForHoldExpiry = true;
+        // Command hold timeout triggers finalization without another pending-reply probe.
+        yield* TestClock.adjust("20 minutes");
+        yield* TestClock.adjust("10 minutes");
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = finished.at(-1);
+        assert.isAtLeast(ownUserInputLookups, 1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "advancing ownership past an earlier exclusion boundary must trigger a reread so C's real 503 is not hidden",
+        );
+        if (terminal?.type === "turn.terminal") {
+          assert.equal(terminal.failure?.code, "503 Service Unavailable");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves a duplicate prompt's error exclusion boundary across a soft-interrupt continuation",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-soft-interrupt-dup-excl-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) =>
+              attempt === 1
+                ? Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  )
+                : Deferred.succeed(steerCStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerCGate)),
+                  ),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steer B sends "continue", then Steer C repeats "continue" before B rejects without inserting.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-soft-int-dup-b"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-soft-int-dup-c"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Steer B rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer C settled." },
+        });
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Soft-interrupt Turn 1 before Steer C's SQLite rows commit.
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Delayed predecessor 502 lands before Steer C's duplicate "continue" + clean reply.
+        appendStatusSteps([
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("continue")],
+          [15, 3, Buffer.from("Steer C clean reply.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command finished.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake reply." },
+        });
+        yield* opened.send(opened.usage);
+        assert.lengthOf(opened.offers, 1);
+        yield* opened.startTurn(2, true);
+        yield* TestClock.adjust("3 seconds");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "completed",
+          "soft-interrupt post-settle wrapper must preserve the prior duplicate prompt's errorExclusionIndex so the predecessor 502 does not fail the continuation",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "does not complete an unanswered steer from a predecessor prompt's delayed USER_INPUT",
     () =>
       Effect.gen(function* () {

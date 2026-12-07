@@ -2529,6 +2529,178 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "strict upper-bound check must still treat an ambiguous duplicate upper bound as unresolved",
       );
+
+      // A confirmed-absent sole strict upper bound in a short uncompacted chain (baseIndex === 0)
+      // must still resolve its inserted successor positionally from the chain anchor.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const preCompactAbsentBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const preCompactAbsentChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "precompact-b", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "precompact-c", settled: true, maybeRejected: false, confirmedAbsent: true },
+          { needle: "precompact-d", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const preCompactBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        preCompactAbsentBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: preCompactAbsentBase,
+          promptSequence: { chain: preCompactAbsentChain, targetIndex: 0 },
+        },
+      );
+      const preCompactCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        preCompactAbsentBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: preCompactAbsentBase,
+          promptSequence: { chain: preCompactAbsentChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("precompact-b")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* preCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => preCompactCCheck,
+            requireUserInputUpperBound: true,
+            reportProgress: true,
+          },
+        ),
+        "strict check with sole confirmed-absent C must wait while successor D has not inserted yet",
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("precompact-d")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      assert.equal(
+        preCompactAbsentChain.baseIndex,
+        0,
+        "short sequence must remain uncompacted (baseIndex === 0)",
+      );
+      assert.equal(
+        yield* preCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => preCompactCCheck,
+            requireUserInputUpperBound: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "sole confirmed-absent upper bound before compaction must resolve successor D and exclude D's 503",
+      );
+
+      // An unsettled upper bound B must clamp a non-strict wake check before a later inserted
+      // prompt C instead of reading unbounded into C's error and advancing wake state past C.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const unsettledBoundBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const unsettledBoundChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "wake-a", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "unsettled-b", settled: false, maybeRejected: false, confirmedAbsent: false },
+          { needle: "inserted-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const unsettledWakeACheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        unsettledBoundBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: unsettledBoundBase,
+          promptSequence: { chain: unsettledBoundChain, targetIndex: 0 },
+        },
+      );
+      const unsettledUpperBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        unsettledBoundBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: unsettledBoundBase,
+          promptSequence: { chain: unsettledBoundChain, targetIndex: 1 },
+        },
+      );
+      const unsettledUpperCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        unsettledBoundBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: unsettledBoundBase,
+          promptSequence: { chain: unsettledBoundChain, targetIndex: 2 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("wake-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("inserted-c")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      const insertedCInputIdx = yield* unsettledUpperCCheck.ownUserInputIndex!();
+      assert.isDefined(insertedCInputIdx);
+      let unsettledObservedStepBound: number | undefined = undefined;
+      const unsettledWakeOutcome = yield* unsettledWakeACheck(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => unsettledUpperBCheck,
+          onStepBound: (stepIndex) => {
+            unsettledObservedStepBound = stepIndex;
+          },
+        },
+      );
+      assert.isTrue(
+        unsettledWakeOutcome !== undefined &&
+          unsettledWakeOutcome !== "completed" &&
+          unsettledWakeOutcome !== "inconclusive" &&
+          unsettledWakeOutcome.failure.code === "502 Bad Gateway",
+        "non-strict wake check with unsettled upper bound B must clamp at C's input and return A's 502 instead of C's 503",
+      );
+      if (
+        unsettledWakeOutcome !== undefined &&
+        unsettledWakeOutcome !== "completed" &&
+        unsettledWakeOutcome !== "inconclusive"
+      ) {
+        assert.equal(
+          unsettledObservedStepBound,
+          unsettledWakeOutcome.evidenceId,
+          "clamped non-strict wake check must not advance its step bound into or past C",
+        );
+      }
+      assert.isBelow(
+        unsettledObservedStepBound ?? Number.POSITIVE_INFINITY,
+        insertedCInputIdx!,
+        "observed wake step bound must stay strictly before C's USER_INPUT",
+      );
+      assert.isUndefined(
+        yield* unsettledWakeACheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => unsettledUpperBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict upper-bound check must stay conservative while B is still unsettled",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
