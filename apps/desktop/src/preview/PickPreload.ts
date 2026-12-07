@@ -153,7 +153,8 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  baselineStyles: Map<string, string>;
+  // The element's style attribute before its first edit; undefined until edited.
+  baselineStyle: string | null | undefined;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -1046,13 +1047,14 @@ function startAnnotation(
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
+  const restoreBaselineStyle = (target: SelectedElement): void => {
+    if (target.baselineStyle === undefined) return;
+    if (target.baselineStyle === null) target.element.removeAttribute("style");
+    else target.element.setAttribute("style", target.baselineStyle);
+  };
+
   const removeSelected = (target: SelectedElement): void => {
-    if (target.element instanceof HTMLElement || target.element instanceof SVGElement) {
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
-    }
+    restoreBaselineStyle(target);
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
@@ -1068,7 +1070,7 @@ function startAnnotation(
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyles: new Map(),
+      baselineStyle: undefined,
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
     selected.set(element, target);
@@ -1097,8 +1099,8 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
-      if (!target.baselineStyles.has(property)) {
-        target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
+      if (target.baselineStyle === undefined) {
+        target.baselineStyle = target.element.getAttribute("style");
       }
       const key = `${target.id}:${property}`;
       const previousValue =
@@ -1766,14 +1768,7 @@ function startAnnotation(
   };
 
   const restoreStyles = (): void => {
-    for (const target of selected.values()) {
-      if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
-        continue;
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
-    }
+    for (const target of selected.values()) restoreBaselineStyle(target);
   };
 
   const teardown = (notifyMain: boolean): void => {
