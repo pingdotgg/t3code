@@ -43,7 +43,10 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  stampUpdateManifestProtocolVersion,
+  stampUpdateManifestText,
 } from "./build-desktop-artifact.ts";
+import { parseUpdateManifest } from "./lib/update-manifest.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -1058,5 +1061,41 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
       }),
     ),
+  );
+
+  it.effect("stamps the orchestration protocol version into updater feeds only", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-manifest-stamp-" });
+      const feed = [
+        "version: 1.2.3",
+        "files:",
+        "  - url: T3-Code-1.2.3-arm64.zip",
+        "    sha512: abc",
+        "    size: 10",
+        "path: T3-Code-1.2.3-arm64.zip",
+        "sha512: abc",
+        "releaseDate: '2026-12-01T00:00:00.000Z'",
+        "",
+      ].join("\n");
+      yield* fs.writeFileString(path.join(dir, "latest-mac.yml"), feed);
+      yield* fs.writeFileString(path.join(dir, "builder-debug.yml"), "x64: {}\n");
+
+      const stamped = yield* stampUpdateManifestProtocolVersion(dir, 7);
+      assert.deepStrictEqual(stamped, ["latest-mac.yml"]);
+
+      const written = yield* fs.readFileString(path.join(dir, "latest-mac.yml"));
+      const parsed = parseUpdateManifest(written, "latest-mac.yml", "macOS");
+      assert.equal(parsed.extras.orchestrationProtocolVersion, 7);
+      assert.equal(yield* fs.readFileString(path.join(dir, "builder-debug.yml")), "x64: {}\n");
+
+      // Re-running never duplicates the key.
+      assert.deepStrictEqual(yield* stampUpdateManifestProtocolVersion(dir, 7), []);
+      assert.equal(
+        stampUpdateManifestText("version: 1\nfiles:\n", 3),
+        "version: 1\nfiles:\norchestrationProtocolVersion: 3\n",
+      );
+    }),
   );
 });

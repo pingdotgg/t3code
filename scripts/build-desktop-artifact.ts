@@ -15,6 +15,7 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
@@ -4296,6 +4297,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
+  yield* stampUpdateManifestProtocolVersion(stageDistDir);
+
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
@@ -4321,6 +4324,35 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const repoRoot = yield* RepoRoot;
   return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
 });
+
+const UPDATE_MANIFEST_PROTOCOL_KEY = "orchestrationProtocolVersion";
+
+export function stampUpdateManifestText(raw: string, protocolVersion: number): string | null {
+  // Only updater feeds carry both keys; builder-debug.yml and other dumps are left alone.
+  if (!/^version:/m.test(raw) || !/^files:/m.test(raw)) return null;
+  if (new RegExp(`^${UPDATE_MANIFEST_PROTOCOL_KEY}:`, "m").test(raw)) return null;
+  const separator = raw.endsWith("\n") ? "" : "\n";
+  return `${raw}${separator}${UPDATE_MANIFEST_PROTOCOL_KEY}: ${protocolVersion}\n`;
+}
+
+// electron-updater hands the manifest's top-level fields to update-downloaded, which is how the
+// desktop app learns the downloaded build's protocol and decides whether a UI-only relaunch is safe.
+export const stampUpdateManifestProtocolVersion = Effect.fn("stampUpdateManifestProtocolVersion")(
+  function* (stageDistDir: string, protocolVersion: number = ORCHESTRATION_PROTOCOL_VERSION) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stamped: string[] = [];
+    for (const entry of yield* fs.readDirectory(stageDistDir)) {
+      if (!entry.endsWith(".yml") || entry === "builder-debug.yml") continue;
+      const manifestPath = path.join(stageDistDir, entry);
+      const next = stampUpdateManifestText(yield* fs.readFileString(manifestPath), protocolVersion);
+      if (next === null) continue;
+      yield* fs.writeFileString(manifestPath, next);
+      stamped.push(entry);
+    }
+    return stamped;
+  },
+);
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
   stageDistDir: string,
