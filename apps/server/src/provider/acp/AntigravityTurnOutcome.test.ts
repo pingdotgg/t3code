@@ -5310,6 +5310,338 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "a found primary before the overflow sentinel must still bound cleanly at the primary",
       );
+
+      // Duplicate maybeRejected predecessors: neither A nor B is individually unskippable, yet
+      // every valid alignment consumes the shared A/B row before uninserted C.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const dupPredBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const dupPredEntryX = {
+        needle: "dup-pred-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const dupPredEntryA = {
+        needle: "dup-pred-shared",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const dupPredEntryB = {
+        needle: "dup-pred-shared",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const dupPredEntryC = {
+        needle: "dup-pred-target-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const dupPredChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [dupPredEntryX, dupPredEntryA, dupPredEntryB, dupPredEntryC],
+      };
+      const dupPredBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        dupPredBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: dupPredBase,
+          promptSequence: { chain: dupPredChain, targetIndex: 2 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("dup-pred-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+      ]);
+      const dupPredBeforeSharedIdx =
+        (yield* dupPredBCheck.errorExclusionIndex!(1, { targetSequenceEntry: dupPredEntryC })) ??
+        -1;
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("dup-pred-shared")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const dupPredExclusion1 = yield* dupPredBCheck.errorExclusionIndex!(1, {
+        targetSequenceEntry: dupPredEntryC,
+      });
+      assert.isDefined(dupPredExclusion1);
+      assert.isAbove(
+        dupPredExclusion1!,
+        dupPredBeforeSharedIdx,
+        "shared row owned by either duplicate predecessor A or B must advance C's exclusion floor past X's 502",
+      );
+      assert.isUndefined(
+        yield* dupPredBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: dupPredEntryC,
+          },
+        ),
+        "first read for C must not attribute X's 502 when duplicate predecessors A/B consume the shared row",
+      );
+      assert.isUndefined(
+        yield* dupPredBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: dupPredEntryC,
+          },
+        ),
+        "repeat read for C must still exclude X's 502",
+      );
+
+      // Compacting away absent fallback target C through later entry D must preserve A's predecessor floor.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const compactTargetBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const compactTargetEntryX = {
+        needle: "compact-target-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactTargetEntryA = {
+        needle: "compact-target-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactTargetEntryB = {
+        needle: "compact-target-b",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const compactTargetEntryC = {
+        needle: "compact-target-c",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const compactTargetEntryD = {
+        needle: "compact-target-d",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactTargetEntryF = {
+        needle: "compact-target-f",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactTargetChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          compactTargetEntryX,
+          compactTargetEntryA,
+          compactTargetEntryB,
+          compactTargetEntryC,
+          compactTargetEntryD,
+          compactTargetEntryF,
+        ],
+      };
+      const compactTargetBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        compactTargetBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: compactTargetBase,
+          promptSequence: { chain: compactTargetChain, targetIndex: 2 },
+        },
+      );
+      const compactTargetDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        compactTargetBase,
+        {
+          priorPromptCount: 4,
+          promptCountBaseline: compactTargetBase,
+          promptSequence: { chain: compactTargetChain, targetIndex: 4 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("compact-target-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("compact-target-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("compact-target-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* compactTargetBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: compactTargetEntryC,
+            stopBeforeUserInputAfter: () => compactTargetDCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "first bounded read for compacted-absent C must keep A's predecessor boundary and exclude X's 502",
+      );
+      assert.isTrue(compactTargetEntryC.confirmedAbsent);
+      assert.isUndefined(
+        yield* compactTargetBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: compactTargetEntryC,
+            stopBeforeUserInputAfter: () => compactTargetDCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "second bounded read for compacted-absent C must still exclude X's 502",
+      );
+
+      // A confirmed-absent fallback with a found successor must classify as definite (not uncertain)
+      // so fallback-cap retention preserves it instead of evicting it into overflow.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const foundSuccWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const foundSuccEntryR = {
+        needle: "found-succ-r",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const foundSuccEntryS = {
+        needle: "found-succ-s",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const foundSuccEntryT = {
+        needle: "found-succ-t",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const foundSuccChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [foundSuccEntryR, foundSuccEntryS, foundSuccEntryT],
+      };
+      const foundSuccRCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        foundSuccWakeBase,
+        {
+          promptCountBaseline: foundSuccWakeBase,
+          promptSequence: { chain: foundSuccChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("found-succ-s")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        failureOf(
+          yield* foundSuccWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => foundSuccRCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+      );
+      assert.isTrue(foundSuccEntryR.confirmedAbsent);
+      assert.equal(
+        foundSuccRCheck.upperBoundStatus,
+        "definite",
+        "confirmed-absent R with exact found successor S must report upperBoundStatus definite",
+      );
+
+      // Partial compaction (baseIndex > 0) must still allow freezeResolvedBeforeDispatch to pin
+      // an inserted settled maybeRejected target R to definite before reanchoring.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const partialFreezeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const partialFreezeEntryA = {
+        needle: "partial-freeze-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialFreezeEntryR = {
+        needle: "partial-freeze-r",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const partialFreezeChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [partialFreezeEntryA, partialFreezeEntryR],
+      };
+      const partialFreezeRCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        partialFreezeBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: partialFreezeBase,
+          promptSequence: { chain: partialFreezeChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("partial-freeze-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("partial-freeze-r")],
+        [
+          ERROR_MESSAGE,
+          3,
+          Buffer.from(
+            "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+          ),
+        ],
+      ]);
+      assert.equal(
+        failureOf(
+          yield* partialFreezeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => partialFreezeRCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+      );
+      assert.equal(partialFreezeChain.baseIndex, 1);
+      assert.equal(partialFreezeRCheck.upperBoundStatus, "uncertain");
+      // Next turn's baseline capture freezes R before reanchoring.
+      yield* watchAntigravityPromptOutcome(profileDirectory, resumedEdgeSessionId, undefined, {
+        freezeBaselines: [partialFreezeRCheck],
+      });
+      assert.equal(
+        partialFreezeRCheck.upperBoundStatus,
+        "definite",
+        "freezeResolvedBeforeDispatch must pin an inserted maybeRejected target even when chain.baseIndex > 0",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
