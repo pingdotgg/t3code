@@ -286,6 +286,32 @@ describe("BackgroundWorkLine", () => {
     }),
   );
 
+  it.effect("pull request watches read as one group in the line, as apps/web", () =>
+    Effect.gen(function* () {
+      const watch = (reference: string): BackgroundWork[number] => ({
+        task: {
+          taskId: `pull-request-watch:pingdotgg/t3code${reference}`,
+          kind: "monitor",
+          description: `Watching pingdotgg/t3code${reference}`,
+        },
+        line: null,
+        detail: null,
+      });
+      const s = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: true,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("work", [watch("#12"), watch("#13"), ...subagents.slice(1)])
+        .expect(Locator.text("Fix lint, Watching pull requests #12 and #13"))
+        .toExist();
+    }),
+  );
+
   it.effect("draws nothing without background work", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BackgroundWorkLine, {

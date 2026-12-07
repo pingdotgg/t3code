@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  compactBackgroundWorkLabels,
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
   presentProviderGoal,
@@ -746,10 +747,14 @@ export const BackgroundWorkLine = Html.component({
           ? labelIsCommand(newest.entry.line, newest.item.label)
             ? [label(h, newest.entry, newest.item.label), `: ${newest.entry.line?.activity ?? ""}`]
             : `${newest.item.label}: ${newest.entry.line?.activity ?? ""}`
-          : rows.flatMap((row, index) => [
-              index > 0 ? ", " : "",
-              label(h, row.entry, row.item.label),
-            ]);
+          : compactBackgroundWorkLabels(
+              rows.map((row) => ({
+                taskId: row.item.taskId,
+                kind: row.item.kind,
+                label: label(h, row.entry, row.item.label),
+              })),
+              m,
+            ).flatMap((row, index) => [index > 0 ? ", " : "", row.label]);
       // The kit dialog gives focus back to its trigger, Details, when it closes.
       const details = Dialog.Root(h, {
         key: "background-work-details",
