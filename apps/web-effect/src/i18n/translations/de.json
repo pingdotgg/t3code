@@ -3667,6 +3667,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " und ", ["last"]],
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
   "6c9cb181dee397d3": ["Wartet · ", ["label"]],
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
@@ -17410,7 +17411,14 @@
   "a66251fe1217fca8": "Aus",
   "c8708b67ca7185a9": "Klick",
   "bd86ca9c6da8c359": "Whoosh (Standard)",
-  "f532ba89aa2610e9": ["Whoosh ", ["default"]],
+  "f532ba89aa2610e9": [
+    "Whoosh ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "(Standard)"
+    }
+  ],
   "f50c478d3715f373": "(Standard)",
   "65b917d2bf3013e0": "Whoosh abspielen",
   "b016de90ff290505": "Klick abspielen",

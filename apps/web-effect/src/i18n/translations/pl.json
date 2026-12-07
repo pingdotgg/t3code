@@ -4285,6 +4285,7 @@
     ]
   ],
   "e9f7bbee69f6ff6b": [["items"], " i ", ["last"]],
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
   "6c9cb181dee397d3": ["Oczekiwanie · ", ["label"]],
   "d6e16bc660376879": ["Wykonywanie · ", ["label"]],
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
@@ -18705,7 +18706,14 @@
   "a66251fe1217fca8": "Wył.",
   "c8708b67ca7185a9": "Kliknięcie",
   "bd86ca9c6da8c359": "Whoosh (domyślny)",
-  "f532ba89aa2610e9": ["Whoosh ", ["default"]],
+  "f532ba89aa2610e9": [
+    "Whoosh ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "(domyślny)"
+    }
+  ],
   "f50c478d3715f373": "(domyślny)",
   "65b917d2bf3013e0": "Odtwórz Whoosh",
   "b016de90ff290505": "Odtwórz Kliknięcie",
