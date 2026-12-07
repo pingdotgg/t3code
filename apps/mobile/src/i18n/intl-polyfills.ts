@@ -1,9 +1,10 @@
-// GT needs Intl.Locale, English Intl.DisplayNames and Intl.PluralRules, which Hermes lacks; without
-// them plural messages render as raw ICU. Plain imports keep the Metro and Babel config unchanged.
-// DisplayNames and PluralRules are forced: their feature checks best-fit match "en" against every
-// CLDR locale (~580 ms of startup on a mid-range Android phone) only to install them anyway.
+// GT validates every locale with Intl.Locale and English Intl.DisplayNames, and selects every plural
+// branch with Intl.PluralRules; Hermes has none of them, so plural messages would render as raw ICU.
+// gt-react-native's Babel plugin would inject these; plain imports keep the Metro and Babel config unchanged.
 import "@formatjs/intl-getcanonicallocales/polyfill";
 import "@formatjs/intl-locale/polyfill";
+// Skip shouldPolyfill(): when native Intl.DisplayNames/PluralRules are missing, FormatJS runs
+// intl-localematcher across the full generated locale lists on every Hermes cold start.
 import "@formatjs/intl-displaynames/polyfill-force";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill-force";
@@ -13,6 +14,7 @@ import "@formatjs/intl-pluralrules/locale-data/es";
 import "@formatjs/intl-pluralrules/locale-data/fr";
 import "@formatjs/intl-pluralrules/locale-data/ja";
 import "@formatjs/intl-pluralrules/locale-data/ko";
+import "@formatjs/intl-pluralrules/locale-data/pl";
 import "@formatjs/intl-pluralrules/locale-data/pt";
 import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";

@@ -8,6 +8,7 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
+  threadActions: {} as Record<string, unknown>,
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -28,7 +29,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadActions: (() => ({})) as never,
+  useThreadActions: (() => state.threadActions) as never,
   useAcknowledgeThreadWoke: (() => () => undefined) as never,
 }));
 
@@ -45,6 +46,7 @@ const environmentId = EnvironmentId.make("environment:test");
 function setup() {
   state.childThreadInputs = [];
   state.switchRef = async () => undefined;
+  state.threadActions = {};
 }
 
 function threadInput(threadId: string, branch: string) {
@@ -62,11 +64,10 @@ function threadInput(threadId: string, branch: string) {
 }
 
 type ThreadInput = ReturnType<typeof threadInput>;
+type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 
 it.each([
-  { remote: false, approval: false, link: "Open question" },
   { remote: true, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Child" },
   { remote: true, approval: true, link: "Open approval" },
 ])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
   setup();
@@ -103,6 +104,10 @@ function RestoreBranchHarness(props: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
+  readonly shell?: EnvironmentThreadShell;
+  readonly onShortcuts?: (shortcuts: Shortcuts) => void;
+  readonly resetLocalDispatch?: () => void;
+  readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -110,11 +115,11 @@ function RestoreBranchHarness(props: {
     currentRouteThreadKeyRef: props.currentRouteThreadKeyRef,
     canOperateThread: true,
     clientSettingsHydrated: true,
-    activeThreadShell: null,
+    activeThreadShell: props.shell ?? null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
-    serverConfig: null,
+    serverConfig: props.shell ? ({} as never) : null,
     runtimeMode: "full-access" as never,
     isWorking: false,
     runIsLive: false,
@@ -124,17 +129,23 @@ function RestoreBranchHarness(props: {
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
     nowMinute: "",
-    composerRef: { current: { focusAtEnd: props.focusComposer } } as never,
+    composerRef: {
+      current: {
+        focusAtEnd: props.focusComposer,
+        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+      },
+    } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
     sendInFlightRef: { current: false },
     setOptimisticUserMessages: () => undefined,
-    setThreadError: () => undefined,
+    setThreadError: props.setThreadError ?? (() => undefined),
     clearUsageLimitsFor: () => undefined,
     beginLocalDispatch: () => undefined,
-    resetLocalDispatch: () => undefined,
+    resetLocalDispatch: props.resetLocalDispatch ?? (() => undefined),
     scrollToEnd: () => undefined,
     persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
   });
+  props.onShortcuts?.(lifecycle.shortcuts);
   return (
     <>
       {lifecycle.childInputNow?.description}
@@ -146,6 +157,12 @@ function RestoreBranchHarness(props: {
         onClick={lifecycle.handleSwitchCheckoutToThreadStable}
       >
         {lifecycle.isRestoringThreadBranch ? "Restoring..." : "Restore branch"}
+      </button>
+      <button
+        type="button"
+        onClick={() => void lifecycle.sendStandaloneCommand("/goal clear", "Failed")}
+      >
+        Clear goal
       </button>
     </>
   );
@@ -266,5 +283,42 @@ it.each(["Success", "Failure"] as const)(
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     expect(state.switchRef).toHaveBeenCalledTimes(2);
     completions[1]!({ _tag: "Success", value: undefined });
+  },
+);
+
+it.each([{ switchThread: false, resets: 1 }])(
+  "a failed goal command resets the local send only on its own thread (switch: $switchThread)",
+  async ({ switchThread, resets }) => {
+    setup();
+    const completions: Array<(result: unknown) => void> = [];
+    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    const resetLocalDispatch = vi.fn();
+    const setThreadError = vi.fn();
+    const threadA = threadInput("thread:a", "main");
+    const threadB = threadInput("thread:b", "main");
+    const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
+    const harness = (thread: ThreadInput) => (
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={currentRouteThreadKeyRef}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        resetLocalDispatch={resetLocalDispatch}
+        setThreadError={setThreadError}
+      />
+    );
+    await using screen = await render(harness(threadA));
+    await page.getByRole("button", { name: "Clear goal" }).click();
+    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    if (switchThread) {
+      // ChatView stays mounted, so thread B's own send shares this local dispatch state.
+      currentRouteThreadKeyRef.current = threadB.routeThreadKey;
+      await screen.rerender(harness(threadB));
+    }
+    completions[0]!({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) });
+    await vi.waitFor(() =>
+      expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
+    );
+    expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
   },
 );

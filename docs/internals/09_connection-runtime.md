@@ -10,11 +10,14 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
   offline and auth failures wait for an explicit wakeup.
-- Foregrounding, network changes, explicit retries, and offline reports probe the established
-  session rather than blindly reconnecting (OS offline reports are often wrong, especially for
-  loopback). Only a failed probe replaces the socket. On mobile, a passed probe also keeps shell and
-  thread subscriptions as they are. The probe proves only that the socket is alive; updates sent
-  before it can still arrive after its reply, on the same live subscriptions.
+- Foregrounding, network changes, explicit retries, offline reports, and a request the socket
+  leaves unanswered probe the established session rather than blindly reconnecting (OS offline
+  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
+  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
+  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
+  wins. On mobile, a passed probe also keeps shell and thread subscriptions as they are. The probe
+  proves only that the socket is alive; updates sent before it can still arrive after its reply, on
+  the same live subscriptions.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.

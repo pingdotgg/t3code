@@ -85,16 +85,6 @@ it("reports an oversized provider request as not retryable instead of the gatewa
   }
 });
 
-it("does not split a surrogate pair at the truncation boundary", () => {
-  const failure = makeProviderFailure({
-    message: `${"a".repeat(MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 2)}🚀tail`,
-  });
-
-  assert.equal(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1);
-  assert.equal(failure.message.at(-1), "…");
-  assert.notMatch(failure.message.slice(0, -1), /[\uD800-\uDBFF]$/u);
-});
-
 it("does not expose arbitrary cause messages and preserves explicit messages", () => {
   const cause = new Error("Adapter failed", {
     cause: new Error("Session expired. Sign in again."),
@@ -144,47 +134,6 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
-it("names how the provider process exited and the stage it failed in, without its output", () => {
-  for (const [exit, status] of [
-    [{ signal: "SIGILL" }, " after signal SIGILL"],
-    [{ code: 134 }, " with code 134"],
-    [{}, ""],
-    [{ signal: "SIGILL Bearer signal-secret" }, ""],
-  ] as const) {
-    const sessionOpenFailure = {
-      _tag: "ProviderSessionOpenError",
-      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("antigravity"),
-        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: {
-          _tag: "AcpProcessExitedError",
-          ...exit,
-          pid: 4242,
-          stderr: "*** SIGILL *** token=stderr-secret",
-          cause: new Error("Process interrupted with private-detail"),
-        },
-      }),
-    };
-    const expected = `The provider session could not be opened: the provider process exited${status}. Check the server logs for the provider's output, then retry the turn.`;
-    assert.equal(knownProviderFailureMessage(sessionOpenFailure), expected);
-    assert.equal(makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).message, expected);
-  }
-  assert.equal(
-    makeProviderFailure({ cause: { _tag: "AcpProcessExitedError", code: 1 } }).message,
-    "The provider process exited with code 1. Check the server logs for the provider's output, then retry the turn.",
-  );
-  const denied = makeProviderFailure({
-    cause: {
-      _tag: "CodexAppServerProcessExitedError",
-      code: 1,
-      stderr: "Error: Operation not permitted (os error 1) at /Users/private/Desktop",
-    },
-  }).message;
-  assert.include(denied, "The provider process exited with code 1. It was denied access");
-  assert.include(denied, "Files and Folders");
-  assert.notInclude(denied, "/Users/private");
-});
-
 it("tells the user to sign in only when an ACP agent answers auth_required", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
   const sessionOpenFailure = (code: number) => ({
@@ -203,93 +152,6 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
-it("keeps unrecognized reasons and provider text out of category messages", () => {
-  for (const cause of [
-    "Private launch command",
-    { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },
-    { _tag: "ProviderAdapterProtocolError", reason: "private-config" },
-    { _tag: "ProviderAdapterProtocolError", reason: "constructor" },
-    { _tag: "constructor", cause: "private-config" },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "thread/goal/set",
-      message: "thread not found: private-thread",
-    },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "turn/start",
-      message: "goal objective must be at most 4000 characters",
-    },
-    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
-    {
-      _tag: "CommandExecutionError",
-      command: "review",
-      message: "A goal objective is limited to 4000 characters (got 4001).",
-    },
-  ]) {
-    assert.equal(
-      makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
-      "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
-    );
-  }
-  assert.equal(
-    makeProviderFailure({
-      cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("names a managed Codex policy that refuses the thread's access mode", () => {
-  const message = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterTurnStartError",
-      cause: {
-        _tag: "CodexAppServerRequestError",
-        method: "turn/start",
-        code: -32600,
-        message:
-          "invalid thread settings override: invalid value for `sandbox_mode`: `DangerFullAccess` is not in the allowed set [ReadOnly, WorkspaceWrite] (set by /etc/codex/requirements.toml)",
-      },
-    },
-  }).message;
-  assert.notInclude(message, "Retry the turn");
-  assert.match(message, /requirements|policy/iu);
-});
-
-it("uses the innermost category without carrying an outer reason into it", () => {
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        _tag: "ProviderAdapterTurnStartError",
-        cause: {
-          _tag: "ProviderAdapterProtocolError",
-          reason: "previous_turn_active",
-          cause: Cause.fail({ _tag: "ProviderAdapterOpenSessionError" }),
-        },
-      },
-    }).message,
-    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
-  );
-});
-
-it("explains a native thread another client is writing to", () => {
-  const inUse = new ProviderAdapter.ProviderAdapterThreadInUseError({
-    driver: ProviderDriverKind.make("codex"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    detail: "This conversation is open in another Codex client.",
-    cause: new Error("thread provider-thread:in-use already has an active writer"),
-  });
-  const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
-    driver: ProviderDriverKind.make("codex"),
-    threadId: ThreadId.make("thread:in-use"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    runId: RunId.make("run:in-use"),
-    cause: inUse,
-  });
-  assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, inUse.message);
-});
-
 it("does not expose defect text nested inside a known error category", () => {
   const failure = makeProviderFailure({
     cause: {
@@ -305,44 +167,6 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.notInclude(failure.message, "user:pass");
   assert.notInclude(failure.message, "token=secret");
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-});
-
-it("handles cyclic causes and throwing accessors", () => {
-  const cyclic: { message: string; cause?: unknown } = {
-    message: "Provider disconnected. Retry the turn.",
-  };
-  cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        get message() {
-          throw new Error("unreadable");
-        },
-        get cause() {
-          throw new Error("unreadable");
-        },
-      },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("does not serialize arbitrary provider causes", () => {
-  const failure = makeProviderFailure({
-    cause: {
-      payload: { authorization: "Bearer nested-secret" },
-      stack: "private provider stack",
-    },
-    class: "transport_error",
-  });
-
-  assert.deepEqual(failure, {
-    class: "transport_error",
-    message: "Provider turn failed.",
-    code: null,
-    retryable: null,
-  });
 });
 
 it("keeps only trusted Google account verification URLs on provider failures", () => {

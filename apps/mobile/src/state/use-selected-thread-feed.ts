@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
@@ -8,7 +13,6 @@ import {
   selectPendingAcknowledgedMessages,
 } from "../features/threads/pending-thread-feed";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { buildThreadFeed, createThreadFeedCache } from "../lib/threadActivity";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
@@ -98,23 +102,34 @@ export function useSelectedThreadFeed() {
   );
 }
 
-/** How many user messages the feed shows or is about to, counted without reading streamed text. */
-export function useSelectedThreadSentMessageCount() {
+/**
+ * The user messages the feed shows or is about to, read without streamed text.
+ * Projected rows win over the optimistic copies of the same message.
+ */
+export function useSelectedThreadSentUserMessages(): ReadonlyArray<{
+  readonly id: string;
+  readonly createdAt: string;
+}> {
   const { selectedThread, selectedThreadCreation, selectedThreadDetailRef } = useThreadSelection();
   const rows = useQuietThreadVisibleTurnItems(selectedThreadDetailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = selectedThread
     ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
     : null;
-  const ids = new Set<string>();
+  const sent = new Map<string, string>();
   for (const { item } of rows) {
-    if (item.type === "user_message") ids.add(item.messageId);
-  }
-  for (const message of acknowledgedMessages) {
-    if (scopedThreadKey(message.environmentId, message.threadId) === threadKey) {
-      ids.add(message.messageId);
+    if (item.type === "user_message") {
+      sent.set(item.messageId, DateTime.formatIso(item.startedAt ?? item.updatedAt));
     }
   }
-  if (selectedThreadCreation !== null) ids.add(selectedThreadCreation.message.messageId);
-  return ids.size;
+  const optimistic = [
+    ...acknowledgedMessages.filter(
+      (message) => scopedThreadKey(message.environmentId, message.threadId) === threadKey,
+    ),
+    ...(selectedThreadCreation === null ? [] : [selectedThreadCreation.message]),
+  ];
+  for (const message of optimistic) {
+    if (!sent.has(message.messageId)) sent.set(message.messageId, message.createdAt);
+  }
+  return [...sent].map(([id, createdAt]) => ({ id, createdAt }));
 }

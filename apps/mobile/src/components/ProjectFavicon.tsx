@@ -4,6 +4,7 @@ import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
 import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectIconOverride } from "@t3tools/contracts";
 import {
   getProjectFaviconCacheKey,
@@ -22,7 +23,7 @@ import {
   resolveProjectIconSymbol,
   type ProjectIconGlyph,
 } from "../lib/projectIcon";
-import { resolveProjectFaviconColorScheme } from "../lib/projectFaviconColorScheme";
+import { resolveProjectFaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
 
 import {
   beginProjectFaviconRequest,
@@ -42,6 +43,8 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   readonly workspaceRoot?: string | null;
   readonly faviconPath?: string | null;
   readonly projectIcon?: ProjectIconOverride | null;
+  /** Projects whose icon to show, in order, when this project has none. */
+  readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const size = props.size ?? 42;
@@ -82,6 +85,18 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
     return <ProjectIconGlyphView glyph={glyph} size={size} style={props.style} />;
   }
 
+  if (renderableFaviconUrl === null && props.fallbackProjects?.length) {
+    return (
+      <FallbackProjectFavicon
+        projects={props.fallbackProjects}
+        projectTitle={props.projectTitle}
+        size={size}
+        open={props.open}
+        style={props.style}
+      />
+    );
+  }
+
   return (
     <ProjectFaviconImage
       key={cacheKey}
@@ -94,6 +109,35 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
     />
   );
 });
+
+type ProjectFaviconSource = Pick<
+  EnvironmentProject,
+  "environmentId" | "workspaceRoot" | "faviconPath" | "projectIcon"
+>;
+
+function FallbackProjectFavicon(props: {
+  readonly projects: ReadonlyArray<ProjectFaviconSource>;
+  readonly projectTitle: string;
+  readonly size: number;
+  readonly open: boolean | undefined;
+  readonly style: StyleProp<ViewStyle> | undefined;
+}) {
+  const [project, ...laterProjects] = props.projects;
+  if (!project) return null;
+  return (
+    <ProjectFavicon
+      environmentId={project.environmentId}
+      workspaceRoot={project.workspaceRoot}
+      faviconPath={project.faviconPath}
+      projectIcon={project.projectIcon}
+      projectTitle={props.projectTitle}
+      size={props.size}
+      fallbackProjects={laterProjects}
+      style={props.style}
+      {...(props.open === undefined ? {} : { open: props.open })}
+    />
+  );
+}
 
 function ProjectIconGlyphView(props: {
   readonly glyph: ProjectIconGlyph;
@@ -222,7 +266,7 @@ function ProjectFaviconImage(props: {
           }
           cachePolicy={inlineFaviconUrl !== null ? "memory" : "memory-disk"}
           recyclingKey={faviconRequest.cacheKey}
-          accessibilityLabel={gt("{projectTitle} favicon", { projectTitle: props.projectTitle })}
+          accessibilityLabel={gt`${{ projectTitle: props.projectTitle }} favicon`}
           style={{
             width: props.size,
             height: props.size,

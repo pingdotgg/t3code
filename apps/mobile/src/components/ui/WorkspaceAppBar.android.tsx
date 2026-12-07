@@ -80,9 +80,8 @@ const WorkspaceAppBarStoreContext = createContext<ReturnType<
 > | null>(null);
 
 /**
- * Hosts one app bar above a set of workspace tab panes. Hidden panes lay out at zero size, and a
- * Compose bar inside one takes frames to measure again when it returns, so the bar lives here and
- * the visible tab projects its contents into it.
+ * Hosts one app bar above a set of workspace tab panes, so a tab switch swaps the bar's contents
+ * instead of mounting a Compose bar per pane. The shown tab projects its contents into it.
  */
 export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
@@ -176,7 +175,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           style={{ height, paddingHorizontal: ACTION_END_INSET }}
         >
           <AndroidHeaderIconButton
-            accessibilityLabel={gt("Close search")}
+            accessibilityLabel={gt`Close search`}
             icon="arrow.left"
             onPress={search.onClose}
           />

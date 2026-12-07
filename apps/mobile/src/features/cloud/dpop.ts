@@ -181,13 +181,14 @@ export function prewarmDpopProofKeyPair(): void {
 
 export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
-    const pending = prewarmedKeyPair;
+    const prewarmed = prewarmedKeyPair;
     prewarmedKeyPair = null;
-    const prewarmed = pending === null ? null : yield* Effect.promise(() => pending);
-    // A failed launch read is retried, so a transient Secure Store error does not outlive it.
+    // A launch read can fail where a later one succeeds (iOS keeps the keychain locked until the
+    // first unlock), so only its success is used.
+    const launchRead = prewarmed === null ? null : yield* Effect.promise(() => prewarmed);
     const stored =
-      prewarmed !== null && Exit.isSuccess(prewarmed)
-        ? prewarmed.value
+      launchRead !== null && Exit.isSuccess(launchRead)
+        ? launchRead.value
         : yield* loadStoredDpopProofKeyPair();
     if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();

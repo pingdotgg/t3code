@@ -10,7 +10,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
-import { threadListV2ListItemsAreEqual } from "./threadListV2";
 import { useThreadListV2 } from "./useThreadListV2";
 
 vi.mock("../../state/threads", () => ({
@@ -99,12 +98,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   await act(async () => root.render(<Probe input={nextMinute} tab="chats" />));
   expect(seen.at(-1)!.layout).toBe(initial.layout);
   expect(seen.at(-1)!.items).not.toBe(initial.items);
-  // Rows whose labels did not change stay equal, so the recycler skips re-rendering them.
-  expect(
-    seen
-      .at(-1)!
-      .items.every((item, index) => threadListV2ListItemsAreEqual(initial.items[index]!, item)),
-  ).toBe(true);
+  expect(seen.at(-1)!.items.find((item) => item.type === "v2-thread")).toMatchObject({
+    snoozePresetMinute: nextMinute.now,
+  });
 
   await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
   expect(seen.at(-1)!.layout.items).toHaveLength(85);

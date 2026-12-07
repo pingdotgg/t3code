@@ -11,6 +11,7 @@ describe("sameData", () => {
     ["a changed leaf", { a: [1, { b: "x" }] }, { a: [1, { b: "y" }] }, false],
     ["a missing field and an undefined one", { a: 1, b: undefined }, { a: 1 }, true],
     ["an added field", { a: 1 }, { a: 1, b: 2 }, false],
+    ["an added field named like an inherited one", {}, { constructor: false }, false],
     ["equal dates", { at: at("2026-01-01T00:00:00Z") }, { at: at("2026-01-01T00:00:00Z") }, true],
     [
       "different dates",
@@ -20,7 +21,6 @@ describe("sameData", () => {
     ],
     ["an array and an object", { a: [] }, { a: {} }, false],
     ["null and an object", { a: null }, { a: {} }, false],
-    ["an inherited key name", {}, { constructor: "changed" }, false],
   ])("%s", (_, left, right, expected) => {
     expect(sameData(left, right)).toBe(expected);
     expect(sameData(right, left)).toBe(expected);

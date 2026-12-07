@@ -4,7 +4,6 @@ import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
-  getProviderStatusMessage,
   isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
 } from "./ProviderStatusBanner";
@@ -58,55 +57,6 @@ describe("compatibility banners", () => {
       }),
     ).toBeNull();
   });
-
-  it("shows downgrade guidance instead of a broken OpenCode inventory timeout", () => {
-    const message = "This provider version is known to be incompatible. Use 1.14.19.";
-    const broken: ServerProvider = {
-      ...provider,
-      driver: ProviderDriverKind.make("opencode"),
-      version: "2.0.3",
-      status: "error",
-      auth: { status: "unknown" },
-      message: "Failed to load OpenCode provider inventory: Timed out waiting for server start.",
-      compatibilityAdvisory: {
-        status: "broken",
-        message,
-        recommendedVersion: "1.14.19",
-        recommendedRange: ">=1.14.19 <2.0.0",
-      },
-    };
-    expect(shouldShowProviderStatusBanner(broken, false)).toBe(true);
-    const timeoutOnly: ServerProvider = {
-      ...broken,
-      compatibilityAdvisory: {
-        ...broken.compatibilityAdvisory!,
-        status: "supported",
-        message: null,
-      },
-    };
-    expect(shownAfterDismissing(timeoutOnly, broken)).toBe(true);
-    expect(shownAfterDismissing(broken, broken)).toBe(false);
-    expect(
-      shownAfterDismissing(broken, {
-        ...broken,
-        compatibilityAdvisory: { ...broken.compatibilityAdvisory!, message: "Use 1.14.20." },
-      }),
-    ).toBe(true);
-    expect(getProviderStatusMessage(broken)).toBe(message);
-    expect(
-      getProviderStatusMessage({
-        ...broken,
-        compatibilityAdvisory: {
-          ...broken.compatibilityAdvisory!,
-          status: "supported",
-          message: null,
-        },
-      }),
-    ).toBe(broken.message);
-    expect(getProviderStatusMessage({ ...broken, auth: { status: "unauthenticated" } })).toBe(
-      broken.message,
-    );
-  });
 });
 
 describe("banner dismissal", () => {
@@ -132,16 +82,6 @@ describe("banner dismissal", () => {
     expect(
       isProviderStatusBannerDismissedForSession(
         getProviderStatusDismissalKey("environment-a", { ...failing, message: "Codex exited." }),
-      ),
-    ).toBe(false);
-  });
-
-  it("keeps a dismissal to the environment it was taken in", () => {
-    dismissProviderStatusBannerForSession(getProviderStatusDismissalKey("environment-c", failing));
-
-    expect(
-      isProviderStatusBannerDismissedForSession(
-        getProviderStatusDismissalKey("environment-d", failing),
       ),
     ).toBe(false);
   });

@@ -1,6 +1,8 @@
 import {
+  worstHostPressureLevel,
   applyServerProviderDeltas,
-  expandModelCapabilities,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -14,14 +16,23 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes and usage-limit sources are current machine state, so a
- * cache could restore a set the machine no longer reports.
+ * Published themes, usage-limit sources and host pressure are current machine
+ * state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
-  if (config.environmentThemes === undefined && config.usageLimitSources === undefined) {
+  if (
+    config.environmentThemes === undefined &&
+    config.usageLimitSources === undefined &&
+    config.hostPressure === undefined
+  ) {
     return config;
   }
-  const { environmentThemes: _themes, usageLimitSources: _sources, ...rest } = config;
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    hostPressure: _pressure,
+    ...rest
+  } = config;
   return rest;
 }
 
@@ -68,15 +79,6 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
 
 type ServerProviders = ServerConfig["providers"];
 
-/** Servers send shared capability tables only to clients that asked; others pass through. */
-export function expandCapabilityTables<T extends Parameters<typeof expandModelCapabilities>[0]>(
-  providers: ReadonlyArray<T>,
-) {
-  return providers.some((provider) => provider.capabilityTable !== undefined)
-    ? providers.map(expandModelCapabilities)
-    : providers;
-}
-
 /**
  * A provider sent with a catalog digest comes without its slash commands and skills. Keep the
  * lists this client holds, stale ones too, until it loads the lists the digest stands for.
@@ -103,6 +105,36 @@ function withHeldProviderCatalogs(
   });
 }
 
+/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+export function expandServerConfigStreamEvent(
+  event: ServerConfigStreamEvent,
+): ServerConfigStreamEvent {
+  switch (event.type) {
+    case "compactSnapshot":
+      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "providerStatuses": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    case "providerStatusDeltas": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    default:
+      return event;
+  }
+}
+
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
   event: ServerConfigStreamEvent,
@@ -117,14 +149,21 @@ export function applyServerConfigProjection(
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
+      // A server without the event would never clear carried pressure.
+      const heldPressure = Option.isSome(current) ? current.value.config.hostPressure : undefined;
+      const carriedPressure =
+        heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
+          ? heldPressure
+          : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
           Option.getOrUndefined(current)?.config.providers,
-          expandCapabilityTables(event.config.providers),
+          event.config.providers,
         ),
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
+        ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
       };
       return Option.some({
         // Every reconnect re-sends the whole config, usually unchanged apart from timestamps.
@@ -149,8 +188,8 @@ export function applyServerConfigProjection(
         const previous = projection.config.providers;
         const providers =
           event.type === "providerStatuses"
-            ? expandCapabilityTables(event.payload.providers)
-            : applyServerProviderDeltas(previous, expandCapabilityTables(event.payload.providers));
+            ? event.payload.providers
+            : applyServerProviderDeltas(previous, event.payload.providers);
         return {
           config: {
             ...projection.config,
@@ -182,6 +221,24 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "hostPressureUpdated":
+      return Option.flatMap(current, (projection) => {
+        // The same projection, so screens do not re-render, but still Some so the
+        // session records this `none` and replays it to subscribers holding a warning.
+        const calm = worstHostPressureLevel(event.payload) === "none";
+        if (calm && projection.config.hostPressure === undefined) return current;
+        const { hostPressure: _previous, ...config } = projection.config;
+        return Option.some({
+          config: calm
+            ? config
+            : {
+                ...config,
+                hostPressure: reuseUnchanged(projection.config.hostPressure, event.payload),
+              },
+          latestEvent: event,
+          source: "live",
+        });
+      });
     case "usageLimitSourcesUpdated":
       return Option.map(current, (projection) => ({
         config: {
@@ -191,5 +248,8 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    // Callers expand it into a `snapshot` first.
+    case "compactSnapshot":
+      return current;
   }
 }

@@ -89,6 +89,22 @@ export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
 const isSshCommandError = Schema.is(SshCommandError);
 
+// Only these lines, printed by the bootstrap script itself, are safe to expose from stderr.
+const sshProbePrerequisites = new Map([
+  [
+    "Node is missing from the non-interactive SSH PATH",
+    "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.",
+  ],
+  [
+    "Node 22.12 or newer is required on the device host.",
+    "Connected over SSH, but this host's Node is older than 22.12. Install Node 22.12 or newer.",
+  ],
+  [
+    "npm is missing from the non-interactive SSH PATH.",
+    "Connected over SSH, but npm is not on this host's PATH for non-interactive SSH commands.",
+  ],
+]);
+
 const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   if (SshDeviceHost.isSshConnectError(error.cause)) return error.cause.message;
   const windows = SshDeviceHost.isSshWindowsHostError(error.cause) ? error.cause : null;
@@ -101,14 +117,14 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   )
     return "Could not connect to this host over SSH.";
 
-  // Only the known bootstrap diagnostic is safe to expose as Node guidance.
-  if (
-    cause.exitCode === 1 &&
-    cause.stderr
-      .split(/\r?\n/u)
-      .some((line) => line.trim() === "Node is missing from the non-interactive SSH PATH")
-  )
-    return "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.";
+  const prerequisite =
+    cause.exitCode === 1
+      ? cause.stderr
+          .split(/\r?\n/u)
+          .map((line) => sshProbePrerequisites.get(line.trim()))
+          .find((message) => message !== undefined)
+      : undefined;
+  if (prerequisite) return prerequisite;
   if (windows) return windows.message;
 
   return `Connected over SSH, but the device host check failed (exit code ${cause.exitCode}).`;
@@ -250,6 +266,23 @@ export class DeviceService extends Context.Service<
     ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
     readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
+    /**
+     * Other threads' sessions on a device that were handed their own agent-device session, so
+     * they may hold the daemon's claim on it. A session the host leases to every thread never is.
+     */
+    readonly agentClaims: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<ReadonlyArray<DeviceSession>>;
+    /**
+     * Retires `claim` only if it is still live and `idle` holds when checked under the lifecycle
+     * lock. Returns whether it did. Run starts do not take this lock.
+     */
+    readonly releaseIdleClaim: (
+      claim: DeviceSession,
+      idle: Effect.Effect<boolean>,
+    ) => Effect.Effect<boolean, DeviceError>;
   }
 >()("t3/device/DeviceService") {}
 
@@ -1048,6 +1081,52 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       Effect.map(({ state }) => state.sessions.filter((session) => session.threadId === threadId)),
     );
 
+  const agentClaims: DeviceService["Service"]["agentClaims"] = Effect.fn(
+    "DeviceService.agentClaims",
+  )(function* (input) {
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    return yield* Effect.filter(
+      state.sessions.filter(
+        (session) =>
+          session.threadId !== input.threadId &&
+          session.hostId === input.hostId &&
+          session.deviceId === input.deviceId,
+      ),
+      (session) =>
+        agentDeviceSession(session.threadId, session.hostId, session.deviceId).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.map((name) => boundLaunchers.has(name) && !hostSessionLaunchers.has(name)),
+        ),
+    );
+  });
+
+  const releaseIdleClaim: DeviceService["Service"]["releaseIdleClaim"] = Effect.fn(
+    "DeviceService.releaseIdleClaim",
+  )(function* (claim, idle) {
+    return yield* lifecycleLock.withPermit(
+      Effect.gen(function* () {
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        // Identity, not thread/host/device: a reopened session is a new claim.
+        if (!state.sessions.includes(claim)) return false;
+        if (!(yield* idle)) return false;
+        const host = yield* resolveHost(claim.hostId);
+        const ready = yield* host.current;
+        if (!ready && (yield* host.summary).kind === "ssh") return false;
+        if (ready?.releaseAgentSession) {
+          const name = yield* agentDeviceSession(claim.threadId, claim.hostId, claim.deviceId).pipe(
+            Effect.provideService(Digest.Digest, digest),
+          );
+          yield* ready.releaseAgentSession(name, claim.deviceId);
+        }
+        yield* publish((current) => ({
+          ...current,
+          sessions: current.sessions.filter((session) => session !== claim),
+        }));
+        return true;
+      }),
+    );
+  });
+
   const locate = <T extends { readonly hostId: DeviceHostId }>(
     state: DeviceServiceState,
     input: { readonly hostId?: DeviceHostId | undefined; readonly deviceId: DeviceId },
@@ -1244,6 +1323,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       agentReadinessIfSupported,
       currentReadiness,
       sessionsForThread,
+      agentClaims,
+      releaseIdleClaim,
     }),
     setHostStatus,
     withLifecycleLock: lifecycleLock.withPermit,
@@ -1511,10 +1592,15 @@ export const make = Effect.gen(function* () {
           const hostScope = yield* Scope.fork(scope);
           if (host.kind === "simlock") {
             // Closing this scope releases the host's leases back to the pool.
-            const instance = yield* SimlockDeviceHost.make(host, simlockAgentCli(host.id)).pipe(
-              Effect.provideService(Scope.Scope, hostScope),
-              Effect.provide(simlockContext),
-            );
+            const instance = yield* SimlockDeviceHost.make(
+              host,
+              simlockAgentCli(host.id),
+              settings.getSettings.pipe(
+                Effect.map((current) =>
+                  current.simlockDeviceHosts.find((saved) => saved.id === host.id),
+                ),
+              ),
+            ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(simlockContext));
             hosts.set(host.id, instance);
             configured.set(host.id, { config: host, scope: hostScope });
             // Ask the gateway now, so a refused token shows in Settings before anyone opens a device.

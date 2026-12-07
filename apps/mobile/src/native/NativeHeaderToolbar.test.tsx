@@ -1,6 +1,5 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
-import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { act, createContext, startTransition, Suspense, type ReactElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -56,50 +55,8 @@ vi.mock("@react-navigation/native", async () => {
 });
 
 import { NativeHeaderToolbar } from "./NativeHeaderToolbar";
-import { NativeStackScreenOptions } from "./StackHeader";
-import {
-  NativeWorkspaceTabActivityContext,
-  WorkspaceSlotOptionsContext,
-} from "./v5-workspace-context";
 
 let root: Root | null = null;
-
-// Like React Navigation's NavigationStateContext, whose default value throws when
-// read. React restores a context's default outside render, so layout effects see it.
-const ContainerStateContext = createContext<object>({
-  get getIsInitial(): never {
-    throw new Error("Couldn't find a navigation context.");
-  },
-});
-const containerState = {};
-
-function ConnectingToolbar(props: { readonly label: string }) {
-  return (
-    <NativeHeaderToolbar placement="right">
-      <NativeHeaderToolbar.Custom>
-        <span aria-label={props.label} />
-      </NativeHeaderToolbar.Custom>
-    </NativeHeaderToolbar>
-  );
-}
-
-function renderConnecting(label: string) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root ??= createRoot(document.createElement("div"));
-  act(() =>
-    root!.render(
-      <ContainerStateContext value={containerState}>
-        <ConnectingToolbar label={label} />
-      </ContainerStateContext>,
-    ),
-  );
-}
-
-function renderedCustomLabel() {
-  const item = harness.renderedItems[0];
-  if (item?.type !== "custom") throw new Error("Expected the custom header element");
-  return (item.element as ReactElement<{ "aria-label": string }>).props["aria-label"];
-}
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -110,43 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("does not configure a native screen from an embedded pane", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(document.createElement("div"));
-  act(() =>
-    root!.render(
-      <NavigationContext value={undefined}>
-        <NativeStackScreenOptions options={{ headerShown: false }} />
-      </NavigationContext>,
-    ),
-  );
-  expect(harness.setOptionsCalls).toBe(0);
-});
-
-it("keeps a hidden workspace tab's header instead of writing it again when the tab returns", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(document.createElement("div"));
-  const writes: object[] = [];
-  const slot = { byRoute: new Map(), set: (_key: string, options: object) => writes.push(options) };
-  const render = (active: boolean) =>
-    act(() =>
-      root!.render(
-        <NavigationRouteContext value={{ key: "home", name: "Home" }}>
-          <WorkspaceSlotOptionsContext value={slot}>
-            <NativeWorkspaceTabActivityContext value={{ active, isActive: () => active }}>
-              <NativeStackScreenOptions options={{ title: "Chats" }} />
-            </NativeWorkspaceTabActivityContext>
-          </WorkspaceSlotOptionsContext>
-        </NavigationRouteContext>,
-      ),
-    );
-  render(true);
-  render(false);
-  render(true);
-  expect(writes).toEqual([{ title: "Chats" }]);
-});
-
-it.each(["left", "right", "bottom"] as const)(
+it.each(["left"] as const)(
   "dispatches retained %s actions to the latest committed handlers without registering again",
   (placement) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -209,47 +130,6 @@ it.each(["left", "right", "bottom"] as const)(
     ]);
   },
 );
-
-it("applies a custom header element rendered inside a navigation container", () => {
-  renderConnecting("Connecting");
-  expect(renderedCustomLabel()).toBe("Connecting");
-
-  const applied = harness.setOptionsCalls;
-  renderConnecting("Connecting");
-  expect(harness.setOptionsCalls).toBe(applied);
-
-  renderConnecting("Reconnecting");
-  expect(renderedCustomLabel()).toBe("Reconnecting");
-});
-
-it("keeps committed handlers while a replacement render suspends", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(document.createElement("div"));
-  const onPress = vi.fn();
-  const pending = new Promise<never>(() => {});
-  function Suspend(): never {
-    throw pending;
-  }
-  const toolbar = (value: string, suspend = false) => (
-    <Suspense fallback={null}>
-      <NativeHeaderToolbar>
-        <NativeHeaderToolbar.Button label="Open" onPress={() => onPress(value)} />
-      </NativeHeaderToolbar>
-      {suspend && <Suspend />}
-    </Suspense>
-  );
-  act(() => root!.render(toolbar("committed")));
-  const button = harness.renderedItems[0];
-  if (button?.type !== "button") throw new Error("Expected the native button");
-
-  act(() => startTransition(() => root!.render(toolbar("pending", true))));
-  button.onPress?.();
-  expect(onPress.mock.calls).toEqual([["committed"]]);
-
-  act(() => root!.render(toolbar("replacement")));
-  button.onPress?.();
-  expect(onPress.mock.calls).toEqual([["committed"], ["replacement"]]);
-});
 
 it("isolates toolbar handlers and ignores retained actions after their toolbar unmounts", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -34,7 +34,9 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   environmentThemes: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
+  modelCapabilityProfiles: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
@@ -74,7 +76,8 @@ const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
 
   return {
     config: get(serverEnvironment.configValueAtom(environmentId)),
-    latestEvent: configProjection?.latestEvent ?? null,
+    // A cached snapshot can carry keybinding issues the user fixed while the app was closed.
+    latestEvent: configProjection?.source === "live" ? configProjection.latestEvent : null,
     welcome,
   };
 }).pipe(Atom.withLabel("web-primary-server-state"));

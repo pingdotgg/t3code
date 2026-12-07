@@ -8,19 +8,31 @@ import {
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
-import { type EnvironmentId, ServerConfig, VcsListRefsResult } from "@t3tools/contracts";
+import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentId,
+  ServerConfig,
+  ServerProviders,
+  VcsListRefsResult,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
-import { isAppActive, subscribeAppState } from "../lib/appState";
-import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
+import { isAppActive } from "../lib/appState";
+
+// Android stops JS timers in the background, where a timer yield would hold a save until the next
+// foreground and finish it as the app resumes. Nothing is on screen there to keep smooth.
+const yieldToScrollIdle = Effect.suspend(() =>
+  isAppActive() ? yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle)) : Effect.void,
+);
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -40,9 +52,43 @@ const StoredVcsRefs = Schema.Struct({
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredServerConfig),
 );
-const encodeStoredServerConfig = Schema.encodeEffect(Schema.fromJsonString(StoredServerConfig));
+const encodeProvider = Schema.encodeEffect(ServerProviders);
+type EncodedProviders = typeof ServerProviders.Encoded;
+const encodeServerConfigEnvelope = Schema.encodeEffect(
+  Schema.fromJsonString(
+    StoredServerConfig.mapFields((fields) => ({
+      ...fields,
+      config: fields.config.mapFields((config) => ({
+        ...config,
+        providers: Schema.Array(Schema.Unknown),
+      })),
+    })),
+  ),
+);
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredVcsRefs));
 const encodeStoredVcsRefs = Schema.encodeEffect(Schema.fromJsonString(StoredVcsRefs));
+
+function makeStoredServerConfigEncoder() {
+  const encodedProviders = new WeakMap<ServerProviders[number], EncodedProviders>();
+  return Effect.fnUntraced(function* (stored: typeof StoredServerConfig.Type) {
+    const providers: Array<EncodedProviders[number]> = [];
+    // Config projections preserve unchanged provider references; yield between misses while scrolling.
+    for (const provider of stored.config.providers) {
+      let encoded = encodedProviders.get(provider);
+      if (encoded === undefined) {
+        yield* yieldToScrollIdle;
+        encoded = yield* encodeProvider([provider]);
+        encodedProviders.set(provider, encoded);
+      }
+      providers.push(...encoded);
+    }
+    yield* yieldToScrollIdle;
+    return yield* encodeServerConfigEnvelope({
+      ...stored,
+      config: { ...stored.config, providers },
+    });
+  });
+}
 
 type CacheOperation = Persistence.ConnectionPersistenceError["operation"];
 
@@ -98,13 +144,13 @@ function loadDecodedCache<A, B, E>(input: {
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
-  // Android stops JS timers in the background, where a timer yield would hold a save until the
-  // next foreground and finish it as the app resumes. Nothing is on screen there to keep smooth.
-  const yieldToHost = Effect.suspend(() => (isAppActive() ? yieldToHostTimer : Effect.void));
-  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({ yieldToHost });
+  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
+    yieldToHost: yieldToScrollIdle,
+  });
+  const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
     format: "compact",
-    yieldToHost,
+    yieldToHost: yieldToScrollIdle,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
@@ -134,12 +180,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
+        yield* waitUntilScrollIdle;
         const payload = yield* encodeStoredShellSnapshot({
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        yield* waitUntilScrollIdle;
         yield* database
           .saveCache(
             environmentId,
@@ -168,11 +216,15 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      yield* waitUntilScrollIdle;
+      if (!isLatest()) return;
       const payload = yield* encodeStoredThreadSnapshot({
         environmentId,
         threadId,
         snapshot,
       }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+      if (!isLatest()) return;
+      yield* waitUntilScrollIdle;
       if (!isLatest()) return;
       // An older copy of a thread now too large to keep would paint stale on reopen.
       yield* Option.match(payload, {
@@ -207,12 +259,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
-        // The config was validated when it was decoded; re-running every model check on encode
-        // cost about half a second per save on a mid-range Android phone.
-        const payload = yield* encodeStoredServerConfig(
-          { schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION, environmentId, config },
-          { disableChecks: true },
-        ).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+        yield* waitUntilScrollIdle;
+        const payload = yield* encodeStoredServerConfig({
+          schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
+          environmentId,
+          config,
+        }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+        yield* waitUntilScrollIdle;
         yield* database
           .saveCache(
             environmentId,
@@ -240,12 +293,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveVcsRefs: Effect.fn("MobileEnvironmentCache.saveVcsRefs")(
       function* (environmentId, cwd, refs) {
+        yield* waitUntilScrollIdle;
         const payload = yield* encodeStoredVcsRefs({
           schemaVersion: VCS_REFS_CACHE_SCHEMA_VERSION,
           environmentId,
           cwd,
           refs,
         }).pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
+        yield* waitUntilScrollIdle;
         yield* database
           .saveCache(environmentId, "vcs-refs", cwd, VCS_REFS_CACHE_SCHEMA_VERSION, payload)
           .pipe(Effect.mapError(mapDatabaseError("save-vcs-refs")));
@@ -271,85 +326,4 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
 });
 
-// Both caches only seed the next launch, yet encoding either stalls a mid-range Android phone for
-// hundreds of ms. While the app is in use the latest copies wait; leaving the app writes them at
-// once, before Android can freeze the process.
-type DeferredCache = "shell" | "server-config";
-
-export const deferCacheSaves = Effect.fn("MobileEnvironmentCache.deferCacheSaves")(function* (
-  store: Persistence.EnvironmentCacheStore["Service"],
-) {
-  const runFork = Effect.runForkWith(yield* Effect.context<never>());
-  const pending = new Map<
-    `${DeferredCache}:${EnvironmentId}`,
-    Effect.Effect<void, Persistence.ConnectionPersistenceError>
-  >();
-  // A failed save is logged, never surfaced, so a load still reads the previously stored entry.
-  const take = (key: `${DeferredCache}:${EnvironmentId}`) => {
-    const write = pending.get(key) ?? Effect.void;
-    pending.delete(key);
-    return write.pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not persist environment cache.", { key, cause: error.message }),
-      ),
-    );
-  };
-  const writePending = Effect.fn("MobileEnvironmentCache.writeDeferredCaches")(function* () {
-    for (const key of pending.keys()) {
-      yield* take(key);
-    }
-  });
-  const defer = Effect.fn("MobileEnvironmentCache.deferSave")(function* (
-    key: `${DeferredCache}:${EnvironmentId}`,
-    write: Effect.Effect<void, Persistence.ConnectionPersistenceError>,
-  ) {
-    if (!isAppActive()) {
-      pending.delete(key);
-      return yield* write;
-    }
-    pending.set(key, write);
-  });
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      subscribeAppState(() => {
-        if (!isAppActive()) runFork(writePending());
-      }),
-    ),
-    (unsubscribe) =>
-      Effect.sync(() => {
-        unsubscribe();
-        runFork(writePending());
-      }),
-  );
-  return Persistence.EnvironmentCacheStore.of({
-    ...store,
-    loadShell: Effect.fn("MobileEnvironmentCache.loadDeferredShell")(function* (environmentId) {
-      yield* take(`shell:${environmentId}`);
-      return yield* store.loadShell(environmentId);
-    }),
-    saveShell: Effect.fn("MobileEnvironmentCache.deferShellSave")(
-      (environmentId, snapshot, origin) =>
-        defer(`shell:${environmentId}`, store.saveShell(environmentId, snapshot, origin)),
-    ),
-    loadServerConfig: Effect.fn("MobileEnvironmentCache.loadDeferredServerConfig")(
-      function* (environmentId) {
-        yield* take(`server-config:${environmentId}`);
-        return yield* store.loadServerConfig(environmentId);
-      },
-    ),
-    saveServerConfig: Effect.fn("MobileEnvironmentCache.deferServerConfigSave")(
-      (environmentId, config) =>
-        defer(`server-config:${environmentId}`, store.saveServerConfig(environmentId, config)),
-    ),
-    clear: Effect.fn("MobileEnvironmentCache.clearDeferred")(function* (environmentId) {
-      pending.delete(`shell:${environmentId}`);
-      pending.delete(`server-config:${environmentId}`);
-      return yield* store.clear(environmentId);
-    }),
-  });
-});
-
-export const layer = Layer.effect(
-  Persistence.EnvironmentCacheStore,
-  make().pipe(Effect.flatMap(deferCacheSaves)),
-);
+export const layer = Layer.effect(Persistence.EnvironmentCacheStore, make());

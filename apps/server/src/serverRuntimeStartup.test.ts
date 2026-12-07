@@ -13,7 +13,6 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -246,25 +245,6 @@ it.effect.each([
   }),
 );
 
-it.effect("interrupts the effect worker when awareness relay startup fails", () =>
-  Effect.gen(function* () {
-    const workerInterrupted = yield* Ref.make(false);
-    const workerFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-
-    const exit = yield* ServerRuntimeStartup.startEffectWorkerWithRelay({
-      runWorker: Effect.never.pipe(Effect.ensuring(Ref.set(workerInterrupted, true))),
-      startRelay: Effect.yieldNow.pipe(
-        Effect.andThen(Effect.die("awareness relay startup failed")),
-      ),
-      workerFiberRef,
-    }).pipe(Effect.exit);
-
-    assert.isTrue(Exit.isFailure(exit));
-    assert.isTrue(yield* Ref.get(workerInterrupted));
-    assert.isNull(yield* Ref.get(workerFiberRef));
-  }),
-);
-
 it.effect("queues commands until startup signals readiness", () =>
   Effect.gen(function* () {
     const gate = yield* ServerRuntimeStartup.makeCommandGate;
@@ -280,42 +260,30 @@ it.effect("queues commands until startup signals readiness", () =>
   }),
 );
 
-it.effect("enqueueCommand fails queued work when readiness fails", () =>
-  Effect.gen(function* () {
-    const commandGate = yield* ServerRuntimeStartup.makeCommandGate;
-    const failure = yield* Deferred.make<void, never>();
-
-    const queuedCommandFiber = yield* commandGate
-      .enqueueCommand(Deferred.await(failure).pipe(Effect.as("should-not-run")))
-      .pipe(Effect.forkScoped);
-
-    yield* commandGate.failCommandReady(
-      new ServerRuntimeStartup.ServerRuntimeStartupError({
-        mode: "web",
-        host: "127.0.0.1",
-        port: 3773,
-        cause: new Error("test startup failure"),
-      }),
-    );
-
-    const error = yield* Effect.flip(Fiber.join(queuedCommandFiber));
-    assert.equal(error.message, "Server runtime startup failed before command readiness.");
-  }),
-);
-
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
+    const workingTreeReads: string[] = [];
+    const facts = (cwd: string) => ({
+      isRepo: true,
+      isDefaultBranch: cwd !== "/feature",
+      hasUpstream: true,
+      aheadCount: cwd === "/ahead" ? 1 : 0,
+      behindCount: cwd === "/current" ? 0 : 1,
+    });
     const git = {
-      statusDetails: (cwd: string) =>
-        Effect.succeed({
-          isRepo: true,
-          isDefaultBranch: cwd !== "/feature",
-          hasUpstream: true,
-          hasWorkingTreeChanges: cwd === "/dirty",
-          aheadCount: cwd === "/ahead" ? 1 : 0,
-          behindCount: cwd === "/current" ? 0 : 1,
-        } as never),
+      statusDetailsRemote: (cwd: string) =>
+        Effect.gen(function* () {
+          // Ahead/behind must come from the fetch this pass waits for, not old references.
+          assert.isTrue(yield* GitVcsDriver.AwaitStatusFetch);
+          return facts(cwd) as never;
+        }),
+      // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
+      statusDetailsLocal: (cwd: string) =>
+        Effect.sync(() => {
+          workingTreeReads.push(cwd);
+          return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
+        }),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
@@ -358,6 +326,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
+    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

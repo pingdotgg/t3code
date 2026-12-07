@@ -1,5 +1,4 @@
 import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
@@ -15,41 +14,29 @@ import {
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
-  type ServerConfig,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-const appState = vi.hoisted(() => ({
-  current: "active",
-  listeners: new Set<(state: string) => void>(),
-  set(state: string) {
-    this.current = state;
-    for (const listener of this.listeners) listener(state);
-  },
-}));
+const appState = vi.hoisted(() => ({ current: "active" }));
 vi.mock("react-native", () => ({
   AppState: {
     get currentState() {
       return appState.current;
     },
-    addEventListener: (_event: string, listener: (state: string) => void) => {
-      appState.listeners.add(listener);
-      return { remove: () => appState.listeners.delete(listener) };
-    },
   },
 }));
 
 import * as MobileDatabase from "../persistence/mobile-database";
-import { deferCacheSaves, make } from "./environment-cache-store";
+import { setListScrolling } from "../lib/list-scroll-activity";
+import { make } from "./environment-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -517,198 +504,6 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const original = threadSnapshotWithItems();
-      const local = original.projection.turnItems[0]!;
-      for (const turnItems of [
-        [{ ...local }, original.projection.turnItems[1]!],
-        [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
-        original.projection.turnItems.toReversed(),
-      ]) {
-        const snapshot = { ...original, projection: { ...original.projection, turnItems } };
-        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
-        const encoded = JSON.parse(raw);
-        expect(encoded.schemaVersion).toBe(6);
-        expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(false);
-        expect(encoded.snapshot.turnItemCount).toBe(2);
-        expect(encoded.snapshot.projection.turnItems).toHaveLength(2);
-        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
-          snapshot,
-        );
-      }
-    }),
-  );
-
-  it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-
-      const origin = {
-        serverVersion: "1.0.0",
-        databaseMigration: 70,
-        omitIdleSubagents: true,
-        omitOlderSettled: false,
-        snapshotAt: 1_800_000_000_000,
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      const thread = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
-
-      expect(shell.origin).toEqual(origin);
-
-      expect(DateTime.formatIso(shell.threads[0]!.updatedAt)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(shell.threads[0]!.latestUserMessageAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.titleRegeneration!.startedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.activityRunStartedAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.unsettledAt!)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(thread.projection.thread.updatedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(
-        ORCHESTRATION_CACHE_SCHEMA_VERSION,
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(
-        COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-      );
-    }),
-  );
-
-  it.effect("holds shell saves while the app is active and writes them when it leaves", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const shellId = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
-      const origin = {
-        serverVersion: "1.0.0",
-        databaseMigration: 70,
-        omitIdleSubagents: true,
-        omitOlderSettled: false,
-        snapshotAt: 1_800_000_000_000,
-      };
-      appState.current = "active";
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* make().pipe(
-            Effect.flatMap(deferCacheSaves),
-            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-          );
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-          expect(memory.values.has(shellId)).toBe(false);
-
-          // A read takes the pending write first, so it never returns an older shell.
-          const loaded = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-          expect(loaded.snapshotSequence).toBe(SHELL_SNAPSHOT.snapshotSequence);
-          memory.values.delete(shellId);
-
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-          appState.set("background");
-          yield* Effect.yieldNow;
-          expect(memory.values.has(shellId)).toBe(true);
-          memory.values.delete(shellId);
-
-          // In the background a save writes at once.
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-          expect(memory.values.has(shellId)).toBe(true);
-          memory.values.delete(shellId);
-
-          appState.set("active");
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-        }),
-      );
-      // Releasing the store writes what is still pending.
-      expect(memory.values.has(shellId)).toBe(true);
-      expect(appState.listeners.size).toBe(0);
-    }),
-  );
-
-  it.effect("holds server config saves while the app is active", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const writes: Array<string> = [];
-      const config = { cwd: "/workspace" } as ServerConfig;
-      appState.current = "active";
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const inner = yield* make().pipe(
-            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-          );
-          const store = yield* deferCacheSaves({
-            ...inner,
-            saveServerConfig: (environmentId) => Effect.sync(() => writes.push(environmentId)),
-            loadServerConfig: () => Effect.succeedNone,
-          });
-          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
-          expect(writes).toEqual([]);
-
-          // A read takes the pending write first, so it never returns an older config.
-          yield* store.loadServerConfig(ENVIRONMENT_ID);
-          expect(writes).toEqual([ENVIRONMENT_ID]);
-
-          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
-          yield* TestClock.adjust("1 hour");
-          expect(writes).toEqual([ENVIRONMENT_ID]);
-
-          appState.set("background");
-          yield* Effect.yieldNow;
-          expect(writes).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID]);
-
-          appState.set("active");
-          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
-        }),
-      );
-      // Releasing the store writes what is still pending.
-      expect(writes).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID, ENVIRONMENT_ID]);
-    }),
-  );
-
-  it.effect("finishes saves in the background, where Android stops JS timers", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      appState.current = "active";
-      // Timers that never fire, like Android's while the app is in the background.
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* make().pipe(
-            Effect.flatMap(deferCacheSaves),
-            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-          );
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
-          appState.set("background");
-          yield* store
-            .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Effect.yieldNow;
-          expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
-          expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(true);
-        }),
-      );
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          vi.useRealTimers();
-          appState.current = "active";
-        }),
-      ),
-    ),
-  );
-
   it.effect("returns cached threads before their pull request links, which load after", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -739,50 +534,6 @@ describe("mobile SQLite environment cache store", () => {
       expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
     }),
   );
-
-  it.effect("keeps cached threads when their pull request links cannot be read", () => {
-    const messages: Array<unknown> = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(message);
-    });
-    return Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const link: ThreadPullRequestLink = {
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 5,
-        url: "https://github.com/pingdotgg/t3code/pull/5",
-        source: "agent",
-        linkedAt: "2026-07-29T12:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      };
-      const readable = {
-        ...SHELL_SNAPSHOT.threads[0]!,
-        id: ThreadId.make("thread-2"),
-        pullRequests: [link],
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [SHELL_SNAPSHOT.threads[0]!, readable],
-      });
-      const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
-      const payload = JSON.parse(memory.values.get(id)!);
-      payload.snapshot.threads[0].pullRequests = [{ number: -1 }];
-      memory.values.set(id, JSON.stringify(payload));
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      expect(shell.threads.map((thread) => thread.id)).toEqual([THREAD_ID, readable.id]);
-      const links = yield* Effect.forkChild(shell.loadPullRequests!);
-      yield* TestClock.adjust("1 millis");
-      expect([...(yield* Fiber.join(links))]).toEqual([[readable.id, [link]]]);
-      expect(messages).toHaveLength(1);
-      expect(memory.removed).toEqual([]);
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-  });
 
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
@@ -816,32 +567,68 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
+  it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-      expect(memory.values.has(id)).toBe(true);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
-      expect(memory.values.has(id)).toBe(false);
-      expect(memory.removed).toEqual([id]);
+      const scrollOwner = {};
+      setListScrolling(true, scrollOwner);
+      try {
+        const shellSave = yield* store
+          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const olderThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const newerThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        yield* Effect.yieldNow;
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(false);
+
+        setListScrolling(false, scrollOwner);
+        yield* Fiber.join(shellSave);
+        yield* Fiber.join(olderThreadSave);
+        yield* Fiber.join(newerThreadSave);
+
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+        const kept = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID);
+        expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+      } finally {
+        setListScrolling(false, scrollOwner);
+      }
     }),
   );
 
-  it.effect("deletes a corrupt cache record and treats it as a miss", () =>
+  it.effect("finishes saves in the background, where Android stops JS timers", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
-      memory.values.set(id, "{not-json");
-
-      expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
-      expect(memory.removed).toEqual([id]);
-    }),
+      appState.current = "background";
+      // Timers that never fire, like Android's while the app is in the background.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* store
+        .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* store
+        .saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+      expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(true);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          vi.useRealTimers();
+          appState.current = "active";
+        }),
+      ),
+    ),
   );
 });

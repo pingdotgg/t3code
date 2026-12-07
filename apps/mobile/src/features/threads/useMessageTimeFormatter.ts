@@ -1,7 +1,8 @@
 import { requireNativeModule } from "expo";
 import { useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
-import { createMessageTimeFormatter } from "./messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 function systemUses24HourClock() {
   if (Platform.OS !== "android") return undefined;
@@ -11,7 +12,7 @@ function systemUses24HourClock() {
 // Building an Intl formatter and reading the clock setting cost tens of ms on Hermes, so every
 // thread feed shares them instead of paying on each open. The setting is re-read on return.
 let is24Hour: boolean | undefined | null = null;
-const formatters = new Map<boolean | undefined, ReturnType<typeof createMessageTimeFormatter>>();
+const formatters = new Map<string, ReturnType<typeof createMessageTimeFormatter>>();
 const listeners = new Set<() => void>();
 
 function readClock() {
@@ -34,21 +35,22 @@ if (Platform.OS === "android") {
   });
 }
 
-function formatterFor(clock: boolean | undefined) {
-  let formatter = formatters.get(clock);
+function formatterFor(clock: boolean | undefined, locale: string) {
+  const key = `${locale}|${clock}`;
+  let formatter = formatters.get(key);
   if (!formatter) {
-    formatter = createMessageTimeFormatter(clock);
-    formatters.set(clock, formatter);
+    formatter = createMessageTimeFormatter(clock, locale);
+    formatters.set(key, formatter);
   }
   return formatter;
 }
 
 export function useMessageTimeFormatter() {
-  return formatterFor(useSyncExternalStore(subscribe, readClock));
+  const locale = useFormattingLocale();
+  return formatterFor(useSyncExternalStore(subscribe, readClock), locale);
 }
 
-/** Builds the feed's formatters ahead of time, so the first thread opened doesn't wait on them. */
+/** Reads the clock setting ahead of time, so the first thread opened doesn't wait on it. */
 export function prewarmMessageTimeFormatter() {
-  // Yesterday's timestamp needs every formatter a feed row uses.
-  formatterFor(readClock())(new Date(Date.now() - 86_400_000).toISOString());
+  readClock();
 }

@@ -33,24 +33,16 @@ function decodeThreadUpdated(thread: unknown) {
 }
 
 describe("WsRpcClientGroup shell stream", () => {
-  it("reuses the decoded thread for an identical payload", () => {
-    const id = ThreadId.make("thread-identical");
+  it("reuses the decoded thread only while the payload is identical and valid", () => {
+    const id = ThreadId.make("thread-remembered");
     const first = decodeThreadUpdated(wireThread({ id }));
     expect(first).toEqual(decodeThread(wireThread({ id })));
     expect(decodeThreadUpdated(wireThread({ id }))).toBe(first);
-  });
 
-  it("decodes a payload with a changed field", () => {
-    const id = ThreadId.make("thread-changed");
-    const first = decodeThreadUpdated(wireThread({ id }));
     const renamed = decodeThreadUpdated(wireThread({ id, title: "Renamed" }));
     expect(renamed).not.toBe(first);
     expect(renamed).toEqual(decodeThread(wireThread({ id, title: "Renamed" })));
-  });
 
-  it("rejects an invalid payload for a remembered thread", () => {
-    const id = ThreadId.make("thread-invalid");
-    decodeThreadUpdated(wireThread({ id }));
     expect(() => decodeThreadUpdated({ id })).toThrow();
   });
 });

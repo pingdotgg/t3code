@@ -38,10 +38,10 @@ export interface ThreadDetailTarget {
 }
 
 type HistoryMeta = EnvironmentThreadState["history"];
-type HistoryControls = Pick<HistoryMeta, "hasMoreHistory" | "loading" | "error">;
+type HistoryControls = Pick<HistoryMeta, "hasMoreHistory" | "loading" | "error" | "gaps">;
 
-function historyControls({ hasMoreHistory, loading, error }: HistoryMeta): HistoryControls {
-  return { hasMoreHistory, loading, error };
+function historyControls({ hasMoreHistory, loading, error, gaps }: HistoryMeta): HistoryControls {
+  return { hasMoreHistory, loading, error, gaps };
 }
 
 const NO_THREAD_ATOMS = {
@@ -63,7 +63,8 @@ const threadHistoryControlsAtom = Atom.family((history: Atom.Atom<HistoryMeta>) 
       previous === null ||
       previous.hasMoreHistory !== next.hasMoreHistory ||
       previous.loading !== next.loading ||
-      previous.error !== next.error
+      previous.error !== next.error ||
+      previous.gaps !== next.gaps
     ) {
       previous = next;
     }

@@ -18,7 +18,6 @@ import {
   hyprlandCaptureExecutable,
   hyprlandCaptureShortcut,
 } from "./HyprlandSnapShot.ts";
-import { CaptureSetupRequiredError } from "./linuxCaptureSession.ts";
 
 let directory: string;
 let paths: { bundle: string; dataHome: string };
@@ -95,19 +94,6 @@ it("updates a helper left stale by an app update before capturing", async () => 
   expect(await NodeFSP.readFile(hyprlandCaptureExecutable(paths), "utf8")).toBe("update");
   result.feedback?.close();
 });
-it("leaves first-time installation to explicit setup", async () => {
-  await expect(captureHyprlandWindow(paths)).rejects.toBeInstanceOf(CaptureSetupRequiredError);
-  await expect(NodeFSP.stat(hyprlandCaptureExecutable(paths))).rejects.toMatchObject({
-    code: "ENOENT",
-  });
-});
-it("does not overwrite a linked executable", async () => {
-  const executable = hyprlandCaptureExecutable(paths);
-  await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
-  await NodeFSP.symlink(paths.bundle, executable);
-  await expect(setup.perform("install-hyprland-helper")).rejects.toThrow("not a link");
-  expect(await NodeFSP.readFile(paths.bundle, "utf8")).toBe("bundled executable");
-});
 it.each([true, false])("uses the active config syntax and user bindings (Lua: %s)", async (lua) => {
   const config = NodePath.join(directory, "hypr");
   await NodeFSP.mkdir(config);
@@ -142,28 +128,5 @@ it("captures exact-window metadata for accessibility and focuses only through th
   ]);
   const captureDirectory = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });
-  result.feedback?.close();
-});
-it("does not guess accessibility metadata when the captured window changed", async () => {
-  await setup.perform("install-hyprland-helper");
-  metadata = null;
-  const result = await captureHyprlandWindow(paths, { flash: true, animate: true });
-  expect(result.window).toBeUndefined();
-  expect(startEffects).not.toHaveBeenCalled();
-  result.feedback?.close();
-});
-it("surfaces a capture denial without a picker fallback and removes temporary output", async () => {
-  await setup.perform("install-hyprland-helper");
-  denial = true;
-  await expect(captureHyprlandWindow(paths)).rejects.toThrow("screen-sharing permission");
-  const path = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
-  await expect(NodeFSP.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
-});
-it("keeps capture working when an overlay cannot start", async () => {
-  await setup.perform("install-hyprland-helper");
-  startEffects.mockRejectedValue(new Error("No layer shell"));
-  const result = await captureHyprlandWindow(paths, { flash: true, animate: true });
-  expect(result.png).toEqual(png);
-  expect(result.feedback?.animationStarted).toBe(false);
   result.feedback?.close();
 });

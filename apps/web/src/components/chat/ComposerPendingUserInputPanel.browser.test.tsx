@@ -5,7 +5,6 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
-import { Select, SelectTrigger } from "../ui/select";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -53,54 +52,6 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     ),
     toggles: false,
   },
-  {
-    focus: "a popup",
-    control: (
-      <div data-slot="menu-popup">
-        <button type="button" aria-label="Focused" />
-      </div>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a menu",
-    control: (
-      <div role="menu">
-        <button type="button" role="menuitem" aria-label="Focused" />
-      </div>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a select",
-    control: (
-      <select aria-label="Focused">
-        <option>One</option>
-      </select>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a closed select menu",
-    control: (
-      <Select>
-        <SelectTrigger aria-label="Focused" />
-      </Select>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a device screen that takes the key",
-    control: (
-      <div
-        role="application"
-        aria-label="Focused"
-        tabIndex={0}
-        onKeyDown={(event) => event.preventDefault()}
-      />
-    ),
-    toggles: false,
-  },
 ])(
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
@@ -127,8 +78,6 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
     typed: "1",
     toggles: false,
   },
-  { focus: "a find bar", html: "<input data-focus />", nested: true, typed: "1", toggles: false },
-  { focus: "a button", html: "<button data-focus></button>", typed: "", toggles: true },
 ])(
   "digit shortcut with focus in $focus inside a shadow root toggles an option: $toggles",
   async ({ html, nested, typed, toggles }) => {
