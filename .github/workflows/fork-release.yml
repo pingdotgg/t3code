@@ -54,6 +54,22 @@ jobs:
       - name: Load public build config
         run: grep -E '^T3CODE_[A-Z_]+=' .env.example >> "$GITHUB_ENV"
 
+      # Web changes bring browser tests into the check.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      # A cached browser is not downloaded again; the system libraries it needs still are.
+      - name: Install Chromium for browser tests
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
+
       - name: Check our changes against the base
         run: vp run check:changed "${{ steps.meta.outputs.base }}"
 
