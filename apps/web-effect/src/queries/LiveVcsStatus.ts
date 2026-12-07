@@ -1,5 +1,6 @@
 import { EnvironmentId, VcsStatusResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
@@ -18,6 +19,8 @@ export class LiveVcsStatus extends Query.StreamService<LiveVcsStatus>()("vcs/Liv
     environmentId: EnvironmentId,
     cwd: Schema.String,
     withFiles: Schema.optional(Schema.Boolean),
+    /** A new attempt reads again after a failure. */
+    attempt: Schema.optional(Schema.Number),
   },
   success: VcsStatusResult,
   error: RpcUnavailableError,
@@ -38,14 +41,32 @@ export class LiveVcsStatus extends Query.StreamService<LiveVcsStatus>()("vcs/Liv
   );
 }
 
-/** The commit dialog's status: one that lists the working tree's files, once it has arrived. */
-export const commitFilesStatus = (
-  entries: ReadonlyArray<{ readonly result: AsyncResult.AsyncResult<VcsStatusResult, unknown> }>,
-): VcsStatusResult | null => {
+/**
+ * apps/web's commit dialog status: the one listing the working tree's files once it arrives,
+ * the folder's own status until then. `files` is null while they load, and `error` says why
+ * they could not be read; a listing from another branch waits for the current one.
+ */
+export const commitDialogStatus = (
+  entries: ReadonlyArray<{
+    readonly result: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  }>,
+  current: VcsStatusResult | null,
+) => {
   const result = entries[0]?.result;
-  return result !== undefined &&
+  const full =
+    result !== undefined &&
     AsyncResult.isSuccess(result) &&
     result.value.workingTree.filesOmitted !== true
-    ? result.value
-    : null;
+      ? result.value
+      : null;
+  const fresh = full !== null && (current === null || full.refName === current.refName);
+  const error =
+    result !== undefined && AsyncResult.isFailure(result)
+      ? Option.match(AsyncResult.error(result), { onNone: () => "", onSome: (e) => e.message })
+      : null;
+  return {
+    status: fresh ? full : current,
+    files: fresh ? full.workingTree.files : null,
+    error: fresh ? null : error,
+  };
 };

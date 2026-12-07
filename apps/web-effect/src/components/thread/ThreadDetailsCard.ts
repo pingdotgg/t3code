@@ -62,7 +62,7 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveThreadTaskList } from "../../queries/LiveThreadTaskList.ts";
-import { commitFilesStatus, LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import { commitDialogStatus, LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
 import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
 import { LiveProjectTracksFolders } from "../../queries/LiveProjectTracksFolders.ts";
@@ -252,6 +252,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   PressedQuickAction: { action: QuickAction },
   PickedGitAction: { action: GitMenuAction },
   ClosedCommitDialog: {},
+  PressedRetryCommitFiles: {},
   RequestedCommit: {
     message: Schema.String,
     featureBranch: Schema.Boolean,
@@ -668,7 +669,7 @@ interface Fetched {
   /** The status stream failed; `status` is still what it showed last. */
   readonly statusFailed: boolean;
   /** The open commit dialog's status, with the working tree's files. */
-  readonly commitStatus: VcsStatusResult | null;
+  readonly commitStatus: ReturnType<typeof commitDialogStatus>;
   readonly editors: ReadonlyArray<EditorId>;
   /** apps/web's remote open state: how an editor here reaches the thread's machine. */
   readonly remote: typeof LiveRemoteOpen.success.Type;
@@ -756,7 +757,7 @@ const shownOf = (
   ...expanded,
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
-  commitStatus: commitFilesStatus(queries.commitFiles),
+  commitStatus: commitDialogStatus(queries.commitFiles, valueOf(queries.vcs)),
   editors: editorsOf(queries),
   remote: remoteOf(queries),
   keybindings: keybindingsOf(queries.config),
@@ -825,7 +826,14 @@ export const ThreadDetailsCard = Html.component({
       queryMany: LiveVcsStatus,
       args: ({ props, model }) =>
         model.commitOpen
-          ? [{ environmentId: props.environmentId, cwd: props.cwd, withFiles: true }]
+          ? [
+              {
+                environmentId: props.environmentId,
+                cwd: props.cwd,
+                withFiles: true,
+                attempt: model.commitFilesAttempt,
+              },
+            ]
           : [],
       restore: false,
     },
@@ -1046,6 +1054,8 @@ export const ThreadDetailsCard = Html.component({
           ? $.evolve({ menu: null, commitOpen: true })
           : requestGit($, { menu: null }, quickRun(action), false),
       ClosedCommitDialog: ($) => $.evolve({ commitOpen: false, commitDraft: "" }),
+      PressedRetryCommitFiles: ($) =>
+        $.evolve({ commitFilesAttempt: $.model.commitFilesAttempt + 1 }),
       RequestedCommit: ($, { message, featureBranch, filePaths }) =>
         requestGit(
           $,
@@ -1547,21 +1557,21 @@ export const ThreadDetailsCard = Html.component({
             model.itemsMenu !== null &&
             itemsMenu(h, m, model.itemsMenu, visible, itemsDefault),
           model.commitOpen &&
-            model.commitStatus !== null &&
             CommitDialog(h, {
               key: "commit",
               props: {
                 folderName:
                   props.cwd.split(/[\\/]/).findLast((part) => part.length > 0) ?? props.cwd,
-                branch: model.commitStatus.refName,
-                isDefaultBranch: model.commitStatus.isDefaultRef,
-                files: model.commitStatus.workingTree.files,
+                branch: model.commitStatus.status?.refName ?? null,
+                isDefaultBranch: model.commitStatus.status?.isDefaultRef ?? false,
+                files: model.commitStatus.files,
+                filesError: model.commitStatus.error,
                 initialMessage: model.commitDraft,
                 canCommit: accessOf(h.queries.access).sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(accessOf(h.queries.access), props.threadId),
                 canOpenFiles:
                   accessOf(h.queries.access).orchestrationOperate &&
-                  model.commitStatus.workingTree.rootPath !== undefined,
+                  model.commitStatus.status?.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"
@@ -1572,7 +1582,9 @@ export const ThreadDetailsCard = Html.component({
                     })
                   : event._tag === "RequestedOpenFile"
                     ? ThreadDetailsCardMessage.RequestedOpenChangedFile({ path: event.path })
-                    : ThreadDetailsCardMessage.ClosedCommitDialog(),
+                    : event._tag === "RequestedRetryFiles"
+                      ? ThreadDetailsCardMessage.PressedRetryCommitFiles()
+                      : ThreadDetailsCardMessage.ClosedCommitDialog(),
             }),
           model.publishOpen &&
             PublishRepositoryDialog(h, {

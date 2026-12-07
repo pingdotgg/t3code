@@ -20,7 +20,7 @@ import { ChevronDown, ChevronRight, PinOff } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
-import { commitFilesStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
+import { commitDialogStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
 import { PlainButton, Toast } from "../../../ui/index.ts";
 import { icon, LABEL, ROW, TONE_MUTED } from "../detailsStyles.ts";
@@ -82,6 +82,7 @@ const RepositoryRowMessage = UiSchema.TaggedEnum({
   PressedQuickAction: { action: QuickAction },
   PickedGitAction: { action: MenuAction },
   ClosedCommitDialog: {},
+  PressedRetryCommitFiles: {},
   RequestedCommit: {
     message: Schema.String,
     featureBranch: Schema.Boolean,
@@ -174,7 +175,14 @@ export const RepositoryRow = Html.component({
       queryMany: LiveVcsStatus,
       args: ({ props, model }) =>
         model.commitOpen
-          ? [{ environmentId: props.environmentId, cwd: props.cwd, withFiles: true }]
+          ? [
+              {
+                environmentId: props.environmentId,
+                cwd: props.cwd,
+                withFiles: true,
+                attempt: model.commitFilesAttempt,
+              },
+            ]
           : [],
       restore: false,
     },
@@ -209,6 +217,8 @@ export const RepositoryRow = Html.component({
           ? $.evolve({ menuOpen: false, commitOpen: true })
           : requestGit($, { menuOpen: false }, quickRun(action), false),
       ClosedCommitDialog: ($) => $.evolve({ commitOpen: false, commitDraft: "" }),
+      PressedRetryCommitFiles: ($) =>
+        $.evolve({ commitFilesAttempt: $.model.commitFilesAttempt + 1 }),
       RequestedCommit: ($, { message, featureBranch, filePaths }) =>
         requestGit(
           $,
@@ -292,7 +302,7 @@ export const RepositoryRow = Html.component({
       const props = h.props;
       const result = h.queries.status;
       const status = valueOf(result);
-      const commitStatus = commitFilesStatus(h.queries.commitFiles);
+      const commitStatus = commitDialogStatus(h.queries.commitFiles, status);
       const access = accessOf(h.queries.access);
       const summary = repositorySectionSummary(status);
       const bodyId = `thread-repository-${props.sectionKey}`;
@@ -371,19 +381,20 @@ export const RepositoryRow = Html.component({
                 props.removable && removeRow(h, m(msg("Remove from this thread"))),
               ),
           model.commitOpen &&
-            commitStatus !== null &&
             CommitDialog(h, {
               key: "commit",
               props: {
                 folderName: props.name,
-                branch: commitStatus.refName,
-                isDefaultBranch: commitStatus.isDefaultRef,
-                files: commitStatus.workingTree.files,
+                branch: commitStatus.status?.refName ?? null,
+                isDefaultBranch: commitStatus.status?.isDefaultRef ?? false,
+                files: commitStatus.files,
+                filesError: commitStatus.error,
                 initialMessage: model.commitDraft,
                 canCommit: access.sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(access, props.threadId),
                 canOpenFiles:
-                  access.orchestrationOperate && commitStatus.workingTree.rootPath !== undefined,
+                  access.orchestrationOperate &&
+                  commitStatus.status?.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"
@@ -394,7 +405,9 @@ export const RepositoryRow = Html.component({
                     })
                   : event._tag === "RequestedOpenFile"
                     ? RepositoryRowMessage.RequestedOpenChangedFile({ path: event.path })
-                    : RepositoryRowMessage.ClosedCommitDialog(),
+                    : event._tag === "RequestedRetryFiles"
+                      ? RepositoryRowMessage.PressedRetryCommitFiles()
+                      : RepositoryRowMessage.ClosedCommitDialog(),
             }),
           model.publishOpen &&
             PublishRepositoryDialog(h, {
