@@ -7,9 +7,12 @@ import {
   filterMentionCandidates,
   insertMention,
   mentionCandidates,
+  mentionSpansToSend,
   mentionsToSend,
   messageSegments,
+  type PickedMention,
 } from "./mentions";
+import { inertRanges } from "./LanGroupMarkdown";
 
 const member = (id: string, name: string, ai: boolean): LanGroupMember => ({
   id: id as LanGroupMemberId,
@@ -119,5 +122,39 @@ describe("messageSegments", () => {
       text: "@小王",
       keys: ["member:wang"],
     });
+  });
+});
+
+describe("mentionSpansToSend", () => {
+  it("places each live mention in the sent text, and skips those in code or links", () => {
+    let text = "  ";
+    const picked: Array<PickedMention> = [];
+    for (const label of ["Li's AI", "Zhang San"]) {
+      const inserted = insertMention(
+        `${text}@`,
+        { start: text.length, end: text.length + 1 },
+        byLabel(label),
+      );
+      text = `${inserted.text}fix it, then `;
+      picked.push(inserted.picked);
+    }
+    const coded = insertMention(
+      `${text}\`@`,
+      { start: text.length + 1, end: text.length + 2 },
+      byLabel("Li"),
+    );
+    text = `${coded.text}\``;
+    picked.push(coded.picked);
+    const inert = inertRanges(text);
+    expect(mentionsToSend(picked, text, inert)).toEqual([
+      { type: "member-ai", memberId: LI },
+      { type: "member", memberId: "zhang" },
+    ]);
+    const spans = mentionSpansToSend(picked, text, inert, 2);
+    const sent = text.trim();
+    expect(spans.map((span) => sent.slice(span.start, span.end))).toEqual([
+      "@Li's AI",
+      "@Zhang San",
+    ]);
   });
 });

@@ -144,6 +144,7 @@ describe("LanGroupView", () => {
           text: "Hi @Group AI please",
           mentions: [{ type: "group-ai" }],
           replyTo: null,
+          mentionSpans: [{ mention: { type: "group-ai" }, start: 3, end: 12 }],
         },
       ]),
     );

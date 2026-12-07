@@ -31,7 +31,12 @@ export interface LanGroupClient {
     onItem: (item: LanGroupStreamItem) => void,
     onError?: (error: unknown) => void,
   ): Unsubscribe;
-  command(groupId: LanGroupId, command: LanGroupCommand): Promise<LanGroupCommandResult>;
+  /** `requestId`: the id of an earlier try, so a retry is not done twice; a new one by default. */
+  command(
+    groupId: LanGroupId,
+    command: LanGroupCommand,
+    requestId?: string,
+  ): Promise<LanGroupCommandResult>;
   create(input: LanGroupCreateInput): Promise<LanGroupRef>;
   join(input: LanGroupJoinInput): Promise<LanGroupRef>;
   leave(groupId: LanGroupId): Promise<void>;

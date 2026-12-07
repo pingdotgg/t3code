@@ -116,7 +116,11 @@ export function createBrowserLanGroupClient(
             },
       );
     } catch {
-      throw new Error(m(msg("Could not reach the group owner's computer.")));
+      throw new LanGroupHttpError({
+        status: 0,
+        code: "unreachable",
+        message: m(msg("Could not reach the group owner's computer.")),
+      });
     }
     const json: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -272,11 +276,8 @@ export function createBrowserLanGroupClient(
         dropSocket();
       };
     },
-    command: (groupId, command) =>
-      request(route("/command", groupId), decodeCommandResult, {
-        requestId: newLanGroupRequestId(),
-        command,
-      }),
+    command: (groupId, command, requestId = newLanGroupRequestId()) =>
+      request(route("/command", groupId), decodeCommandResult, { requestId, command }),
     create: unavailable,
     async join(input) {
       const invite = parsePageInvite(input.inviteUrl);
