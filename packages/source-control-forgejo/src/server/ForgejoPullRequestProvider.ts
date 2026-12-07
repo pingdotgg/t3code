@@ -572,7 +572,8 @@ export const make = Effect.gen(function* () {
             ...forgejoReviewThread(comment),
             comments: [byId.get(String(comment.id)) ?? forgejoComment(comment)],
           })),
-          commits: commits.items.map(forgejoCommit),
+          // Forgejo lists commits newest first, like `git log`; the activity reads oldest first.
+          commits: commits.items.map(forgejoCommit).toReversed(),
           reactions: forgejoReactions(reactions.items, viewer),
         };
       },
