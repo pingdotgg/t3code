@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
-  APPROVAL_REQUEST_KIND_LABELS,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -43,9 +42,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
         </>
       ) : (
-        <ApprovalText
-          text={approval.detail || messages(APPROVAL_REQUEST_KIND_LABELS[approval.requestKind])}
-        />
+        <ApprovalText text={approval.detail || approval.requestKind} />
       )}
       {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
       {approval.responseCapability !== "live" ? (

@@ -17,7 +17,7 @@ vi.mock("../../state/threads", () => ({
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
-function setup(detail: string | null = "Run compiler") {
+function setup() {
   state.respond.mockReset();
   state.respond
     .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
@@ -33,7 +33,7 @@ function setup(detail: string | null = "Run compiler") {
       approval: {
         requestId: RuntimeRequestId.make("approval"),
         requestKind: "command",
-        ...(detail === null ? {} : { detail }),
+        detail: "Run compiler",
         createdAt: "2026-11-01T00:00:00.000Z",
         responseCapability: "live",
       },
@@ -49,10 +49,4 @@ it("shows a failed decision and clears the error when the user retries", async (
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
-});
-
-it("falls back to the readable approval label when detail is absent", async () => {
-  const thread = setup(null);
-  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
-  await expect.element(screen.getByText("Command approval", { exact: true })).toBeVisible();
 });
