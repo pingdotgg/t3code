@@ -15,7 +15,7 @@ import {
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
-import type { ReviewCommentContext } from "./reviewCommentContext.ts";
+import { reviewCommentContextLabel, type ReviewCommentContext } from "./reviewCommentContext.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -145,3 +145,11 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
     assert.isUndefined(argsOf(s, AddReviewComment.name));
   }),
 );
+
+it("labels a comment on unchanged diff lines with L line numbers, as apps/web", () => {
+  const label = (rangeLabel: string) =>
+    reviewCommentContextLabel({ rangeLabel, sectionId: "turn:2", filePath: "src/app.ts" });
+  assert.strictEqual(label("3"), "app.ts L3");
+  assert.strictEqual(label("3 to 4"), "app.ts L3 to L4");
+  assert.strictEqual(label("+2"), "app.ts L2");
+});

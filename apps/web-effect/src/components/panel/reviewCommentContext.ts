@@ -390,7 +390,7 @@ export function reviewCommentContextLabel(
   comment: Pick<ReviewCommentContext, "rangeLabel" | "sectionId" | "filePath">,
   m?: M,
 ): string {
-  const diffRange = /^([+-])(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
+  const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", m)
     : comment.rangeLabel;
