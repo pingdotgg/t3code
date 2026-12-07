@@ -268,6 +268,8 @@ describe("scoreThreadSearch", () => {
     expect(rankTitles("vscodesettings", [thread("VS Code's settings")])).toEqual([
       "VS Code's settings",
     ]);
+    // Both paths at every apostrophe meet again, so a failing query must not try each combination.
+    expect(rankTitles(`${"a".repeat(4500)}b`, [thread(`${"a'a ".repeat(3000)}end`)])).toEqual([]);
     // Typos count across camelCase joins.
     expect(rankTitles("githbu", [thread("GitHub API usage"), thread("Other")])).toEqual([
       "GitHub API usage",
