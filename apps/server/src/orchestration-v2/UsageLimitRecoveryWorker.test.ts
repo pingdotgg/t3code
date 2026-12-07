@@ -286,9 +286,9 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(Scheduler.Scheduler, {
-            register: (_name: string, work: Effect.Effect<void, unknown, unknown>) =>
-              work as Effect.Effect<void>,
-          } as never),
+            register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+              work.pipe(Effect.orDie),
+          }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getLimitRecoveryCandidates: () => Effect.succeed([thread]),
             getLimitRecoveryWakeAt: () => Effect.succeed(null),

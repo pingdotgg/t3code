@@ -285,6 +285,8 @@ const make = Effect.gen(function* () {
           user_message:
             opening === undefined ? null : { text: opening.text, created_by: opening.createdBy },
           stop_hook_active: depth > 0,
+          // This reactor already pushes such an ending, so a hook judging the same need not.
+          announced_work_matched: sentence !== null,
           tool_calls: toolCalls.kept,
           // Older calls past the input budget, so a hook knows the list is not the whole turn.
           tool_calls_omitted: toolCalls.omitted,
