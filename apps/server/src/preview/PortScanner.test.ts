@@ -1,5 +1,5 @@
 import { it as effectIt } from "@effect/vitest";
-import { type DiscoveredLocalServer } from "@t3tools/contracts";
+import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
 import * as ProcessGroup from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -811,3 +811,146 @@ effectIt.effect.each([
     expect(stops).toEqual(scenario.stops);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
+
+effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
+  "detects per-PID agent servers on %s even across shared ports and refreshes reused PIDs while retained",
+  (mode) => {
+    const platform = mode === "darwin" ? "darwin" : "linux";
+    const missing = FileSystem.makeNoop({});
+    const threadA = ThreadId.make("thread-agent-a");
+    const threadB = ThreadId.make("thread-agent-b");
+    const cliThread = ThreadId.make("thread-cli");
+    const terminalThread = ThreadId.make("thread-terminal");
+    let reused = false;
+    // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
+    // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
+    const procTcp = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 0100007F:A87A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5001",
+      "   1: 00000000:A87A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5003",
+      "   2: 0100007F:A87B 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5004",
+      "   3: 0100007F:A87C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5005",
+    ].join("\n");
+    const procTcp6 = [
+      "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 00000000000000000000000001000000:A87A 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5002",
+    ].join("\n");
+    const procInodesByPid: Record<string, string> = {
+      "4242": "5001",
+      "4243": "5002",
+      "4500": "5003",
+      "4300": "5004",
+      "4400": "5005",
+    };
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readDirectory: (path) => {
+              if (mode !== "linux-proc") return missing.readDirectory(path);
+              if (path === "/proc") return Effect.succeed(Object.keys(procInodesByPid));
+              const match = /^\/proc\/(\d+)\/fd$/.exec(path);
+              if (match && procInodesByPid[match[1]!]) return Effect.succeed(["3"]);
+              return missing.readDirectory(path);
+            },
+            readLink: (path) => {
+              if (mode !== "linux-proc") return missing.readLink(path);
+              const match = /^\/proc\/(\d+)\/fd\/3$/.exec(path);
+              const inode = match ? procInodesByPid[match[1]!] : undefined;
+              return inode ? Effect.succeed(`socket:[${inode}]`) : missing.readLink(path);
+            },
+            readFileString: (path) => {
+              if (mode === "linux-proc") {
+                if (path === "/proc/net/tcp") return Effect.succeed(procTcp);
+                if (path === "/proc/net/tcp6") return Effect.succeed(procTcp6);
+                if (/^\/proc\/\d+\/comm$/.test(path)) return Effect.succeed("node\n");
+              }
+              if (path === "/proc/4242/environ") {
+                return Effect.succeed(
+                  reused ? "PATH=/usr/bin\0" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0`,
+                );
+              }
+              if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
+              if (path === "/proc/4242/cmdline") return Effect.succeed("node\0dev-a.js\0");
+              if (path === "/proc/4243/environ") {
+                return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${threadB}\0`);
+              }
+              if (path === "/proc/4243/stat") return Effect.succeed("4243 (node) S 1 4243 4243 0");
+              if (path === "/proc/4243/cmdline") return Effect.succeed("node\0dev-b.js\0");
+              if (path === "/proc/4500/environ") return Effect.succeed("PATH=/usr/bin\0");
+              if (path === "/proc/4500/stat") return Effect.succeed("4500 (nginx) S 1 4500 4500 0");
+              if (path === "/proc/4500/cmdline") return Effect.succeed("nginx\0");
+              if (path === "/proc/4300/environ") {
+                return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${cliThread}\0`);
+              }
+              if (path === "/proc/4300/stat") {
+                return Effect.succeed(`4300 (claude) S ${process.pid} 4300 4300 0`);
+              }
+              if (path === "/proc/4300/cmdline") return Effect.succeed("claude\0");
+              if (path === "/proc/4400/environ") {
+                return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\0`);
+              }
+              if (path === "/proc/4400/stat") {
+                return Effect.succeed("4400 (vite) S 4399 4400 4400 0");
+              }
+              if (path === "/proc/4400/cmdline") return Effect.succeed("vite\0");
+              return missing.readFileString(path);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (mode === "linux-proc") {
+                return processProbeFailure(input);
+              }
+              if (input.command === "lsof") {
+                return Effect.succeed(
+                  processOutput(
+                    "p4242\ncnode\nn127.0.0.1:43130\n" +
+                      "p4243\ncnode\nn[::1]:43130\n" +
+                      "p4500\ncnginx\nn*:43130\n" +
+                      "p4300\ncclaude\nn127.0.0.1:43131\n" +
+                      "p4400\ncvite\nn127.0.0.1:43132\n",
+                  ),
+                );
+              }
+              return Effect.succeed(
+                processOutput(
+                  `  4242 1 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
+                    `  4243 1 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
+                    "  4500 1 nginx PATH=/usr/bin\n" +
+                    `  4300 ${process.pid} claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
+                    `  4400 4399 vite ${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\n`,
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.registerTerminalProcesses({
+        threadId: terminalThread,
+        terminalId: "term-1",
+        processIds: [4400],
+      });
+
+      // Both threads sharing port 43130 with an unowned listener are still detected.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+      // Agent CLI and terminal-owned servers remain excluded.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);
+
+      // Even while retained, lifecycle checks re-read ownership so a reused PID cannot pin a session.
+      yield* scanner.retain;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
+      reused = true;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(false);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);

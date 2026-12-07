@@ -165,7 +165,7 @@ const shortenResult = (result: Schema.Json): Schema.Json => {
     : { [label]: listedLine(text, room) };
 };
 
-export const resultPreviewJson = (json: string | null) =>
+const resultPreviewJson = (json: string | null) =>
   json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES
     ? null
     : jsonText(shortenResult(jsonValue(json)));
@@ -385,6 +385,7 @@ export class WorkflowStore extends Context.Service<
     readonly children: (
       runId: string,
       state: "all" | "unfinished",
+      result?: "preview",
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     /** Close steps with no agent turn to stop, and steps whose turn is already stopped or ended. */
     readonly stepsCancelled: (
@@ -1370,11 +1371,13 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
     }),
-    children: Effect.fn("WorkflowStore.children")(function* (runId, state) {
-      return yield* sql<RunSummaryRow>`
-        SELECT ${summaryColumns} FROM workflow_runs WHERE parent_run_id = ${runId}
+    children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
+      const columns = result === "preview" ? previewColumns : summaryColumns;
+      const rows = yield* sql<RunSummaryRow>`
+        SELECT ${columns} FROM workflow_runs WHERE parent_run_id = ${runId}
         ${state === "unfinished" ? sql`AND ended_at IS NULL` : sql``}
       `.pipe(Effect.orDie);
+      return result === "preview" ? yield* cacheResultPreviews(rows) : rows;
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
       function* (runId, except, stopped, closeAgentSteps) {

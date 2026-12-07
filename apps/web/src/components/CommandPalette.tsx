@@ -175,7 +175,11 @@ import {
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import { getCommandPaletteReturnFocus, useCommandPaletteStore } from "../commandPaletteStore";
+import {
+  getCommandPaletteReturnFocus,
+  useCommandPalettePopupMount,
+  useCommandPaletteStore,
+} from "../commandPaletteStore";
 import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
@@ -331,6 +335,11 @@ function openIntentView(
 
 const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 
+function CommandPalettePopupMountMarker() {
+  useCommandPalettePopupMount();
+  return null;
+}
+
 export function CommandPaletteDialog(props: {
   readonly mode: SearchOverlayMode;
   readonly session: number;
@@ -372,6 +381,7 @@ export function CommandPaletteDialog(props: {
         props.setOpen(false);
       }}
     >
+      <CommandPalettePopupMountMarker />
       {props.mode === "files" ? (
         <ProjectFilePicker setOpen={props.setOpen} />
       ) : props.mode === "content" ? (
