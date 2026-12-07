@@ -434,5 +434,6 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
     expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
     expect(workflowOneLine("バグを直しました！テストも通ります。")).toBe("バグを直しました！");
+    expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
   });
 });
