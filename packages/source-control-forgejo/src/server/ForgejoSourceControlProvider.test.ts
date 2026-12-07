@@ -673,7 +673,13 @@ it.effect(
       "repos/maria/project/pulls/2/reviews": [review],
       "repos/maria/project/pulls/2/reviews/8": review,
       "repos/maria/project/pulls/2/reviews/9": { ...review, id: 9, html_url: "" },
-      "repos/maria/project/pulls/2/commits": [],
+      // Forgejo lists a pull request's commits newest first, like `git log`.
+      "repos/maria/project/pulls/2/commits": ["second", "first"].map((sha) => ({
+        sha,
+        author: null,
+        commit: { message: sha, committer: { date: "2026-09-12T00:00:00Z" } },
+        parents: [],
+      })),
       "repos/maria/project/issues/2/reactions": [],
       "repos/maria/project/pulls/2/reviews/8/comments": [
         {
@@ -700,6 +706,10 @@ it.effect(
       const provider = yield* ForgejoPullRequestProvider.make;
       const input = { cwd: "/repo", repository: "maria/project", host: "forgejo.test", number: 2 };
       const activity = yield* provider.getChangeRequestActivity(input);
+      assert.deepStrictEqual(
+        activity.commits.map((entry) => entry.oid),
+        ["first", "second"],
+      );
       assert.deepStrictEqual(
         activity.comments.map((entry) => ({
           id: entry.id,

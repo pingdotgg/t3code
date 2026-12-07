@@ -172,6 +172,19 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("lists commits made in the same second newest first", () => {
+    // Every forge hands commits over oldest first; git keeps commit times to the second.
+    const events = buildPullRequestTimeline({
+      ...TIMELINE_SOURCE,
+      comments: [],
+      commits: [
+        { oid: "cfc1dad", messageHeadline: "first", committedDate: "2026-07-02T08:40:45Z" },
+        { oid: "232ba1b", messageHeadline: "second", committedDate: "2026-07-02T08:40:45Z" },
+      ],
+    });
+    expect(events.map((event) => event.id)).toEqual(["232ba1b", "cfc1dad", "created"]);
+  });
+
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
