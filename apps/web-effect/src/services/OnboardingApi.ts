@@ -46,7 +46,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { isLoopbackHost } from "@t3tools/shared/preview";
 import { desktopBridge } from "../lib/desktop.ts";
 import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
@@ -581,11 +580,7 @@ const make = Effect.gen(function* () {
       (): ReadonlyArray<Environments.EnvironmentEntry> => [],
     );
     const target = entries.find((entry) => entry.environmentId === environmentId);
-    const local =
-      target === undefined ||
-      target.primary ||
-      (target.address !== null && isLoopbackHost(new URL(target.address).hostname));
-    return local ? "server" : "client";
+    return Environments.isLocalEnvironment(target) ? "server" : "client";
   });
 
   const refreshProviders = Effect.gen(function* () {

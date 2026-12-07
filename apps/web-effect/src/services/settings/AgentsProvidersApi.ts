@@ -326,18 +326,14 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // The primary connection is same-origin and saves no address; it is local to this page.
   const localEnvironment = Effect.gen(function* () {
     const environmentId = yield* rpc.environmentId;
     const entries = Option.getOrElse(
       yield* Stream.runHead(environments.entries),
       (): ReadonlyArray<Environments.EnvironmentEntry> => [],
     );
-    const target = entries.find((entry) => entry.environmentId === environmentId);
-    return (
-      target === undefined ||
-      target.primary ||
-      (target.address !== null && isLoopbackHost(new URL(target.address).hostname))
+    return Environments.isLocalEnvironment(
+      entries.find((entry) => entry.environmentId === environmentId),
     );
   });
   const authCallbackMode = Effect.map(localEnvironment, (local): "server" | "client" =>
@@ -402,11 +398,9 @@ export const make = Effect.gen(function* () {
         yield* Stream.runHead(environments.entries),
         (): ReadonlyArray<Environments.EnvironmentEntry> => [],
       );
-      const loopback = (address: string | null) =>
-        address !== null && isLoopbackHost(new URL(address).hostname);
-      const target = entries.find((entry) => entry.environmentId === environmentId);
-      // The primary connection is same-origin and saves no address; it is local to this page.
-      const local = target === undefined || target.primary || loopback(target.address);
+      const local = Environments.isLocalEnvironment(
+        entries.find((entry) => entry.environmentId === environmentId),
+      );
       const desktop = desktopBridge !== undefined;
       const clientCallback = !local || desktop;
       const primary = entries.find((entry) => entry.primary);
@@ -421,7 +415,7 @@ export const make = Effect.gen(function* () {
           primary !== undefined &&
           primary.environmentId !== environmentId &&
           primary.phase === "connected" &&
-          (primary.address === null || loopback(primary.address)) &&
+          Environments.isLocalEnvironment(primary) &&
           pageLocal
             ? primary.environmentId
             : null,

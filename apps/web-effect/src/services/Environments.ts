@@ -70,6 +70,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
@@ -155,6 +156,8 @@ export const EnvironmentEntry = Schema.Struct({
   ),
   /** Reached only through T3 Connect, so its diagnosis offers "Add direct route". */
   relayOnly: Schema.optional(Schema.Boolean),
+  /** Reached through an SSH tunnel, whose loopback address forwards only the server's API port. */
+  ssh: Schema.optional(Schema.Boolean),
   /** The host waits for this device to be approved (apps/web's awaitingApproval). */
   awaitingApproval: Schema.optional(Schema.Boolean),
   /** The host refuses this client version; `blocked` when no saved bearer route can still reach it. */
@@ -168,6 +171,17 @@ export const EnvironmentEntry = Schema.Struct({
   pullRequestRoutable: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentEntry = typeof EnvironmentEntry.Type;
+
+/**
+ * apps/web's isLocalConnection: the server runs on this client's machine. An SSH tunnel also gives
+ * a loopback URL, but only for the forwarded API port, so the provider's callback port on the
+ * remote stays unreachable.
+ */
+export const isLocalEnvironment = (entry: EnvironmentEntry | undefined) =>
+  entry !== undefined &&
+  entry.ssh !== true &&
+  entry.address !== null &&
+  isLoopbackHost(new URL(entry.address).hostname);
 
 export type PairingInput = (
   | { readonly pairingUrl: string }
@@ -447,6 +461,7 @@ export function presentEntry(
     address: entryAddress(entry),
     transport: transportOf(entry, routes, activeRouteId),
     relayOnly: routes.length === 1 && hasRelayRoute(entry),
+    ...(entry.target._tag === "SshConnectionTarget" ? { ssh: true } : {}),
     serverUpdateRequired: entry.serverUpdateRequired === true,
     ...((presentation) => ({
       connectionPhase: presentation.phase,
