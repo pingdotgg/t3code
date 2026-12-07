@@ -10306,6 +10306,30 @@
   "345b814ada72dd4a": [["fileName"], " z ", ["host"], " pobrano zamiast tego."],
   "fe5ad1d5661bd858": "Pobierz",
   "293377eb25ebdf48": "Adnotacja podglądu",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wybrane elementy"],
+        "many": [["count"], " wybranych elementów"],
+        "one": [["count"], " wybrany element"],
+        "other": [["count"], " wybranych elementów"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " oznaczone obszary"],
+        "many": [["count"], " oznaczonych obszarów"],
+        "one": [["count"], " oznaczony obszar"],
+        "other": [["count"], " oznaczonych obszarów"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Wpisz adres URL http lub https.",
   "38227f5b6b4c543f": "Otwórz ten prompt",
   "167cf684e9d85641": "Otwiera się jako wersja robocza. Nic nie zostanie uruchomione, dopóki nie naciśniesz Wyślij.",

@@ -9409,6 +9409,26 @@
   "345b814ada72dd4a": [["fileName"], " från ", ["host"], " laddades ned i stället."],
   "fe5ad1d5661bd858": "Ladda ned",
   "293377eb25ebdf48": "Anteckning i förhandsvisning",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markerat element"],
+        "other": [["count"], " markerade element"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markerat område"],
+        "other": [["count"], " markerade områden"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Ange en http- eller https-URL.",
   "38227f5b6b4c543f": "Öppna den här prompten",
   "167cf684e9d85641": "Den öppnas som ett utkast. Ingenting körs förrän du trycker på Skicka.",

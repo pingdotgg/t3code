@@ -9548,6 +9548,26 @@
   "345b814ada72dd4a": [["fileName"], " de ", ["host"], " a été téléchargé à la place."],
   "fe5ad1d5661bd858": "Télécharger",
   "293377eb25ebdf48": "Annotation de l’aperçu",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " élément sélectionné"],
+        "other": [["count"], " éléments sélectionnés"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zone marquée"],
+        "other": [["count"], " zones marquées"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Saisissez une URL http ou https.",
   "38227f5b6b4c543f": "Ouvrir ce prompt",
   "167cf684e9d85641": "Il s’ouvre en brouillon. Rien ne s’exécute tant que vous n’appuyez pas sur Envoyer.",

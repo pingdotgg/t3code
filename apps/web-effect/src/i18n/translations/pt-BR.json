@@ -9490,6 +9490,26 @@
   "345b814ada72dd4a": [["fileName"], " de ", ["host"], " foi baixado."],
   "fe5ad1d5661bd858": "Baixar",
   "293377eb25ebdf48": "Anotação da pré-visualização",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " elemento selecionado"],
+        "other": [["count"], " elementos selecionados"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " região marcada"],
+        "other": [["count"], " regiões marcadas"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Digite uma URL http ou https.",
   "38227f5b6b4c543f": "Abrir este prompt",
   "167cf684e9d85641": "Ele abre como rascunho. Nada roda até você pressionar Enviar.",

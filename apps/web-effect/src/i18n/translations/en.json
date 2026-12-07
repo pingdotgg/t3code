@@ -9198,6 +9198,26 @@
   "345b814ada72dd4a": [["fileName"], " from ", ["host"], " was downloaded instead."],
   "fe5ad1d5661bd858": "Download",
   "293377eb25ebdf48": "Preview annotation",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selected element"],
+        "other": [["count"], " selected elements"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " marked region"],
+        "other": [["count"], " marked regions"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Enter an http or https URL.",
   "38227f5b6b4c543f": "Open this prompt",
   "167cf684e9d85641": "It opens as a draft. Nothing runs until you press Send.",

@@ -9577,6 +9577,26 @@
   "345b814ada72dd4a": [["fileName"], " von ", ["host"], " wurde stattdessen heruntergeladen."],
   "fe5ad1d5661bd858": "Herunterladen",
   "293377eb25ebdf48": "Vorschau-Anmerkung",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ausgewähltes Element"],
+        "other": [["count"], " ausgewählte Elemente"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markierter Bereich"],
+        "other": [["count"], " markierte Bereiche"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Gib eine http- oder https-URL ein.",
   "38227f5b6b4c543f": "Diesen Prompt öffnen",
   "167cf684e9d85641": "Er öffnet sich als Entwurf. Nichts läuft, bevor du auf Senden drückst.",

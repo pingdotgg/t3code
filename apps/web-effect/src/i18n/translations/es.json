@@ -9504,6 +9504,26 @@
   "345b814ada72dd4a": [["fileName"], " de ", ["host"], " se descargó en su lugar."],
   "fe5ad1d5661bd858": "Descargar",
   "293377eb25ebdf48": "Anotación de la vista previa",
+  "86fc25cb12d6d443": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " elemento seleccionado"],
+        "other": [["count"], " elementos seleccionados"]
+      }
+    ]
+  ],
+  "31088a333abb0a1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " región marcada"],
+        "other": [["count"], " regiones marcadas"]
+      }
+    ]
+  ],
   "c51251c6922d0597": "Introduce una URL http o https.",
   "38227f5b6b4c543f": "Abrir este prompt",
   "167cf684e9d85641": "Se abre como borrador. No se ejecuta nada hasta que pulses Enviar.",
