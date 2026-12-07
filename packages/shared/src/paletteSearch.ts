@@ -394,7 +394,14 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
         runs.push({ start: at, end });
         rest = rest.slice(end - at);
         at = end;
-        while (at < field.text.length && !field.wordStarts[at]) at++;
+        // "dont" ends in the letters after the apostrophe of "Don't"; a longer query
+        // ("vscodesettings" for "VS Code's settings") goes on at the next word.
+        const endsAfterApostrophe =
+          field.text[at] === "'" &&
+          rest.length <= wordEnd(field, at + 1) - at - 1 &&
+          field.text.startsWith(rest, at + 1);
+        if (endsAfterApostrophe) at++;
+        else while (at < field.text.length && !field.wordStarts[at]) at++;
       } else {
         break;
       }
