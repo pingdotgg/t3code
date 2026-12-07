@@ -14,7 +14,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
+import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 
@@ -213,9 +213,16 @@ const windowTitleThreadStatus = (
 const documentTitle = (model: AppState) => {
   const active = activeThreadOf(model);
   const context = active === null ? null : threadContextOf(model, active);
+  const project = context?.project ?? null;
   return windowTitle({
     appName: APP_NAME,
-    projectTitle: context?.project?.title ?? null,
+    // apps/web: a scratch project reads as "No project".
+    projectTitle:
+      project === null
+        ? null
+        : isScratchProject(project, model.scratchRoots.get(project.environmentId))
+          ? messagesFor(model.locale)(msg("No project"))
+          : project.title,
     threadTitle: context?.title ?? null,
     ...(model.screenReaderWindowTitle && {
       screenReader: {

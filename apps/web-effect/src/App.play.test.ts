@@ -99,6 +99,26 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("a thread without a project names No project in the tab title, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(Locator.text("Try Effect UI"));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    const title = play.root.head().title ?? "";
+    assert.include(title, "No project");
+    assert.notInclude(title, "codething-mvp");
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        ServerConfigFixtures.makeMemory(
+          ServerConfigFixtures.serverConfig({ scratchWorkspaceRoot: "/workspace/codething-mvp" }),
+        ),
+      ),
+    ),
+  ),
+);
+
 // apps/web's useActiveThreadRefFromRoute: on a draft page, the thread the draft starts as.
 it.effect(
   "scoped toasts show on a draft's thread and hide on leaving it, showing again on coming back, as apps/web",
