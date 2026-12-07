@@ -142,6 +142,14 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
             reads.set(path, index + 1);
             return Effect.succeed(values[Math.min(index, values.length - 1)]!);
           },
+          readDirectory: (path) =>
+            Effect.succeed([
+              ...new Set(
+                Object.keys(files)
+                  .filter((file) => file.startsWith(`${path}/`))
+                  .map((file) => file.slice(path.length + 1).split("/")[0]!),
+              ),
+            ]),
         }),
         Layer.succeed(HostProcess.Platform, "linux"),
         NativeTelemetryClient.layerTest(),
@@ -476,6 +484,7 @@ const quiet: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
+  diskBusy: null,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: 500 * GiB,
@@ -489,6 +498,7 @@ const unread: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
+  diskBusy: null,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: null,
@@ -500,6 +510,63 @@ const levels = (overrides: Partial<HostResources.PressureLevels>) => ({
 });
 
 describe("pressure levels", () => {
+  it("reads how busy the disks were", () => {
+    const stats = (nvme: number, sda: number) =>
+      ` 259       0 nvme0n1 5 0 9 1 7 0 3 2 0 ${nvme} 4 0 0 0 0 0 0\n` +
+      `   8       0 sda 5 0 9 1 7 0 3 2 0 ${sda} 4 0 0 0 0 0 0\n`;
+    const before = HostResources.diskBusyTicks(stats(1000, 500));
+    expect(before).toEqual(
+      new Map([
+        ["nvme0n1", 1000],
+        ["sda", 500],
+      ]),
+    );
+    expect(
+      HostResources.diskBusyPercent([{ at: 0, ticks: before }], {
+        at: 2000,
+        ticks: HostResources.diskBusyTicks(stats(1030, 2500)),
+      }),
+    ).toBe(100);
+    expect(
+      HostResources.diskBusyPercent([{ at: 0, ticks: before }], {
+        at: 2000,
+        ticks: HostResources.diskBusyTicks(stats(1030, 510)),
+      }),
+    ).toBe(2);
+    expect(HostResources.diskBusyTicks("")).toEqual(new Map());
+    expect(
+      HostResources.diskBusyPercent([{ at: 0, ticks: before }], { at: 2000, ticks: new Map() }),
+    ).toBeNull();
+  });
+
+  it("adds up disks that stalled at different times", () => {
+    const stats = (a: number, b: number) =>
+      `   8       0 sda 5 0 9 1 7 0 3 2 0 ${a} 4 0 0 0 0 0 0\n` +
+      `   8      16 sdb 5 0 9 1 7 0 3 2 0 ${b} 4 0 0 0 0 0 0\n`;
+    const diskBusy = HostResources.diskBusyPercent(
+      [{ at: 0, ticks: HostResources.diskBusyTicks(stats(0, 0)) }],
+      { at: 60_000, ticks: HostResources.diskBusyTicks(stats(12_000, 12_000)) },
+    );
+    expect(diskBusy).toBe(40);
+    expect(
+      HostResources.nextPressureLevels(HostResources.CALM, { ...quiet, ioFull: 40, diskBusy }).io,
+    ).toBe("severe");
+  });
+
+  it("measures a newly attached disk from its own oldest usable retained baseline", () => {
+    const onlyA = (a: number) => `   8       0 sda 5 0 9 1 7 0 3 2 0 ${a} 4 0 0 0 0 0 0\n`;
+    const both = (a: number, b: number) =>
+      `${onlyA(a)}   8      16 sdb 5 0 9 1 7 0 3 2 0 ${b} 4 0 0 0 0 0 0\n`;
+    const diskBusy = HostResources.diskBusyPercent(
+      [
+        { at: 0, ticks: HostResources.diskBusyTicks(onlyA(1000)) },
+        { at: 5_000, ticks: HostResources.diskBusyTicks(both(1000, 0)) },
+      ],
+      { at: 10_000, ticks: HostResources.diskBusyTicks(both(1000, 5_000)) },
+    );
+    expect(diskBusy).toBe(100);
+  });
+
   it.each([
     { name: "a quiet host", previous: {}, sample: quiet, expected: {} },
     {
@@ -543,6 +610,18 @@ describe("pressure levels", () => {
       previous: {},
       sample: { ...quiet, ioFull: 12 },
       expected: { io: "elevated" },
+    },
+    {
+      name: "io PSI from waits that touch no disk, such as an idle io_uring terminal",
+      previous: {},
+      sample: { ...quiet, ioFull: 77, diskBusy: 1.5 },
+      expected: {},
+    },
+    {
+      name: "io PSI that was elevated, now with an idle disk",
+      previous: { io: "elevated" },
+      sample: { ...quiet, ioFull: 77, diskBusy: 1 },
+      expected: {},
     },
     {
       name: "a disk under 5 GiB free",
@@ -640,6 +719,129 @@ describe("HostResources pressure on Linux", () => {
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
+  const ioStalled = "some avg10=80.00 avg60=77.00\nfull avg10=78.00 avg60=75.00\n";
+  const calmCpu = "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n";
+  const diskstats = (ioTicks: number, device = "nvme1n1") =>
+    ` 259       1 ${device} 5 0 9 1 7 0 3 2 0 ${ioTicks} 4 0 0 0 0 0 0\n`;
+  const firstIo = Effect.gen(function* () {
+    const hostResources = yield* HostResources.HostResources;
+    const fiber = yield* Effect.forkChild(hostResources.readPressure);
+    yield* TestClock.adjust("200 millis");
+    return (yield* Fiber.join(fiber)).io;
+  });
+
+  it.effect("ignores io PSI while no disk is busy", () =>
+    Effect.gen(function* () {
+      setup();
+      // 3 ms with I/O in flight over 200 ms, as with Ghostty waiting in io_uring.
+      expect(yield* firstIo).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [calmCpu],
+          "/proc/pressure/io": [ioStalled],
+          "/proc/diskstats": [diskstats(1000), diskstats(1003)],
+        }),
+      ),
+    ),
+  );
+
+  const networkMounts = [
+    { fsType: "nfs4", mountLine: "nas:/work /mnt/work nfs4 rw,hard 0 0" },
+    {
+      fsType: "fuse.glusterfs",
+      mountLine: "storage:/vol /mnt/vol fuse.glusterfs rw,default_permissions 0 0",
+    },
+  ] as const;
+
+  const withNetworkMount = (
+    mountLine: string,
+    taskStates: ReadonlyArray<"D" | "S">,
+    diskReadings: ReadonlyArray<string> = [diskstats(1000), diskstats(1000)],
+  ) =>
+    pressured({
+      "/proc/pressure/cpu": [calmCpu],
+      "/proc/pressure/io": [ioStalled],
+      "/proc/diskstats": diskReadings,
+      "/proc/mounts": [`/dev/nvme1n1p2 / ext4 rw 0 0\n${mountLine}\n`],
+      "/proc/4242/task/4242/stat": ["4242 (ghostty) S 1 4242 4242 0 -1\n"],
+      "/proc/4242/task/4250/stat": taskStates.map(
+        (taskState) => `4250 (node (worker)) ${taskState} 1 4242 4242 0 -1\n`,
+      ),
+    });
+
+  it.effect.each(networkMounts)("keeps io pressure from a task stuck on $fsType", ({ mountLine }) =>
+    Effect.gen(function* () {
+      setup();
+      expect(yield* firstIo).toBe("severe");
+    }).pipe(Effect.provide(withNetworkMount(mountLine, ["D"]))),
+  );
+
+  it.effect.each(networkMounts)(
+    "ignores io PSI from idle waits with an unused $fsType mount",
+    ({ mountLine }) =>
+      Effect.gen(function* () {
+        setup();
+        expect(yield* firstIo).toBe("none");
+      }).pipe(Effect.provide(withNetworkMount(mountLine, ["S"]))),
+  );
+
+  it.effect.each(networkMounts)(
+    "retains recent $fsType stall exemption after disk activity drops below PSI",
+    ({ mountLine }) =>
+      Effect.gen(function* () {
+        setup();
+        // First sample: 95% disk busy (>= 75% PSI) with a D-state task records the stall.
+        expect(yield* firstIo).toBe("severe");
+        // Five seconds later: ~3.65% disk busy and task in S still honors the recent-stall window.
+        yield* TestClock.adjust("5 seconds");
+        const next = yield* (yield* HostResources.HostResources).readPressure;
+        expect(next.io).toBe("severe");
+      }).pipe(
+        Effect.provide(withNetworkMount(mountLine, ["D", "S"], [diskstats(1000), diskstats(1190)])),
+      ),
+  );
+
+  it.effect("reports io pressure while a disk is busy", () =>
+    Effect.gen(function* () {
+      setup();
+      expect(yield* firstIo).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [calmCpu],
+          "/proc/pressure/io": [ioStalled],
+          "/proc/diskstats": [diskstats(1000), diskstats(1190)],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reports io pressure from a busy disk that appears after the initial baseline", () =>
+    Effect.gen(function* () {
+      setup();
+      expect(yield* firstIo).toBe("none");
+      yield* TestClock.adjust("5 seconds");
+      const hostResources = yield* HostResources.HostResources;
+      expect((yield* hostResources.readPressure).io).toBe("none");
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* hostResources.readPressure).io).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [calmCpu],
+          "/proc/pressure/io": [ioStalled],
+          "/proc/diskstats": [
+            diskstats(1000),
+            diskstats(1000),
+            `${diskstats(1000)}${diskstats(0, "nvme2n1")}`,
+            `${diskstats(1000)}${diskstats(5000, "nvme2n1")}`,
           ],
         }),
       ),
