@@ -750,6 +750,7 @@ private constructor(
     private fun collectReferences(source: List<String>): Map<String, String> {
       var references: HashMap<String, String>? = null
       var fence: String? = null
+      var fenceQuoted = false
       var index = 0
       // A definition counts inside a quote too, and so does an HTML block there.
       val lines = withoutQuoteMarkers(source)
@@ -759,11 +760,14 @@ private constructor(
         index++
         val open = fence
         if (open != null) {
-          if (trimmed.length >= open.length && trimmed.all { it == open[0] }) fence = null
+          // A fence that opened outside a quote reads its lines as written: `> ~~~` is code there.
+          val inFence = if (fenceQuoted) trimmed else source[index - 1].trim()
+          if (inFence.length >= open.length && inFence.all { it == open[0] }) fence = null
           continue
         }
         if (fenceOpening(trimmed)) {
           fence = trimmed.takeWhile { it == trimmed[0] }
+          fenceQuoted = line !== source[index - 1]
           continue
         }
         // An HTML block draws nothing, so what looks like a definition inside it defines nothing.
@@ -1326,7 +1330,7 @@ private constructor(
             cell.append('|')
             index++
           }
-          char == '\\' && index + 1 < trimmed.length && trimmed[index + 1] == '`' -> {
+          !inCode && char == '\\' && index + 1 < trimmed.length && trimmed[index + 1] == '`' -> {
             // An escaped backtick opens no code, so the pipes after it still end cells.
             cell.append("\\`")
             index++
@@ -1398,6 +1402,7 @@ private constructor(
       var best = -1
       var bestDistance = Int.MAX_VALUE
       var skipUntil = 0
+      var fenceQuoted = false
       for (at in source.indices) {
         val line = source[at]
         val body = lines[at].trim()
@@ -1405,9 +1410,11 @@ private constructor(
         if (at < skipUntil) {
           // Inside an HTML block, which draws no task.
         } else if (open != null) {
-          if (body.length >= open.length && body.all { it == open[0] }) fence = null
+          val inFence = if (fenceQuoted) body else line.trim()
+          if (inFence.length >= open.length && inFence.all { it == open[0] }) fence = null
         } else if (fenceOpening(body)) {
           fence = body.takeWhile { it == body[0] }
+          fenceQuoted = lines[at] !== line
         } else if (body.startsWith("<") && (at == 0 || lines[at - 1].isBlank()) && htmlBlockEnd(lines, at) > at) {
           skipUntil = htmlBlockEnd(lines, at)
         } else {
