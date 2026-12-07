@@ -370,6 +370,86 @@ describe("context-agent app settings", () => {
     }),
   );
 
+  it.effect(
+    "reads Kagi without its key, and a keychain the app cannot read as Kagi's own state",
+    () =>
+      Effect.gen(function* () {
+        const kagi = (answer?: { readonly status: number; readonly body: object }) =>
+          Effect.exit(
+            readers.kagi(
+              app(answer === undefined ? {} : { routes: { "/api/settings/kagi": answer } }).client,
+              APP_URL,
+            ),
+          );
+        assert.deepEqual(yield* kagi(), Exit.succeed({ _tag: "KeyRegistered", enabled: false }));
+        assert.deepEqual(
+          yield* kagi({ status: 200, body: { keyRegistered: false, enabled: false } }),
+          Exit.succeed({ _tag: "NoKey" }),
+        );
+        assert.deepEqual(
+          yield* kagi({ status: 500, body: { error: "keychain_failed", reason: "get" } }),
+          Exit.succeed({ _tag: "KeychainUnavailable" }),
+        );
+        // Any other refusal is the app's, as for every other part.
+        const unsaved = yield* kagi({ status: 500, body: { error: "settings_failed" } });
+        assert.isTrue(Exit.isFailure(unsaved));
+      }),
+  );
+
+  it.effect("sends Kagi's changes, and a key only to an app on this machine", () =>
+    Effect.gen(function* () {
+      const commands: ReadonlyArray<ContextAgentAppSettingsCommand> = [
+        { _tag: "RegisterKagiKey", key: "kagi-key" },
+        { _tag: "SetKagiEnabled", enabled: true },
+        { _tag: "SetKagiEnabled", enabled: false },
+        { _tag: "RemoveKagiKey" },
+      ];
+      const results = yield* Effect.forEach(commands, (command) => run(command));
+      assert.deepEqual(
+        results.map(({ exit }): string => (Exit.isSuccess(exit) ? exit.value : "refused")),
+        ["kagi", "kagi", "kagi", "kagi"],
+      );
+      assert.deepEqual(
+        results.flatMap(({ sent }) => sent),
+        [
+          {
+            method: "POST",
+            path: "/api/settings/kagi",
+            body: { _tag: "register", key: "kagi-key" },
+          },
+          { method: "POST", path: "/api/settings/kagi", body: { _tag: "enable" } },
+          { method: "POST", path: "/api/settings/kagi", body: { _tag: "disable" } },
+          { method: "POST", path: "/api/settings/kagi", body: { _tag: "remove" } },
+        ],
+      );
+
+      const { client, sent } = app();
+      const remote = yield* Effect.flip(
+        runContextAgentAppSettingsCommand(client, "http://10.0.0.2:5173", {
+          _tag: "RegisterKagiKey",
+          key: "kagi-key",
+        }),
+      );
+      assert.strictEqual(remote.reason, "not_loopback");
+      assert.deepEqual(sent, []);
+      // Turning Kagi off carries no key, so it goes to an app anywhere.
+      yield* runContextAgentAppSettingsCommand(client, "http://10.0.0.2:5173", {
+        _tag: "SetKagiEnabled",
+        enabled: false,
+      });
+      assert.lengthOf(sent, 1);
+
+      const noKey = app({ answer: { status: 409, body: { error: "kagi_key_required" } } });
+      const refusal = yield* Effect.flip(
+        runContextAgentAppSettingsCommand(noKey.client, APP_URL, {
+          _tag: "SetKagiEnabled",
+          enabled: true,
+        }),
+      );
+      assert.strictEqual(refusal.message, "Register a Kagi API key first.");
+    }),
+  );
+
   it.effect("an endpoint's model without its endpoint is refused before reaching the app", () =>
     Effect.gen(function* () {
       const { exit, sent } = yield* run({

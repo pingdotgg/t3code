@@ -4,6 +4,7 @@ import {
   type ContextAgentAppSettings,
   type ContextAgentAppSettingsUpdate,
   type ContextAgentGoalSettings,
+  type ContextAgentKagiSettings,
   ContextAgentAppSettingsError,
   EnvironmentId,
   ProviderInstanceId,
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   providers: [] as ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>,
   command: vi.fn(),
   toast: vi.fn(),
+  confirm: vi.fn(),
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
@@ -58,6 +60,10 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentProviders: (() => new Map([["local", state.providers]])) as never,
+}));
+vi.mock(import("../../localApi"), async (original) => ({
+  ...(await original()),
+  ensureLocalApi: () => ({ dialogs: { confirm: state.confirm } }) as never,
 }));
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
@@ -143,7 +149,7 @@ const goals: ContextAgentGoalSettings = {
   improvementModel: null,
 };
 
-const memory: Omit<ContextAgentAppSettings, "goals"> = {
+const others: Omit<ContextAgentAppSettings, "goals"> = {
   conversation: { summaryStartPercent: 25 },
   recall: { crossProjectRecall: true },
   embedding: {
@@ -197,6 +203,7 @@ const memory: Omit<ContextAgentAppSettings, "goals"> = {
     activity: null,
     watch: { _tag: "Exhausted", error: "WatchFailed" },
   },
+  kagi: { _tag: "KeyRegistered", enabled: false },
 };
 
 const sent = (index = 0) => state.command.mock.calls[index]?.[0]?.input.command;
@@ -207,12 +214,18 @@ const panel = () => (
 
 function setup() {
   state.scopes = new Set(["providers:manage"]);
-  state.appSettings = { _tag: "Available", settings: { goals, ...memory } };
+  state.appSettings = { _tag: "Available", settings: { goals, ...others } };
   state.accounts = { _tag: "Available", accounts };
   state.providers = [{ instanceId: "contextAgent", driver: "contextAgent" }];
   state.command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.toast.mockReset();
+  state.confirm.mockReset().mockResolvedValue(true);
 }
+
+const withKagi = (kagi: ContextAgentKagiSettings): ContextAgentAppSettingsUpdate => ({
+  _tag: "Available",
+  settings: { goals, ...others, kagi },
+});
 
 describe("ContextAgentSettingsPanel", () => {
   it("saves how many cards run at once, or goes back to the device's default", async () => {
@@ -358,6 +371,52 @@ describe("ContextAgentSettingsPanel", () => {
     expect(sent(2)).toEqual({ _tag: "SetImportWatch", enabled: false });
     await screen.getByRole("switch", { name: "Interpret imported statements" }).click();
     expect(sent(3)).toEqual({ _tag: "SetImportInterpret", interpret: true });
+  });
+
+  it("saves a Kagi key without showing it, and turns search on only once a key is saved", async () => {
+    setup();
+    state.appSettings = withKagi({ _tag: "NoKey" });
+    await using screen = await render(panel());
+    await expect
+      .element(screen.getByText("Register an API key below to turn it on."))
+      .toBeVisible();
+    await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
+    const key = screen.getByLabelText("Kagi API key");
+    await expect.element(key).toHaveAttribute("type", "password");
+    // The concurrency and the summary start have Save buttons above it.
+    const save = screen.getByRole("button", { name: "Save" }).nth(2);
+    await expect.element(save).toBeDisabled();
+    await key.fill("  kagi-key  ");
+    await save.click();
+    expect(sent()).toEqual({ _tag: "RegisterKagiKey", key: "kagi-key" });
+    await expect.element(key).toHaveValue("");
+  });
+
+  it("turns Kagi on and removes its key only when confirmed", async () => {
+    setup();
+    await using screen = await render(panel());
+    await expect
+      .element(
+        screen.getByText("Saved in the context-agent app's keychain. It is not shown again."),
+      )
+      .toBeVisible();
+    await screen.getByRole("switch", { name: "Kagi web search" }).click();
+    expect(sent()).toEqual({ _tag: "SetKagiEnabled", enabled: true });
+    state.confirm.mockResolvedValueOnce(false);
+    await screen.getByRole("button", { name: "Remove key" }).click();
+    expect(state.confirm).toHaveBeenCalledTimes(1);
+    expect(state.command).toHaveBeenCalledTimes(1);
+    await screen.getByRole("button", { name: "Remove key" }).click();
+    expect(sent(1)).toEqual({ _tag: "RemoveKagiKey" });
+  });
+
+  it("says when the app cannot read the keychain, and still takes a key", async () => {
+    setup();
+    state.appSettings = withKagi({ _tag: "KeychainUnavailable" });
+    await using screen = await render(panel());
+    await expect.element(screen.getByText(/could not read this computer's keychain/)).toBeVisible();
+    await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
+    await expect.element(screen.getByLabelText("Kagi API key")).toBeEnabled();
   });
 
   it("says what the app answered when it refuses a change", async () => {

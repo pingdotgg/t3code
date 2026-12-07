@@ -1,6 +1,6 @@
 /**
- * What the user reads for each refusal the context-agent app answers its account and sign-in
- * requests with. The app's own words for a cause stay in the app.
+ * What the user reads for each refusal the context-agent app answers its account, sign-in and
+ * settings requests with. The app's own words for a cause stay in the app.
  *
  * @module provider-context-agent/server/engineRefusals
  */
@@ -41,6 +41,7 @@ const EngineRefusalCode = Schema.Literals([
   "storage_failed",
   "schedule_storage_failed",
   "kanban_storage_failed",
+  "kagi_key_required",
 ]);
 
 const ENGINE_REFUSALS = {
@@ -67,7 +68,7 @@ const ENGINE_REFUSALS = {
     "The context-agent app could not confirm this account's sign-in. Add the account again.",
   invalid_settings: "Check the endpoint's base URL.",
   account_not_found: "The context-agent app no longer has this endpoint.",
-  keychain_failed: "The context-agent app could not save the key in this computer's keychain.",
+  keychain_failed: "The context-agent app could not use this computer's keychain.",
   settings_partially_saved:
     "The context-agent app saved only part of the endpoint. Check it and save it again.",
   settings_unavailable: "The context-agent app could not save its settings. Try again.",
@@ -85,6 +86,7 @@ const ENGINE_REFUSALS = {
   schedule_storage_failed:
     "The context-agent app could not save the setting. Try again in a moment.",
   kanban_storage_failed: "The context-agent app could not save the setting. Try again in a moment.",
+  kagi_key_required: "Register a Kagi API key first.",
 } satisfies Record<typeof EngineRefusalCode.Type, string>;
 
 const isEngineRefusalCode = Schema.is(EngineRefusalCode);
@@ -92,11 +94,15 @@ const decodeRefusal = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
 );
 
+/** The code the app's refusal body names, when it names one. */
+export const engineRefusalCode = (body: string): Option.Option<string> =>
+  Option.map(decodeRefusal(body), ({ error }) => error);
+
 /** The user's words for the app's refusal body, naming a code it has no words for. */
 export const engineRefusalMessage = (body: string): string =>
-  Option.match(decodeRefusal(body), {
+  Option.match(engineRefusalCode(body), {
     onNone: () => "The context-agent app refused this request.",
-    onSome: ({ error }) =>
+    onSome: (error) =>
       isEngineRefusalCode(error)
         ? ENGINE_REFUSALS[error]
         : `The context-agent app refused this request (${error}).`,
