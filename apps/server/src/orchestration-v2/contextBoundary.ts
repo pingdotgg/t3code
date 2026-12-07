@@ -9,7 +9,7 @@ export function isScheduledFreshRun(
 ): boolean {
   if (run.freshContext !== true) return false;
   // A steering restart replaces userMessageId; the run's first prompt still records its origin.
-  // A compacted thread's command read loads these prompts for every fresh-context run.
+  // A command read loads these prompts for every fresh-context run.
   let prompt: OrchestrationV2ThreadProjection["turnItems"][number] | undefined;
   for (const item of turnItems) {
     if (item.type !== "user_message") continue;
