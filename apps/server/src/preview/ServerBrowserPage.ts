@@ -1142,7 +1142,7 @@ export const select = async (
         ? Array.from(
             (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
               .options,
-            ({ value, label }) => ({ value, label: label.trim() }),
+            ({ value, label }) => ({ value, label }),
           )
         : null,
     undefined,
@@ -1153,14 +1153,16 @@ export const select = async (
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  // Options are picked by index: labels can share a value, and a value would select the first.
-  const indexes = input.values.map((entry) => {
-    const byValue = options.findIndex((option) => option.value === entry);
-    return byValue === -1 ? options.findIndex((option) => option.label === entry.trim()) : byValue;
+  // A label match passes the label, not its value: options can share a value, and the value picks the first.
+  const choices = input.values.map((entry) => {
+    if (options.some((option) => option.value === entry)) return { value: entry };
+    const label = options.find((option) => option.label.trim() === entry.trim())?.label;
+    return label === undefined ? undefined : { label };
   });
+  const resolved = choices.filter((choice) => choice !== undefined);
   return {
     selected: await locator.selectOption(
-      indexes.includes(-1) ? input.values : indexes.map((index) => ({ index })),
+      resolved.length === choices.length ? resolved : input.values,
       { timeout },
     ),
   };
