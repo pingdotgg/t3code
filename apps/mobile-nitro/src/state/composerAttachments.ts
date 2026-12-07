@@ -255,21 +255,29 @@ const uploadRequestsAtom = Atom.make((get) =>
 
 let registry: ReturnType<typeof createRegistry> | null = null;
 function createRegistry() {
+  const requestKey = (request: UploadRequest) =>
+    uploadKey(request.environmentId, request.attachment.id);
+  // Keys whose upload holds a permit, as opposed to waiting for one behind other uploads.
+  const transferring = new Set<string>();
   const uploads = createAttachmentUploadRegistry<UploadRequest>({
-    key: (request) => uploadKey(request.environmentId, request.attachment.id),
+    key: requestKey,
     environmentId: (request) => request.environmentId,
     concurrencyPerEnvironment: 3,
-    upload: uploadAttachment,
+    upload: (request, onProgress) =>
+      Effect.suspend(() => {
+        transferring.add(requestKey(request));
+        return uploadAttachment(request, onProgress);
+      }).pipe(Effect.ensuring(Effect.sync(() => transferring.delete(requestKey(request))))),
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
-  // An upload that is running or done stays held while its environment reconnects, so the
-  // reconnect does not send it again.
+  // An upload that is transferring or done stays held while its environment reconnects, so the
+  // reconnect does not send it again. One still waiting for a permit is released and queues again
+  // on reconnect, instead of starting while disconnected and failing.
   const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
     if (entry.startable) return true;
-    const status = uploads.status(
-      uploadKey(entry.request.environmentId, entry.request.attachment.id),
-    );
-    return status?.status === "uploading" || status?.status === "ready";
+    const key = requestKey(entry.request);
+    const status = uploads.status(key)?.status;
+    return status === "ready" || (status === "uploading" && transferring.has(key));
   };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
