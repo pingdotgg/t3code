@@ -260,12 +260,18 @@ export function ScheduledTaskBranchScreen() {
                       fontSize={16}
                       color={theme.foreground}
                       numberOfLines={1}
+                      iosRenderer="label"
                       ellipsizeMode="tail"
                     >
                       {branch.name}
                     </Text>
                     {subtitle === undefined ? null : (
-                      <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                      <Text
+                        fontSize={12}
+                        color={theme.secondary}
+                        numberOfLines={1}
+                        iosRenderer="label"
+                      >
                         {subtitle}
                       </Text>
                     )}
