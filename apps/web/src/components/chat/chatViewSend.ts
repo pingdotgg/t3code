@@ -180,6 +180,7 @@ export async function rewindToMessage(input: {
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
   >[0]["createAssetUrl"];
+  readonly beforeRevert?: () => boolean;
   readonly revertThreadCheckpoint: (value: {
     environmentId: EnvironmentId;
     input: {
@@ -192,8 +193,9 @@ export async function rewindToMessage(input: {
     };
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<
-  | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
+  | { readonly error: string; readonly prompt?: never; readonly cancelled?: false }
+  | { readonly error: null; readonly prompt: string; readonly cancelled?: false }
+  | { readonly error: null; readonly cancelled: true; readonly prompt?: never }
 > {
   const { message, environmentId, draftTarget } = input;
   try {
@@ -217,6 +219,9 @@ export async function rewindToMessage(input: {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
+    }
+    if (input.beforeRevert && !input.beforeRevert()) {
+      return { error: null, cancelled: true };
     }
     const commandId = CommandId.make(randomUUID());
     const unrestored = await waitForRevertedMessage(

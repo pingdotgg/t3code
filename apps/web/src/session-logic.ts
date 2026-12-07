@@ -3,6 +3,7 @@ import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  type MessageId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -1210,6 +1211,85 @@ function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "sta
   return checkpoint.status !== "stale";
 }
 
+/** Whether the rewind removes just this prompt and activity that is safe to discard. */
+export function canEditPromptWithoutConfirmation(
+  projection: ThreadStructure | null,
+  latestRunId: RunId | null,
+  messageId: MessageId,
+  turnCount: number,
+  historyGaps: ReadonlyArray<ThreadHistoryGapSeam> = [],
+): boolean {
+  if (projection === null || latestRunId === null) return false;
+  const run = projection.runs.find((candidate) => candidate.id === latestRunId);
+  if (
+    run?.userMessageId !== messageId ||
+    run.ordinal <= turnCount ||
+    !(
+      run.status === "interrupted" ||
+      run.status === "completed" ||
+      run.status === "cancelled" ||
+      run.status === "failed"
+    ) ||
+    run.output !== undefined ||
+    projection.runs.some(
+      (other) => other.id !== run.id && other.ordinal > turnCount && other.status !== "rolled_back",
+    ) ||
+    projection.checkpointScopes.some((scope) => scope.repositoryPath !== undefined) ||
+    projection.checkpoints.some(
+      (checkpoint) =>
+        checkpoint.runId === run.id &&
+        (checkpoint.filesTotal?.count ?? checkpoint.files.length) > 0,
+    )
+  )
+    return false;
+
+  let promptOrdinal: number | null = null;
+  const nonFinalMessages = new Set<MessageId>();
+  for (const item of projection.turnItems) {
+    if (item.runId !== run.id) continue;
+    if (item.deferredWork !== undefined) return false;
+    switch (item.type) {
+      case "user_message":
+        if (item.messageId !== messageId) return false;
+        promptOrdinal = item.ordinal;
+        break;
+      case "assistant_message":
+        if (item.phase !== "partial_answer" && item.phase !== "commentary") return false;
+        nonFinalMessages.add(item.messageId);
+        break;
+      case "command_execution":
+        // A local checkout needs no setup script; worktree preparation can run one.
+        if (
+          projection.thread.worktreePath !== null ||
+          (run.workspacePreparation !== undefined && run.workspacePreparation.type !== "root") ||
+          item.nativeItemRef !== null ||
+          item.providerTurnId !== null ||
+          !turnItemIsWorkspacePreparation(item)
+        )
+          return false;
+        break;
+      case "checkpoint":
+        if ((item.filesTotal?.count ?? item.files.length) > 0) return false;
+        break;
+      case "reasoning":
+      case "file_search":
+      case "web_search":
+      case "run_interrupt_request":
+      case "run_interrupt_result":
+        break;
+      default:
+        return false;
+    }
+  }
+  return (
+    promptOrdinal !== null &&
+    !historyGaps.some((gap) => gap.ordinal > promptOrdinal) &&
+    projection.messages.every(
+      (message) =>
+        message.runId !== run.id || message.id === messageId || nonFinalMessages.has(message.id),
+    )
+  );
+}
 export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhase {
   if (runtime === null) return "disconnected";
   if (
