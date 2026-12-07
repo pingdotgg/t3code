@@ -105,19 +105,17 @@ const analyticsLayerWith = (
   telemetryEnv: { readonly T3CODE_TELEMETRY_ENABLED?: boolean } = {
     T3CODE_TELEMETRY_ENABLED: true,
   },
+  destination: {
+    readonly T3CODE_TELEMETRY_KEY?: string;
+    readonly T3CODE_TELEMETRY_HOST?: string;
+  } = { T3CODE_TELEMETRY_KEY: "phc_test_key", T3CODE_TELEMETRY_HOST: "http://localhost" },
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
     Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          ...telemetryEnv,
-          T3CODE_TELEMETRY_KEY: "phc_test_key",
-          T3CODE_TELEMETRY_HOST: "http://localhost",
-        }),
-      ),
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ ...telemetryEnv, ...destination })),
     ),
     Layer.provide(
       Layer.mergeAll(
@@ -144,6 +142,7 @@ const sendFor = (
   > = recordTwentyEvents,
   policy?: ManagedPolicyDocument,
   telemetryEnv?: Parameters<typeof analyticsLayerWith>[2],
+  destination?: Parameters<typeof analyticsLayerWith>[3],
 ) =>
   Effect.gen(function* () {
     const batches: Array<ReadonlyArray<SentEvent>> = [];
@@ -158,7 +157,7 @@ const sendFor = (
         return yield* respond(request);
       }),
     );
-    const runtimeLayer = analyticsLayerWith(client, policy, telemetryEnv);
+    const runtimeLayer = analyticsLayerWith(client, policy, telemetryEnv, destination);
 
     yield* Effect.gen(function* () {
       yield* record;
@@ -215,6 +214,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+    }),
+  );
+
+  it.effect("sends nothing without a destination, even with telemetry turned on", () =>
+    Effect.gen(function* () {
+      const record = Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("test.no-destination");
+        yield* analytics.flush;
+      });
+      const batches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        record,
+        undefined,
+        { T3CODE_TELEMETRY_ENABLED: true },
+        { T3CODE_TELEMETRY_HOST: "http://localhost" },
+      ).pipe(Effect.provideService(HostProcess.Environment, {}));
+      assert.deepEqual(batches, []);
     }),
   );
 
