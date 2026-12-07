@@ -1,11 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import {
   CodexShadowHomeEntryConflictError,
@@ -376,6 +380,162 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
             "keep-local",
+          );
+        }),
+    );
+
+    it.effect(
+      "configOverlay stays usable on Windows when symlink creation is denied with EPERM",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-win-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-win-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Rules\n");
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"shared":true}\n');
+          yield* writeTextFile(path.join(sharedHome, "sessions", "rollout.jsonl"), "{}\n");
+
+          const epermFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (_from, to) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "symlink",
+                  pathOrDescriptor: to,
+                  cause: Object.assign(new Error("EPERM"), { code: "EPERM" }),
+                }),
+              ),
+          };
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          // First and second runs both succeed without symlink privileges, keeping sessions/auth isolated.
+          for (let pass = 0; pass < 2; pass += 1) {
+            yield* materializeCodexShadowHome(layout).pipe(
+              Effect.provideService(FileSystem.FileSystem, epermFs),
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+          }
+
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.4"\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Rules\n",
+          );
+          expect(yield* realFs.exists(path.join(shadowHome, "skills"))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, "plugins"))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, "sessions"))).toBe(false);
+          expect(yield* realFs.exists(path.join(shadowHome, "auth.json"))).toBe(false);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "serializes concurrent materialization and accepts racing EEXIST links for the same target",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-conc-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-conc-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          const enteredSkills = yield* Deferred.make<void>();
+          const releaseSkills = yield* Deferred.make<void>();
+          let secondEnteredEarly = false;
+          const pausedFirstFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (from, to) =>
+              Effect.gen(function* () {
+                if (to === path.join(shadowHome, "skills")) {
+                  yield* Deferred.succeed(enteredSkills, undefined);
+                  yield* Deferred.await(releaseSkills);
+                }
+                return yield* realFs.symlink(from, to);
+              }),
+          };
+          const secondFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (from, to) => {
+              secondEnteredEarly = true;
+              return realFs.symlink(from, to);
+            },
+          };
+
+          const firstFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, pausedFirstFs),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(enteredSkills);
+
+          const secondFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, secondFs),
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(secondEnteredEarly).toBe(false);
+
+          yield* Deferred.succeed(releaseSkills, undefined);
+          yield* Fiber.join(firstFiber);
+          yield* Fiber.join(secondFiber);
+
+          expect(yield* realFs.readLink(path.join(shadowHome, "skills"))).toBe(
+            path.join(sharedHome, "skills"),
+          );
+
+          // Cross-process EEXIST race for an already-created link to the same target is also idempotent.
+          const raceShadow = path.join(shadowRoot, "race-shadow");
+          const raceLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: raceShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          const racingFs: FileSystem.FileSystem = {
+            ...realFs,
+            symlink: (from, to) =>
+              realFs.symlink(from, to).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "AlreadyExists",
+                      module: "FileSystem",
+                      method: "symlink",
+                      pathOrDescriptor: to,
+                      cause: Object.assign(new Error("EEXIST"), { code: "EEXIST" }),
+                    }),
+                  ),
+                ),
+              ),
+          };
+          yield* materializeCodexShadowHome(raceLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, racingFs),
+          );
+          expect(yield* realFs.readLink(path.join(raceShadow, "skills"))).toBe(
+            path.join(sharedHome, "skills"),
           );
         }),
     );

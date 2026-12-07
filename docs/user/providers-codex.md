@@ -43,7 +43,7 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
 - **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.
-- **Separate session history**: Chats on this connection stay in a T3-managed home while still sharing config, skills, and plugins from `CODEX_HOME`, so they do not appear as unavailable in ChatGPT desktop. Existing managed chats continue seamlessly inside T3 Code; switch to **Use existing CLI** if you want chats shared with Codex CLI or ChatGPT desktop.
+- **Separate session history**: New chats on this connection stay in a T3-managed home while still sharing config, skills, and plugins from `CODEX_HOME`, so newly written chats do not appear as unavailable in ChatGPT desktop. Existing managed chats created before this change remain in the shared home and may still appear as unavailable in ChatGPT desktop—continue them in T3 Code (which recovers their context automatically), or archive those older entries in ChatGPT desktop. Switching to **Use existing CLI** enables shared cross-app history for future chats only; it does not repair previously created managed chats.
 - Disconnecting stops running threads while preserving history.
 
 ## Features and options

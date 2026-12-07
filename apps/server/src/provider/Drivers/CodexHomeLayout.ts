@@ -1,8 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows without Developer Mode needs directory junctions and file hard links.
+import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -157,6 +160,50 @@ export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, la
   return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
 }
 
+const materializationSemaphores = new Map<string, Semaphore.Semaphore>();
+
+function materializationSemaphore(platform: NodeJS.Platform, effectiveHomePath: string) {
+  const key = platform === "win32" ? effectiveHomePath.toLowerCase() : effectiveHomePath;
+  let semaphore = materializationSemaphores.get(key);
+  if (semaphore === undefined) {
+    semaphore = Semaphore.makeUnsafe(1);
+    materializationSemaphores.set(key, semaphore);
+  }
+  return semaphore;
+}
+
+const samePath = (platform: NodeJS.Platform, left: string, right: string) =>
+  platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("code" in error && typeof error.code === "string") return error.code;
+  if ("reason" in error) return errorCode(error.reason);
+  if ("cause" in error) return errorCode(error.cause);
+  return undefined;
+}
+
+function isAlreadyExistsError(error: unknown): boolean {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    typeof error.reason === "object" &&
+    error.reason !== null &&
+    "_tag" in error.reason &&
+    error.reason._tag === "AlreadyExists"
+  ) {
+    return true;
+  }
+  return errorCode(error) === "EEXIST";
+}
+
+function isPermissionDeniedError(error: PlatformError.PlatformError): boolean {
+  if (error.reason._tag === "PermissionDenied") return true;
+  const code = errorCode(error.reason.cause);
+  return code === "EPERM" || code === "EACCES";
+}
+
 const CodexShadowHomeContext = {
   sharedHomePath: Schema.String,
   effectiveHomePath: Schema.String,
@@ -166,7 +213,15 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "symlink",
+      "stat",
+      "copyFile",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -310,8 +365,10 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  readonly mode: "authOverlay" | "configOverlay";
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
   const state = yield* readLinkState({
@@ -319,22 +376,104 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "symlink",
-          path: link,
-          targetPath: target,
-          entryName: input.entryName,
-          cause,
-        }),
+  const fsError = (
+    operation: CodexShadowHomeFileSystemError["operation"],
+    errorPath: string,
+    cause: unknown,
+    targetPath?: string,
+  ) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: errorPath,
+      ...(targetPath !== undefined ? { targetPath } : {}),
+      entryName: input.entryName,
+      cause,
+    });
+
+  const verifyConcurrentLinkOrFail = (originalError: CodexShadowHomeError) =>
+    readLinkState({ ...input, linkPath: link }).pipe(
+      Effect.flatMap((concurrentState) => {
+        if (concurrentState._tag === "Symlink") {
+          const resolvedConcurrent = path.resolve(path.dirname(link), concurrentState.target);
+          if (samePath(platform, resolvedConcurrent, target)) {
+            return Effect.void;
+          }
+        }
+        return Effect.fail(originalError);
+      }),
+    );
+
+  const linkFileWithoutSymlinkPrivilege = Effect.tryPromise({
+    try: () => NodeFSP.link(target, link),
+    catch: (cause) => ({ cause }),
+  }).pipe(
+    Effect.catch(({ cause }) => {
+      if (isAlreadyExistsError(cause)) return Effect.void;
+      const code = errorCode(cause);
+      // Cross-volume links (EXDEV) fall back to copying so the overlay remains usable.
+      if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
+        return input.fileSystem
+          .copyFile(target, link)
+          .pipe(Effect.mapError((copyCause) => fsError("copyFile", link, copyCause, target)));
+      }
+      return Effect.fail(fsError("symlink", link, cause, target));
     }),
   );
 
+  const createLink: Effect.Effect<void, CodexShadowHomeError> = input.fileSystem
+    .symlink(target, link)
+    .pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => {
+          if (isAlreadyExistsError(cause)) {
+            return verifyConcurrentLinkOrFail(fsError("symlink", link, cause, target));
+          }
+          if (
+            input.mode === "configOverlay" &&
+            platform === "win32" &&
+            isPermissionDeniedError(cause)
+          ) {
+            return input.fileSystem.stat(target).pipe(
+              Effect.mapError((statCause) => fsError("stat", target, statCause)),
+              Effect.flatMap((info) =>
+                info.type === "Directory"
+                  ? Effect.tryPromise({
+                      try: () => NodeFSP.symlink(target, link, "junction"),
+                      catch: (junctionCause) => ({ junctionCause }),
+                    }).pipe(
+                      Effect.catch(({ junctionCause }) =>
+                        isAlreadyExistsError(junctionCause)
+                          ? verifyConcurrentLinkOrFail(
+                              fsError("symlink", link, junctionCause, target),
+                            )
+                          : Effect.fail(fsError("symlink", link, junctionCause, target)),
+                      ),
+                    )
+                  : linkFileWithoutSymlinkPrivilege,
+              ),
+            );
+          }
+          return Effect.fail(fsError("symlink", link, cause, target));
+        },
+      }),
+    );
+
   if (state._tag === "NotSymlink") {
+    if (input.mode === "configOverlay" && platform === "win32") {
+      const [linkStat, targetStat] = yield* Effect.all([
+        input.fileSystem
+          .stat(link)
+          .pipe(Effect.mapError((statCause) => fsError("stat", link, statCause))),
+        input.fileSystem
+          .stat(target)
+          .pipe(Effect.mapError((statCause) => fsError("stat", target, statCause))),
+      ]);
+      if (linkStat.type === "File" && targetStat.type === "File") {
+        return;
+      }
+    }
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
@@ -390,7 +529,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   }
 
   const resolvedExisting = path.resolve(path.dirname(link), state.target);
-  if (resolvedExisting !== target) {
+  if (!samePath(platform, resolvedExisting, target)) {
     yield* input.fileSystem.remove(link).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -448,11 +587,7 @@ const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSym
     if (state._tag !== "Symlink") return;
     const resolvedTarget = path.resolve(path.dirname(linkPath), state.target);
     const expectedSharedTarget = path.resolve(input.sharedHomePath, input.entryName);
-    const matchesSharedTarget =
-      platform === "win32"
-        ? resolvedTarget.toLowerCase() === expectedSharedTarget.toLowerCase()
-        : resolvedTarget === expectedSharedTarget;
-    if (!input.removePrivate && !matchesSharedTarget) return;
+    if (!input.removePrivate && !samePath(platform, resolvedTarget, expectedSharedTarget)) return;
     yield* input.fileSystem.remove(linkPath).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -484,134 +619,141 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const mode = layout.mode;
 
-  const makeDirectory = (directoryPath: string) =>
-    fileSystem.makeDirectory(directoryPath, { recursive: true }).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            operation: "makeDirectory",
-            path: directoryPath,
-            cause,
+  yield* materializationSemaphore(platform, effectiveHomePath).withPermits(1)(
+    Effect.gen(function* () {
+      const makeDirectory = (directoryPath: string) =>
+        fileSystem.makeDirectory(directoryPath, { recursive: true }).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: layout.sharedHomePath,
+                effectiveHomePath,
+                operation: "makeDirectory",
+                path: directoryPath,
+                cause,
+              }),
           }),
-      }),
-    );
+        );
 
-  const sharedDirectories =
-    mode === "configOverlay" ? CONFIG_OVERLAY_SHARED_DIRECTORIES : KNOWN_SHARED_DIRECTORIES;
+      const sharedDirectories =
+        mode === "configOverlay" ? CONFIG_OVERLAY_SHARED_DIRECTORIES : KNOWN_SHARED_DIRECTORIES;
 
-  yield* Effect.all(
-    [
-      makeDirectory(layout.sharedHomePath),
-      makeDirectory(effectiveHomePath),
-      ...sharedDirectories.map((directory) =>
-        makeDirectory(path.join(layout.sharedHomePath, directory)),
-      ),
-    ],
-    { concurrency: "unbounded" },
-  );
+      yield* Effect.all(
+        [
+          makeDirectory(layout.sharedHomePath),
+          makeDirectory(effectiveHomePath),
+          ...sharedDirectories.map((directory) =>
+            makeDirectory(path.join(layout.sharedHomePath, directory)),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
 
-  const readDirectoryEntries = (directoryPath: string) =>
-    fileSystem.readDirectory(directoryPath).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            operation: "readDirectory",
-            path: directoryPath,
-            cause,
+      const readDirectoryEntries = (directoryPath: string) =>
+        fileSystem.readDirectory(directoryPath).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: layout.sharedHomePath,
+                effectiveHomePath,
+                operation: "readDirectory",
+                path: directoryPath,
+                cause,
+              }),
           }),
-      }),
-    );
+        );
 
-  const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
-    [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
-    { concurrency: "unbounded" },
-  );
-  const entries = new Set<string>(sharedDirectories);
-  for (const entryName of sharedEntryNames) {
-    if (mode === "configOverlay") {
-      if (isConfigOverlaySharedEntry(entryName)) entries.add(entryName);
-    } else if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
-      entries.add(entryName);
-    }
-  }
-
-  yield* Effect.forEach(
-    shadowEntryNames,
-    (entryName) => {
-      if (entryName === "auth.json") return Effect.void;
-      if (mode === "configOverlay") {
-        if (entries.has(entryName)) return Effect.void;
-        return removeStaleSharedSymlink({
-          fileSystem,
-          sharedHomePath: layout.sharedHomePath,
-          effectiveHomePath,
-          entryName,
-          removePrivate: isConfigOverlayPrivateRuntimeEntry(entryName),
-        });
+      const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
+        [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
+        { concurrency: "unbounded" },
+      );
+      const entries = new Set<string>(sharedDirectories);
+      for (const entryName of sharedEntryNames) {
+        if (mode === "configOverlay") {
+          if (isConfigOverlaySharedEntry(entryName)) entries.add(entryName);
+        } else if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+          entries.add(entryName);
+        }
       }
-      return isPrivateEntryName(entryName)
-        ? removePrivateSymlink({
+
+      yield* Effect.forEach(
+        shadowEntryNames,
+        (entryName) => {
+          if (entryName === "auth.json") return Effect.void;
+          if (mode === "configOverlay") {
+            if (entries.has(entryName)) return Effect.void;
+            return removeStaleSharedSymlink({
+              fileSystem,
+              sharedHomePath: layout.sharedHomePath,
+              effectiveHomePath,
+              entryName,
+              removePrivate: isConfigOverlayPrivateRuntimeEntry(entryName),
+            });
+          }
+          return isPrivateEntryName(entryName)
+            ? removePrivateSymlink({
+                fileSystem,
+                sharedHomePath: layout.sharedHomePath,
+                effectiveHomePath,
+                entryName,
+              })
+            : Effect.void;
+        },
+        { discard: true },
+      );
+
+      yield* Effect.forEach(
+        entries,
+        (entryName) => {
+          if (isPrivateEntryName(entryName)) {
+            return Effect.void;
+          }
+          return ensureSymlink({
             fileSystem,
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,
             entryName,
-          })
-        : Effect.void;
-    },
-    { discard: true },
-  );
+            mode,
+          });
+        },
+        { discard: true },
+      );
 
-  yield* Effect.forEach(
-    entries,
-    (entryName) => {
-      if (isPrivateEntryName(entryName)) {
-        return Effect.void;
+      if (mode === "configOverlay") {
+        const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);
+        const sharedBundledExists = yield* fileSystem
+          .exists(path.join(layout.sharedHomePath, bundledEntryName))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (sharedBundledExists) {
+          yield* makeDirectory(path.join(effectiveHomePath, ".tmp"));
+          yield* ensureSymlink({
+            fileSystem,
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            entryName: bundledEntryName,
+            mode,
+          });
+        } else {
+          yield* removeStaleSharedSymlink({
+            fileSystem,
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            entryName: bundledEntryName,
+            removePrivate: false,
+          });
+        }
       }
-      return ensureSymlink({
+
+      yield* ensureShadowAuthIsPrivate({
         fileSystem,
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
-        entryName,
       });
-    },
-    { discard: true },
+    }),
   );
-
-  if (mode === "configOverlay") {
-    const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);
-    const sharedBundledExists = yield* fileSystem
-      .exists(path.join(layout.sharedHomePath, bundledEntryName))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (sharedBundledExists) {
-      yield* makeDirectory(path.join(effectiveHomePath, ".tmp"));
-      yield* ensureSymlink({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
-        entryName: bundledEntryName,
-      });
-    } else {
-      yield* removeStaleSharedSymlink({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
-        entryName: bundledEntryName,
-        removePrivate: false,
-      });
-    }
-  }
-
-  yield* ensureShadowAuthIsPrivate({
-    fileSystem,
-    sharedHomePath: layout.sharedHomePath,
-    effectiveHomePath,
-  });
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
