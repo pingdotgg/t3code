@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { trackSafePolygon, type SafePolygonSide } from "../lib/safePolygon.ts";
+import { HoverGroup } from "./HoverGroup.ts";
 
 /**
  * How the pointer's trip from a popup's trigger toward the popup goes: it `Departed` into the
@@ -54,12 +55,15 @@ export const TrackHoverIntent = Mount.makeStream(
        */
       group: Schema.NullOr(Schema.String),
       submenu: Schema.Boolean,
+      /** The popup's id in the app's HoverGroup, which holds the others while it is on its way. */
+      hoverId: Schema.NullOr(Schema.String),
     },
   },
   (node: HTMLElement, args, changes) =>
     Stream.callback<HoverIntent>((queue) =>
       Effect.gen(function* () {
         const document = node.ownerDocument;
+        const hoverGroup = yield* HoverGroup;
         let current = args;
         let stopTrip: (() => void) | null = null;
         let unblock: (() => void) | null = null;
@@ -76,10 +80,11 @@ export const TrackHoverIntent = Mount.makeStream(
           current.trigger === "" ? attrSelector("data-menu-trigger", node.id) : current.trigger;
         // Marks the popup from the pointer leaving its trigger until the verdict, for a caller that
         // must decide in the same pointer event, as a submenu's kit close request comes.
-        const setTraveling = (traveling: boolean) =>
-          traveling
-            ? node.setAttribute("data-hover-intent-traveling", "")
-            : node.removeAttribute("data-hover-intent-traveling");
+        const setTraveling = (traveling: boolean) => {
+          if (traveling) node.setAttribute("data-hover-intent-traveling", "");
+          else node.removeAttribute("data-hover-intent-traveling");
+          if (current.hoverId !== null) hoverGroup.travel(current.hoverId, traveling);
+        };
         const stop = () => {
           stopTrip?.();
           stopTrip = null;

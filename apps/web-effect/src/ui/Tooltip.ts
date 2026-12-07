@@ -1,42 +1,36 @@
-import { Mount, UiSchema, View, type Component } from "effect/ui";
+import { Command, Mount, Subscription, UiSchema, View, type Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   Tooltip as KitTooltip,
   TooltipEvents,
   TooltipProps,
-  TooltipProvider as KitTooltipProvider,
   TooltipProviderProps,
 } from "effect/ui/kit";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import { ClaimHover, TravelHover, watchHover, type HoverGroupView } from "./HoverGroup.ts";
 import { HoverIntent, TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
-import { POPUP_TYPE_RESET, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import { POPUP_TYPE_RESET, POSITIONER_SLOT, mergeClasses, withStyle } from "./internal.ts";
 
 // apps/web's tooltip.tsx look and shared-tooltip.tsx timing over ui-kit's `Tooltip`. Call sites:
 // `Tooltip.Trigger(h, { label, render: (trigger) => Button(h, { element: trigger(h.button) }) })`.
-// Wrap a toolbar or row group in `Tooltip.Provider` so a neighbour opens at once within 400ms of
-// the last one closing, as apps/web's app-wide shared tooltip does.
+// Every tooltip and hover card shares the app's HoverGroup, as apps/web's one shared tooltip.
 
 /**
- * ui-kit's `TooltipProvider`, sharing whether the pointer is on its way to one of the group's
- * tooltips: as apps/web's one shared tooltip, the others hold their opening until it gets there
- * or leaves the safe polygon, so two never show at once.
+ * A group of tooltips, kept for its call sites: the app's HoverGroup already makes every tooltip
+ * one shared popup that opens at once within 400ms of the last, so it adds nothing.
  */
 export const Provider = Html.component({
   name: "TooltipGroup",
   props: TooltipProviderProps,
   model: Schema.Struct({}),
   message: UiSchema.TaggedEnum({}),
-  shares: {
-    value: ({ collected }) => ({ traveling: collected.some((traveling) => traveling) }),
-    collects: { schema: Schema.Boolean },
-  },
   restore: false,
 }).make({
   init: () => ({}),
   update: {},
-  parts: (p) =>
-    p.child(KitTooltipProvider, { props: p.props, parts: (tooltipProvider) => tooltipProvider }),
+  parts: () => ({}),
 });
 
 export type TooltipParts = Component.Headless.Parts<typeof KitTooltip>;
@@ -133,14 +127,15 @@ const SelfProps = Schema.Struct({
 });
 
 const RootMessage = UiSchema.TaggedEnum({
-  RequestedOpenTooltip: {},
+  RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: {},
+  Claimed: { opened: Schema.Boolean },
+  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: {},
   Dismissed: {},
-  HoveredTrigger: { hovered: Schema.Boolean },
-  ChangedGroupTravel: { traveling: Schema.Boolean },
+  HoveredTrigger: { hovered: Schema.Boolean, id: Schema.String },
 });
 
 const fromHoverIntent = (intent: HoverIntent) =>
@@ -152,64 +147,80 @@ const fromHoverIntent = (intent: HoverIntent) =>
         ? RootMessage.LeftSafePolygon()
         : RootMessage.Dismissed();
 
+const claim = (id: string, delay: number) =>
+  ClaimHover.make({ id, delay }).pipe(Command.map((opened) => RootMessage.Claimed({ opened })));
+
+const changedHover = (view: HoverGroupView) => RootMessage.ChangedHover(view);
+
+const travel = (id: string, traveling: boolean) => TravelHover.make({ id, traveling });
+
 /**
- * ui-kit's `Tooltip` with apps/web's hover intent, for a consumer that owns `open`. Once the
- * pointer leaves the trigger of the open tooltip it is on its way (`traveling`) until
- * TrackHoverIntent's verdict: the kit's closes wait, leaving the safe polygon closes it, and the
- * group's other tooltips hold (`held`) their opening until the trip ends.
+ * ui-kit's `Tooltip` as one HoverGroup popup, for a consumer that owns `open`: it opens after
+ * `delay` unless the popup is warm, waits while the pointer heads to another, and holds the kit's
+ * closes on its own way out (`traveling`) until TrackHoverIntent's verdict.
  */
 export const Root = Html.component({
   name: "HoverIntentTooltip",
   props: TooltipProps,
   model: Schema.Struct({
+    self: Schema.NullOr(Schema.String),
     traveling: Schema.Boolean,
     hovered: Schema.Boolean,
-    held: Schema.Boolean,
+    waiting: Schema.Boolean,
+    replaced: Schema.Boolean,
   }),
   message: RootMessage,
   events: TooltipEvents,
-  reads: {
-    group: {
-      owner: Provider,
-      optional: true,
-      report: (model, props) => props.open && model.traveling,
-      onChange: ({ traveling }) => RootMessage.ChangedGroupTravel({ traveling }),
-    },
-  },
   restore: false,
 }).make({
-  init: () => ({ traveling: false, hovered: false, held: false }),
+  init: () => ({ self: null, traveling: false, hovered: false, waiting: false, replaced: false }),
   update: {
-    RequestedOpenTooltip: ($) =>
-      !$.model.traveling && $.reads.group?.traveling === true
-        ? $.evolve({ held: true })
-        : $.evolve({ traveling: false, held: false }).emit(TooltipEvents.RequestedOpen()),
+    RequestedOpenTooltip: ($, { id }) =>
+      $.props.open || $.props.disabled === true
+        ? $.model
+        : $.evolve({ self: id }).run(claim(id, $.model.hovered ? ($.props.delay ?? 600) : 0)),
+    Claimed: ($, { opened }) =>
+      !opened
+        ? $.evolve({ waiting: true })
+        : $.props.disabled === true
+          ? $.model
+          : $.evolve({ waiting: false, replaced: false }).emit(TooltipEvents.RequestedOpen()),
     RequestedCloseTooltip: ($) =>
       $.props.open && $.model.traveling
         ? $.model
-        : $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose()),
-    // Leaving the trigger of an open tooltip starts the trip at once, so a close the group sends
-    // in the same pointer event waits for the verdict.
-    HoveredTrigger: ($, { hovered }) =>
-      $.evolve(
-        hovered
-          ? { hovered }
-          : { hovered, held: false, ...($.props.open ? { traveling: true } : {}) },
-      ),
-    // The pointer set off toward another tooltip of the group, whose news can come after this one
-    // opened in the same pointer event: it closes and waits again. Once that trip ends, it opens.
-    ChangedGroupTravel: ($, { traveling }) =>
-      traveling
-        ? $.props.open && !$.model.traveling
-          ? $.evolve({ held: $.model.hovered }).emit(TooltipEvents.RequestedClose())
-          : $.model
-        : !$.model.held
-          ? $.model
-          : $.model.hovered && $.props.disabled !== true
-            ? $.evolve({ held: false }).emit(TooltipEvents.RequestedOpen())
-            : $.evolve({ held: false }),
-    DepartedTrigger: ($) => ($.props.open ? $.evolve({ traveling: true }) : $.model),
-    ReachedPopup: ($) => $.evolve({ traveling: false }),
+        : $.evolve({ traveling: false })
+            .run(Command.interrupt(ClaimHover))
+            .emit(TooltipEvents.RequestedClose()),
+    // Leaving the trigger of an open tooltip starts the trip at once, so a close the kit sends in
+    // the same pointer event waits for the verdict.
+    HoveredTrigger: ($, { hovered, id }) =>
+      hovered
+        ? $.evolve({ hovered, self: id })
+        : $.props.open
+          ? $.evolve({ hovered, waiting: false, traveling: true }).run(travel(id, true))
+          : $.evolve({ hovered, waiting: false }).run(Command.interrupt(ClaimHover)),
+    // Another popup took over: this one closes, and waits for its turn while still hovered. A
+    // waiting one opens once the shared popup is free.
+    ChangedHover: ($, { replaced, held }) =>
+      $.props.open && replaced
+        ? $.evolve({ traveling: false, waiting: $.model.hovered, replaced: true }).emit(
+            TooltipEvents.RequestedClose(),
+          )
+        : $.model.waiting && !replaced && !held && $.model.self !== null
+          ? $.model.hovered
+            ? $.run(claim($.model.self, 0))
+            : $.evolve({ waiting: false })
+          : $.model,
+    DepartedTrigger: ($) =>
+      !$.props.open
+        ? $.model
+        : $.model.self === null
+          ? $.evolve({ traveling: true })
+          : $.evolve({ traveling: true }).run(travel($.model.self, true)),
+    ReachedPopup: ($) =>
+      $.model.self === null
+        ? $.evolve({ traveling: false })
+        : $.evolve({ traveling: false }).run(travel($.model.self, false)),
     LeftSafePolygon: ($) =>
       $.model.traveling
         ? $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose())
@@ -220,16 +231,37 @@ export const Root = Html.component({
         ? $.evolve({ traveling: false }).emit(TooltipEvents.RequestedClose())
         : $.model,
   },
-  parts: (p) => {
+  // Only a tooltip that shows or waits listens, each to its own view of the shared popup.
+  subscriptions: ({ model, props }) =>
+    model.self === null || !(props.open || model.waiting)
+      ? []
+      : [
+          Subscription.make("hover-group", [model.self, props.open] as const, ([id, showing]) =>
+            watchHover(id, showing).pipe(Stream.map(changedHover)),
+          ),
+        ],
+  parts: (p, model) => {
     const tripId = p.id("hover-intent");
+    // A popup another one took over goes at once, as apps/web's one popup moves to the next.
+    const handOff = p.part("div", (b, replaced: boolean) =>
+      replaced
+        ? b.forward((node) =>
+            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
+          )
+        : b,
+    );
     const markTrigger = p.part(["button", "a"], (b) =>
       b
         .attr("data-hover-intent-trigger", tripId)
         .on("pointerenter", ({ pointerType }) =>
-          pointerType === "touch" ? undefined : RootMessage.HoveredTrigger({ hovered: true }),
+          pointerType === "touch"
+            ? undefined
+            : RootMessage.HoveredTrigger({ hovered: true, id: tripId }),
         )
         .on("pointerleave", ({ pointerType }) =>
-          pointerType === "touch" ? undefined : RootMessage.HoveredTrigger({ hovered: false }),
+          pointerType === "touch"
+            ? undefined
+            : RootMessage.HoveredTrigger({ hovered: false, id: tripId }),
         ),
     );
     const trackTrip = p.part("div", (b) =>
@@ -238,13 +270,15 @@ export const Root = Html.component({
           trigger: attrSelector("data-hover-intent-trigger", tripId),
           group: null,
           submenu: false,
+          hoverId: tripId,
         }).pipe(Mount.map(fromHoverIntent)),
       ),
     );
     return p.child(KitTooltip, {
-      props: p.props,
+      // The HoverGroup times the opening, so the kit asks at once.
+      props: { ...p.props, delay: 0 },
       onEmit: {
-        RequestedOpen: () => RootMessage.RequestedOpenTooltip(),
+        RequestedOpen: () => RootMessage.RequestedOpenTooltip({ id: tripId }),
         RequestedClose: () => RootMessage.RequestedCloseTooltip(),
       },
       parts: (tooltip) => ({
@@ -255,7 +289,9 @@ export const Root = Html.component({
             tooltip.trigger(markTrigger(builder)),
         ),
         popup: View.wrapPart(tooltip.popup, <B extends View.PartTarget<"div">>(builder: B) =>
-          tooltip.open ? trackTrip(tooltip.popup(builder)) : tooltip.popup(builder),
+          tooltip.open
+            ? trackTrip(tooltip.popup(builder))
+            : handOff(tooltip.popup(builder), model.replaced),
         ),
       }),
     });

@@ -1192,8 +1192,8 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ issueStates: (known) => ({ ...known, ...states }) }),
     PressedLinkedItemsBadge: ($, { thread }) =>
       $.evolve({ previewThread: null }).emit(SidebarEvents.RequestedShowLinkedItems({ thread })),
-    HoveredLinkBadge: ($, { hovered }) =>
-      $.evolve({ badgeHovered: hovered, ...(hovered ? { previewThread: null } : {}) }),
+    // The badge's tooltip takes the shared HoverGroup popup from the row's card, and gives it back.
+    HoveredLinkBadge: ($, { hovered }) => $.evolve({ badgeHovered: hovered }),
     RequestedOpenThreadPreview: ($, { thread }) =>
       $.model.dragging !== null ||
       $.model.menu !== null ||

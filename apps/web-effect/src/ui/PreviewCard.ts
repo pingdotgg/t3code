@@ -1,4 +1,4 @@
-import { Component, Mount, UiSchema, View } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema, View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   PreviewCard as KitPreviewCard,
@@ -9,17 +9,36 @@ import {
   PreviewCardTrigger as KitPreviewCardTrigger,
 } from "effect/ui/kit";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import {
+  ClaimHover,
+  IsHovered,
+  TravelHover,
+  watchHover,
+  type HoverGroupView,
+} from "./HoverGroup.ts";
 import { HoverIntent, TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
-import { ANCHOR_HIDDEN, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import { ANCHOR_HIDDEN, POSITIONER_SLOT, mergeClasses, withStyle } from "./internal.ts";
 
 // apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
 // its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
 
 const RootMessage = UiSchema.TaggedEnum({
-  RequestedOpenCard: { triggerId: Schema.NullOr(Schema.String), reason: PreviewCardOpenReason },
+  RequestedOpenCard: {
+    triggerId: Schema.NullOr(Schema.String),
+    reason: PreviewCardOpenReason,
+    id: Schema.String,
+  },
   RequestedCloseCard: { reason: PreviewCardDismissReason },
   SettledCard: { open: Schema.Boolean },
+  Claimed: {
+    opened: Schema.Boolean,
+    triggerId: Schema.NullOr(Schema.String),
+    reason: PreviewCardOpenReason,
+  },
+  ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean },
+  FoundHovered: { triggerId: Schema.String, hovered: Schema.Boolean },
   DepartedTrigger: {},
   ReachedPopup: {},
   LeftSafePolygon: { over: Schema.NullOr(Schema.String) },
@@ -35,45 +54,104 @@ const fromHoverIntent = (intent: HoverIntent) =>
         ? RootMessage.LeftSafePolygon({ over: intent.over })
         : Component.noop;
 
+const claim = (id: string, triggerId: string | null, reason: PreviewCardOpenReason) =>
+  ClaimHover.make({ id, delay: 0 }).pipe(
+    Command.map((opened) => RootMessage.Claimed({ opened, triggerId, reason })),
+  );
+
+const changedHover = (view: HoverGroupView) => RootMessage.ChangedHover(view);
+
 /**
- * ui-kit's `PreviewCard` with apps/web's hover intent: once the pointer leaves the card's trigger
- * (`onTrigger`), TrackHoverIntent's verdict decides. On its way (`traveling`), crossed triggers
- * and the kit's hover closes wait; leaving the polygon hands the card over or closes it.
+ * ui-kit's `PreviewCard` as one HoverGroup popup, as apps/web's hover cards share its tooltip: it
+ * opens by claiming the popup, and a row it gave up while hovered (`waiting`) gets it back. After
+ * the pointer leaves the trigger, TrackHoverIntent's verdict decides who has the card next.
  */
 export const Root = Html.component({
   name: "HoverIntentPreviewCard",
   props: PreviewCardProps,
-  model: Schema.Struct({ onTrigger: Schema.Boolean, traveling: Schema.Boolean }),
+  model: Schema.Struct({
+    self: Schema.NullOr(Schema.String),
+    onTrigger: Schema.Boolean,
+    traveling: Schema.Boolean,
+    waiting: Schema.NullOr(Schema.String),
+    replaced: Schema.Boolean,
+  }),
   message: RootMessage,
   events: PreviewCardEvents,
   restore: false,
 }).make({
-  init: () => ({ onTrigger: false, traveling: false }),
+  init: () => ({ self: null, onTrigger: false, traveling: false, waiting: null, replaced: false }),
   update: {
     // A hover that switches triggers arrives in the same pointer event that leaves the old one,
     // before the verdict on that leave: the verdict hands the card over instead.
-    RequestedOpenCard: ($, { triggerId, reason }) =>
-      $.props.open &&
-      reason === "trigger-hover" &&
-      triggerId !== ($.props.triggerId ?? null) &&
-      ($.model.onTrigger || $.model.traveling)
-        ? $.model
-        : $.evolve({ onTrigger: reason === "trigger-hover", traveling: false }).emit(
-            PreviewCardEvents.RequestedOpen({ triggerId, reason }),
-          ),
+    RequestedOpenCard: ($, { triggerId, reason, id }) =>
+      !$.props.open
+        ? $.evolve({ self: id }).run(claim(id, triggerId, reason))
+        : reason === "trigger-hover" &&
+            triggerId !== ($.props.triggerId ?? null) &&
+            ($.model.onTrigger || $.model.traveling)
+          ? $.model
+          : $.evolve({ onTrigger: reason === "trigger-hover", traveling: false }).emit(
+              PreviewCardEvents.RequestedOpen({ triggerId, reason }),
+            ),
+    Claimed: ($, { opened, triggerId, reason }) =>
+      opened
+        ? $.evolve({
+            onTrigger: reason === "trigger-hover",
+            traveling: false,
+            waiting: null,
+            replaced: false,
+          }).emit(PreviewCardEvents.RequestedOpen({ triggerId, reason }))
+        : $.evolve({ waiting: triggerId }),
     RequestedCloseCard: ($, { reason }) =>
       $.props.open && ($.model.onTrigger || $.model.traveling) && reason === "trigger-hover"
         ? $.model
-        : $.evolve({ onTrigger: false, traveling: false }).emit(
-            PreviewCardEvents.RequestedClose({ reason }),
-          ),
+        : $.evolve({ onTrigger: false, traveling: false })
+            .run(Command.interrupt(ClaimHover))
+            .emit(PreviewCardEvents.RequestedClose({ reason })),
     SettledCard: ($, { open }) =>
       $.evolve(open ? {} : { onTrigger: false, traveling: false }).emit(
         PreviewCardEvents.Settled({ open }),
       ),
+    // Another popup took over: the card closes, keeping its row's turn. Once the shared popup is
+    // free, a row still under the pointer gets the card back, as apps/web's hovered ancestor does.
+    ChangedHover: ($, { replaced, held }) =>
+      $.props.open && replaced
+        ? $.evolve({
+            onTrigger: false,
+            traveling: false,
+            waiting: $.props.triggerId ?? null,
+            replaced: true,
+          }).emit(PreviewCardEvents.RequestedClose({ reason: "trigger-hover" }))
+        : $.model.waiting !== null && !replaced && !held
+          ? $.run(
+              IsHovered.make({ id: $.model.waiting }).pipe(
+                Command.map((hovered) =>
+                  RootMessage.FoundHovered({ triggerId: $.model.waiting ?? "", hovered }),
+                ),
+              ),
+            )
+          : $.model,
+    FoundHovered: ($, { triggerId, hovered }) =>
+      $.model.waiting !== triggerId || $.props.open
+        ? $.model
+        : !hovered || $.model.self === null
+          ? $.evolve({ waiting: null })
+          : $.run(claim($.model.self, triggerId, "trigger-hover")),
     DepartedTrigger: ($) =>
-      $.props.open ? $.evolve({ onTrigger: false, traveling: true }) : $.model,
-    ReachedPopup: ($) => $.evolve({ onTrigger: false, traveling: false }),
+      !$.props.open
+        ? $.model
+        : $.model.self === null
+          ? $.evolve({ onTrigger: false, traveling: true })
+          : $.evolve({ onTrigger: false, traveling: true }).run(
+              TravelHover.make({ id: $.model.self, traveling: true }),
+            ),
+    ReachedPopup: ($) =>
+      $.model.self === null
+        ? $.evolve({ onTrigger: false, traveling: false })
+        : $.evolve({ onTrigger: false, traveling: false }).run(
+            TravelHover.make({ id: $.model.self, traveling: false }),
+          ),
     LeftSafePolygon: ($, { over }) => {
       if (!$.props.open || !($.model.onTrigger || $.model.traveling)) return $.model;
       const left = $.evolve({ onTrigger: over !== null, traveling: false });
@@ -86,13 +164,32 @@ export const Root = Html.component({
             );
     },
   },
-  parts: (p) => {
+  // Only a card that shows or waits listens, to its own view of the shared popup.
+  subscriptions: ({ model, props }) =>
+    model.self === null || !(props.open || model.waiting !== null)
+      ? []
+      : [
+          Subscription.make("hover-group", [model.self, props.open] as const, ([id, showing]) =>
+            watchHover(id, showing).pipe(Stream.map(changedHover)),
+          ),
+        ],
+  parts: (p, model) => {
+    const hoverId = p.id("hover-intent");
+    // A card another popup took over goes at once, as apps/web's one popup moves to the next.
+    const handOff = p.part("div", (b, replaced: boolean) =>
+      replaced
+        ? b.forward((node) =>
+            node.attr("style", withStyle(node.elementAttrs.style, "transition:none")),
+          )
+        : b,
+    );
     const trackTrip = p.part("div", (b, trigger: string) =>
       b.onMount(
         TrackHoverIntent({
           trigger: attrSelector("id", trigger),
           group: "data-preview-card-trigger",
           submenu: false,
+          hoverId,
         }).pipe(Mount.map(fromHoverIntent)),
       ),
     );
@@ -100,7 +197,7 @@ export const Root = Html.component({
       props: p.props,
       onEmit: {
         RequestedOpen: ({ triggerId, reason }) =>
-          RootMessage.RequestedOpenCard({ triggerId, reason }),
+          RootMessage.RequestedOpenCard({ triggerId, reason, id: hoverId }),
         RequestedClose: ({ reason }) => RootMessage.RequestedCloseCard({ reason }),
         Settled: ({ open }) => RootMessage.SettledCard({ open }),
       },
@@ -110,7 +207,7 @@ export const Root = Html.component({
           ...previewCard,
           popup: View.wrapPart(previewCard.popup, <B extends View.PartTarget<"div">>(builder: B) =>
             active === null
-              ? previewCard.popup(builder)
+              ? handOff(previewCard.popup(builder), model.replaced)
               : trackTrip(previewCard.popup(builder), active),
           ),
         };

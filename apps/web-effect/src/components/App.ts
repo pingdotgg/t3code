@@ -142,6 +142,7 @@ import * as PromptsSent from "../services/PromptsSent.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
+import { HoverGroup } from "../ui/HoverGroup.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
@@ -1749,6 +1750,7 @@ export const App = AppNoDeps.pipe(Component.provide(Layers.layer));
 
 /**
  * What the host provides above the mount. App reads shared Atoms on its first render, before its
- * own Layers are ready, so the registry the services share can't live in the domain Layer.
+ * own Layers are ready, so the registry the services share can't live in the domain Layer. The
+ * HoverGroup makes every tooltip and hover card in the app one shared popup.
  */
-export const appHostLayer = AtomRegistry.layer;
+export const appHostLayer = Layer.mergeAll(AtomRegistry.layer, HoverGroup.layer);

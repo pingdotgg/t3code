@@ -286,3 +286,146 @@ it.live("a press outside closes a tooltip while the pointer is on its way to it"
     });
   }),
 );
+
+/** Popups a user can see, a fading one included. */
+const shownPopups = () =>
+  [
+    ...document.querySelectorAll('[data-slot="tooltip-popup"], [data-slot="preview-card-popup"]'),
+  ].filter((popup) => popup.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    .length;
+
+// Two tooltips with no group between them, as the subagent links of a timeline row.
+const Ungrouped = Html.component({
+  name: "Ungrouped",
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) =>
+    h.div.class("flex gap-8 p-16").children(
+      Tooltip.Trigger(h, {
+        key: "first",
+        label: "First details",
+        render: (trigger) => trigger(h.button.class("h-10 px-3")).children("First"),
+      }),
+      Tooltip.Trigger(h, {
+        key: "second",
+        label: "Second details",
+        render: (trigger) => trigger(h.button.class("h-10 px-3")).children("Second"),
+      }),
+    ),
+});
+
+it.live("two ungrouped tooltips never show at once, and the next opens at once", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(Ungrouped, {}, container));
+    yield* step(async () => {
+      // Keyboard focus holds the first open while the pointer goes to the second.
+      await userEvent.tab();
+      await expect.poll(() => openPopupWith("First details")).toBe(true);
+      const second = rectOf("Second");
+      const both = await paintedWhile(
+        () => shownPopups() > 1,
+        async () => {
+          await commands.movePointer(second.left + 8, second.top + second.height / 2, 3);
+          // apps/web's shared popup is open, so the next shows without the hover delay.
+          await expect.poll(() => openPopupWith("Second details"), { timeout: 300 }).toBe(true);
+        },
+      );
+      expect(both).toBe(false);
+      expect(openPopupWith("First details")).toBe(false);
+    });
+  }),
+);
+
+const RowMessage = UiSchema.TaggedEnum({
+  RequestedOpenCard: { triggerId: Schema.NullOr(Schema.String) },
+  RequestedCloseCard: {},
+});
+
+// The sidebar's thread row: a hover card for the whole row, and a badge with its own tooltip.
+const BadgeRow = Html.component({
+  name: "BadgeRow",
+  model: Schema.Struct({ open: Schema.Boolean, triggerId: Schema.NullOr(Schema.String) }),
+  message: RowMessage,
+}).make({
+  init: () => ({ open: false, triggerId: null }),
+  update: {
+    RequestedOpenCard: ($, { triggerId }) => $.evolve({ open: true, triggerId }),
+    RequestedCloseCard: ($) => $.evolve({ open: false }),
+  },
+  view: (h, model) =>
+    h.div.class("p-2").children(
+      PreviewCard.TriggerOn(
+        h.div
+          .attr("id", "thread-row")
+          .class("flex h-12 w-72 items-center justify-between px-2")
+          .children(
+            h.span.children("Thread title"),
+            Tooltip.Trigger(h, {
+              key: "badge",
+              side: "right",
+              align: "start",
+              sideOffset: 0,
+              variant: "glass",
+              label: "Linked pull requests",
+              render: (trigger) => trigger(h.button.class("h-8 px-2")).children("PR"),
+            }),
+          ),
+        { open: model.open, popupId: "row-card", delay: 600, closeDelay: 200 },
+      ),
+      PreviewCard.Root(h, {
+        key: "card",
+        props: {
+          open: model.open,
+          triggerId: model.triggerId,
+          id: "row-card",
+          side: "right",
+          align: "start",
+          sideOffset: 14,
+        },
+        onEmit: (event) =>
+          event._tag === "RequestedOpen"
+            ? RowMessage.RequestedOpenCard({ triggerId: event.triggerId })
+            : event._tag === "RequestedClose"
+              ? RowMessage.RequestedCloseCard()
+              : undefined,
+        view: (previewCard) =>
+          h.div
+            .class("contents")
+            .children(
+              PreviewCard.Content(h, previewCard, { children: [h.div.children("Thread card")] }),
+            ),
+      }),
+    ),
+});
+
+it.live("a row's hover card and its badge tooltip hand off as one shared popup", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(BadgeRow, {}, container));
+    yield* step(async () => {
+      const cardShows = () => document.body.textContent?.includes("Thread card") === true;
+      const title = rectOf("Thread title");
+      await commands.movePointer(title.left + 4, title.top + title.height / 2, 1);
+      await expect.poll(cardShows).toBe(true);
+      const badge = rectOf("PR");
+      const both = await paintedWhile(
+        () => shownPopups() > 1,
+        async () => {
+          // Onto the badge: its tooltip takes the shared popup at once, and the card goes.
+          await commands.movePointer(badge.left + 4, badge.top + badge.height / 2, 2);
+          await expect
+            .poll(() => openPopupWith("Linked pull requests"), { timeout: 300 })
+            .toBe(true);
+          await expect.poll(cardShows).toBe(false);
+          // Back onto the row: the card comes back at once, as apps/web's hovered row does.
+          await commands.movePointer(title.left + 4, title.top + title.height / 2, 2);
+          await expect.poll(cardShows, { timeout: 400 }).toBe(true);
+        },
+      );
+      expect(both).toBe(false);
+      expect(openPopupWith("Linked pull requests")).toBe(false);
+    });
+  }),
+);

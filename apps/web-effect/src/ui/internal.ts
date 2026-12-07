@@ -32,3 +32,9 @@ export const mergeClasses = (...tokens: ReadonlyArray<ClassToken>): string =>
 
 /** apps/web's popover and menu popups sit 4px from their trigger; the kit defaults to 0. */
 export const POPUP_SIDE_OFFSET = 4;
+
+/** `own` after a consumer's inline style, as the kit adds its own. */
+export const withStyle = (consumer: unknown, own: string): string =>
+  typeof consumer !== "string" || consumer.trim() === ""
+    ? own
+    : `${consumer.replace(/;\s*$/, "")};${own}`;

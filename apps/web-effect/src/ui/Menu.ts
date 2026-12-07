@@ -63,7 +63,12 @@ export const Root = <Msg, RV = never, RF = never>(
     document.querySelector(
       `${attrSelector("data-hover-intent-submenu", submenuKey)}[data-hover-intent-traveling]`,
     ) !== null;
-  const closeOnLeave = TrackHoverIntent({ trigger: "", group: null, submenu: true }).pipe(
+  const closeOnLeave = TrackHoverIntent({
+    trigger: "",
+    group: null,
+    submenu: true,
+    hoverId: null,
+  }).pipe(
     Mount.map((intent) =>
       intent._tag === "Left"
         ? (emit(MenuEvents.RequestedClose({ reason: "trigger-hover" })) ?? Component.noop)
