@@ -883,6 +883,9 @@ function ReviewVerdictEvent({
 const timelineScrollTopByScopeKey = new Map<string, number>();
 // Opened and closed conversations, by row key: their height decides where a scroll position lands.
 const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+// Session-wide, so a link clicked after a remount never reuses a key whose closed state was saved.
+let linkCount = 0;
+const nextLinkCount = () => ++linkCount;
 
 export function PullRequestTimelineTab({
   revealUrl,
@@ -916,13 +919,13 @@ export function PullRequestTimelineTab({
   const revealAnchor = location?.kind === "timeline" ? location.anchor : null;
   // The linked item stays marked and open after it is shown, until another link replaces it.
   const [linked, setLinked] = useState<{ readonly anchor: string; readonly count: number } | null>(
-    () => (revealAnchor === null ? null : { anchor: revealAnchor, count: 1 }),
+    () => (revealAnchor === null ? null : { anchor: revealAnchor, count: nextLinkCount() }),
   );
   const [seenRevealUrl, setSeenRevealUrl] = useState(revealUrl);
   if (revealUrl !== seenRevealUrl) {
     setSeenRevealUrl(revealUrl);
     // Each click remounts the linked row, so it opens again even after the user closed it.
-    if (revealAnchor !== null) setLinked({ anchor: revealAnchor, count: (linked?.count ?? 0) + 1 });
+    if (revealAnchor !== null) setLinked({ anchor: revealAnchor, count: nextLinkCount() });
   }
   const anchor = linked
     ? resolvePullRequestReviewAnchor(linked.anchor, detail.comments, detail.reviewThreads)
@@ -955,9 +958,9 @@ export function PullRequestTimelineTab({
   const viewKey = `${environmentId}:${detail.url}:${order}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
-  const rowMatches = (row: PullRequestTimelineRow) =>
-    row.kind === "comments" ? row.events.some(matches) : matches(row.event);
-  const targetIndex = rows.findIndex(rowMatches);
+  const targetIndex = rows.findIndex((row) =>
+    row.kind === "comments" ? row.events.some(matches) : matches(row.event),
+  );
   const stopHolding = useRef<(() => void) | null>(null);
   const reveal = useEffectEvent(() => {
     const list = listRef.current;
@@ -1011,11 +1014,7 @@ export function PullRequestTimelineTab({
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {
-      // A link being revealed opens its row even if a closed Timeline left it collapsed.
-      saved:
-        revealUrl !== undefined && rowMatches(row)
-          ? undefined
-          : timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
       onChange: (open) => {
         const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
         timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
