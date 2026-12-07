@@ -1,4 +1,4 @@
-import { Command, Component, Mount, type Renderer, UiSchema } from "effect/ui";
+import { Command, Component, type Renderer, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
@@ -738,20 +738,14 @@ export const BinaryPreviewNoDeps = Html.component({
               h.div
                 .key(`text:${path}`)
                 .attr("aria-label", m(msg("File contents")))
-                .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
-                .children(
-                  h.div.onMount(
-                    RenderPierreFile({
-                      fileName: path,
-                      contents: view.text,
-                      theme: props.theme,
-                      wrap: false,
-                      query: "",
-                      activeMatch: 0,
-                      revealLine: 0,
-                      commentable: false,
-                    }).pipe(Mount.map(() => Component.noop)),
-                  ),
+                .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none")
+                .onMount(
+                  RenderPierreFile({
+                    fileName: path,
+                    contents: view.text,
+                    theme: props.theme,
+                    wrap: false,
+                  }),
                 ),
             ];
 

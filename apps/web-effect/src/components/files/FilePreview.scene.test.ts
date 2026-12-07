@@ -311,10 +311,6 @@ it.effect("a CSV the server cannot read as text switches table and source with o
           contents: "Name,Role\n张三,Engineer\n",
           theme: "dark",
           wrap: true,
-          query: "",
-          activeMatch: 0,
-          revealLine: 0,
-          commentable: false,
         }),
       );
   }),

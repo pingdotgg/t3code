@@ -194,10 +194,6 @@ it.effect(
           contents: "const b = 2;",
           theme: "dark",
           wrap: false,
-          query: "",
-          activeMatch: 0,
-          revealLine: 0,
-          commentable: false,
         }),
       );
     }).pipe(

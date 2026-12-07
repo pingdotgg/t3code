@@ -1,6 +1,5 @@
 import type { PreviewAnnotationContextRecord, TerminalContextRecord } from "@t3tools/contracts";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural, type M } from "gt-i18n";
 import { Terminal } from "lucide";
@@ -153,23 +152,20 @@ const reviewDetails = (
         }),
       comment.diff.trim().length > 0 &&
         h.div
-          .class(
-            "t3-pierre-file flex h-64 min-h-0 flex-col overflow-auto rounded-md border border-border",
-          )
+          .class("flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border")
           .children(
             // apps/web's ReadOnlySourcePreview, named so the lines highlight in the file's language.
-            h.div.key(`review-source:${theme}`).onMount(
-              RenderPierreFile({
-                fileName: `review.${comment.fenceLanguage ?? "diff"}`,
-                contents: comment.diff,
-                theme,
-                wrap: false,
-                query: "",
-                activeMatch: 0,
-                revealLine: 0,
-                commentable: false,
-              }).pipe(Mount.map(() => Component.noop)),
-            ),
+            h.div
+              .key("review-source")
+              .class("t3-pierre-file min-h-0 flex-1 overflow-auto outline-none")
+              .onMount(
+                RenderPierreFile({
+                  fileName: `review.${comment.fenceLanguage ?? "diff"}`,
+                  contents: comment.diff,
+                  theme,
+                  wrap: false,
+                }),
+              ),
           ),
     );
 };

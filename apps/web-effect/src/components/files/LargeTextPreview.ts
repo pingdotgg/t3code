@@ -96,6 +96,13 @@ const estimatedLines = (preview: string, sizeBytes: number) =>
   ((countLineBreaks(preview) + 1) / Math.max(1, new TextEncoder().encode(preview).length)) *
   sizeBytes;
 
+/**
+ * apps/web's rule: highlight every line of a file estimated within Pierre's limit, and none of a
+ * longer one. Deciding from the full text would highlight the preview, then drop it on arrival.
+ */
+export const highlightLimit = (preview: string, sizeBytes: number) =>
+  estimatedLines(preview, sizeBytes) <= HIGHLIGHT_MAX_LINES ? Number.POSITIVE_INFINITY : 0;
+
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
@@ -323,11 +330,7 @@ const LargeTextPreviewNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const plain =
-      $.props.delimiter !== null ||
-      $.props.sizeBytes > FULL_TEXT_MAX_BYTES ||
-      ($.props.markdownCwd === null &&
-        estimatedLines($.props.preview, $.props.sizeBytes) > HIGHLIGHT_MAX_LINES);
+    const plain = $.props.delimiter !== null || $.props.sizeBytes > FULL_TEXT_MAX_BYTES;
     const model = $.set({
       plain,
       text: "",
@@ -381,23 +384,19 @@ const LargeTextPreviewNoDeps = Html.component({
       );
     }
     if (!model.plain) {
+      // Not keyed on the text: a file that grows or finishes downloading keeps its view and scroll.
       return h.div
         .attr("aria-label", m(msg("File contents")))
         .key(`large:${props.url}`)
-        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
-        .children(
-          h.div.onMount(
-            RenderPierreFile({
-              fileName: props.name,
-              contents: shownText(model, props.preview),
-              theme: props.theme,
-              wrap: props.wrap,
-              query: "",
-              activeMatch: 0,
-              revealLine: 0,
-              commentable: false,
-            }).pipe(Mount.map(() => LargeTextPreviewMessage.FinishedText())),
-          ),
+        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none")
+        .onMount(
+          RenderPierreFile({
+            fileName: props.name,
+            contents: shownText(model, props.preview),
+            theme: props.theme,
+            wrap: props.wrap,
+            tokenizeMaxLength: highlightLimit(props.preview, props.sizeBytes),
+          }),
         );
     }
     const allowLargeFile = model.loadAnyway || props.isLocalFile === true;

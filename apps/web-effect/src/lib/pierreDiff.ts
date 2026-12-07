@@ -1,8 +1,9 @@
 import { Component, Mount } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type {
+  CodeViewItem,
+  CodeViewOptions,
   DiffsTheme,
-  File,
   FileDiff,
   FileDiffMetadata,
   FileDiffOptions,
@@ -459,11 +460,6 @@ export const DIFF_SURFACE_CSS = `
     transition: none;
   }
 }
-`;
-
-export const FIND_CSS = `
-  ::highlight(t3-find) { background-color: color-mix(in srgb, #facc15 35%, transparent); }
-  ::highlight(t3-find-active) { background-color: color-mix(in srgb, #f97316 60%, transparent); }
 `;
 
 export const toLineRange = (range: {
@@ -930,44 +926,19 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
 export const COMMENT_ANNOTATION_ATTRIBUTE = "data-diff-comment-annotation";
 const COMMENT_ANNOTATION_SELECTOR = `[${COMMENT_ANNOTATION_ATTRIBUTE}]`;
 
-export function collectLineMatches(
-  root: ParentNode,
-  query: string,
-): ReadonlyArray<{ readonly range: Range; readonly line: Element }> {
-  const needle = query.toLowerCase();
-  if (needle.length === 0) return [];
-  const matches: Array<{ readonly range: Range; readonly line: Element }> = [];
-  for (const line of root.querySelectorAll("[data-content] [data-line]")) {
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    const nodes: Array<{ readonly node: Text; readonly start: number }> = [];
-    let text = "";
-    for (let current = walker.nextNode(); current; current = walker.nextNode()) {
-      nodes.push({ node: current as Text, start: text.length });
-      text += current.nodeValue ?? "";
-    }
-    const haystack = text.toLowerCase();
-    let from = haystack.indexOf(needle);
-    while (from !== -1) {
-      const to = from + needle.length;
-      const startNode = nodes.findLast((entry) => entry.start <= from);
-      const endNode = nodes.findLast((entry) => entry.start < to);
-      if (startNode && endNode) {
-        const range = document.createRange();
-        range.setStart(startNode.node, from - startNode.start);
-        range.setEnd(endNode.node, to - endNode.start);
-        matches.push({ range, line });
-      }
-      from = haystack.indexOf(needle, to);
-    }
-  }
-  return matches;
+// A preview appears at once, as the editable view does, instead of fading in as a diff mounts.
+const READ_ONLY_SOURCE_CSS = `${DIFF_SURFACE_CSS}
+[data-file] {
+  transition: none;
 }
+`;
 
 /**
- * Renders a workspace file with syntax highlighting, marks find matches and
- * scrolls to the active match or a revealed line. Emits gutter comment ranges.
+ * apps/web's ReadOnlySourcePreview: a whole file in Pierre's virtualised CodeView, so only the
+ * lines in view are in the DOM. `node` is the scroll container. New contents update the one item
+ * in place, so a file that grows as it downloads keeps its view and scroll position.
  */
-export const RenderPierreFile = Mount.makeStream(
+export const RenderPierreFile = Mount.make(
   "RenderPierreFile",
   {
     args: {
@@ -975,101 +946,90 @@ export const RenderPierreFile = Mount.makeStream(
       contents: Schema.String,
       theme: Schema.Literals(["dark", "light"]),
       wrap: Schema.Boolean,
-      query: Schema.String,
-      activeMatch: Schema.Number,
-      revealLine: Schema.Number,
-      commentable: Schema.Boolean,
+      /** Files with more lines than this render without highlighting; omitted keeps Pierre's. */
+      tokenizeMaxLength: Schema.optionalKey(Schema.Number),
+      /** Shrinks the view to its rendered file, up to this height, as apps/web's notebook cells. */
+      maxHeight: Schema.optionalKey(Schema.Number),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
-    Stream.callback<PierreLineRange>((queue) =>
+    Effect.scoped(
       Effect.gen(function* () {
-        if (typeof window === "undefined" || !("innerHTML" in node)) return;
+        if (typeof window === "undefined" || !("innerHTML" in node)) return Component.noop;
         const diffs = yield* loadDiffs;
-        let instance: File<undefined> | null = null;
-        let rendered: typeof initial | null = null;
-        let renderedTheme = "";
-        const highlights =
-          typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
-
-        const shadowRoot = (): ParentNode =>
-          node.querySelector(diffs.DIFFS_TAG_NAME)?.shadowRoot ?? node;
-
         let current = initial;
-        let lastScrollKey = "";
-        const mark = (args: typeof initial) => {
-          if (highlights) {
-            highlights.delete("t3-find");
-            highlights.delete("t3-find-active");
-          }
-          const matches = collectLineMatches(shadowRoot(), args.query);
-          const active = matches[args.activeMatch];
-          if (highlights && matches.length > 0) {
-            highlights.set("t3-find", new Highlight(...matches.map((match) => match.range)));
-            if (active) highlights.set("t3-find-active", new Highlight(active.range));
-          }
-          const target =
-            active?.line ??
-            (args.revealLine > 0
-              ? shadowRoot().querySelector(`[data-content] [data-line="${args.revealLine}"]`)
-              : null);
-          const scrollKey = `${args.query}:${args.activeMatch}:${args.revealLine}`;
-          if (scrollKey !== lastScrollKey) {
-            if (target) lastScrollKey = scrollKey;
-            target?.scrollIntoView({ block: "center" });
-          }
-        };
+        let drawnTheme = "";
+        let version = 0;
 
-        const draw = (args: typeof initial) => {
-          current = args;
+        const optionsOf = (args: typeof initial): CodeViewOptions<undefined, undefined> => {
           const { name, themes } = diffThemesFor(diffs, args.theme);
-          const needsRender =
-            rendered === null ||
-            renderedTheme !== name ||
-            rendered.contents !== args.contents ||
-            rendered.fileName !== args.fileName ||
-            rendered.theme !== args.theme ||
-            rendered.wrap !== args.wrap ||
-            rendered.commentable !== args.commentable;
-          if (needsRender) {
-            instance?.cleanUp();
-            node.innerHTML = "";
-            renderedTheme = name;
-            instance = new diffs.File({
-              theme: themes,
-              themeType: args.theme,
-              disableFileHeader: true,
-              overflow: args.wrap ? "wrap" : "scroll",
-              tokenizeMaxLength: 400_000,
-              preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              unsafeCSS: `${DIFF_SURFACE_CSS}\n${FIND_CSS}`,
-              enableGutterUtility: args.commentable,
-              onGutterUtilityClick: (range) => Queue.offerUnsafe(queue, toLineRange(range)),
-              onPostRender: () => mark(current),
-            });
-            instance.render({
-              file: { name: args.fileName, contents: args.contents },
-              containerWrapper: node,
-            });
-          }
-          rendered = args;
-          mark(args);
+          drawnTheme = name;
+          return {
+            theme: themes,
+            themeType: args.theme,
+            disableFileHeader: true,
+            overflow: args.wrap ? "wrap" : "scroll",
+            preferredHighlighter: PREFERRED_HIGHLIGHTER,
+            ...(args.tokenizeMaxLength === undefined
+              ? {}
+              : { tokenizeMaxLength: args.tokenizeMaxLength }),
+            unsafeCSS: READ_ONLY_SOURCE_CSS,
+            // apps/web's StyledDiffCodeView metrics: no gap above the file, Pierre's 8px below.
+            itemMetrics: { spacing: 0, paddingTop: 0, paddingBottom: 8 },
+            layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+            onPostRender: (fileNode: HTMLElement) => {
+              const max = current.maxHeight;
+              if (max === undefined) return;
+              node.style.height = `${Math.min(max, Math.ceil(fileNode.getBoundingClientRect().height))}px`;
+            },
+          };
         };
+        const itemOf = (args: typeof initial): CodeViewItem<undefined> => ({
+          id: "source",
+          type: "file",
+          version,
+          file: { name: args.fileName, contents: args.contents },
+        });
 
-        yield* Effect.addFinalizer(() =>
+        if (initial.maxHeight !== undefined) {
+          const lines = initial.contents.split("\n").length;
+          node.style.height = `${Math.min(initial.maxHeight, lines * 20 + 16)}px`;
+        }
+        const view = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            highlights?.delete("t3-find");
-            highlights?.delete("t3-find-active");
-            instance?.cleanUp();
-            instance = null;
+            const instance = new diffs.CodeView<undefined, undefined>(optionsOf(initial));
+            instance.setup(node);
+            instance.setItems([itemOf(initial)]);
+            instance.render(true);
+            return instance;
+          }),
+          (instance) => Effect.sync(() => instance.cleanUp()),
+        );
+        const redraw = () => {
+          view.setOptions(optionsOf(current));
+          view.render(true);
+        };
+        yield* onThemeSyntaxChange(() => {
+          if (diffThemesFor(diffs, current.theme).name !== drawnTheme) redraw();
+        });
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            const previous = current;
+            current = next;
+            if (
+              next.theme !== previous.theme ||
+              next.wrap !== previous.wrap ||
+              next.tokenizeMaxLength !== previous.tokenizeMaxLength
+            ) {
+              redraw();
+            }
+            if (next.contents !== previous.contents || next.fileName !== previous.fileName) {
+              version += 1;
+              view.updateItem(itemOf(next));
+            }
           }),
         );
-        yield* Stream.runForEach(changes, (args) => Effect.sync(() => draw(args))).pipe(
-          Effect.forkScoped,
-        );
-        yield* onThemeSyntaxChange(() => {
-          if (rendered !== null) draw(current);
-        });
+        return Component.noop;
       }),
     ),
 );

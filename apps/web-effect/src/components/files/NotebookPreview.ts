@@ -1,4 +1,4 @@
-import { Component, Mount, UiSchema } from "effect/ui";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -236,20 +236,19 @@ export const NotebookPreview = Html.component({
                           },
                         })
                       : cell.source.trim()
-                        ? h.div.class("t3-pierre-diff max-h-[360px] overflow-auto").children(
-                            h.div.onMount(
+                        ? h.div
+                            .class(
+                              "t3-pierre-diff flex min-h-0 flex-col overflow-auto outline-none",
+                            )
+                            .onMount(
                               RenderPierreFile({
                                 fileName: cellFileName(cell.kind, notebook.language),
                                 contents: cell.source,
                                 theme: props.theme,
                                 wrap: false,
-                                query: "",
-                                activeMatch: 0,
-                                revealLine: 0,
-                                commentable: false,
-                              }).pipe(Mount.map(() => Component.noop)),
-                            ),
-                          )
+                                maxHeight: 360,
+                              }),
+                            )
                         : null,
                     cell.outputs.map((output, outputIndex) =>
                       h.div

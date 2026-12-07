@@ -1525,21 +1525,17 @@ export const FilePreviewNoDeps = Html.component({
       }
       return h.div
         .attr("aria-label", m(msg("File contents")))
-        .key(`undecoded-src:${wrap}`)
-        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
+        .key("undecoded-src")
+        .class("flex min-h-0 flex-1 flex-col bg-background")
         .children(
           h.pre.class("sr-only").children(undecoded.text.slice(0, 20000)),
-          h.div.onMount(
+          h.div.class("t3-pierre-diff min-h-0 flex-1 overflow-auto outline-none").onMount(
             RenderPierreFile({
               fileName: props.relativePath,
               contents: undecoded.text,
               theme: props.theme,
               wrap,
-              query: "",
-              activeMatch: 0,
-              revealLine: 0,
-              commentable: false,
-            }).pipe(Mount.map(() => Component.noop)),
+            }),
           ),
         );
     };

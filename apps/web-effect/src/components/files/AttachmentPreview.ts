@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
@@ -508,21 +508,15 @@ export const AttachmentPreviewNoDeps = Html.component({
     const source = (text: string) =>
       h.div
         .attr("aria-label", m(msg("File contents")))
-        .key(`src:${wrap}`)
-        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
-        .children(
-          h.div.onMount(
-            RenderPierreFile({
-              fileName: attachment.name,
-              contents: text,
-              theme,
-              wrap,
-              query: "",
-              activeMatch: 0,
-              revealLine: 0,
-              commentable: false,
-            }).pipe(Mount.map(() => Component.noop)),
-          ),
+        .key("src")
+        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none")
+        .onMount(
+          RenderPierreFile({
+            fileName: attachment.name,
+            contents: text,
+            theme,
+            wrap,
+          }),
         );
     const markdown = (text: string) =>
       h.div

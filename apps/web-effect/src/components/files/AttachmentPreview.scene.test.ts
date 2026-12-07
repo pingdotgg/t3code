@@ -38,10 +38,6 @@ it.effect("the rendered HTML page drops its truncated source's notice and copy",
           contents: "<html>",
           theme: "dark",
           wrap: true,
-          query: "",
-          activeMatch: 0,
-          revealLine: 0,
-          commentable: false,
         }),
       )
       .click(HtmlLocator.role("button", { name: "Show rendered page" }))
@@ -76,10 +72,6 @@ it.effect("a refused clipboard write when copying an attached file's contents sa
           contents: "attached notes\n",
           theme: "dark",
           wrap: true,
-          query: "",
-          activeMatch: 0,
-          revealLine: 0,
-          commentable: false,
         }),
       )
       .click(HtmlLocator.role("button", { name: "Copy contents" }))
