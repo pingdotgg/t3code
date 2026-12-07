@@ -70,18 +70,17 @@ export function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: 
     toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
   );
-  const observedAt = observedReturnAt ?? 0;
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
-  // No stamp means the position was saved before Working allowed moves, or the server is too
-  // old to stamp one. Both keep sorting by return, as they did before.
-  // An observed return can carry this client's clock, so it needs the margin to beat a move.
+  // No stamp: saved before Working allowed moves, or by a server too old to stamp. Sort by return.
+  // The tracker drops an observed return when it sees a later move, so one still here is newer
+  // than the move. Comparing it to the stamp would mix two clocks.
   if (
     thread.activeOrderKey == null ||
     orderedAt === null ||
     returnedAt > orderedAt ||
-    observedAt > orderedAt + ORDER_CLOCK_SKEW_MS
+    observedReturnAt !== undefined
   ) {
-    return activeOrderKeyAt(Math.max(returnedAt, observedAt));
+    return activeOrderKeyAt(Math.max(returnedAt, observedReturnAt ?? 0));
   }
   // A midpoint above the first row can sort years into the future. A later return must beat it.
   // The margin keeps a drop above a fresh return in place when the two servers' clocks differ.
@@ -178,6 +177,7 @@ export function createInboxReturnTracker() {
       pending: { deadline: number; completedAt: number | null } | null;
       placement: string | null;
       endedAt: number | null;
+      orderedAt: string | null;
     }
   >();
   const returns = new Map<string, number>();
@@ -284,7 +284,16 @@ export function createInboxReturnTracker() {
             : null;
         const working = actual || (pending !== null && pending.deadline > at);
         if (previous?.working && !working) returns.set(key, completedAt ?? at);
-        states.set(key, { working, pending: working ? pending : null, placement, endedAt });
+        // A move seen after the return replaces it, whatever the client and server clocks say.
+        const orderedAt = thread.activeOrderAt ?? null;
+        if (previous !== undefined && previous.orderedAt !== orderedAt) returns.delete(key);
+        states.set(key, {
+          working,
+          pending: working ? pending : null,
+          placement,
+          endedAt,
+          orderedAt,
+        });
       }
       for (const key of states.keys()) {
         if (!present.has(key)) {

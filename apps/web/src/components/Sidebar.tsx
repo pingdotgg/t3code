@@ -2083,13 +2083,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.suspend();
     const list = threadListRef.current;
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
+    // The labels are sized in rem, and the interface font size setting changes the root size.
+    const labelHeight =
+      (SIDEBAR_DRAG_LABEL_HEIGHT *
+        Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) /
+      16;
     // dnd-kit compensates for the headers above the lifted row once, on pickup.
     dragScrollRef.current =
       viewport && projectFolders === null && activeSection !== "working"
         ? {
             viewport,
             top: viewport.scrollTop,
-            labelHeight: SIDEBAR_DRAG_LABEL_HEIGHT * (activeSection === "pinned" ? 1 : 2),
+            labelHeight: labelHeight * (activeSection === "pinned" ? 1 : 2),
             outside: false,
           }
         : null;
@@ -2098,7 +2103,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const listRect = list.getBoundingClientRect();
       const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
       dragLabelOffsetRef.current =
-        header.getBoundingClientRect().top - listRect.top + SIDEBAR_DRAG_LABEL_HEIGHT * scale;
+        header.getBoundingClientRect().top - listRect.top + labelHeight * scale;
     } else {
       dragLabelOffsetRef.current = 0;
     }

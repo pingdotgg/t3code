@@ -135,10 +135,14 @@ describe("createInboxReturnTracker", () => {
 
     const tracker = createInboxReturnTracker();
     vi.setSystemTime(Date.parse(returned.latestRun.completedAt) + 100);
-    tracker.observe([{ ...thread("moved", true), activeOrderKey: moved.activeOrderKey }]);
+    tracker.observe([{ ...moved, ...thread("moved", true) }]);
     tracker.observe([returned]);
     vi.advanceTimersByTime(2_000);
     expect(tracker.returnedAt(returned)).toBe(Date.parse(returned.latestRun.completedAt));
+
+    // A move after the return wins, even when its server stamp reads older than the return.
+    tracker.observe([{ ...returned, activeOrderAt: "2026-06-02T01:00:00Z" }]);
+    expect(tracker.returnedAt(returned)).toBeUndefined();
   });
 
   it("stamps only stable returns and sorts them in their actual return order", () => {
