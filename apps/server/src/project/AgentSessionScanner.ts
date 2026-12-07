@@ -261,11 +261,11 @@ interface RawCandidate {
   readonly cwd: string;
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly homePath: string;
   readonly threadCount: number;
   readonly lastActiveAtMs: number | null;
   readonly transcripts: ReadonlyArray<{
     readonly filePath: string;
+    readonly homePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
   }>;
@@ -1862,7 +1862,6 @@ export const make = Effect.gen(function* () {
       {
         cwd: string;
         providerInstanceId: ProviderInstanceId;
-        homePath: string;
         lastActiveAtMs: number;
         transcripts: Array<TranscriptCandidate>;
       }
@@ -1892,7 +1891,6 @@ export const make = Effect.gen(function* () {
         byOwnerAndCwd.set(key, {
           cwd,
           providerInstanceId: transcript.providerInstanceId,
-          homePath: transcript.homePath,
           lastActiveAtMs: transcript.mtimeMs,
           transcripts: [transcript],
         });
@@ -1903,7 +1901,6 @@ export const make = Effect.gen(function* () {
       cwd: group.cwd,
       source,
       providerInstanceId: group.providerInstanceId,
-      homePath: group.homePath,
       threadCount: group.transcripts.length,
       lastActiveAtMs: group.lastActiveAtMs,
       transcripts: group.transcripts,
@@ -1963,7 +1960,23 @@ export const make = Effect.gen(function* () {
         return leftDefault - rightDefault;
       });
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
+      const fallbackHomes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
+      const registerHome = Effect.fnUntraced(function* (
+        homePath: string,
+        providerInstanceId: ProviderInstanceId,
+      ) {
+        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+        if (seenHomes.has(homeKey)) return;
+        const sessionsKey =
+          source === "codex"
+            ? `${source}\0sessions\0${yield* directoryIdentity(path.join(homePath, "sessions"))}`
+            : undefined;
+        if (sessionsKey !== undefined && seenHomes.has(sessionsKey)) return;
+        seenHomes.add(homeKey);
+        if (sessionsKey !== undefined) seenHomes.add(sessionsKey);
+        homes.push({ homePath, providerInstanceId });
+      });
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -1972,23 +1985,21 @@ export const make = Effect.gen(function* () {
           return typeof configured === "string" ? configured : hostEnvironment[name];
         };
 
-        let homePath: string;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          homePath = resolvePiSessionsDir(
-            environment,
-            piHome(environment, homeDir, platform),
-            path,
+          yield* registerHome(
+            resolvePiSessionsDir(environment, piHome(environment, homeDir, platform), path),
+            instanceId,
           );
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          homePath = resolveClaudeConfigDir(
-            config.value.homePath,
-            environmentHome("CLAUDE_CONFIG_DIR"),
+          yield* registerHome(
+            resolveClaudeConfigDir(config.value.homePath, environmentHome("CLAUDE_CONFIG_DIR")),
+            instanceId,
           );
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
@@ -1999,7 +2010,15 @@ export const make = Effect.gen(function* () {
               instanceId,
               config.value,
             ).pipe(Effect.provideService(Path.Path, path));
-            homePath = layout.effectiveHomePath ?? layout.sharedHomePath;
+            if (
+              layout.effectiveHomePath !== undefined &&
+              (yield* directoryIdentity(path.join(layout.effectiveHomePath, "sessions"))) !==
+                (yield* directoryIdentity(path.join(layout.sharedHomePath, "sessions")))
+            ) {
+              yield* registerHome(layout.effectiveHomePath, instanceId);
+            }
+            // Keep pre-upgrade managed and CLI sessions discoverable when no CLI instance scans sharedHomePath.
+            fallbackHomes.push({ homePath: layout.sharedHomePath, providerInstanceId: instanceId });
           } else {
             const codexHome = environmentHome("CODEX_HOME");
             const codexSettings =
@@ -2011,14 +2030,12 @@ export const make = Effect.gen(function* () {
             const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
               Effect.provideService(Path.Path, path),
             );
-            homePath = layout.sharedHomePath;
+            yield* registerHome(layout.sharedHomePath, instanceId);
           }
         }
-
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+      }
+      for (const fallback of fallbackHomes) {
+        yield* registerHome(fallback.homePath, fallback.providerInstanceId);
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -2308,7 +2325,7 @@ export const make = Effect.gen(function* () {
     let bytesRemaining = MAX_IMPORT_BYTES;
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
-    const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
+    const codexRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
       new Map(
@@ -2324,16 +2341,19 @@ export const make = Effect.gen(function* () {
       homePath: string,
       rolloutId: string,
     ) {
-      let paths = codexRolloutPaths.get(providerInstanceId);
+      const rolloutKey = `${providerInstanceId}\0${homePath}`;
+      let paths = codexRolloutPaths.get(rolloutKey);
       if (paths === undefined) {
         paths = indexCodexRollouts(
           candidates.flatMap((candidate) =>
             candidate.source === "codex" && candidate.providerInstanceId === providerInstanceId
-              ? candidate.transcripts.map((transcript) => transcript.filePath)
+              ? candidate.transcripts
+                  .filter((transcript) => transcript.homePath === homePath)
+                  .map((transcript) => transcript.filePath)
               : [],
           ),
         );
-        codexRolloutPaths.set(providerInstanceId, paths);
+        codexRolloutPaths.set(rolloutKey, paths);
       }
       const found = paths.get(rolloutId);
       if (found !== undefined) return found;
@@ -2452,7 +2472,7 @@ export const make = Effect.gen(function* () {
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
                   candidate.providerInstanceId,
-                  candidate.homePath,
+                  transcript.homePath,
                   snapshot.records,
                   snapshot.historyBytes,
                 )
@@ -2491,9 +2511,9 @@ export const make = Effect.gen(function* () {
           let savedTitle: string | undefined;
           if (candidate.source === "codex") {
             const names =
-              codexThreadNamesByHome.get(candidate.homePath) ??
-              (yield* readCodexThreadNames(candidate.homePath));
-            codexThreadNamesByHome.set(candidate.homePath, names);
+              codexThreadNamesByHome.get(transcript.homePath) ??
+              (yield* readCodexThreadNames(transcript.homePath));
+            codexThreadNamesByHome.set(transcript.homePath, names);
             savedTitle = names.get(parsedThread.providerSessionId);
           }
 
