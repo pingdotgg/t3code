@@ -13,6 +13,7 @@ import {
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { useAtomMount } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { mFallback, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
@@ -126,6 +127,8 @@ export function useUsage(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   /** Off, it lists the environments without loading their usage. */
   load = true,
+  /** Off, it holds its last value but keeps the window loaded, to show again unchanged. */
+  shown = true,
 ): UsageView {
   const windowKey = useMemo(
     () =>
@@ -147,11 +150,14 @@ export function useUsage(
     ],
   );
   const messages = useMessages();
+  const atom = load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom;
+  // Recomputing a dropped window atom yields new objects, which would re-render every section.
+  useAtomMount(atom);
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
-  // Usage tab holds its last value until shown.
+  // Usage tab or period holds its last value until shown.
   const markedEnvironments = useAtomValueWhileVisible(
-    load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
-    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+    atom,
+    shown && (use(NativeWorkspaceTabActivityContext)?.active ?? true),
   );
   const environments = useMemo(
     () =>
