@@ -1,3 +1,6 @@
+import { ModelSelection } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -81,11 +84,32 @@ export interface KanbanCoordinatorRef {
   readonly draftId: string | null;
 }
 
+/** A hidden thread the board's AI answers in: `board` for the bar, `card:<id>` per card. */
+export interface KanbanAssistantThread {
+  readonly environmentId: string;
+  readonly threadId: string;
+  /** The last reply already acted on, so a reply is applied once. */
+  readonly handledReplyId: string | null;
+}
+
+/** What the board history records and restores. */
+export interface KanbanBoardState {
+  readonly cards: ReadonlyArray<KanbanManualCard>;
+  readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
+}
+
 interface KanbanStoreState {
   readonly cards: ReadonlyArray<KanbanManualCard>;
   readonly coordinator: KanbanCoordinatorRef | null;
   setCoordinator: (coordinator: KanbanCoordinatorRef | null) => void;
   readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
+  /** The model the board's AI answers with; null until the user picks one. */
+  readonly assistantModel: ModelSelection | null;
+  setAssistantModel: (model: ModelSelection) => void;
+  readonly assistantThreads: Readonly<Record<string, KanbanAssistantThread>>;
+  setAssistantThread: (slot: string, thread: KanbanAssistantThread | null) => void;
+  markAssistantReplyHandled: (slot: string, replyId: string) => void;
+  restoreBoard: (state: KanbanBoardState) => void;
   /** Per project, the branch a thread started from a card bases its worktree on. */
   readonly baseBranchByProject: Readonly<Record<string, string>>;
   setProjectBaseBranch: (projectKey: string, branch: string | null) => void;
@@ -185,6 +209,42 @@ function decodeBaseBranches(value: unknown): Record<string, string> {
   );
 }
 
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
+
+function decodeAssistantModel(value: unknown): ModelSelection | null {
+  return value === null || value === undefined
+    ? null
+    : Option.getOrNull(decodeModelSelection(value));
+}
+
+function decodeAssistantThreads(value: unknown): Record<string, KanbanAssistantThread> {
+  if (typeof value !== "object" || value === null) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).flatMap(([slot, raw]) => {
+      if (typeof raw !== "object" || raw === null) return [];
+      const { environmentId, threadId, handledReplyId } = raw as Record<string, unknown>;
+      if (typeof environmentId !== "string" || typeof threadId !== "string") return [];
+      return [
+        [
+          slot,
+          {
+            environmentId,
+            threadId,
+            handledReplyId: typeof handledReplyId === "string" ? handledReplyId : null,
+          },
+        ],
+      ];
+    }),
+  );
+}
+
+export function decodeKanbanBoardState(value: unknown): KanbanBoardState | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { cards, overrides } = value as Record<string, unknown>;
+  const decoded = decodeManualCards(cards);
+  return decoded === null ? null : { cards: decoded, overrides: decodeOverrides(overrides) };
+}
+
 function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
   if (typeof value !== "object" || value === null) return {};
   const result: Record<string, KanbanCardOverride> = {};
@@ -208,7 +268,28 @@ export const useKanbanStore = create<KanbanStoreState>()(
       overrides: {},
       coordinator: null,
       baseBranchByProject: {},
+      assistantModel: null,
+      assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
+      setAssistantModel: (assistantModel) => set({ assistantModel }),
+      setAssistantThread: (slot, thread) =>
+        set((state) => {
+          const { [slot]: _removed, ...rest } = state.assistantThreads;
+          return { assistantThreads: thread === null ? rest : { ...rest, [slot]: thread } };
+        }),
+      markAssistantReplyHandled: (slot, replyId) =>
+        set((state) => {
+          const thread = state.assistantThreads[slot];
+          return thread === undefined
+            ? {}
+            : {
+                assistantThreads: {
+                  ...state.assistantThreads,
+                  [slot]: { ...thread, handledReplyId: replyId },
+                },
+              };
+        }),
+      restoreBoard: ({ cards, overrides }) => set({ cards, overrides }),
       setProjectBaseBranch: (projectKey, branch) =>
         set((state) => {
           const { [projectKey]: _removed, ...rest } = state.baseBranchByProject;
@@ -298,6 +379,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           overrides: decodeOverrides(value.overrides),
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
+          assistantModel: decodeAssistantModel(value.assistantModel),
+          assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
       },
       merge: (persisted, current) => {
@@ -308,13 +391,24 @@ export const useKanbanStore = create<KanbanStoreState>()(
           overrides: decodeOverrides(value.overrides),
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
+          assistantModel: decodeAssistantModel(value.assistantModel),
+          assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
       },
-      partialize: ({ cards, overrides, coordinator, baseBranchByProject }) => ({
+      partialize: ({
         cards,
         overrides,
         coordinator,
         baseBranchByProject,
+        assistantModel,
+        assistantThreads,
+      }) => ({
+        cards,
+        overrides,
+        coordinator,
+        baseBranchByProject,
+        assistantModel,
+        assistantThreads,
       }),
     },
   ),

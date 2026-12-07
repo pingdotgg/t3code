@@ -3,8 +3,8 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ArchiveIcon, BotIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
+import { ArchiveIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -34,7 +34,9 @@ import {
   ThreadFacts,
   WatchButton,
 } from "./KanbanCardDetails";
-import { CoordinatorPane, useCoordinatorLauncher } from "./KanbanCoordinator";
+import { KanbanBoardAssistant } from "./KanbanBoardAssistant";
+import { startKanbanHistory } from "./kanbanHistory";
+import { KanbanHistoryControls } from "./KanbanHistoryControls";
 import { compressKanbanImage, imageFilesOf } from "./kanbanImages";
 import { KanbanReviewCard } from "./KanbanReviewCard";
 import { type KanbanReviewEntry, useKanbanReviewRequests } from "./kanbanReviewRequests";
@@ -87,8 +89,10 @@ export function KanbanPage() {
   const cards = useKanbanStore((state) => state.cards);
   const overrides = useKanbanStore((state) => state.overrides);
   const moveCard = useKanbanStore((state) => state.moveCard);
-  const coordinator = useCoordinatorLauncher();
-  const [coordinatorOpen, setCoordinatorOpen] = useState(false);
+  const coordinator = useKanbanStore((state) => state.coordinator);
+  const assistantThreads = useKanbanStore((state) => state.assistantThreads);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the history lives in IndexedDB and follows the kanban store from the first time the board opens
+  useEffect(() => startKanbanHistory(), []);
   const reviews = useKanbanReviewRequests();
   const board = buildKanbanBoard({
     threads,
@@ -96,8 +100,11 @@ export function KanbanPage() {
     cards,
     overrides,
     now,
+    // The assistants' threads, and the old Coordinator's, are tools of the board, not work on it.
     hiddenThreadKeys: new Set(
-      coordinator.hiddenThreadKey === null ? [] : [coordinator.hiddenThreadKey],
+      [...Object.values(assistantThreads), ...(coordinator === null ? [] : [coordinator])].map(
+        (ref) => `${ref.environmentId}:${ref.threadId}`,
+      ),
     ),
     isColleaguePullRequest: (thread, link) =>
       reviews.isColleaguePullRequest(thread.environmentId, link),
@@ -126,25 +133,10 @@ export function KanbanPage() {
         <h1 className="flex-1 truncate text-sm font-medium">
           <T>Board</T>
         </h1>
+        <KanbanHistoryControls />
         <Button size="sm" variant="ghost" onClick={() => setShowArchived((value) => !value)}>
           <ArchiveIcon />
           {showArchived ? <T>Hide archived</T> : <T>Archived ({board.archived.length})</T>}
-        </Button>
-        <Button
-          size="sm"
-          variant={coordinatorOpen && coordinator.threadRef !== null ? "secondary" : "ghost"}
-          onClick={() => {
-            if (coordinatorOpen) {
-              setCoordinatorOpen(false);
-              return;
-            }
-            void coordinator.open().then((opened) => {
-              if (opened === "panel") setCoordinatorOpen(true);
-            });
-          }}
-        >
-          <BotIcon />
-          <T>Coordinator</T>
         </Button>
         <Button
           size="sm"
@@ -157,7 +149,7 @@ export function KanbanPage() {
           <T>New card</T>
         </Button>
       </WorkspacePageHeader>
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col">
         {showArchived ? (
           <ArchivedList cards={board.archived} />
         ) : (
@@ -221,12 +213,7 @@ export function KanbanPage() {
             ))}
           </div>
         )}
-        {coordinatorOpen && coordinator.threadRef !== null ? (
-          <CoordinatorPane
-            threadRef={coordinator.threadRef}
-            onClose={() => setCoordinatorOpen(false)}
-          />
-        ) : null}
+        <KanbanBoardAssistant board={board} />
       </div>
     </SidebarInset>
   );

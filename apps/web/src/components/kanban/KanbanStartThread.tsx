@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PlayIcon } from "lucide-react";
 import { useState } from "react";
@@ -27,6 +28,42 @@ import {
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { kanbanImagesToComposerAttachments } from "./kanbanImages";
 import { kanbanProjectKey, type KanbanManualCard, useKanbanStore } from "./kanbanStore";
+
+/**
+ * Opens a draft for the card in a new worktree of `project`, with the card's text and images, and
+ * links the card to it. The Start thread dialog and the board's AI both start threads this way.
+ */
+export function startKanbanCardThread(
+  handleNewThread: ReturnType<typeof useNewThreadHandler>,
+  input: {
+    readonly card: KanbanManualCard;
+    readonly project: { readonly environmentId: EnvironmentId; readonly id: ProjectId };
+    /** Null lets the draft use its usual worktree base. */
+    readonly baseBranch: string | null;
+    readonly startFromOrigin: boolean;
+  },
+): Promise<boolean> {
+  const { card, project } = input;
+  const prompt = [card.title, card.notes.trim()].filter(Boolean).join("\n\n");
+  return handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+    prompt,
+    envMode: "worktree",
+    ...(input.baseBranch === null ? {} : { branch: input.baseBranch }),
+    worktreePath: null,
+    startFromOrigin: input.startFromOrigin,
+  }).then((opened) => {
+    if (opened === null) return false;
+    if (card.images.length > 0) {
+      useComposerDraftStore
+        .getState()
+        .addImages(opened.draftId, kanbanImagesToComposerAttachments(card.images));
+    }
+    useKanbanStore
+      .getState()
+      .linkThread(card.id, scopedThreadKey(scopeThreadRef(project.environmentId, opened.threadId)));
+    return true;
+  });
+}
 
 /** Opens the dialog that starts the card's thread in a new worktree. */
 export function StartThreadButton(props: {
@@ -57,7 +94,6 @@ function StartThreadDialog(props: {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const handleNewThread = useNewThreadHandler();
-  const linkThread = useKanbanStore((state) => state.linkThread);
   const baseBranchByProject = useKanbanStore((state) => state.baseBranchByProject);
   const setProjectBaseBranch = useKanbanStore((state) => state.setProjectBaseBranch);
   const candidates = sortScopedProjectsForSidebar(
@@ -96,25 +132,12 @@ function StartThreadDialog(props: {
   const start = () => {
     if (selected === null || baseBranch.length === 0) return;
     if (makeDefault && selectedKey !== null) setProjectBaseBranch(selectedKey, baseBranch);
-    const prompt = [props.card.title, props.card.notes.trim()].filter(Boolean).join("\n\n");
     props.onClose();
-    void handleNewThread(scopeProjectRef(selected.environmentId, selected.id), {
-      prompt,
-      envMode: "worktree",
-      branch: baseBranch,
-      worktreePath: null,
+    void startKanbanCardThread(handleNewThread, {
+      card: props.card,
+      project: selected,
+      baseBranch,
       startFromOrigin,
-    }).then((opened) => {
-      if (opened === null) return;
-      if (props.card.images.length > 0) {
-        useComposerDraftStore
-          .getState()
-          .addImages(opened.draftId, kanbanImagesToComposerAttachments(props.card.images));
-      }
-      linkThread(
-        props.card.id,
-        scopedThreadKey(scopeThreadRef(selected.environmentId, opened.threadId)),
-      );
     });
   };
 
