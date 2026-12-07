@@ -126,7 +126,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
-  /** Overrides the default one-shot retry after a failed first check; accepted snapshots retry after at most 30 seconds instead of the full interval. */
+  /**
+   * Overrides the default one-shot retry after a failed first check; accepted snapshots retry
+   * after at most 30 seconds instead of the full interval.
+   */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
 }): Effect.fn.Return<
   ManagedServerProvider,
@@ -150,11 +153,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     checked: false,
     published: true,
   });
-  type PendingRecheck = {
-    readonly token: symbol;
-    readonly generation: number;
-    readonly deferredFailure: boolean;
-  };
+  // Compared by identity, so a check or recovery that replaces it cancels the queued retry.
+  type PendingRecheck = { readonly deferredFailure: boolean };
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make<PendingRecheck | null>(null);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
@@ -224,7 +224,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         // invalidates the pending startup retry so it cannot run un-deferred over the healthy snapshot.
         if (!shouldRetrySnapshotSoon(snapshotToPublish, true)) {
           const cleared = yield* Ref.modify(recheckPendingRef, (current) =>
-            current !== null && !current.deferredFailure && current.generation === generation
+            current !== null && !current.deferredFailure
               ? ([true, null] as const)
               : ([false, current] as const),
           );
@@ -364,13 +364,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       probedSnapshot.status === "error" &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
-      const { snapshot, enrichmentGeneration } = yield* Ref.get(snapshotStateRef);
+      const { snapshot } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, {
-          token: Symbol(),
-          generation: enrichmentGeneration,
-          deferredFailure: true,
-        });
+        yield* Ref.set(recheckPendingRef, { deferredFailure: true });
         return snapshot;
       }
     }
@@ -446,9 +442,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         // retry once after 30s without putting a broken install into a 30s spawn loop.
         const retry = shouldRetrySnapshotSoon(snapshot, firstEnabledCheck);
         // Wake the interval loop so its next sleep matches this check, wherever the check ran.
-        const nextRecheck: PendingRecheck | null = retry
-          ? { token: Symbol(), generation, deferredFailure: false }
-          : null;
+        const nextRecheck: PendingRecheck | null = retry ? { deferredFailure: false } : null;
         if ((yield* Ref.getAndSet(recheckPendingRef, nextRecheck)) !== nextRecheck) {
           yield* Queue.offer(refreshIntervalChanges, undefined);
         }
@@ -755,7 +749,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                             if (recheck !== null) {
                               // Skip if another check or streamed recovery already cleared or replaced this retry.
                               const stillPending = yield* Ref.modify(recheckPendingRef, (current) =>
-                                current?.token === recheck.token
+                                current === recheck
                                   ? ([true, null] as const)
                                   : ([false, current] as const),
                               );
