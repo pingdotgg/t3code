@@ -47,6 +47,7 @@ export interface SettingsDataMemorySeed {
   readonly models?: ReadonlyArray<DataModelOption>;
   readonly threads?: ReadonlyArray<Omit<DataThreadHit, "environmentId">>;
   readonly layoutCommands?: ReadonlyArray<WorktreeLayoutCommand>;
+  readonly storageCleanupReport?: StorageCleanupReport;
 }
 
 const MEMORY_MODELS: ReadonlyArray<DataModelOption> = [
@@ -120,7 +121,9 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
         tasks: (seed?.scheduledTasks ?? []).map((task) => ({ ...task, environmentId })),
         timeZone: "UTC",
       });
-      const reportRef = yield* SubscriptionRef.make<DataStorageReport>(null);
+      const reportRef = yield* SubscriptionRef.make<DataStorageReport>(
+        seed?.storageCleanupReport ?? null,
+      );
       const keybindingsRef = yield* SubscriptionRef.make<ReadonlyArray<DataKeybinding>>([]);
       const layoutRef = yield* Ref.make<ReadonlyArray<WorktreeLayoutCommand>>(
         seed?.layoutCommands ?? [],
