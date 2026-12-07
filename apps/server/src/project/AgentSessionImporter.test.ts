@@ -23,9 +23,11 @@ import * as Deferred from "effect/Deferred";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -96,6 +98,7 @@ function candidate(
       ],
     },
     worktree: null as { path: string; branch: string | null } | null,
+    windowsCwd: false as boolean,
   } satisfies AgentSessionScanner.AgentSessionRecentThread;
 }
 
@@ -476,6 +479,62 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
     });
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("copies a Claude session a Windows agent recorded to where its project resumes it", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projectsDir = path.join(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-import-place-" }),
+      "projects",
+    );
+    const fromWindows = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "020e7f00-dce6-406b-8ec6-ed90498945d6",
+      "claudeAgent",
+    );
+    fromWindows.windowsCwd = true;
+    fromWindows.source.filePath = path.join(
+      projectsDir,
+      "C--work-project",
+      `${fromWindows.source.providerSessionId}.jsonl`,
+    );
+    const moved = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "4a9c1d2e-5b6f-4c7d-8e9f-0a1b2c3d4e5f",
+      "claudeAgent",
+    );
+    moved.source.filePath = path.join(
+      projectsDir,
+      "-old-place-project",
+      `${moved.source.providerSessionId}.jsonl`,
+    );
+    const toolResults = path.join(
+      projectsDir,
+      "C--work-project",
+      fromWindows.source.providerSessionId,
+      "tool-results",
+    );
+    yield* fileSystem.makeDirectory(toolResults, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(toolResults, "result.txt"), "output");
+    yield* fileSystem.writeFileString(fromWindows.source.filePath, "{}\n");
+    yield* fileSystem.makeDirectory(path.dirname(moved.source.filePath), { recursive: true });
+    yield* fileSystem.writeFileString(moved.source.filePath, "{}\n");
+
+    const importer = yield* makeImporter([fromWindows, moved]);
+    expect(yield* importer.run).toEqual({ importedCount: 2, skippedCount: 0 });
+
+    const placed = path.join(projectsDir, "-workspace-project");
+    expect((yield* fileSystem.readDirectory(placed, { recursive: true })).toSorted()).toEqual(
+      [
+        `${fromWindows.source.providerSessionId}.jsonl`,
+        fromWindows.source.providerSessionId,
+        path.join(fromWindows.source.providerSessionId, "tool-results"),
+        path.join(fromWindows.source.providerSessionId, "tool-results", "result.txt"),
+      ].toSorted(),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(persistence, NodeServices.layer))),
 );
 
 it.effect("re-import brings a continued transcript into an import thread with no runs", () =>

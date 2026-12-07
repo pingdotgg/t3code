@@ -250,6 +250,8 @@ export type AgentSessionRecentThread =
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+      /** A Windows agent in WSL recorded the cwd by its UNC or drive path. */
+      readonly windowsCwd: boolean;
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
@@ -1016,19 +1018,21 @@ export const make = Effect.gen(function* () {
   const wslDistro = platform === "linux" ? hostEnvironment.WSL_DISTRO_NAME?.trim() : undefined;
   // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
   // Windows folders by drive letter; both name a folder this server reaches.
-  const localCwd = (cwd: string): string => {
+  const mappedWindowsCwd = (cwd: string): string | null => {
+    if (!wslDistro) return null;
     const trimmed = cwd.trim();
-    if (wslDistro) {
-      const unc = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$/i.exec(trimmed);
-      if (unc !== null && unc[1]!.toLowerCase() === wslDistro.toLowerCase()) {
-        return (unc[2] ?? "\\").replaceAll("\\", "/");
-      }
-      const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
-      if (drive !== null)
-        return `/mnt/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
+    const unc = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$/i.exec(trimmed);
+    if (unc !== null && unc[1]!.toLowerCase() === wslDistro.toLowerCase()) {
+      return (unc[2] ?? "\\").replaceAll("\\", "/");
     }
-    return expandHomePath(trimmed, homeDir);
+    const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
+    if (drive !== null) {
+      return `/mnt/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
+    }
+    return null;
   };
+  const localCwd = (cwd: string): string =>
+    mappedWindowsCwd(cwd) ?? expandHomePath(cwd.trim(), homeDir);
   // `/private/tmp` is what macOS reports for sessions started in `/tmp`.
   const excludedProjectRoots = new Set(
     [homeDir, NodeOS.tmpdir(), "/tmp", "/private/tmp"].map((directory) =>
@@ -2480,9 +2484,8 @@ export const make = Effect.gen(function* () {
           if (Option.isNone(snapshot.cwd)) {
             return reject(skipped);
           }
-          const expandedCwd = localCwd(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
-          );
+          const recordedCwd = yield* projectCwd(snapshot.cwd.value, transcript.projectRoots);
+          const expandedCwd = localCwd(recordedCwd);
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
             return reject(skipped);
           }
@@ -2558,6 +2561,7 @@ export const make = Effect.gen(function* () {
               savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
             source,
             worktree,
+            windowsCwd: mappedWindowsCwd(recordedCwd) !== null,
           });
         }).pipe(importReadLock.withPermits(1)),
       ),

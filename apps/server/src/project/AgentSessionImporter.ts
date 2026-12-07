@@ -159,22 +159,36 @@ const make = Effect.gen(function* () {
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Copies through a staged name, so a resume never reads a half copy; an existing target is
+  // never replaced.
+  const placeCopy = Effect.fnUntraced(function* (from: string, to: string) {
+    if (yield* fileSystem.exists(to)) return;
+    const staged = `${to}.import-${process.pid}`;
+    yield* fileSystem.copy(from, staged).pipe(
+      Effect.andThen(fileSystem.rename(staged, to)),
+      Effect.onError(() =>
+        fileSystem.remove(staged, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
+    );
+  });
   // Claude Code finds a session in the projects folder named after the cwd it resumes in. A
   // transcript a Windows agent wrote in WSL sits under its UNC or drive path's folder, so the
-  // thread gets a copy where a resume in its project looks. An existing file is never replaced.
+  // thread gets a copy where a resume in its project looks, with the session's folder of tool
+  // results and subagent transcripts beside it.
   const placeClaudeTranscript = Effect.fn("AgentSessionImporter.placeClaudeTranscript")(
     function* (filePath: string, cwd: string) {
       if (!filePath.endsWith(".jsonl")) return;
-      const target = path.join(
+      const targetDir = path.join(
         path.dirname(path.dirname(filePath)),
         cwd.replace(/[^a-zA-Z0-9]/g, "-"),
-        path.basename(filePath),
       );
-      if (target === filePath || (yield* fileSystem.exists(target))) return;
-      yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
-      const staged = `${target}.import-${process.pid}`;
-      yield* fileSystem.copyFile(filePath, staged);
-      yield* fileSystem.rename(staged, target);
+      if (targetDir === path.dirname(filePath)) return;
+      yield* fileSystem.makeDirectory(targetDir, { recursive: true });
+      const sessionDir = filePath.slice(0, -".jsonl".length);
+      if (yield* fileSystem.exists(sessionDir)) {
+        yield* placeCopy(sessionDir, path.join(targetDir, path.basename(sessionDir)));
+      }
+      yield* placeCopy(filePath, path.join(targetDir, path.basename(filePath)));
     },
     (effect, filePath) =>
       effect.pipe(
@@ -307,7 +321,7 @@ const make = Effect.gen(function* () {
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
           const cwd = outcome.worktree?.path ?? project.workspaceRoot;
           const persistRuntime = (
-            thread.source === "claudeAgent"
+            thread.source === "claudeAgent" && outcome.windowsCwd
               ? placeClaudeTranscript(source.filePath, cwd)
               : Effect.void
           ).pipe(
