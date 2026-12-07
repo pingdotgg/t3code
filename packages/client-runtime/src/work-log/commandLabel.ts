@@ -508,6 +508,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
 function tokenizeShellCommand(
   command: string,
   redirections?: Map<number, boolean>,
+  tokenEnds?: number[],
 ): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -519,11 +520,12 @@ function tokenizeShellCommand(
   const parameterExpansionSubstitutionDepths: number[] = [];
   let tokenStarted = false;
   let tokenHasQuotes = false;
-  const pushToken = () => {
+  const pushToken = (end: number) => {
     if (tokenHasQuotes && redirections?.has(tokens.length)) {
       redirections.set(tokens.length, true);
     }
     tokens.push(current);
+    tokenEnds?.push(end);
   };
 
   for (let index = 0; index < input.length; index += 1) {
@@ -662,7 +664,7 @@ function tokenizeShellCommand(
         (tokenHasQuotes || !REDIRECTION_TOKEN_PREFIX.test(current))) ||
         (character === "&" && input[index + 1] === ">"))
     ) {
-      pushToken();
+      pushToken(index);
       current = "";
       tokenHasQuotes = false;
     }
@@ -683,7 +685,7 @@ function tokenizeShellCommand(
         continue;
       }
       if (tokenStarted) {
-        pushToken();
+        pushToken(index);
         current = "";
         tokenStarted = false;
         tokenHasQuotes = false;
@@ -703,7 +705,7 @@ function tokenizeShellCommand(
   ) {
     return null;
   }
-  if (tokenStarted) pushToken();
+  if (tokenStarted) pushToken(input.length);
   return tokens;
 }
 
@@ -1288,6 +1290,7 @@ function windowsShellPayloadProgramName(
   remainingCommand: string | null,
   separator: string | null,
   segmentsRemaining: number,
+  rawPayload: (optionIndex: number) => string,
 ): WindowsShellPayload {
   const parsePayload = (startIndex: number): string | null => {
     const firstToken = tokens[startIndex];
@@ -1305,6 +1308,15 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
+      // cmd can wrap the entire payload in an extra pair of double quotes.
+      const quotedPath =
+        /^\s*""?((?:[a-z]:|\.{1,2})?[\\/][^":<>|\r\n]*?\.(?:exe|com|bat|cmd))("(?=$|[\s"<>])|\s)/iu.exec(
+          rawPayload(index),
+        );
+      if (quotedPath?.[2] === '"' && hasWordSeparator(quotedPath[1]!)) {
+        const program = staticProgramName(quotedPath[1]!);
+        if (program) return { matched: true, program };
+      }
       return {
         matched: true,
         program: parsePayload(index + 1),
@@ -1619,10 +1631,9 @@ function parseCommandProgramName(
       : undefined);
   if (windowsPath) return staticProgramName(windowsPath);
   const redirections = new Map<number, boolean>();
-  const tokens = tokenizeShellCommand(
-    withoutShellLineContinuations(commandSplit.firstCommand),
-    redirections,
-  );
+  const commandText = withoutShellLineContinuations(commandSplit.firstCommand).trim();
+  const tokenEnds: number[] = [];
+  const tokens = tokenizeShellCommand(commandText, redirections, tokenEnds);
   if (tokens === null) return null;
   if (
     tokens.length === 1 &&
@@ -1805,6 +1816,7 @@ function parseCommandProgramName(
         commandSplit.remainingCommand,
         commandSplit.separator,
         segmentsRemaining,
+        (optionIndex) => commandText.slice(tokenEnds[optionIndex]),
       );
       if (payload.matched) return payload.program;
     }
