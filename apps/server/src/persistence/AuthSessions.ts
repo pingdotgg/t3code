@@ -244,6 +244,21 @@ function toPersistenceSqlOrDecodeError(
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  // Kept out of the numbered migrations, so the fork's schema never takes an id upstream may
+  // use. Safe on every start: a fresh database, an old one, or a CLI starting beside the server.
+  const hasAgentAccess = sql<{ readonly name: string }>`PRAGMA table_info(auth_sessions)`.pipe(
+    Effect.map((columns) => columns.some((column) => column.name === "agent_access")),
+  );
+  if (!(yield* hasAgentAccess.pipe(Effect.orDie))) {
+    yield* sql`ALTER TABLE auth_sessions ADD COLUMN agent_access TEXT`.pipe(
+      // Another process may have added it between the read and the change.
+      Effect.catch((cause) =>
+        hasAgentAccess.pipe(Effect.flatMap((added) => (added ? Effect.void : Effect.fail(cause)))),
+      ),
+      Effect.orDie,
+    );
+  }
+
   const insertSessionRow = (ignoreExisting: boolean) =>
     SqlSchema.void({
       Request: CreateAuthSessionInput,

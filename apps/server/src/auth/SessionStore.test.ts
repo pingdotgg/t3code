@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,6 +18,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -114,6 +116,47 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(yield* Deferred.isDone(ownerInvalidated)).toBe(false);
         yield* sessions.awaitInvalidation(client.sessionId);
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect(
+    "keeps an agent's access level on a database from before the column, across restarts",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const hasColumn = sql<{ readonly name: string }>`PRAGMA table_info(auth_sessions)`.pipe(
+          Effect.map((columns) => columns.some((column) => column.name === "agent_access")),
+        );
+        // The numbered migrations leave it out, as on a database an older build wrote.
+        expect(yield* hasColumn).toBe(false);
+        const first = yield* Layer.build(AuthSessions.layer);
+        yield* Layer.build(AuthSessions.layer);
+        expect(yield* hasColumn).toBe(true);
+
+        const repository = Context.get(first, AuthSessions.AuthSessionRepository);
+        const sessionId = AuthSessionId.make("agent-session");
+        const issuedAt = yield* DateTime.now;
+        yield* repository.create({
+          sessionId,
+          subject: "mcp-client",
+          scopes: ["orchestration:read", "orchestration:operate"],
+          method: "bearer-access-token",
+          client: {
+            label: "T3 Code · A",
+            ipAddress: null,
+            userAgent: null,
+            deviceType: "bot",
+            os: null,
+            browser: null,
+          },
+          issuedAt,
+          expiresAt: DateTime.add(issuedAt, { days: 30 }),
+          agentAccess: "auto",
+        });
+        yield* Layer.build(AuthSessions.layer);
+        expect(
+          Option.map(yield* repository.getById({ sessionId }), (row) => row.agentAccess),
+        ).toEqual(Option.some("auto"));
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
   it.effect("expires a connected session at its credential deadline", () =>
