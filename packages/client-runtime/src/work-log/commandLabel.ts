@@ -64,6 +64,10 @@ function powerShellParameter(token: string): string | null {
   }
   return null;
 }
+export function isPowerShellValueOption(token: string): boolean {
+  const parameter = powerShellParameter(token);
+  return parameter !== null && POWERSHELL_OPTIONS_WITH_VALUE.has(parameter);
+}
 const START_PROCESS_FLAGS = new Set([
   "-confirm",
   "-debug",
