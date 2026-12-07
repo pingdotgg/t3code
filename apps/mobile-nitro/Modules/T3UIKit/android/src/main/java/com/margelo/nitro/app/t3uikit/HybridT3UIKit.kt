@@ -1246,8 +1246,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
   }
 
-  /** The theme's prominent action background and foreground, for a sheet's confirm button. */
-  private var confirmColors: Pair<Int, Int>? = null
 
   override fun chromePosture(): String = "phone"
 
@@ -1274,6 +1272,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   companion object : HybridT3UIKitSpec.Companion {
+    /**
+     * The theme's prominent action background and foreground, for a sheet's confirm button.
+     * Shared: the theme reaches one T3UIKit instance and a sheet may open from another.
+     */
+    @Volatile private var confirmColors: Pair<Int, Int>? = null
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"

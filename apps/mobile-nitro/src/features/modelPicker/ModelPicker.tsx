@@ -25,6 +25,7 @@ import {
   createContext,
   Fragment,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -218,11 +219,16 @@ type MainRowMap = {
 type PickerActions = {
   readonly selectRail: (id: Rail) => void;
   readonly selectModel: (option: ModelOption) => void;
+  /** Applies the picked model, if it is still one the sheet offers. */
+  readonly confirm: () => void;
   readonly toggleLegacy: (providerKey: string) => void;
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
 };
+
+/** The mounted sheet's actions, for its native checkmark. */
+let sheetActions: RefObject<PickerActions> | undefined;
 
 type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -706,18 +712,29 @@ function ModelPickerContent() {
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
     selectModel: () => {},
+    confirm: () => {},
     toggleLegacy: () => {},
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
   });
   useLayoutEffect(() => {
+    sheetActions = actionsRef;
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
       selectModel: (option) => {
         if (target === null || option.key === current?.key) return;
         // Back to the applied model drops the pick; another model starts from its own defaults.
         appAtomRegistry.set(pendingAtom, option.key === applied?.key ? null : option.selection);
+      },
+      confirm: () => {
+        if (target === null || pending === null || selection === null) return;
+        if (isDraftTarget(target)) {
+          appAtomRegistry.set(targetAtom, { ...target, selection });
+          target.onSelectModel(selection);
+          return;
+        }
+        selectThreadModel(target, selection);
       },
       toggleLegacy: (providerKey) => {
         const next = new Set(appAtomRegistry.get(expandedLegacyAtom));
@@ -1044,18 +1061,7 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
-/** Applies the model picked in the sheet, with any options changed on it. */
-function confirmModelSheet(): void {
-  const target = appAtomRegistry.get(targetAtom);
-  const selection = appAtomRegistry.get(pendingAtom);
-  if (target === null || selection === null) return;
-  if (isDraftTarget(target)) {
-    appAtomRegistry.set(targetAtom, { ...target, selection });
-    target.onSelectModel(selection);
-    return;
-  }
-  selectThreadModel(target, selection);
-}
+const confirmModelSheet = () => sheetActions?.current.confirm();
 
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
