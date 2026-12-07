@@ -8,11 +8,7 @@ import type {
   SidebarProjectGroupingMode,
   UnifiedSettings,
 } from "@t3tools/contracts";
-import {
-  DEFAULT_UNIFIED_SETTINGS,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-} from "@t3tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -290,25 +286,31 @@ export function backgroundActivityOverrideSettings(
 }
 
 /**
- * Saving a shorter age settles threads at once, so typing stays in `draft` until the edit is
- * finished. `pending` is the submission in flight; `saved` is the only value a draft falls back to.
+ * A number setting whose save acts at once (a shorter auto-settle age settles threads), so
+ * typing stays in `draft` until the edit is finished. `pending` is the submission in flight;
+ * `saved` is the only value a draft falls back to.
  */
-export interface AutoSettleDaysField {
+export interface IntegerSettingField {
   readonly saved: number;
   readonly draft: string;
   readonly dirty: boolean;
   readonly pending: number | null;
   readonly revision: number;
+  readonly min: number;
+  readonly max: number;
 }
 
-export function autoSettleDaysField(saved: number): AutoSettleDaysField {
-  return { saved, draft: String(saved), dirty: false, pending: null, revision: 0 };
-}
-
-export function syncAutoSettleDaysField(
-  field: AutoSettleDaysField,
+export function integerSettingField(
   saved: number,
-): AutoSettleDaysField {
+  bounds: { readonly min: number; readonly max: number },
+): IntegerSettingField {
+  return { saved, draft: String(saved), dirty: false, pending: null, revision: 0, ...bounds };
+}
+
+export function syncIntegerSettingField(
+  field: IntegerSettingField,
+  saved: number,
+): IntegerSettingField {
   // An earlier save can be confirmed while a later one is still in flight.
   const pending = field.pending === saved ? null : field.pending;
   if (field.saved === saved && pending === field.pending) return field;
@@ -320,28 +322,24 @@ export function syncAutoSettleDaysField(
   };
 }
 
-export function editAutoSettleDaysField(
-  field: AutoSettleDaysField,
+export function editIntegerSettingField(
+  field: IntegerSettingField,
   draft: string,
-): AutoSettleDaysField {
+): IntegerSettingField {
   return { ...field, draft, dirty: true };
 }
 
-export function cancelAutoSettleDaysField(field: AutoSettleDaysField): AutoSettleDaysField {
+export function cancelIntegerSettingField(field: IntegerSettingField): IntegerSettingField {
   return { ...field, draft: String(field.pending ?? field.saved), dirty: false };
 }
 
-export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
-  readonly field: AutoSettleDaysField;
+export function commitIntegerSettingField(field: IntegerSettingField): {
+  readonly field: IntegerSettingField;
   readonly submit: number | null;
 } {
   const current = field.pending ?? field.saved;
   const days = field.draft.trim() === "" ? Number.NaN : Number(field.draft);
-  if (
-    !Number.isInteger(days) ||
-    days < MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS ||
-    days > MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
-  ) {
+  if (!Number.isInteger(days) || days < field.min || days > field.max) {
     return { field: { ...field, draft: String(current), dirty: false }, submit: null };
   }
   const settled = { ...field, draft: String(days), dirty: false };
@@ -351,10 +349,10 @@ export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
   return { field: { ...settled, pending: days, revision: field.revision + 1 }, submit: days };
 }
 
-export function failAutoSettleDaysField(
-  field: AutoSettleDaysField,
+export function failIntegerSettingField(
+  field: IntegerSettingField,
   revision: number,
-): AutoSettleDaysField {
+): IntegerSettingField {
   if (field.revision !== revision) return field;
   return { ...field, pending: null, draft: field.dirty ? field.draft : String(field.saved) };
 }

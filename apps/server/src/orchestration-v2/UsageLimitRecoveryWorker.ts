@@ -137,9 +137,36 @@ function seatModel(provider: ServerProvider, selection: ModelSelection): ModelSe
 }
 
 /**
- * Moves a thread stopped by a usage limit to another enabled instance of the same driver
- * whose readings show room, and continues it there. Returns the commands in dispatch order,
- * or null when the thread waits for its reset instead.
+ * A seat the user picked for a limited thread takes it unless its readings show it full;
+ * a seat that reports no readings cannot say, and the user chose it.
+ */
+function pickedSeatOpen(provider: ServerProvider, model: string): boolean {
+  const limits = provider.usageLimits;
+  if (limits === undefined) return true;
+  if (limits.zeroSpendCap === true) return false;
+  return !limits.windows.some(
+    (window) =>
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      window.usedPercent >= 100,
+  );
+}
+
+const seatReady = (provider: ServerProvider) =>
+  provider.enabled &&
+  (provider.status === "ready" || provider.status === "warning") &&
+  provider.availability !== "unavailable";
+
+export interface LimitedThreadRule {
+  /** `moveLimitedThreads`: the server may move a thread to another seat of its group. */
+  readonly move: boolean;
+  /** A reset this close stays on its own seat; 0 never waits. */
+  readonly waitForResetMs: number;
+}
+
+/**
+ * Commands for a usage-limited thread, or null while it waits for its reset. A seat the user
+ * picked takes it at once; otherwise a reset within the wait window keeps it on its seat and
+ * a later one moves it, with seat moves on, to a seat of its driver and group with room.
  */
 export function seatMoveCommands(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -147,6 +174,7 @@ export function seatMoveCommands(
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
   seatGroups: ReadonlyMap<string, string>,
+  rule: LimitedThreadRule,
 ): ReadonlyArray<OrchestrationV2Command> | null {
   if (
     thread.status !== "failed" ||
@@ -161,67 +189,81 @@ export function seatMoveCommands(
   const resetMs = Date.parse(thread.usageLimitResetAt);
   // A reset already passed is the plain resume's job.
   if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
-  const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
-  if (source === undefined) return null;
-  // Accounts of different groups (personal, work) never take each other's threads.
-  const group = seatGroups.get(context.failedInstanceId);
-  if (group === undefined) return null;
   const limited = new Set(
     context.limitedInstances
       .filter((entry) => Date.parse(entry.resetAt) > nowMs)
       .map((entry) => entry.instanceId),
   );
   limited.add(context.failedInstanceId);
+  const current = context.currentModelSelection;
+  if (current.instanceId !== context.failedInstanceId) {
+    // The thread already left the failed seat (the user, or an earlier sweep whose continue
+    // did not land): continue there once it can take the thread, never move it again.
+    const seat = providers.find((provider) => provider.instanceId === current.instanceId);
+    if (
+      seat === undefined ||
+      !seatReady(seat) ||
+      limited.has(seat.instanceId) ||
+      !pickedSeatOpen(seat, current.model)
+    )
+      return null;
+    return [continueCommand(thread.id, thread.latestRunId)];
+  }
+  if (!rule.move || resetMs - nowMs <= rule.waitForResetMs) return null;
+  const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
+  if (source === undefined) return null;
+  // Accounts of different groups (personal, work) never take each other's threads.
+  const group = seatGroups.get(context.failedInstanceId);
+  if (group === undefined) return null;
   const targets = providers.flatMap((provider) => {
     if (
       provider.driver !== source.driver ||
       seatGroups.get(provider.instanceId) !== group ||
-      !provider.enabled ||
-      (provider.status !== "ready" && provider.status !== "warning") ||
-      provider.availability === "unavailable" ||
+      !seatReady(provider) ||
       limited.has(provider.instanceId)
     )
       return [];
-    const selection = seatModel(provider, context.currentModelSelection);
+    const selection = seatModel(provider, current);
     if (selection === null) return [];
     const room = seatRoom(provider, selection.model);
     return room === null ? [] : [{ selection, room }];
   });
-  const current = context.currentModelSelection.instanceId;
-  // The thread already left the failed seat (an earlier sweep whose continue did not
-  // land, or the user): continue there only when that seat has room, never move again.
-  const pick =
-    current !== context.failedInstanceId
-      ? targets.find((target) => target.selection.instanceId === current)
-      : targets.toSorted(
-          (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
-        )[0];
+  const pick = targets.toSorted(
+    (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
+  )[0];
   if (pick === undefined) return null;
-  const identity = `${thread.id}:${thread.latestRunId}`;
-  const resume: OrchestrationV2Command = {
+  return [
+    {
+      type: "provider.switch",
+      commandId: CommandId.make(
+        `seat-move:${thread.id}:${thread.latestRunId}:${pick.selection.instanceId}`,
+      ),
+      threadId: thread.id,
+      modelSelection: pick.selection,
+    },
+    continueCommand(thread.id, thread.latestRunId),
+  ];
+}
+
+function continueCommand(
+  threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
+  runId: NonNullable<ProjectionStore.ProjectionLimitRecoveryCandidate["latestRunId"]>,
+): OrchestrationV2Command {
+  const identity = `${threadId}:${runId}`;
+  return {
     type: "message.dispatch",
     commandId: CommandId.make(`seat-move-resume:${identity}`),
     messageId: MessageId.make(`seat-move-resume:${identity}`),
-    threadId: thread.id,
+    threadId,
     // The Resume button's continuation: the usage-limit one only fires on the same seat after
     // an armed reset, and this one is refused once the failed run is no longer the latest.
-    manualContinuationOfRunId: thread.latestRunId,
+    manualContinuationOfRunId: runId,
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",
     creationSource: "server",
   };
-  if (current !== context.failedInstanceId) return [resume];
-  return [
-    {
-      type: "provider.switch",
-      commandId: CommandId.make(`seat-move:${identity}:${pick.selection.instanceId}`),
-      threadId: thread.id,
-      modelSelection: pick.selection,
-    },
-    resume,
-  ];
 }
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
@@ -246,16 +288,8 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  // New usage readings can open a seat for a thread that waits on its reset.
-  yield* forkParked(
-    Stream.runForEach(providerRegistry.streamChanges, () =>
-      settings.getSettings.pipe(
-        Effect.flatMap((preferences) =>
-          preferences.moveLimitedThreads ? due.invalidate : Effect.void,
-        ),
-      ),
-    ),
-  );
+  // New usage readings can open a seat for a thread that waits on its reset, the user's pick included.
+  yield* forkParked(Stream.runForEach(providerRegistry.streamChanges, () => due.invalidate));
   /** True once the thread was handed to another seat; false leaves it to the reset path. */
   const moveSeat = Effect.fn("UsageLimitRecoveryWorker.moveSeat")(
     function* (
@@ -263,6 +297,7 @@ const makeSweep = Effect.gen(function* () {
       now: DateTime.Utc,
       providers: ReadonlyArray<ServerProvider>,
       seatGroups: ReadonlyMap<string, string>,
+      rule: LimitedThreadRule,
     ) {
       if (thread.latestRunId === null) return false;
       const context = yield* projections.getSeatMoveContext({
@@ -277,6 +312,7 @@ const makeSweep = Effect.gen(function* () {
         providers,
         DateTime.toEpochMillis(now),
         seatGroups,
+        rule,
       );
       if (commands === null) return false;
       for (const command of commands) yield* threads.dispatch(command);
@@ -305,19 +341,23 @@ const makeSweep = Effect.gen(function* () {
       move: preferences.moveLimitedThreads,
     });
     let acted = false;
-    const providers =
-      preferences.moveLimitedThreads && candidates.length > 0
-        ? yield* providerRegistry.getProviders
-        : [];
+    const rule = {
+      move: preferences.moveLimitedThreads,
+      waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
+    } satisfies LimitedThreadRule;
+    // With seat moves off only a seat the user picked can take a thread.
+    const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
+      rule.move || thread.seatChanged === true;
+    const providers = candidates.some(readsSeats) ? yield* providerRegistry.getProviders : [];
     const seatGroups = new Map(
-      preferences.moveLimitedThreads
+      rule.move
         ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
             instance.seatGroup === undefined ? [] : [[instanceId, instance.seatGroup] as const],
           )
         : [],
     );
     for (const thread of candidates) {
-      if (preferences.moveLimitedThreads && (yield* moveSeat(thread, now, providers, seatGroups))) {
+      if (readsSeats(thread) && (yield* moveSeat(thread, now, providers, seatGroups, rule))) {
         acted = true;
         continue;
       }

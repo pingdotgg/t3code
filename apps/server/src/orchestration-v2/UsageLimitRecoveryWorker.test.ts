@@ -147,8 +147,9 @@ describe("seatMoveCommands", () => {
         : { usageLimits: { checkedAt: "2026-10-19T11:59:00.000Z", windows } }),
       ...extra,
     }) as unknown as ServerProvider;
-  // Failed an hour ago; its reset is an hour ahead.
-  const thread = failedThread(HOUR_MS, -HOUR_MS);
+  // Failed an hour ago; its reset is three hours ahead, past the default wait window.
+  const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
+  const moveOn = { move: true, waitForResetMs: HOUR_MS };
   const context = (
     extra: Partial<ProjectionStore.ProjectionSeatMoveContext> = {},
   ): ProjectionStore.ProjectionSeatMoveContext => ({
@@ -167,15 +168,22 @@ describe("seatMoveCommands", () => {
   };
 
   it("stays put without another instance", () => {
-    assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups));
+    assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups, moveOn));
   });
 
   it("moves only between instances of the failed instance's group", () => {
     const providers = [source, provider("claude-b", [window(10)])];
     // A seat without a group never moves, nor takes a thread.
-    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, new Map()));
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, new Map(), moveOn));
     assert.isNull(
-      seatMoveCommands(thread, context(), providers, nowMs, new Map([["claude-a", "personal"]])),
+      seatMoveCommands(
+        thread,
+        context(),
+        providers,
+        nowMs,
+        new Map([["claude-a", "personal"]]),
+        moveOn,
+      ),
     );
     // A work seat with room never takes a personal thread.
     assert.isNull(
@@ -188,9 +196,10 @@ describe("seatMoveCommands", () => {
           ["claude-a", "personal"],
           ["claude-b", "work"],
         ]),
+        moveOn,
       ),
     );
-    assert.isNotNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
+    assert.isNotNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
   });
 
   it("never moves to an instance that is itself limited", () => {
@@ -201,7 +210,7 @@ describe("seatMoveCommands", () => {
         window(100, { kind: "weekly", windowDurationMins: 10080 }),
       ]),
     ];
-    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
   });
 
   it("treats unknown readings as no room", () => {
@@ -216,7 +225,7 @@ describe("seatMoveCommands", () => {
         },
       }),
     ]) {
-      assert.isNull(seatMoveCommands(thread, context(), [source, unknown], nowMs, groups));
+      assert.isNull(seatMoveCommands(thread, context(), [source, unknown], nowMs, groups, moveOn));
     }
   });
 
@@ -227,7 +236,7 @@ describe("seatMoveCommands", () => {
       provider("claude-b", [window(90), window(5, { kind: "weekly", windowDurationMins: 10080 })]),
       provider("claude-c", [window(30), window(80, { kind: "weekly", windowDurationMins: 10080 })]),
     ];
-    const commands = seatMoveCommands(thread, context(), providers, nowMs, groups);
+    const commands = seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn);
     assert.deepStrictEqual(switchTarget(commands), {
       instanceId: ProviderInstanceId.make("claude-c"),
       model: "claude-opus",
@@ -241,7 +250,10 @@ describe("seatMoveCommands", () => {
       assert.equal(resume.creationSource, "server");
     }
     // A re-sweep of the same failure issues the same command ids.
-    assert.deepStrictEqual(seatMoveCommands(thread, context(), providers, nowMs, groups), commands);
+    assert.deepStrictEqual(
+      seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn),
+      commands,
+    );
   });
 
   it("skips an instance the thread already hit its limit on until that reset", () => {
@@ -257,7 +269,8 @@ describe("seatMoveCommands", () => {
       ],
     });
     assert.equal(
-      switchTarget(seatMoveCommands(thread, limitedOnB, providers, nowMs, groups))?.instanceId,
+      switchTarget(seatMoveCommands(thread, limitedOnB, providers, nowMs, groups, moveOn))
+        ?.instanceId,
       "claude-c",
     );
     const passedOnB = context({
@@ -266,7 +279,8 @@ describe("seatMoveCommands", () => {
       ],
     });
     assert.equal(
-      switchTarget(seatMoveCommands(thread, passedOnB, providers, nowMs, groups))?.instanceId,
+      switchTarget(seatMoveCommands(thread, passedOnB, providers, nowMs, groups, moveOn))
+        ?.instanceId,
       "claude-b",
     );
   });
@@ -277,7 +291,7 @@ describe("seatMoveCommands", () => {
       provider("codex", [window(0)], { driver: ProviderDriverKind.make("codex") }),
       provider("claude-off", [window(0)], { enabled: false }),
     ];
-    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
   });
 
   it("only continues once the thread already sits on a seat with room", () => {
@@ -288,17 +302,132 @@ describe("seatMoveCommands", () => {
         model: "claude-opus",
       },
     });
-    const commands = seatMoveCommands(thread, moved, providers, nowMs, groups);
+    const commands = seatMoveCommands(thread, moved, providers, nowMs, groups, moveOn);
     assert.deepStrictEqual(
       commands?.map((command) => command.type),
       ["message.dispatch"],
     );
   });
 
+  it("waits on its own seat while the reset is within the wait window", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    for (const resetInMs of [HOUR_MS / 2, HOUR_MS]) {
+      const soon = failedThread(HOUR_MS, -resetInMs);
+      const soonContext = context({
+        limitedInstances: [{ instanceId: failedOn, resetAt: soon.usageLimitResetAt! }],
+      });
+      assert.isNull(seatMoveCommands(soon, soonContext, providers, nowMs, groups, moveOn));
+      // A window of 0 never waits.
+      assert.equal(
+        switchTarget(
+          seatMoveCommands(soon, soonContext, providers, nowMs, groups, {
+            move: true,
+            waitForResetMs: 0,
+          }),
+        )?.instanceId,
+        "claude-b",
+      );
+    }
+  });
+
+  it("waits past the window too while seat moves are off", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    assert.isNull(
+      seatMoveCommands(thread, context(), providers, nowMs, groups, {
+        move: false,
+        waitForResetMs: HOUR_MS,
+      }),
+    );
+  });
+
+  describe("a seat the user picked", () => {
+    const picked = (instanceId: string) =>
+      context({
+        currentModelSelection: {
+          instanceId: ProviderInstanceId.make(instanceId),
+          model: "gpt-5",
+        },
+      });
+    // Reset within the window, seat moves off, and the picked seat in no group of the failed one.
+    const soon = failedThread(HOUR_MS, -HOUR_MS / 2);
+    const moveOff = { move: false, waitForResetMs: HOUR_MS };
+    const codex = (windows: ReadonlyArray<ServerProviderUsageWindow> | null, extra = {}) =>
+      provider("codex-work", windows, { driver: ProviderDriverKind.make("codex"), ...extra });
+
+    it("continues there at once in any group and driver", () => {
+      const commands = seatMoveCommands(
+        soon,
+        picked("codex-work"),
+        [source, codex([window(10)])],
+        nowMs,
+        groups,
+        moveOff,
+      );
+      assert.deepStrictEqual(
+        commands?.map((command) => command.type),
+        ["message.dispatch"],
+      );
+    });
+
+    it("continues on a seat that reports no usage readings", () => {
+      for (const unread of [
+        codex(null),
+        codex([]),
+        codex([window(10)], {
+          usageLimits: {
+            checkedAt: "2026-10-19T11:59:00.000Z",
+            windows: [],
+            unavailable: { reason: "probeFailed" },
+          },
+        }),
+      ]) {
+        assert.isNotNull(
+          seatMoveCommands(soon, picked("codex-work"), [source, unread], nowMs, groups, moveOff),
+        );
+      }
+    });
+
+    it("waits when the picked seat is full, limited, disabled or not ready", () => {
+      const limitedOnPicked = context({
+        currentModelSelection: {
+          instanceId: ProviderInstanceId.make("codex-work"),
+          model: "gpt-5",
+        },
+        limitedInstances: [
+          { instanceId: failedOn, resetAt: soon.usageLimitResetAt! },
+          { instanceId: ProviderInstanceId.make("codex-work"), resetAt: soon.usageLimitResetAt! },
+        ],
+      });
+      assert.isNull(
+        seatMoveCommands(
+          soon,
+          limitedOnPicked,
+          [source, codex([window(10)])],
+          nowMs,
+          groups,
+          moveOff,
+        ),
+      );
+      for (const blocked of [
+        codex([window(100)]),
+        codex([window(10), window(100, { kind: "weekly", windowDurationMins: 10080 })]),
+        codex([window(10)], { enabled: false }),
+        codex([window(10)], { status: "error" }),
+        codex([window(10)], { availability: "unavailable" }),
+      ]) {
+        assert.isNull(
+          seatMoveCommands(soon, picked("codex-work"), [source, blocked], nowMs, groups, moveOff),
+        );
+      }
+      // A picked seat missing from the registry is not known to be ready.
+      assert.isNull(seatMoveCommands(soon, picked("codex-work"), [source], nowMs, groups, moveOff));
+    });
+  });
+
   it("leaves a failure whose reset passed to the plain resume", () => {
     const passed = failedThread(2 * HOUR_MS, HOUR_MS);
     const providers = [source, provider("claude-b", [window(10)])];
-    assert.isNull(seatMoveCommands(passed, context(), providers, nowMs, groups));
+    assert.isNull(seatMoveCommands(passed, context(), providers, nowMs, groups, moveOn));
   });
 });
 
@@ -355,4 +484,74 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
       `limit-arm:${thread.id}:${thread.latestRunId}:${Date.parse(thread.usageLimitResetAt!)}`,
     ]);
   }),
+);
+
+it.effect(
+  "a sweep with moveLimitedThreads off continues a thread the user moved to a seat with room",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const thread = { ...failedThread(HOUR_MS, -HOUR_MS / 2), seatChanged: true };
+      const dispatched: Array<string> = [];
+      const armed: Array<string> = [];
+      const picked = ProviderInstanceId.make("codex-work");
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+                work.pipe(Effect.orDie),
+            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getLimitRecoveryCandidates: () => Effect.succeed([thread]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+              getSeatMoveContext: () =>
+                Effect.succeed({
+                  failedInstanceId: ProviderInstanceId.make("claude-a"),
+                  currentModelSelection: { instanceId: picked, model: "gpt-5" },
+                  limitedInstances: [],
+                }),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  dispatched.push(command.commandId);
+                }) as never,
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.never,
+              autoArmLimitRecovery: (input) =>
+                Effect.sync(() => {
+                  armed.push(input.commandId);
+                }) as never,
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([
+                {
+                  instanceId: picked,
+                  driver: ProviderDriverKind.make("codex"),
+                  enabled: true,
+                  status: "ready",
+                  models: [],
+                } as unknown as ServerProvider,
+              ]),
+              streamChanges: Stream.never,
+            }),
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed({
+                autoResumeLimitedThreads: true,
+                snoozeLimitedThreads: false,
+                moveLimitedThreads: false,
+                limitWaitForResetMinutes: 60,
+                providerInstances: {},
+              } as never),
+              streamChanges: Stream.never,
+            }),
+          ),
+        ),
+      );
+      yield* Layer.build(layer).pipe(Effect.scoped);
+      assert.deepStrictEqual(armed, []);
+      assert.deepStrictEqual(dispatched, [`seat-move-resume:${thread.id}:${thread.latestRunId}`]);
+    }),
 );

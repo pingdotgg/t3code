@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
+  MAX_LIMIT_WAIT_FOR_RESET_MINUTES,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
@@ -107,11 +108,11 @@ import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  autoSettleDaysField,
-  cancelAutoSettleDaysField,
-  commitAutoSettleDaysField,
-  editAutoSettleDaysField,
-  failAutoSettleDaysField,
+  integerSettingField,
+  cancelIntegerSettingField,
+  commitIntegerSettingField,
+  editIntegerSettingField,
+  failIntegerSettingField,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
   hasChangedBackgroundActivitySettings,
@@ -119,7 +120,7 @@ import {
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
-  syncAutoSettleDaysField,
+  syncIntegerSettingField,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -574,6 +575,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
+      ? [gt`Wait for usage limit reset`]
+      : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
@@ -760,6 +764,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -816,25 +821,30 @@ export function useSettingsRestore(onRestored?: () => void) {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-function AutoSettleDaysInput({
+function IntegerSettingInput({
   value,
+  min,
+  max,
+  label,
   onCommit,
 }: {
   value: number;
-  onCommit: (days: number, options: { onFailed: () => void }) => void;
+  min: number;
+  max: number;
+  label: string;
+  onCommit: (value: number, options: { onFailed: () => void }) => void;
 }) {
-  const gt = useGT();
-  const [stored, setField] = useState(() => autoSettleDaysField(value));
-  const field = syncAutoSettleDaysField(stored, value);
+  const [stored, setField] = useState(() => integerSettingField(value, { min, max }));
+  const field = syncIntegerSettingField(stored, value);
   if (field !== stored) setField(field);
 
   const commit = () => {
-    const next = commitAutoSettleDaysField(field);
+    const next = commitIntegerSettingField(field);
     setField(next.field);
     if (next.submit === null) return;
     const { revision } = next.field;
     onCommit(next.submit, {
-      onFailed: () => setField((current) => failAutoSettleDaysField(current, revision)),
+      onFailed: () => setField((current) => failIntegerSettingField(current, revision)),
     });
   };
 
@@ -842,11 +852,11 @@ function AutoSettleDaysInput({
     <Input
       size="sm"
       type="number"
-      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+      min={min}
+      max={max}
       className="w-full sm:w-24"
       value={field.draft}
-      onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
+      onChange={(event) => setField(editIntegerSettingField(field, event.target.value))}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
@@ -855,10 +865,10 @@ function AutoSettleDaysInput({
           // An unhandled Escape closes the settings page, and the blur that follows would save.
           event.preventDefault();
           event.stopPropagation();
-          setField(cancelAutoSettleDaysField(field));
+          setField(cancelIntegerSettingField(field));
         }
       }}
-      aria-label={gt`Days of inactivity before auto-settle`}
+      aria-label={label}
     />
   );
 }
@@ -2078,6 +2088,36 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          serverScoped
+          {...setting("limit-wait-for-reset")}
+          description={gt`A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.`}
+          settingKeys={["limitWaitForResetMinutes"]}
+          resetAction={
+            settings.limitWaitForResetMinutes !==
+            DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset usage limit wait to default`}
+                onClick={() =>
+                  updateSettings({
+                    limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <IntegerSettingInput
+              value={settings.limitWaitForResetMinutes}
+              min={0}
+              max={MAX_LIMIT_WAIT_FOR_RESET_MINUTES}
+              label={gt`Minutes to wait for a usage limit reset`}
+              onCommit={(minutes, options) =>
+                updateSettings({ limitWaitForResetMinutes: minutes }, options)
+              }
+            />
+          }
+        />
       </SettingsSection>
 
       {hasServerTargets ? (
@@ -2151,8 +2191,11 @@ export function ThreadsSettingsPanel() {
               title={setting("days-before-auto-settle").title}
               description={gt`Any new activity un-settles a thread automatically.`}
               control={
-                <AutoSettleDaysInput
+                <IntegerSettingInput
                   value={settings.sidebarAutoSettleAfterDays}
+                  min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                  max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                  label={gt`Days of inactivity before auto-settle`}
                   onCommit={(days, options) =>
                     updateSettings({ sidebarAutoSettleAfterDays: days }, options)
                   }

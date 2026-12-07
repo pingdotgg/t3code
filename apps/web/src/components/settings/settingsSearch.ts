@@ -541,6 +541,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "limit-wait-for-reset",
+    title: msg("Wait for usage limit reset"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit reset wait minutes move seat account")],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

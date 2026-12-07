@@ -115,6 +115,11 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
+export const MAX_LIMIT_WAIT_FOR_RESET_MINUTES = 24 * 60;
+export const LimitWaitForResetMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: MAX_LIMIT_WAIT_FOR_RESET_MINUTES }),
+);
+
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
 export const SnoozePresetDay = Schema.Literals([
@@ -1572,6 +1577,10 @@ export const ServerSettings = Schema.Struct({
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A thread stopped by a usage limit continues on another enabled seat of its driver with room. */
   moveLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A limited thread whose reset is this close waits on its own seat instead of moving; 0 never waits. */
+  limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
+    Schema.withDecodingDefault(Effect.succeed(60)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2283,6 +2292,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
