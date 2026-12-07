@@ -38,6 +38,8 @@ export interface ScopeEnvironment {
   /** Its full address, apps/web's displayUrl, which tells apart two on one host. */
   readonly displayUrl?: string | null | undefined;
   readonly pinned: boolean;
+  /** Saved but not connected, which its row says. */
+  readonly offline?: boolean | undefined;
 }
 
 /**
@@ -70,6 +72,7 @@ interface ScopeChoice<Msg> {
   readonly label: string;
   readonly secondary?: string | undefined;
   readonly icon?: View.Input<Msg> | undefined;
+  readonly offline?: boolean | undefined;
   /** apps/web's ScopeOptionLabel pin: shown beside the item, so pressing it does not pick. */
   readonly pin?: { readonly name: string; readonly pinned: boolean; readonly onToggle: Msg };
 }
@@ -181,7 +184,7 @@ const avatar = <Msg>(
     size,
   );
 
-const ChoiceLabel = <Msg>(h: Html.H<Msg>, choice: ScopeChoice<Msg>) => [
+const ChoiceLabel = <Msg>(h: Html.H<Msg>, m: M, choice: ScopeChoice<Msg>) => [
   choice.icon ?? null,
   h.span
     .class("min-w-0 flex-1")
@@ -191,6 +194,9 @@ const ChoiceLabel = <Msg>(h: Html.H<Msg>, choice: ScopeChoice<Msg>) => [
         ? h.span.class("block truncate text-xs text-muted-foreground").children(choice.secondary)
         : null,
     ),
+  choice.offline === true
+    ? h.span.class("shrink-0 text-xs text-muted-foreground").children(m(msg("Offline")))
+    : null,
 ];
 
 // apps/web's ProjectPinButton: a pinned row always shows its pin, others while hovered.
@@ -346,7 +352,7 @@ function ScopeMenu<Msg>(
                       ? Menu.Item(h, menu, { value: item.value })
                           .key(`item-${item.value}`)
                           .children(
-                            ...ChoiceLabel(h, item),
+                            ...ChoiceLabel(h, m, item),
                             item.value === options.value ? Icons.check(h, 14) : null,
                           )
                       : h.div
@@ -357,7 +363,7 @@ function ScopeMenu<Msg>(
                             Menu.Item(h, menu, { value: item.value })
                               .class("min-w-0 flex-1")
                               .children(
-                                ...ChoiceLabel(h, item),
+                                ...ChoiceLabel(h, m, item),
                                 item.value === options.value ? Icons.check(h, 14) : null,
                               ),
                             PinToggle(h, m, item.pin, options.pinShortcut ?? null),
@@ -449,6 +455,7 @@ export function CoreScopeSentence<Msg>(
         ? scopeEnvironmentLabels(environment, options.environments).secondary || environment.address
         : undefined,
       icon: MachineIcon(h, environment.machine, 14),
+      offline: environment.offline === true,
       ...(options.onPinEnvironment === undefined
         ? {}
         : {

@@ -283,7 +283,12 @@ export function AppView(
     )
       ? (environmentId ?? null)
       : null;
-  const settingsEnvironmentId = connectedOr(model.settingsEnvironmentId);
+  // apps/web's settings scope keeps a saved environment while it is offline.
+  const settingsEnvironmentId = model.environments.some(
+    (env) => env.environmentId === model.settingsEnvironmentId,
+  )
+    ? model.settingsEnvironmentId
+    : null;
   const workflowsEnvironmentOf = (environmentId: EnvironmentId | undefined) =>
     connectedOr(environmentId) ?? primaryId ?? connectedEnvironments[0]?.environmentId ?? null;
   // The environments a page can switch to.
@@ -296,14 +301,16 @@ export function AppView(
     }));
   // apps/web's useEnvironments order, which Usage and the settings scope list: the registry's
   // catalog order, pinned ones first.
-  const catalogOrderedEnvironments = orderPinnedEnvironmentsFirst(
-    model.environments
-      .filter((env) => env.primary || env.phase === "connected")
-      .toSorted(
+  const catalogOrdered = (environments: ReadonlyArray<EnvironmentEntry>) =>
+    orderPinnedEnvironmentsFirst(
+      environments.toSorted(
         (a, b) =>
           (a.catalogOrder ?? Number.MAX_SAFE_INTEGER) - (b.catalogOrder ?? Number.MAX_SAFE_INTEGER),
       ),
-    (env) => env.pinned === true,
+      (env) => env.pinned === true,
+    );
+  const catalogOrderedEnvironments = catalogOrdered(
+    model.environments.filter((env) => env.primary || env.phase === "connected"),
   );
   const usageEnvironments = catalogOrderedEnvironments.map((env) => ({
     environmentId: env.environmentId,
@@ -507,7 +514,8 @@ export function AppView(
     settingsEnvironmentId,
     connectedEnvironments,
     usageEnvironments,
-    settingsEnvironments: catalogOrderedEnvironments,
+    // The settings scope lists saved environments while they are offline, as apps/web's does.
+    settingsEnvironments: catalogOrdered(model.environments),
     draftEnvironments,
     listFind,
     keybindings: model.keybindings,
@@ -995,6 +1003,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           primary: env.primary,
           address: env.address,
           ...(env.pinned === true ? { pinned: true } : {}),
+          ...(env.phase === "connected" ? {} : { offline: true }),
         })),
       },
       onEmit: (event) => {

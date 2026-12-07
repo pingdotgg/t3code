@@ -138,6 +138,8 @@ export const SettingsProps = Schema.Struct({
         address: Schema.optional(Schema.NullOr(Schema.String)),
         /** Pinned on this device: first in the scope picker, under a separator from the rest. */
         pinned: Schema.optional(Schema.Boolean),
+        /** Saved but not connected: the scope picker lists it, and no page reads it. */
+        offline: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -157,10 +159,23 @@ type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
  * which are the primary's, so moving to them keeps the content mounted.
  */
 function scopeKeyOf(props: SettingsProps): ScopeKey {
-  const environments = props.environments ?? [];
-  const chosen = environments.find((env) => env.environmentId === props.scope);
+  const chosen = connectedEnvironmentsOf(props).find((env) => env.environmentId === props.scope);
   if (chosen === undefined) return "";
   return chosen.primary ? PRIMARY_SCOPE : chosen.environmentId;
+}
+
+/** The environments pages can read: the scope also lists saved ones that are offline. */
+const connectedEnvironmentsOf = (props: SettingsProps) =>
+  (props.environments ?? []).filter((env) => env.offline !== true);
+
+/**
+ * apps/web's SettingsScopeBoundary: an offline environment in scope replaces the page with
+ * "Reconnect", except on device pages and Projects.
+ */
+function offlineScopeOf(props: SettingsProps) {
+  return (props.environments ?? []).find(
+    (env) => env.environmentId === props.scope && env.offline === true,
+  );
 }
 
 /** The scope as the route carries it, apps/web's `project` and `machine` search. */
@@ -184,7 +199,7 @@ function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   if (key !== "" && key !== PRIMARY_SCOPE) return key;
   // With no primary (the hosted app), the first machine stands in for it, as the app root's
   // services do.
-  const environments = props.environments ?? [];
+  const environments = connectedEnvironmentsOf(props);
   return (
     (environments.find((env) => env.primary) ?? standInEnvironment(environments))?.environmentId ??
     null
@@ -205,7 +220,7 @@ const standInEnvironment = <E extends { readonly environmentId: string; readonly
 function importEnvironmentOf(
   props: SettingsProps,
 ): { readonly environmentId: EnvironmentId; readonly label: string } | null {
-  const environments = props.environments ?? [];
+  const environments = connectedEnvironmentsOf(props);
   const scoped = scopedEnvironmentOf(props);
   const environment =
     environments.find((env) => env.environmentId === scoped) ??
@@ -551,7 +566,7 @@ function searchTargetNotice(
   m: M,
   props: SettingsProps,
   model: SettingsModel,
-  environments: ReadonlyArray<ScopeEnvironment>,
+  environments: ReadonlyArray<ScopeEnvironment & { readonly offline?: boolean | undefined }>,
   /** Each environment's agentFeedback capability; null until every config has loaded. */
   capabilities: { readonly agentFeedback: ReadonlyMap<EnvironmentId, boolean> | null },
 ) {
@@ -560,7 +575,9 @@ function searchTargetNotice(
   const scope = {
     project: props.projectScope ?? null,
     checkout: model.checkoutScope,
-    environment: scopeKeyOf(props) === "" ? null : (props.scope ?? null),
+    environment:
+      offlineScopeOf(props)?.environmentId ??
+      (scopeKeyOf(props) === "" ? null : (props.scope ?? null)),
   };
   const kind = scopeKindOf(scope);
   const title = m(target.title);
@@ -601,8 +618,10 @@ function searchTargetNotice(
     }
   } else if (target.requiresThreadAutoSettlement) {
     // apps/web's getThreadAutoSettlementSearchAvailability: the scope's environments must all
-    // be connected ones; only connected environments reach this list.
-    const eligible = environments.map((environment) => environment.environmentId);
+    // be connected ones.
+    const eligible = environments
+      .filter((environment) => environment.offline !== true)
+      .map((environment) => environment.environmentId);
     const selected = scopeEnvironmentIds(scope, props.projects, environments);
     if (selected.length === 0 || !selected.every((id) => eligible.includes(id))) {
       return notice(
@@ -691,7 +710,7 @@ const SettingsDef = Html.component({
       args: ({ props, model }) =>
         model.scrollTarget !== "" &&
         settingsSearchTargetScope(model.scrollTarget)?.agentFeedbackOnly === true
-          ? (props.environments ?? []).map((env) => ({ environmentId: env.environmentId }))
+          ? connectedEnvironmentsOf(props).map((env) => ({ environmentId: env.environmentId }))
           : [],
     },
     // T3 Connect rows that need the primary's tunnel; older servers imply it from `linked`.
@@ -1091,7 +1110,8 @@ const SettingsViewBase = SettingsDef.make({
       displayUrl: env.address ?? null,
       pinned: env.pinned === true,
     }));
-    const accessCandidates = scopeEnvironments.map((env) => ({
+    const connectedScopeEnvironments = scopeEnvironments.filter((env) => env.offline !== true);
+    const accessCandidates = connectedScopeEnvironments.map((env) => ({
       environmentId: env.environmentId,
       label: env.label,
       machine: env.machine,
@@ -1111,9 +1131,20 @@ const SettingsViewBase = SettingsDef.make({
             onPick: (environmentId) => SettingsMessage.SelectedEnvironment({ environmentId }),
           })
         : null;
+    // apps/web's SettingsScopeBoundary renders device pages and Projects whatever the scope.
+    const offlineScope =
+      showScope && activeSection !== "projects" ? offlineScopeOf(h.props) : undefined;
     const targetNotice = searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
       agentFeedback: agentFeedbackSupport(h.queries.environmentConfigs),
     });
+    const offlineNotice =
+      targetNotice === null && offlineScope !== undefined
+        ? h.p
+            .class("text-sm text-muted-foreground")
+            .children(m(msg`Reconnect ${{ label: offlineScope.label }} to change its settings.`))
+        : null;
+    // apps/web's notice pages are readable-width, under the sentence.
+    const noticePage = targetNotice !== null || offlineNotice !== null;
     const formProps: CoreFormProps = {
       serverSummary: summary,
       projects: h.props.projects,
@@ -1129,12 +1160,14 @@ const SettingsViewBase = SettingsDef.make({
       onSelectEnvironment: (environmentId) =>
         SettingsMessage.SelectedEnvironment({ environmentId }),
       props: {
-        environments: scopeEnvironments.map(({ environmentId, label, machine, address }) => ({
-          environmentId,
-          label,
-          machine,
-          address,
-        })),
+        environments: connectedScopeEnvironments.map(
+          ({ environmentId, label, machine, address }) => ({
+            environmentId,
+            label,
+            machine,
+            address,
+          }),
+        ),
         serverSummary: summary,
         projects: h.props.projects,
         projectScope: h.props.projectScope ?? null,
@@ -1394,9 +1427,8 @@ const SettingsViewBase = SettingsDef.make({
                 model.error ||
                 model.statusMessage
                 ? Settings.Page(h, {
-                    // apps/web's notice page is readable-width, under the sentence.
-                    width: targetNotice !== null ? undefined : settingsSectionWidth(activeSection),
-                    ...(targetNotice !== null
+                    width: noticePage ? undefined : settingsSectionWidth(activeSection),
+                    ...(noticePage
                       ? {}
                       : settingsScopeSpacing(
                           activeSection,
@@ -1417,7 +1449,8 @@ const SettingsViewBase = SettingsDef.make({
                               ?.environmentId ??
                             h.props.serverSummary?.environmentId ??
                             null,
-                          environment: scopedEnvironmentOf(h.props),
+                          environment:
+                            offlineScopeOf(h.props)?.environmentId ?? scopedEnvironmentOf(h.props),
                           singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
                           openMenu: model.scopeMenu,
                           query: model.scopeQuery,
@@ -1448,9 +1481,10 @@ const SettingsViewBase = SettingsDef.make({
                         )
                       : null,
                     targetNotice,
+                    offlineNotice,
                   )
                 : null,
-              targetNotice !== null ? null : section,
+              targetNotice !== null || offlineNotice !== null ? null : section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",

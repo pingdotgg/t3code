@@ -284,6 +284,49 @@ it.effect("the settings environment scope picker shows each row's host, as apps/
   }).pipe(Effect.provide(twoMachines)),
 );
 
+// A saved machine that is not connected, as apps/web's settings scope still lists it.
+const offlineMachine = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "offline",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("the settings scope offers an offline environment, whose pages ask to reconnect", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "threads" } }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Environment scope: / }));
+    const buildBox = HtmlLocator.role("menuitem", { name: /^Build box/ });
+    yield* play.expect(buildBox).toHaveText(/Build box\s*build-box\.example\s*Offline/);
+    yield* play.click(buildBox);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Environment scope: Build box" }))
+      .toExist();
+    yield* play.expect(Locator.text("Reconnect Build box to change its settings.")).toExist();
+
+    // Device pages and Projects show whatever the scope.
+    yield* router.push(
+      AppRoute.SettingsSection({
+        params: { section: "projects" },
+        search: { machine: EnvironmentId.make("remote-env") },
+      }),
+    );
+    yield* play.expect(Locator.text("Reconnect Build box to change its settings.")).toBeAbsent();
+  }).pipe(Effect.provide(offlineMachine)),
+);
+
 // Two servers on one host, both called Build box: only their full addresses tell them apart.
 const twinBoxes = LayersFixtures.makeTest({
   url: "/",
