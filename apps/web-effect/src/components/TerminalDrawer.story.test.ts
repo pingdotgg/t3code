@@ -21,6 +21,7 @@ import {
   TerminalDrawerMessage,
 } from "./TerminalDrawer.ts";
 import { GhosttyTerminalEvent } from "./terminal/GhosttyTerminal.ts";
+import { draftTerminalProps, draftTerminalScope } from "./NewThreadView.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -204,6 +205,53 @@ it.effect("a thread's first drawer here has the terminals and height apps/web ke
         },
         { key: "t3code.effect.terminal.height.thread-1", value: "412" },
       ],
+    );
+    s.loaded("client", DEFAULT_CLIENT_SETTINGS)
+      .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
+      .keepPending("access")
+      .keepPending("terminals")
+      .keepPending("config")
+      .resolve(PersistStoredValue, Component.noop)
+      .resolve(PersistStoredValue, Component.noop);
+  }),
+);
+
+it.effect("a new-thread draft's drawer has what apps/web kept for the draft's thread", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("build-box");
+    const draftThread = ThreadId.make("draft-thread");
+    const values = new Map([
+      [
+        "t3code:terminal-state:v1",
+        JSON.stringify({
+          state: {
+            terminalUiStateByThreadKey: {
+              [scopedThreadKey({ environmentId, threadId: draftThread })]: {
+                terminalOpen: true,
+                terminalHeight: 333,
+                terminalIds: ["default"],
+                activeTerminalId: "default",
+                terminalGroups: [{ id: "group-default", terminalIds: ["default"] }],
+                activeTerminalGroupId: "group-default",
+              },
+            },
+          },
+          version: 4,
+        }),
+      ],
+    ]);
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (key: string) => values.get(key) ?? null },
+    });
+    const s = yield* Story.make(TerminalDrawer, {
+      ...props,
+      ...draftTerminalProps(environmentId, draftThread),
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
+    assert.strictEqual(s.model.height, 333);
+    // Its toasts are the draft thread's, which the draft page shows as apps/web's.
+    assert.strictEqual(
+      draftTerminalScope(environmentId, draftThread),
+      scopedThreadKey({ environmentId, threadId: draftThread }),
     );
     s.loaded("client", DEFAULT_CLIENT_SETTINGS)
       .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)

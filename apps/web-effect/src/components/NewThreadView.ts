@@ -282,6 +282,17 @@ const DraftSession = Schema.Struct({
 });
 type DraftSession = typeof DraftSession.Type;
 
+/**
+ * A draft's terminal drawer, as apps/web's on a draft: the thread the draft starts as on its
+ * machine, so the drawer apps/web kept for it carries over and its toasts show on the draft page.
+ */
+export const draftTerminalProps = (environmentId: EnvironmentId, threadId: ThreadId) => ({
+  threadId,
+  environmentId,
+});
+export const draftTerminalScope = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  scopedThreadKey({ environmentId, threadId });
+
 /** Storage key prefix of draft sessions; the sidebar lists and discards drafts by it. */
 export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
 /** The composer draft (text, attachments) of a draft session, under ComposerApi's draft store. */
@@ -2880,6 +2891,7 @@ export const NewThreadViewNoDeps = Html.component({
     ];
   },
   view: (h, model) => {
+    const draftThreadId = model.draftThreadId;
     const m = messagesFor(h.reads.i18n.locale);
     const facts = environmentFactsOf(h.queries);
     const keybindings = keybindingsOf(h.queries.config);
@@ -4471,19 +4483,24 @@ export const NewThreadViewNoDeps = Html.component({
         // apps/web's ChatTerminalDrawers on a draft: the draft's thread, in its project folder.
         terminalOpen &&
           project !== undefined &&
-          model.draftThreadId !== null &&
-          TerminalDrawer(h, {
-            key: `term:${model.draftThreadId}`,
-            props: {
-              threadId: model.draftThreadId,
-              cwd: project.workspaceRoot,
-              ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
-              keybindings,
-            },
-            onEmit: (event) =>
-              event._tag === "RequestedClose"
-                ? NewThreadMessage.PressedToggleTerminal()
-                : undefined,
+          draftThreadId !== null &&
+          // apps/web scopes the draft page's toasts to the draft's thread, as a thread's are.
+          Toast.ScopedOwner(h, {
+            key: `term:${draftThreadId}`,
+            props: { scope: draftTerminalScope(model.selectedEnvironmentId, draftThreadId) },
+            view: () =>
+              TerminalDrawer(h, {
+                props: {
+                  ...draftTerminalProps(model.selectedEnvironmentId, draftThreadId),
+                  cwd: project.workspaceRoot,
+                  ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
+                  keybindings,
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedClose"
+                    ? NewThreadMessage.PressedToggleTerminal()
+                    : undefined,
+              }),
           }),
       );
 
