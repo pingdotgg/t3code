@@ -46,11 +46,12 @@ export interface ToastInput {
   readonly fullDescription?: boolean | undefined;
 }
 
-// The kit carries only a `type` string, so a whole error description rides on it.
-const FULL_ERROR_TYPE = "error-full";
+/** What the look reads back from a toast's kit `data`, as apps/web's ThreadToastData. */
+const ToastExtras = Schema.Struct({ fullDescription: Schema.optional(Schema.Boolean) });
+const isToastExtras = Schema.is(ToastExtras);
 
-const kitType = (variant: ToastVariant | undefined, fullDescription: boolean | undefined) =>
-  variant === "error" && fullDescription === true ? FULL_ERROR_TYPE : variant;
+const extrasOf = (fullDescription: boolean | undefined) =>
+  fullDescription === true ? { fullDescription } : undefined;
 
 /** The request that shows a toast, for `$.send(Toast.Owner, ...)`. */
 export const add = (toast: ToastInput) =>
@@ -60,9 +61,10 @@ export const add = (toast: ToastInput) =>
       id: toast.id,
       title: toast.title,
       description: toast.description,
-      type: kitType(toast.variant, toast.fullDescription) ?? "default",
+      type: toast.variant ?? "default",
       timeout: toast.timeout,
       priority: toast.priority,
+      data: extrasOf(toast.fullDescription),
     },
   }) as const;
 
@@ -73,16 +75,17 @@ export const update = (id: string, changes: Omit<ToastInput, "id">) =>
     id,
     title: changes.title,
     description: changes.description,
-    type: kitType(changes.variant, changes.fullDescription),
+    type: changes.variant,
     timeout: changes.timeout,
     priority: changes.priority,
+    data: extrasOf(changes.fullDescription),
   }) as const;
 
 export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
 
-// apps/web's thread-scoped toasts render only while their thread is open; hidden ones keep their
-// timer and show again on coming back. The kit stacks every toast it holds, so a scoped toast is
-// in the kit only while its scope is open. Senders below post
+// apps/web's thread-scoped toasts render only while their thread is open, keeping their timer.
+// The kit stacks every toast it holds, so a scoped toast is in it only while its scope is open,
+// leaving and coming back without a transition, as apps/web just stops drawing it. Senders post
 // `$.send(Toast.ScopedOwner, Toast.addScoped(scope, toast))`.
 
 // The kit's own default, which App's provider keeps.
@@ -169,9 +172,9 @@ const pauseVisible = (entry: ScopedEntry, at: number): ScopedEntry =>
 type Timing = Pick<ScopedModel, "waiting" | "shown" | "expanded" | "windowFocused" | "pageVisible">;
 
 /**
- * apps/web's manager timers at `at`: shown or hidden, they pause while the stack is expanded or
- * the window is away and resume with what was left, which a shown toast's kit timer is handed as
- * it pauses (the kit would start over). Visible time counts while drawn, visible and focused.
+ * apps/web's manager timers at `at`: shown or hidden, they pause while the stack is expanded (a
+ * swipe expands it) or the window is away and resume with what was left, as the kit's do for the
+ * shown ones. Visible time counts while drawn, visible and focused.
  */
 const settleTimers = (model: Timing, at: number) => {
   const running = !model.expanded && model.windowFocused;
@@ -179,13 +182,10 @@ const settleTimers = (model: Timing, at: number) => {
   const commands: Array<
     ReturnType<typeof WaitVisibleTime.make> | ReturnType<typeof Command.interrupt>
   > = [];
-  const handed: Array<{ readonly id: string; readonly timeout: number }> = [];
-  const time = (entry: ScopedEntry, shown: boolean): ScopedEntry => {
+  const time = (entry: ScopedEntry): ScopedEntry => {
     if (entry.left === null || running === (entry.since !== null)) return entry;
     if (running) return { ...entry, since: at };
-    const left = Math.max(0, leftAt(entry, at) ?? 0);
-    if (shown && left > 0) handed.push({ id: entry.toast.id, timeout: left });
-    return { ...entry, left, since: null };
+    return { ...entry, left: Math.max(0, leftAt(entry, at) ?? 0), since: null };
   };
   const pause = (entry: ScopedEntry) => {
     if (entry.visibleSince !== null) {
@@ -194,19 +194,19 @@ const settleTimers = (model: Timing, at: number) => {
     return pauseVisible(entry, at);
   };
   const shown = model.shown.map((entry) => {
-    const timed = time(entry, true);
+    const timed = time(entry);
     if (!onScreen) return pause(timed);
     if (timed.visibleLeft === null || timed.visibleSince !== null) return timed;
     commands.push(WaitVisibleTime.make({ id: timed.toast.id, ms: timed.visibleLeft }));
     return { ...timed, visibleSince: at };
   });
-  const waiting = model.waiting.map((entry) => pause(time(entry, false)));
-  return { fields: { shown, waiting }, commands, handed };
+  const waiting = model.waiting.map((entry) => pause(time(entry)));
+  return { fields: { shown, waiting }, commands };
 };
 
-/** A shown toast's new timeout, naming no other field so its content stays. */
-const handOver = ({ id, timeout }: { readonly id: string; readonly timeout: number }) =>
-  ({ _tag: "RequestedUpdate", id, timeout }) as const;
+/** Shows or hides a scoped toast without the kit's transition, as apps/web's filter does. */
+const reveal = (toast: ToastData) => ({ _tag: "RequestedAdd", toast, instant: true }) as const;
+const conceal = (id: string) => ({ _tag: "RequestedClose", id, instant: true }) as const;
 
 /** Shows `toast` only while `scope` (e.g. a thread key) is the open one. */
 export const addScoped = (scope: string, toast: ToastInput) =>
@@ -223,7 +223,8 @@ export const closeScoped = (id: string) => ({ _tag: "RequestedScopedClose", id }
 /**
  * The relay App draws below `Provider`, with the open thread's key as `scope`, the ids of the
  * toasts the kit holds as `toasts`, so one the user closed does not come back, and whether the
- * stack is `expanded`, which pauses the timers.
+ * stack is `expanded` or a toast is being swiped, either of which pauses the timers (Base UI's
+ * swipe expands the stack).
  */
 export const ScopedOwner = Html.component({
   name: "ScopedToasts",
@@ -313,22 +314,12 @@ export const ScopedOwner = Html.component({
     ChangedVisibility: ($, { visible }) =>
       $.evolve({ pageVisible: visible }).run(StampAttention.make({})),
     StampedAttention: ($, { at }) => {
-      const { fields, commands, handed } = settleTimers($.model, at);
-      const next = $.evolve(fields).run(...commands);
-      const [head, ...rest] = handed;
-      if (head === undefined) return next;
-      let step = next.send(Owner, handOver(head));
-      for (const left of rest) step = step.send(Owner, handOver(left));
-      return step;
+      const { fields, commands } = settleTimers($.model, at);
+      return $.evolve(fields).run(...commands);
     },
     ChangedExpanded: ($, { expanded, at }) => {
-      const { fields, commands, handed } = settleTimers({ ...$.model, expanded }, at);
-      const next = $.evolve({ ...fields, expanded }).run(...commands);
-      const [head, ...rest] = handed;
-      if (head === undefined) return next;
-      let step = next.send(Owner, handOver(head));
-      for (const left of rest) step = step.send(Owner, handOver(left));
-      return step;
+      const { fields, commands } = settleTimers({ ...$.model, expanded }, at);
+      return $.evolve({ ...fields, expanded }).run(...commands);
     },
     // Leaving a scope hides its toasts until it opens again; opening one shows its toasts.
     ChangedScope: ($, { scope, at }) => {
@@ -343,8 +334,8 @@ export const ScopedOwner = Html.component({
           return shown === null ? [] : [shown];
         });
       const requests = [
-        ...leaving.map((entry) => close(entry.toast.id)),
-        ...coming.map((entry) => ({ _tag: "RequestedAdd", toast: entry.toast }) as const),
+        ...leaving.map((entry) => conceal(entry.toast.id)),
+        ...coming.map((entry) => reveal(entry.toast)),
       ];
       const { fields, commands } = settleTimers(
         {
@@ -474,7 +465,7 @@ export const Provider = <M, C extends View.Children<M>>(
   options: {
     /**
      * Given a function, it gets the ids of the toasts the kit holds and whether the stack is
-     * expanded, for `ScopedOwner`.
+     * expanded or a toast is being swiped, which pause the timers, for `ScopedOwner`.
      */
     readonly children: C | ((toasts: ReadonlyArray<string>, expanded: boolean) => C);
     readonly timeout?: number | undefined;
@@ -503,7 +494,7 @@ export const Provider = <M, C extends View.Children<M>>(
               toastProvider.toasts
                 .filter((toast) => toast.transitionStatus !== "ending")
                 .map((toast) => toast.id),
-              toastProvider.expanded,
+              toastProvider.expanded || toastProvider.swiping,
             )
           : options.children,
         toastProvider
@@ -521,8 +512,9 @@ export const Provider = <M, C extends View.Children<M>>(
               const extras = actions.slice(0, -1);
               // apps/web's "stacked-end" layout: several actions sit in their own row below.
               const stacked = extras.length > 0;
-              const fullDescription = toast.type === FULL_ERROR_TYPE;
-              const type = fullDescription ? "error" : toast.type;
+              const fullDescription =
+                isToastExtras(toast.data) && toast.data.fullDescription === true;
+              const type = toast.type;
               const copyText =
                 type === "error" && toast.description !== undefined ? toast.description : null;
               const trailing = button !== null || copyText !== null;
