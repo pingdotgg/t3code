@@ -1,3 +1,5 @@
+import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -5,7 +7,6 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   buildNewThreadLink,
-  parsePromptLinkRepository,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   type PromptLinkRepository,
   sanitizeLinkedPrompt,
@@ -38,10 +39,8 @@ function repositoryOf(
   identity: RepositoryIdentity | null | undefined,
 ): PromptLinkRepository | null {
   if (identity == null) return null;
-  const key = repositoryGroupingKeyOf(identity);
-  return key.startsWith("github.com/")
-    ? parsePromptLinkRepository(key.slice("github.com/".length))
-    : null;
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  return promptLinkSourceControl.repository(`https://${key}`);
 }
 
 function promptLinkFor(

@@ -84,3 +84,19 @@ it.effect("a pull request link with no thread asks before checking out, as apps/
     ),
   ),
 );
+
+it.effect("a link to another host's repository names its host and offers a clone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("You don't have bitbucket.org/acme/gadgets")).toExist();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Clone bitbucket.org/acme/gadgets" }))
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTest({
+        url: "/new?prompt=Hello&repo=https%3A%2F%2Fbitbucket.org%2Facme%2Fgadgets",
+      }),
+    ),
+  ),
+);

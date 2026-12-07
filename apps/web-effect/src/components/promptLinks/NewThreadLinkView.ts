@@ -2,20 +2,21 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
+  getCloneDirectoryName,
   getCloneDirectoryPath,
 } from "@t3tools/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   type NewThreadLink,
-  promptLinkPullRequestUrl,
   type PromptLinkRepository,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -81,7 +82,7 @@ export const NewThreadLinkProps = Schema.Struct({
 });
 export type NewThreadLinkProps = typeof NewThreadLinkProps.Type;
 
-const Repository = Schema.Struct({ owner: Schema.String, name: Schema.String });
+const Repository = Schema.Struct({ host: Schema.String, path: Schema.String, url: Schema.String });
 const ModelNote = Schema.Literals(["missing-provider", "missing-model"]);
 type ModelNote = typeof ModelNote.Type;
 
@@ -331,7 +332,7 @@ class CheckOutLinkedPullRequest extends Command.Service<CheckOutLinkedPullReques
   );
 }
 
-/** apps/web's link clone: GitHub's remote, into the machine's clone layout. */
+/** apps/web's link clone: the repository's URL, into the machine's clone layout. */
 class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
   "t3/PromptLinkCloneRepository",
   {
@@ -351,12 +352,12 @@ class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
             );
             const root = config?.newProjectsRoot ?? null;
             if (config === null || root === null) return NewThreadLinkMessage.MissedCloneRoot();
-            const remoteUrl = `https://github.com/${repository.owner}/${repository.name}.git`;
+            const remoteUrl = repository.url;
             const ghq = config.settings.ghqCloneLayout;
             const api = yield* SidebarApi.SidebarApi;
             return yield* api
               .cloneProject({
-                title: repository.name,
+                title: getCloneDirectoryName(remoteUrl),
                 remoteUrl,
                 destinationPath: getCloneDestinationPath(
                   ghq ? getAddProjectInitialQuery(config.settings.addProjectBaseDirectory) : root,
@@ -387,10 +388,10 @@ const parsed = (search: string): Link | null => {
 };
 
 const repositoryOf = (link: Link): PromptLinkRepository | null =>
-  link.kind === "new" ? link.repository : link.pullRequest;
+  link.kind === "new" ? link.repository : link.pullRequest.repository;
 
 const repositoryName = (repository: PromptLinkRepository | null) =>
-  repository === null ? "" : `${repository.owner}/${repository.name}`;
+  repository === null ? "" : promptLinkRepositoryName(repository);
 
 /** Projects most recently worked in first, so a link lands where the user last was. */
 const recentProjects = (props: NewThreadLinkProps) => {
@@ -461,7 +462,7 @@ const scratchPlan = (props: NewThreadLinkProps, link: Link): Plan =>
           link,
           props.scratchEnvironmentId,
           null,
-          link.kind === "pull-request" ? promptLinkPullRequestUrl(link.pullRequest) : undefined,
+          link.kind === "pull-request" ? link.pullRequest.url : undefined,
         ),
       );
 
@@ -490,12 +491,12 @@ const firstPlan = (props: NewThreadLinkProps): Plan => {
   if (local !== undefined) {
     return threadPlan(link, { environmentId: local.environmentId, threadId: local.id });
   }
-  const targets = findPromptLinkProjects(recentProjects(props), link.pullRequest).map(
+  const targets = findPromptLinkProjects(recentProjects(props), link.pullRequest.repository).map(
     (project) => ({ environmentId: project.environmentId, projectId: project.id }),
   );
   if (targets.length === 0) return projectPlan(props, link);
-  const { owner, name, number } = link.pullRequest;
-  return opening(FindPullRequestThread.make({ targets, repository: `${owner}/${name}`, number }));
+  const { repository, number } = link.pullRequest;
+  return opening(FindPullRequestThread.make({ targets, repository: repository.path, number }));
 };
 
 const hiddenCharactersToast = (m: Messages, count: number) =>
@@ -624,7 +625,7 @@ const NewThreadLinkViewBase = Html.component({
             project,
             provider,
             model,
-            url: promptLinkPullRequestUrl(link.pullRequest),
+            url: link.pullRequest.url,
             prompt: link.prompt?.text ?? "",
           }),
         );
@@ -701,10 +702,12 @@ const NewThreadLinkViewBase = Html.component({
         });
       case "pull-request-checkout": {
         if (result.value.kind !== "pull-request") return linkPage(h, { title: couldNotOpen });
-        const { owner, name, number } = result.value.pullRequest;
+        const { repository: pullRequestRepository, number } = result.value.pullRequest;
         const checkingOut = h.isRunning(CheckOutLinkedPullRequest);
         return linkPage(h, {
-          title: m(msg`Check out ${{ pullRequest: `${owner}/${name}#${number}` }}?`),
+          title: m(
+            msg`Check out ${{ pullRequest: `${promptLinkRepositoryName(pullRequestRepository)}#${number}` }}?`,
+          ),
           description:
             model.checkoutError ??
             m(

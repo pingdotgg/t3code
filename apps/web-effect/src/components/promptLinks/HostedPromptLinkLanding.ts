@@ -1,5 +1,10 @@
-import { type LinkedPrompt, promptLinkDeepLink } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
+import {
+  type LinkedPrompt,
+  promptLinkDeepLink,
+  promptLinkRepositoryName,
+} from "@t3tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -66,13 +71,17 @@ function summarize(
   const link = parseNewThreadLink(url.search, m);
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...promptHeader,
         prompt: link.value.prompt,
-        details: [m(msg`Pull request ${{ pullRequest: `${owner}/${name}#${number}` }}`)],
+        details: [
+          m(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
+        ],
       },
     };
   }
@@ -84,7 +93,7 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? m(msg`Repository ${{ repository: `${repository.owner}/${repository.name}` }}`)
+          ? m(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : m(msg("No project")),
         ...(provider
           ? [m(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
