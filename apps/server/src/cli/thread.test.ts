@@ -151,6 +151,119 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
+it.effect("list --all pages every project's threads and names each thread's project", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-all-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const item = (id: string, projectId: string) => ({
+      threadId: id,
+      projectId,
+      title: `${id} title`,
+      createdBy: "user",
+      creationSource: "web",
+      status: "idle",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const all = [item("a", "project-a"), item("b", "project-b"), item("c", "project-a")];
+    const listArgs: Array<Record<string, unknown>> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [
+                  { id: "project-a", title: "Alpha", workspaceRoot: path.join(baseDir, "a") },
+                  { id: "project-b", title: "Beta", workspaceRoot: path.join(baseDir, "b") },
+                ],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t3_thread_list") {
+            listArgs.push(args);
+            const cursor = Number(args.cursor);
+            return Effect.succeed({
+              structuredContent: {
+                projectId: null,
+                currentThreadId: null,
+                threads: all.slice(cursor, cursor + 2),
+                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+                total: all.length,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+    const run = Command.runWith(threadCommand, { version: "0.0.0" });
+    yield* run(["list", "--all", "--json", "--base-dir", baseDir]);
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
+      threadId: string;
+      projectId: string;
+    }>;
+    assert.deepStrictEqual(
+      listed.map((entry) => [entry.threadId, entry.projectId]),
+      [
+        ["a", "project-a"],
+        ["b", "project-b"],
+        ["c", "project-a"],
+      ],
+    );
+    assert.deepStrictEqual(
+      listArgs.map(({ allProjects, projectId, cursor }) => ({ allProjects, projectId, cursor })),
+      [
+        { allProjects: true, projectId: undefined, cursor: 0 },
+        { allProjects: true, projectId: undefined, cursor: 2 },
+      ],
+    );
+
+    yield* run(["list", "--all", "--base-dir", baseDir]);
+    assert.deepStrictEqual((yield* TestConsole.logLines).slice(-3), [
+      "a  idle         Alpha  a title",
+      "b  idle         Beta  b title",
+      "c  idle         Alpha  c title",
+    ]);
+
+    const conflict = yield* run(["list", "--all", "--project", ".", "--base-dir", baseDir]).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(conflict._tag, "ThreadUsageError");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",
   () =>

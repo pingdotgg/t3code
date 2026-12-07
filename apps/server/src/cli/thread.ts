@@ -967,37 +967,61 @@ const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
-    Flag.withDefault("."),
+    Flag.optional,
+  ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("List every project's threads instead of one project's."),
+    Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List a project's threads, newest first."),
+  Command.withDescription("List a project's threads, or every project's with --all, newest first."),
   Command.withHandler((flags) =>
-    withThreadTools(
-      flags,
-      Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
-        const threads: Array<OrchestratorMcpThreadListItem> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
-            "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
-            OrchestratorMcpThreadListResult,
-          );
-          threads.push(
-            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
-          );
-          cursor = page.nextCursor;
-        }
-        if (flags.json) {
-          return yield* printJson(threads);
-        }
-        for (const thread of threads) {
-          yield* Console.log(`${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.title}`);
-        }
-      }),
-    ).pipe(reportThreadErrors),
+    Effect.gen(function* () {
+      if (flags.all && Option.isSome(flags.project)) {
+        return yield* new ThreadUsageError({ detail: "Pass --all or --project, not both." });
+      }
+      return yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.list")(function* (tools) {
+          const project = flags.all
+            ? undefined
+            : yield* resolveProject(
+                tools,
+                Option.getOrElse(flags.project, () => "."),
+              );
+          const scope = project === undefined ? { allProjects: true } : { projectId: project.id };
+          const threads: Array<OrchestratorMcpThreadListItem> = [];
+          let cursor: number | null = 0;
+          while (cursor !== null) {
+            const page: OrchestratorMcpThreadListResult = yield* tools.call(
+              "t3_thread_list",
+              { ...scope, includeSubagents: true, limit: 100, cursor },
+              OrchestratorMcpThreadListResult,
+            );
+            threads.push(
+              ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+            );
+            cursor = page.nextCursor;
+          }
+          if (flags.json) {
+            return yield* printJson(threads);
+          }
+          const projectTitles = flags.all
+            ? new Map((yield* listAllProjects(tools)).map((project) => [project.id, project.title]))
+            : undefined;
+          for (const thread of threads) {
+            const project =
+              projectTitles === undefined
+                ? ""
+                : `${projectTitles.get(thread.projectId) ?? thread.projectId}  `;
+            yield* Console.log(
+              `${thread.threadId}  ${thread.status.padEnd(11)}  ${project}${thread.title}`,
+            );
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
   ),
 );
 
