@@ -50,7 +50,7 @@ export function taskUsage(
     if (run === undefined) continue;
     const usage = turn.turnTokenUsage;
     if (usage?.usageStatus !== "complete") complete = false;
-    if (usage === undefined) continue;
+    if (usage === undefined || usage.usageStatus === "unavailable") continue;
     const inputTokens = usage.inputTokens ?? 0;
     const cachedInputTokens = usage.cachedInputTokens ?? 0;
     const cacheCreationTokens = usage.cacheCreationTokens ?? 0;

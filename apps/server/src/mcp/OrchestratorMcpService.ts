@@ -1974,20 +1974,21 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const childRun = delegatedTaskRun(childControls, task);
-    const progress = delegatedTaskProgress(childControls, {
-      unsettled: task.result === null && task.cancelledRunId === undefined,
-    });
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
-    const ownedRuns = followupRuns ?? delegatedTaskRuns(childControls, task.id);
     const usageRuns =
-      childRun === undefined || ownedRuns.some((run) => run.id === childRun.id)
-        ? ownedRuns
-        : [childRun, ...ownedRuns];
+      followupRuns ??
+      childControls.runs.filter(
+        (run) => run.delegatedTaskId === undefined || run.delegatedTaskId === task.id,
+      );
+    const progress = delegatedTaskProgress(
+      { ...childControls, runs: usageRuns },
+      { unsettled: task.result === null && task.cancelledRunId === undefined },
+    );
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
-    const latestUsageRun =
-      followupRuns === undefined ? delegatedTaskResultRun(usageRuns) : taskResultRun;
+    const resultTransfer = taskResultTransfer(scope.thread.threadId, childControls, task) ?? null;
+    const settledRunId = task.result === null ? undefined : resultTransfer?.sourcePoint.runId;
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -2017,7 +2018,8 @@ const make = Effect.gen(function* () {
         [
           taskResultRun?.id,
           terminalRun?.id,
-          latestUsageRun?.id,
+          childRun?.id,
+          settledRunId,
           ...reportRuns.map((run) => run.id),
         ].filter((id): id is RunId => id !== undefined),
       ),
@@ -2081,7 +2083,6 @@ const make = Effect.gen(function* () {
             ? resultTransfers.find((transfer) => transfer.sourcePoint.runId === undefined)
             : undefined) ??
           null);
-    const resultTransfer = taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
     const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
     const latestTerminalSummary = canExposeTaskRunResult(terminalRun)
       ? terminalRun.id === childRun?.id
@@ -2090,20 +2091,21 @@ const make = Effect.gen(function* () {
       : null;
     const resultContextTransferId = resultTransfer?.id ?? null;
     const latestTerminalResultContextTransferId = resultTransferForRun(terminalRun)?.id ?? null;
-    const executionRun =
-      task.result === null
-        ? (taskResultRun ?? childRun)
-        : (childControls.runs.find((run) => run.id === resultTransfer?.sourcePoint.runId) ??
-          childRun);
+    const settledRun =
+      settledRunId === undefined ? undefined : usageRuns.find((run) => run.id === settledRunId);
+    const executionRun = (task.result === null ? taskResultRun : settledRun) ?? childRun;
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
-    const providerFailure = latestRootProviderFailure(
-      latestUsageRun ?? null,
-      resultRecords.turnItems,
-    );
+    const providerFailure =
+      status === "failed"
+        ? latestRootProviderFailure(
+            settledRun ?? taskResultRun ?? childRun ?? null,
+            resultRecords.turnItems,
+          )
+        : null;
     const usage = yield* taskUsage(
       {
         runs: usageRuns,

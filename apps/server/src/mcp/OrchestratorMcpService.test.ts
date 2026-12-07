@@ -1975,6 +1975,156 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect.each(["settled", "unsettled"] as const)(
+    "task_status reports an original %s task completed by an untagged usage-limit continuation",
+    (state) =>
+      Effect.gen(function* () {
+        const firstRun = RunId.make("run:original-usage-first");
+        const resumedRun = RunId.make("run:original-usage-resumed");
+        const followupRun = RunId.make("run:original-usage-followup");
+        const firstAttempt = RunAttemptId.make("attempt:original-usage-first");
+        const resumedAttempt = RunAttemptId.make("attempt:original-usage-resumed");
+        const followupAttempt = RunAttemptId.make("attempt:original-usage-followup");
+        const root = NodeId.make("node:original-usage-root");
+        const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+        const run = (
+          id: RunId,
+          ordinal: number,
+          status: "failed" | "completed",
+          model: string,
+        ) => ({
+          id,
+          ordinal,
+          status,
+          rootNodeId: root,
+          startedAt: now,
+          completedAt: now,
+          modelSelection: { instanceId: codexInstanceId, model },
+        });
+        const usageTurn = (
+          id: RunAttemptId,
+          inputTokens: number,
+          cachedInputTokens: number,
+          cacheCreationTokens: number,
+          outputTokens: number,
+          reasoningTokens: number,
+        ) => ({
+          id: ProviderTurnId.make(id),
+          runAttemptId: id,
+          tokenUsage: { usedTokens: 55_000, inputTokens: 50_000, outputTokens: 5_000 },
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens,
+            cachedInputTokens,
+            cacheCreationTokens,
+            outputTokens,
+            reasoningTokens,
+          },
+        });
+        const child = {
+          ...childProjection,
+          runs: [
+            run(firstRun, 1, "failed", "first-model"),
+            {
+              ...run(resumedRun, 2, "completed", "continuation-model"),
+              usageLimitContinuationOfRunId: firstRun,
+            },
+            {
+              ...run(followupRun, 3, "completed", "other-model"),
+              delegatedTaskId: NodeId.make("other-task"),
+            },
+          ],
+          attempts: [
+            { id: firstAttempt, runId: firstRun },
+            { id: resumedAttempt, runId: resumedRun },
+            { id: followupAttempt, runId: followupRun },
+          ],
+          providerTurns: [
+            usageTurn(firstAttempt, 120, 40, 10, 30, 7),
+            usageTurn(resumedAttempt, 80, 20, 5, 10, 3),
+            usageTurn(followupAttempt, 900, 90, 90, 90, 9),
+          ],
+          turnItems: [
+            {
+              id: TurnItemId.make("item:original-usage-limit"),
+              type: "error",
+              runId: firstRun,
+              nodeId: root,
+              status: "failed",
+              ordinal: 1,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached.",
+                resetAt: "2026-10-03T12:00:00Z",
+                code: null,
+                retryable: null,
+              },
+            },
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const parent = parentProjection([
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            status: state === "settled" ? "completed" : "running",
+            result: state === "settled" ? "Done." : null,
+            completionDelivery: { state: "acknowledged" },
+          },
+        ]);
+        const dependencies = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId, fields, filter) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parent
+                  : {
+                      ...child,
+                      attempts: fields.some((field) => field === "attempts") ? child.attempts : [],
+                      turnItems: fields.some((field) => field === "turnItems")
+                        ? child.turnItems.filter(
+                            (item) =>
+                              item.runId !== null && filter?.turnItemRunIds?.includes(item.runId),
+                          )
+                        : [],
+                    },
+              ),
+            delegatedTaskResultPending: () => Effect.succeed(false),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([]),
+          adapterRegistryLayer([]),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.taskStatus(scope, taskId);
+          assert.equal(result.status, "completed");
+          assert.isNull(result.failure);
+          assert.deepEqual(result.usage, {
+            status: "complete",
+            inputTokens: 200,
+            cachedInputTokens: 60,
+            cacheCreationTokens: 15,
+            outputTokens: 40,
+            reasoningTokens: 10,
+            costUsd: null,
+            costSource: "unpriced",
+            models: ["first-model", "continuation-model"],
+            turns: 2,
+          });
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect.each([
     "parent completion",
     "nested child completion",

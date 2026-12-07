@@ -1323,7 +1323,7 @@ export const make = Effect.gen(function* () {
 
   const priceTokens = Effect.fn("UsageService.priceTokens")(function* (input: TokenPricingInput) {
     const settings = yield* readSettings;
-    yield* ensureRates(false);
+    yield* loadSavedRates;
     return priceUsage(
       rates,
       {

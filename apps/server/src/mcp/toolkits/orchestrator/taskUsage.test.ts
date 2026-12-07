@@ -39,6 +39,12 @@ const complete = {
   reasoningTokens: 5,
 } satisfies TurnTokenUsage;
 
+const unavailable = {
+  usageScope: "main_agent",
+  usageStatus: "unavailable",
+  hasSubagents: false,
+} satisfies TurnTokenUsage;
+
 const turn = (
   id: string,
   attemptId: RunAttemptId | null,
@@ -141,6 +147,13 @@ it.effect.each([
 it.effect.each([
   { label: "no turns", providerTurns: [] },
   { label: "no billed usage", providerTurns: [turn("snapshot-only", retry)] },
+  {
+    label: "only unavailable turns",
+    providerTurns: [
+      turn("first", originalAttempt, unavailable),
+      turn("second", resumed, unavailable),
+    ],
+  },
 ] as const)("reports unavailable usage for $label", ({ providerTurns }) =>
   Effect.gen(function* () {
     const result = yield* taskUsage({ runs, attempts, providerTurns }, () =>
@@ -175,13 +188,7 @@ it.effect.each([
     turns: 2,
     costUsd: 0.5,
   },
-  {
-    label: "unavailable",
-    usage: { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents: false },
-    inputTokens: 100,
-    turns: 2,
-    costUsd: 0.5,
-  },
+  { label: "unavailable", usage: unavailable, inputTokens: 100, turns: 1, costUsd: 0.25 },
 ] as const)("reports partial usage with a $label turn", ({ usage, inputTokens, turns, costUsd }) =>
   Effect.gen(function* () {
     const result = yield* taskUsage(
@@ -206,6 +213,40 @@ it.effect.each([
       costSource: "modelPriced",
       models: ["requested-model"],
       turns,
+    });
+  }),
+);
+
+it.effect("sums only the turns that reported usage when others are unavailable", () =>
+  Effect.gen(function* () {
+    const priced: Array<string> = [];
+    const result = yield* taskUsage(
+      {
+        runs,
+        attempts,
+        providerTurns: [
+          turn("unavailable-first", originalAttempt, unavailable, "silent-model"),
+          turn("reported", resumed, { ...complete, inputTokens: 70, outputTokens: 15 }),
+          turn("unavailable-last", retry, unavailable, "silent-model"),
+        ],
+      },
+      ({ model }) => {
+        priced.push(model);
+        return price(0.25);
+      },
+    );
+    assert.deepEqual(priced, ["continuation-model"]);
+    assert.deepEqual(result, {
+      status: "partial",
+      inputTokens: 70,
+      cachedInputTokens: 30,
+      cacheCreationTokens: 10,
+      outputTokens: 15,
+      reasoningTokens: 5,
+      costUsd: 0.25,
+      costSource: "modelPriced",
+      models: ["continuation-model"],
+      turns: 1,
     });
   }),
 );

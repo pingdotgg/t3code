@@ -3348,6 +3348,7 @@ describe("UsageService", () => {
       yield* Effect.gen(function* () {
         const service = yield* UsageService.UsageService;
         const settingsService = yield* ServerSettings.ServerSettingsService;
+        yield* service.refreshRates;
         const listed = yield* service.priceTokens({ model, totals });
         assert.equal(listed.costSource, "modelPriced");
         assert.closeTo(listed.costUsd, 0.02645, 1e-12);
@@ -3394,6 +3395,86 @@ describe("UsageService", () => {
           ),
         ),
       );
+    }),
+  );
+
+  it.effect(
+    "prices supplied tokens as unpriced without fetching when no rate table is loaded",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const requests: string[] = [];
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-price-tokens-cold-test",
+              home,
+              settings,
+              onRatesFetch: (request) => requests.push(request.url),
+              ratesDocument: COPY_RATES,
+            }),
+          ),
+        );
+        const priced = yield* service.priceTokens({
+          model: "claude-fable-5",
+          totals: {
+            uncachedInputTokens: 1_000,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens: 300,
+            reasoningTokens: 0,
+          },
+        });
+        assert.equal(priced.costSource, "unpriced");
+        assert.equal(priced.costUsd, 0);
+        assert.deepEqual(requests, []);
+      }),
+  );
+
+  it.effect("prices supplied tokens from the loaded table while a stale refresh is in flight", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const refreshStarted = yield* Deferred.make<void>();
+      const releaseRefresh = yield* Deferred.make<void>();
+      let blocking = false;
+      const response = () => Response.json(COPY_RATES);
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-price-tokens-stale-test",
+            home,
+            settings,
+            ratesResponse: () =>
+              blocking
+                ? Deferred.succeed(refreshStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRefresh)),
+                    Effect.as(response()),
+                  )
+                : Effect.succeed(response()),
+          }),
+        ),
+      );
+      yield* service.refreshRates;
+      yield* TestClock.adjust(Duration.hours(25));
+      blocking = true;
+      const refresh = yield* service.refreshRates.pipe(Effect.forkChild);
+      yield* Deferred.await(refreshStarted);
+
+      const priced = yield* service.priceTokens({
+        model: "claude-fable-5",
+        totals: {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 50,
+        },
+      });
+      assert.equal(priced.costSource, "modelPriced");
+      assert.closeTo(priced.costUsd, 0.02645, 1e-12);
+
+      yield* Deferred.succeed(releaseRefresh, undefined);
+      yield* Fiber.join(refresh);
     }),
   );
 
