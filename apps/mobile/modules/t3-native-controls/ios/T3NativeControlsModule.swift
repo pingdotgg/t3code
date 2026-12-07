@@ -84,28 +84,21 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     // A nil URL is still resolving in JS and arrives later through updateFile.
-    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, promise: Promise) in
-      guard !urls.isEmpty, urls.count == titles.count, urls.count == sourceIdentifiers.count,
-        urls.indices.contains(selectedIndex)
-      else {
-        throw URLError(.badURL)
-      }
-      // A viewer still animating closed must not block the next one, as Quick Look's error alert did.
-      self.imageViewer?.finishImmediately()
-      guard self.filePresentation == nil, self.videoPresentation == nil,
-        let presenter = self.appContext?.utilities?.currentViewController()
-      else { throw URLError(.cannotLoadFromNetwork) }
-      let viewer = T3NativeImageViewer(
-        identifier: identifier, sources: self.presentationSources, sourceIdentifiers: sourceIdentifiers,
-        onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
-        completion: { [weak self] error in
-          if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
-          if let error { promise.reject(error) } else { promise.resolve(nil) }
-        }
+    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, canAttachToChat: Bool, promise: Promise) in
+      let request = ImagePresentationRequest(
+        urls: urls,
+        titles: titles,
+        selectedIndex: selectedIndex,
+        sourceIdentifiers: sourceIdentifiers,
+        identifier: identifier,
+        canAttachToChat: canAttachToChat
       )
-      self.imageViewer = viewer
-      viewer.present(urls: urls, titles: titles, selectedIndex: selectedIndex, from: presenter)
+      try self.presentImages(request, promise: promise)
     }.runOnQueue(.main)
+
+    AsyncFunction("deleteTemporaryFile") { (url: URL) in
+      Self.deleteMarkupTemporaryFile(url: url)
+    }
 
     // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
     // A presentation main has not started yet reads as still open.
@@ -347,6 +340,69 @@ public final class T3NativeControlsModule: Module {
     let file = try makeFilePresentation(sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
     guard let presenter = appContext?.utilities?.currentViewController() else { file.dismiss(); return }
     file.present(url: url, title: title, from: presenter)
+  }
+
+  private struct ImagePresentationRequest {
+    let urls: [URL?]
+    let titles: [String]
+    let selectedIndex: Int
+    let sourceIdentifiers: [String]
+    let identifier: String
+    let canAttachToChat: Bool
+  }
+
+  private func presentImages(_ request: ImagePresentationRequest, promise: Promise) throws {
+    guard !request.urls.isEmpty,
+      request.urls.count == request.titles.count,
+      request.urls.count == request.sourceIdentifiers.count,
+      request.urls.indices.contains(request.selectedIndex)
+    else {
+      throw URLError(.badURL)
+    }
+    // A viewer still animating closed must not block the next one, as Quick Look's error alert did.
+    imageViewer?.finishImmediately()
+    guard filePresentation == nil, videoPresentation == nil,
+      let presenter = appContext?.utilities?.currentViewController()
+    else { throw URLError(.cannotLoadFromNetwork) }
+    let identifier = request.identifier
+    let viewer = T3NativeImageViewer(
+      identifier: identifier,
+      sources: presentationSources,
+      sourceIdentifiers: request.sourceIdentifiers,
+      canAttachToChat: request.canAttachToChat,
+      onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
+      completion: { [weak self] attachedFile, error in
+        if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
+        if let error {
+          promise.reject(error)
+        } else if let attachedFile {
+          promise.resolve([
+            "uri": attachedFile.uri,
+            "name": attachedFile.name,
+            "mimeType": attachedFile.mimeType,
+          ])
+        } else {
+          promise.resolve(nil)
+        }
+      }
+    )
+    imageViewer = viewer
+    viewer.present(
+      urls: request.urls,
+      titles: request.titles,
+      selectedIndex: request.selectedIndex,
+      from: presenter
+    )
+  }
+
+  private static func deleteMarkupTemporaryFile(url: URL) {
+    guard url.isFileURL else { return }
+    let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL
+    let targetDir = url.deletingLastPathComponent().standardizedFileURL
+    guard targetDir.deletingLastPathComponent() == tempRoot,
+      targetDir.lastPathComponent.hasPrefix("t3-markup-")
+    else { return }
+    try? FileManager.default.removeItem(at: targetDir)
   }
 
   private func dismissFilePresentation(identifier: String) {

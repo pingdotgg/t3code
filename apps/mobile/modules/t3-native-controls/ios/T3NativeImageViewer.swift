@@ -1,18 +1,28 @@
 import ImageIO
 import Photos
 import UIKit
+#if canImport(VisionKit)
+import VisionKit
+#endif
+
+struct T3ImageViewerAttachedFile {
+  let uri: String
+  let name: String
+  let mimeType: String
+}
 
 /// Full-screen image gallery modelled on Messages. It opens at once from the tapped thumbnail's
 /// own pixels and sharpens when the original arrives, so a slow or failed load never holds it back.
 final class T3NativeImageViewer: NSObject {
   let identifier: String
-  private let completion: (Error?) -> Void
+  private let canAttachToChat: Bool
+  private let completion: (T3ImageViewerAttachedFile?, Error?) -> Void
   private let onFinish: () -> Void
   private weak var sources: T3PresentationSources?
   private let sourceIdentifiers: [String]
   private var titles: [String] = []
   private var urls: [URL?] = []
-  /// The original bytes on disk, kept for sharing.
+  /// The original bytes on disk, kept for sharing and full-resolution markup.
   private var files: [URL?] = []
   private var placeholders: [UIImage?] = []
   private var loads: [Int: Task<Void, Never>] = [:]
@@ -21,15 +31,25 @@ final class T3NativeImageViewer: NSObject {
   private var decodeQueue: Task<Void, Never>?
   /// Pages showing their decoded original; only the current page and its neighbours keep one.
   private var decoded: Set<Int> = []
+  /// Cached VisionKit Live Text analyses keyed by page index; cleared when a page releases its full image.
+  private var analyses: [Int: Any] = [:]
+  private var liveTextTask: Task<Void, Never>?
+  #if canImport(VisionKit)
+  @available(iOS 16.0, *)
+  private static let liveTextAnalyzer: ImageAnalyzer? = ImageAnalyzer.isSupported ? ImageAnalyzer() : nil
+  #endif
   private var currentIndex = 0
   private var controller: T3ImageViewerController?
+  private var pendingAttachment: T3ImageViewerAttachedFile?
   private var finished = false
 
   init(identifier: String, sources: T3PresentationSources, sourceIdentifiers: [String],
-       onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
+       canAttachToChat: Bool,
+       onFinish: @escaping () -> Void, completion: @escaping (T3ImageViewerAttachedFile?, Error?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
+    self.canAttachToChat = canAttachToChat
     self.onFinish = onFinish
     self.completion = completion
     super.init()
@@ -40,12 +60,18 @@ final class T3NativeImageViewer: NSObject {
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = T3ImageViewerController(titles: titles, selectedIndex: selectedIndex)
+    let viewer = T3ImageViewerController(
+      titles: titles,
+      selectedIndex: selectedIndex,
+      canAttachToChat: canAttachToChat
+    )
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
+    viewer.fullResolutionImageForPage = { [weak self] index in self?.fullResolutionImage(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
     viewer.onDismissed = { [weak self] in self?.finish() }
     viewer.onPageChange = { [weak self] index in self?.show(page: index) }
+    viewer.onAttachAnnotatedFile = { [weak self] file in self?.pendingAttachment = file }
     controller = viewer
     viewer.loadViewIfNeeded()
     placeholders = urls.indices.map { sourceView($0).flatMap(Self.thumbnail(of:)) }
@@ -53,7 +79,7 @@ final class T3NativeImageViewer: NSObject {
       if let placeholder { viewer.setImage(placeholder, at: index, full: false) }
     }
     presenter.present(T3ImageViewerNavigation(viewer: viewer), animated: false) { viewer.animateIn() }
-    for index in urls.indices { load(index, retry: false) }
+    loadNearCurrent()
   }
 
   /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will.
@@ -64,7 +90,7 @@ final class T3NativeImageViewer: NSObject {
       return
     }
     urls[index] = url
-    load(index, retry: false)
+    if isWithinLoadWindow(index) { load(index, retry: false) }
   }
 
   func dismiss() {
@@ -84,14 +110,34 @@ final class T3NativeImageViewer: NSObject {
     files.indices.contains(index) ? files[index] : nil
   }
 
+  /// Loads the untouched original image at full pixel resolution for Markup (falling back to the page image for SVGs).
+  private func fullResolutionImage(at index: Int) -> UIImage? {
+    if let file = file(at: index), file.pathExtension.lowercased() != "svg",
+      let image = UIImage(contentsOfFile: file.path) {
+      return image
+    }
+    return controller?.image(at: index)
+  }
+
   private func sourceView(_ index: Int) -> UIView? {
     guard sourceIdentifiers.indices.contains(index), !sourceIdentifiers[index].isEmpty else { return nil }
     return sources?.view(for: sourceIdentifiers[index])
   }
 
+  private func isWithinLoadWindow(_ index: Int) -> Bool { abs(index - currentIndex) <= 2 }
+
+  private func loadNearCurrent() {
+    for index in urls.indices where isWithinLoadWindow(index) && files[index] == nil {
+      load(index, retry: false)
+    }
+  }
+
   private func load(_ index: Int, retry: Bool) {
     guard !finished, urls.indices.contains(index), let url = urls[index], loads[index] == nil else { return }
-    if retry { controller?.setLoading(at: index) }
+    if retry {
+      analyses.removeValue(forKey: index)
+      controller?.setLoading(at: index)
+    }
     let title = titles[index]
     loads[index] = Task { @MainActor [self] in
       defer { loads[index] = nil }
@@ -101,6 +147,7 @@ final class T3NativeImageViewer: NSObject {
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
         decoded.remove(index)
+        analyses.removeValue(forKey: index)
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
@@ -109,17 +156,24 @@ final class T3NativeImageViewer: NSObject {
     }
   }
 
-  /// Every original downloads up front, but a decoded one costs far more memory than its file,
-  /// so only pages next to the current one decode, and pages further away fall back to their thumbnail.
+  /// Downloads stay within a sliding window around the current page, and only pages next to the
+  /// current one keep decoded originals in memory; pages further away fall back to their thumbnail.
   private func show(page index: Int) {
     currentIndex = index
+    liveTextTask?.cancel()
+    liveTextTask = nil
     for other in decoded where !isNearCurrent(other) {
       decoded.remove(other)
+      analyses.removeValue(forKey: other)
       controller?.release(at: other, placeholder: placeholders[other])
     }
     // Queued decodes for pages paged past are skipped before they start.
     for (other, task) in decodes where !isNearCurrent(other) { task.cancel() }
+    loadNearCurrent()
     for near in files.indices where isNearCurrent(near) { decode(near) }
+    if decoded.contains(index), let image = controller?.image(at: index) {
+      analyzeLiveTextIfNeeded(at: index, image: image)
+    }
   }
 
   private func isNearCurrent(_ index: Int) -> Bool { abs(index - currentIndex) <= 1 }
@@ -150,6 +204,9 @@ final class T3NativeImageViewer: NSObject {
       if let image = image ?? (isSVG ? source.flatMap(Self.render(_:)) : nil) {
         decoded.insert(index)
         controller?.setImage(image, at: index, full: true)
+        if index == currentIndex {
+          analyzeLiveTextIfNeeded(at: index, image: image)
+        }
       } else {
         // A corrupt download or an SVG whose thumbnail is scrolled away; retrying downloads it again.
         // A file that is not an image must not reach Share.
@@ -164,9 +221,37 @@ final class T3NativeImageViewer: NSObject {
     decodeQueue = task
   }
 
+  private func analyzeLiveTextIfNeeded(at index: Int, image: UIImage) {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), let analyzer = Self.liveTextAnalyzer else { return }
+    if let cached = analyses[index] as? ImageAnalysis {
+      controller?.setLiveTextAnalysis(cached, at: index)
+      return
+    }
+    let targetImage = image.images?.first ?? image
+    liveTextTask?.cancel()
+    liveTextTask = Task { @MainActor [weak self] in
+      let configuration = ImageAnalyzer.Configuration([.text, .machineReadableCode])
+      do {
+        let analysis = try await analyzer.analyze(targetImage, configuration: configuration)
+        guard let self, !self.finished, !Task.isCancelled, self.decoded.contains(index) else { return }
+        self.analyses[index] = analysis
+        if self.currentIndex == index {
+          self.controller?.setLiveTextAnalysis(analysis, at: index)
+        }
+      } catch {
+        // VisionKit analysis is best-effort and fails silently on unsupported images or cancellations.
+      }
+    }
+    #endif
+  }
+
   private func finish() {
     guard !finished else { return }
     finished = true
+    liveTextTask?.cancel()
+    liveTextTask = nil
+    analyses.removeAll()
     for task in loads.values { task.cancel() }
     loads.removeAll()
     for task in decodes.values { task.cancel() }
@@ -175,7 +260,9 @@ final class T3NativeImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
     controller = nil
-    DispatchQueue.main.async { [completion] in completion(nil) }
+    let attached = pendingAttachment
+    pendingAttachment = nil
+    DispatchQueue.main.async { [completion] in completion(attached, nil) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }
@@ -280,7 +367,17 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   private var spinnerDelay: DispatchWorkItem?
   private var laidOutSize = CGSize.zero
   private(set) var isFull = false
+  private var wasZoomed = false
   var onRetry: (() -> Void)?
+  var onZoomStateChange: ((Bool) -> Void)?
+  var presentingViewControllerProvider: (() -> UIViewController?)?
+  #if canImport(VisionKit)
+  private var liveTextInteractionStorage: AnyObject?
+  @available(iOS 16.0, *)
+  private var liveTextInteraction: ImageAnalysisInteraction? {
+    liveTextInteractionStorage as? ImageAnalysisInteraction
+  }
+  #endif
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -297,11 +394,24 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     imageView.clipsToBounds = true
     imageView.isAccessibilityElement = true
     imageView.accessibilityTraits = .image
+    configureLiveText()
     scroll.addSubview(imageView)
     spinner.color = .white
     spinner.hidesWhenStopped = true
     addSubview(spinner)
     configureFailure()
+  }
+
+  private func configureLiveText() {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), ImageAnalyzer.isSupported else { return }
+    let interaction = ImageAnalysisInteraction()
+    interaction.preferredInteractionTypes = .automatic
+    interaction.delegate = self
+    imageView.isUserInteractionEnabled = true
+    imageView.addInteraction(interaction)
+    liveTextInteractionStorage = interaction
+    #endif
   }
 
   @available(*, unavailable)
@@ -351,10 +461,85 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   func release(to placeholder: UIImage?) {
     guard isFull else { return }
     isFull = false
+    clearLiveTextAnalysis()
     imageView.image = placeholder
     laidOutSize = .zero
     setNeedsLayout()
     setLoading()
+  }
+
+  #if canImport(VisionKit)
+  @available(iOS 16.0, *)
+  func setLiveTextAnalysis(_ analysis: ImageAnalysis) {
+    guard isFull, let interaction = liveTextInteraction else { return }
+    interaction.analysis = analysis
+    interaction.setContentsRectNeedsUpdate()
+  }
+  #endif
+
+  func clearLiveTextAnalysis() {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), let interaction = liveTextInteraction else { return }
+    interaction.resetTextSelection()
+    interaction.analysis = nil
+    #endif
+  }
+
+  func resetLiveTextSelection() {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), let interaction = liveTextInteraction else { return }
+    interaction.resetTextSelection()
+    #endif
+  }
+
+  func setLiveTextSupplementaryHidden(_ hidden: Bool, animated: Bool) {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), let interaction = liveTextInteraction else { return }
+    interaction.setSupplementaryInterfaceHidden(hidden, animated: animated)
+    #endif
+  }
+
+  func setLiveTextSupplementaryInsets(_ insets: UIEdgeInsets) {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *), let interaction = liveTextInteraction else { return }
+    interaction.supplementaryInterfaceContentInsets = insets
+    #endif
+  }
+
+  var hasActiveTextSelection: Bool {
+    #if canImport(VisionKit)
+    if #available(iOS 16.0, *), let interaction = liveTextInteraction {
+      return interaction.hasActiveTextSelection
+    }
+    #endif
+    return false
+  }
+
+  var isLiveTextHighlighted: Bool {
+    #if canImport(VisionKit)
+    if #available(iOS 16.0, *), let interaction = liveTextInteraction {
+      return interaction.selectableItemsHighlighted
+    }
+    #endif
+    return false
+  }
+
+  func hasLiveTextInteractiveItem(at pointInImageView: CGPoint) -> Bool {
+    #if canImport(VisionKit)
+    if #available(iOS 16.0, *), let interaction = liveTextInteraction {
+      return interaction.hasInteractiveItem(at: pointInImageView)
+    }
+    #endif
+    return false
+  }
+
+  func hasLiveTextSupplementary(at pointInImageView: CGPoint) -> Bool {
+    #if canImport(VisionKit)
+    if #available(iOS 16.0, *), let interaction = liveTextInteraction {
+      return interaction.hasSupplementaryInterface(at: pointInImageView)
+    }
+    #endif
+    return false
   }
 
   func setLoading() {
@@ -408,6 +593,8 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     let pixels = 1 / fit / (window?.screen.scale ?? 2)
     scroll.maximumZoomScale = max(3, fill * 1.5, pixels)
     centerImage()
+    notifyZoomStateIfNeeded()
+    updateLiveTextContentsRect()
   }
 
   /// The fitted frame of the image, for the opening transition.
@@ -418,7 +605,32 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
 
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
-  func scrollViewDidZoom(_ scrollView: UIScrollView) { centerImage() }
+  func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    centerImage()
+    notifyZoomStateIfNeeded()
+    updateLiveTextContentsRect()
+  }
+
+  func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+    notifyZoomStateIfNeeded()
+    updateLiveTextContentsRect()
+  }
+
+  private func notifyZoomStateIfNeeded() {
+    let zoomed = isZoomed
+    scroll.alwaysBounceHorizontal = zoomed
+    scroll.alwaysBounceVertical = zoomed
+    guard zoomed != wasZoomed else { return }
+    wasZoomed = zoomed
+    onZoomStateChange?(zoomed)
+  }
+
+  private func updateLiveTextContentsRect() {
+    #if canImport(VisionKit)
+    guard #available(iOS 16.0, *) else { return }
+    liveTextInteraction?.setContentsRectNeedsUpdate()
+    #endif
+  }
 
   private func centerImage() {
     let content = scroll.contentSize
@@ -438,6 +650,15 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
                 animated: true)
   }
 }
+
+#if canImport(VisionKit)
+@available(iOS 16.0, *)
+extension T3ImageViewerPage: ImageAnalysisInteractionDelegate {
+  func presentingViewController(for interaction: ImageAnalysisInteraction) -> UIViewController? {
+    presentingViewControllerProvider?()
+  }
+}
+#endif
 
 /// System bars, so UIKit places Close, the title, Save and Share: at the top and bottom of an iPhone,
 /// and in the side bar of an unfolded iPhone Duo.
@@ -474,11 +695,14 @@ private final class T3ImageViewerNavigation: UINavigationController {
 final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
   var sourceView: (Int) -> UIView? = { _ in nil }
   var fileForPage: (Int) -> URL? = { _ in nil }
+  var fullResolutionImageForPage: (Int) -> UIImage? = { _ in nil }
   var onRetry: (Int) -> Void = { _ in }
   var onPageChange: (Int) -> Void = { _ in }
   var onDismissed: () -> Void = {}
+  var onAttachAnnotatedFile: (T3ImageViewerAttachedFile) -> Void = { _ in }
 
   private let titles: [String]
+  private let canAttachToChat: Bool
   private var currentIndex: Int
   private let backdrop = UIView()
   private let pager = UIScrollView()
@@ -486,6 +710,17 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   private let titleLabel = UILabel()
   private let counterLabel = UILabel()
   private lazy var dismissPan = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
+  private lazy var doubleTapGesture: UITapGestureRecognizer = {
+    let gesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+    gesture.numberOfTapsRequired = 2
+    gesture.delegate = self
+    return gesture
+  }()
+  private lazy var singleTapGesture: UITapGestureRecognizer = {
+    let gesture = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
+    gesture.delegate = self
+    return gesture
+  }()
   private var chromeHidden = false
   private var chromeHiddenBeforeDrag = false
   private var dragAnchor = CGPoint.zero
@@ -496,6 +731,9 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   private var revealWaiters: [CheckedContinuation<Void, Never>] = []
   private var laidOutSize = CGSize.zero
   private var isLayingOut = false
+  private lazy var markupItem = UIBarButtonItem(
+    title: "Markup", image: UIImage(systemName: "pencil.tip.crop.circle"),
+    primaryAction: UIAction { [weak self] _ in self?.openMarkup() })
   private lazy var saveItem = UIBarButtonItem(
     title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down"),
     primaryAction: UIAction { [weak self] _ in self?.save() })
@@ -503,8 +741,9 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int) {
+  init(titles: [String], selectedIndex: Int, canAttachToChat: Bool) {
     self.titles = titles
+    self.canAttachToChat = canAttachToChat
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -535,6 +774,11 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
       let page = T3ImageViewerPage()
       page.imageView.accessibilityLabel = titles[index]
       page.onRetry = { [weak self] in self?.onRetry(index) }
+      page.onZoomStateChange = { [weak self] zoomed in
+        guard let self, self.currentIndex == index else { return }
+        self.pager.isScrollEnabled = !zoomed
+      }
+      page.presentingViewControllerProvider = { [weak self] in self }
       page.scroll.panGestureRecognizer.require(toFail: dismissPan)
       page.setLoading()
       pages.append(page)
@@ -544,12 +788,9 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     dismissPan.delegate = self
     dismissPan.maximumNumberOfTouches = 1
     view.addGestureRecognizer(dismissPan)
-    let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-    doubleTap.numberOfTapsRequired = 2
-    pager.addGestureRecognizer(doubleTap)
-    let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
-    singleTap.require(toFail: doubleTap)
-    pager.addGestureRecognizer(singleTap)
+    pager.addGestureRecognizer(doubleTapGesture)
+    singleTapGesture.require(toFail: doubleTapGesture)
+    pager.addGestureRecognizer(singleTapGesture)
     configureChrome()
     updateTitle()
   }
@@ -572,7 +813,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
       titles.alignment = .center
       navigationItem.titleView = titles
     }
-    toolbarItems = [.flexibleSpace(), saveItem, shareItem]
+    toolbarItems = [.flexibleSpace(), markupItem, saveItem, shareItem]
     setContentScrollView(pager, for: .top)
     setContentScrollView(pager, for: .bottom)
   }
@@ -597,6 +838,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     backdrop.frame = view.bounds
+    updateLiveTextInsets()
     guard view.bounds.size != laidOutSize else { return }
     laidOutSize = view.bounds.size
     // Resizing the pager scrolls it; that must not move the reader to another page.
@@ -614,11 +856,49 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     pager.contentOffset = CGPoint(x: CGFloat(currentIndex) * pageWidth, y: 0)
   }
 
+  private func updateLiveTextInsets() {
+    let safeTop = view.safeAreaInsets.top
+    let safeBottomY = view.bounds.height - view.safeAreaInsets.bottom
+    let safeLeft = view.safeAreaInsets.left
+    let safeRightX = view.bounds.width - view.safeAreaInsets.right
+    for page in pages {
+      let imageFrame = page.imageView.convert(page.imageView.bounds, to: view)
+      let topOverlap = max(0, safeTop - imageFrame.minY)
+      let bottomOverlap = max(0, imageFrame.maxY - safeBottomY)
+      let leftOverlap = max(0, safeLeft - imageFrame.minX)
+      let rightOverlap = max(0, imageFrame.maxX - safeRightX)
+      page.setLiveTextSupplementaryInsets(
+        UIEdgeInsets(
+          top: topOverlap + 8,
+          left: leftOverlap + 8,
+          bottom: bottomOverlap + 12,
+          right: rightOverlap + 8
+        )
+      )
+    }
+  }
+
+  func image(at index: Int) -> UIImage? {
+    pages[safe: index]?.image
+  }
+
   func setImage(_ image: UIImage, at index: Int, full: Bool) {
     guard let page = pages[safe: index] else { return }
     page.setImage(image, full: full)
+    page.layoutIfNeeded()
+    updateLiveTextInsets()
     updateActions()
   }
+
+  #if canImport(VisionKit)
+  @available(iOS 16.0, *)
+  func setLiveTextAnalysis(_ analysis: ImageAnalysis, at index: Int) {
+    guard let page = pages[safe: index] else { return }
+    page.setLiveTextAnalysis(analysis)
+    updateLiveTextInsets()
+    page.setLiveTextSupplementaryHidden(chromeHidden, animated: false)
+  }
+  #endif
 
   func setLoading(at index: Int) { pages[safe: index]?.setLoading() }
 
@@ -632,9 +912,10 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     updateActions()
   }
 
-  /// Save and Share act on the original, so they wait until the current page shows it.
+  /// Markup, Save and Share act on the original, so they wait until the current page shows it.
   private func updateActions() {
     let ready = pages[safe: currentIndex]?.isFull == true
+    markupItem.isEnabled = ready
     saveItem.isEnabled = ready
     shareItem.isEnabled = ready
   }
@@ -772,10 +1053,40 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
 
   // MARK: Gestures
 
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard let page = pages[safe: currentIndex] else { return true }
+    let pointInImage = touch.location(in: page.imageView)
+    if gestureRecognizer === singleTapGesture {
+      // Let VisionKit handle Live Text buttons, links, data detectors, and clearing active text selections.
+      if page.hasActiveTextSelection
+        || page.hasLiveTextSupplementary(at: pointInImage)
+        || page.hasLiveTextInteractiveItem(at: pointInImage) {
+        return false
+      }
+      return true
+    }
+    if gestureRecognizer === doubleTapGesture {
+      // Do not steal Live Text button taps or word-selection double-taps when Live Text is active.
+      if page.hasLiveTextSupplementary(at: pointInImage)
+        || page.hasActiveTextSelection
+        || (page.isLiveTextHighlighted && page.hasLiveTextInteractiveItem(at: pointInImage)) {
+        return false
+      }
+      return true
+    }
+    if gestureRecognizer === dismissPan {
+      if page.hasActiveTextSelection || page.hasLiveTextSupplementary(at: pointInImage) {
+        return false
+      }
+      return true
+    }
+    return true
+  }
+
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === dismissPan else { return true }
     guard !transitioning, !pager.isDragging, !pager.isDecelerating,
-      let page = pages[safe: currentIndex], !page.isZoomed
+      let page = pages[safe: currentIndex], !page.isZoomed, !page.hasActiveTextSelection
     else { return false }
     let velocity = dismissPan.velocity(in: view)
     return abs(velocity.y) > abs(velocity.x)
@@ -828,6 +1139,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     guard chromeHidden != hidden else { return }
     chromeHidden = hidden
     setBarsVisible(!hidden)
+    pages[safe: currentIndex]?.setLiveTextSupplementaryHidden(hidden, animated: true)
     UIView.animate(withDuration: 0.2) { self.setNeedsStatusBarAppearanceUpdate() }
     setNeedsUpdateOfHomeIndicatorAutoHidden()
   }
@@ -836,8 +1148,11 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     guard scrollView === pager, !transitioning, !isLayingOut, pager.bounds.width > 0 else { return }
     let index = Int((pager.contentOffset.x / pager.bounds.width).rounded())
     guard pages.indices.contains(index), index != currentIndex else { return }
+    pages[currentIndex].resetLiveTextSelection()
     pages[currentIndex].resetZoom(animated: false)
     currentIndex = index
+    pager.isScrollEnabled = !(pages[safe: currentIndex]?.isZoomed ?? false)
+    pages[safe: currentIndex]?.setLiveTextSupplementaryHidden(chromeHidden, animated: false)
     updateTitle()
     onPageChange(index)
   }
@@ -847,7 +1162,37 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     pager.setContentOffset(CGPoint(x: CGFloat(index) * pager.bounds.width, y: 0), animated: !reduceMotion)
   }
 
-  // MARK: Share, keyboard and accessibility
+  // MARK: Markup, Share, keyboard and accessibility
+
+  private func openMarkup() {
+    guard !transitioning, !closing,
+      let page = pages[safe: currentIndex], page.isFull,
+      let image = fullResolutionImageForPage(currentIndex) ?? page.image
+    else { return }
+    page.resetLiveTextSelection()
+    let title = titles[safe: currentIndex] ?? "image"
+    let markup = T3ImageMarkupViewController(
+      image: image,
+      title: title,
+      canAttachToChat: canAttachToChat,
+      onSendToChat: { [weak self] fileURL, fileName in
+        guard let self else { return }
+        self.closing = true
+        self.transitioning = true
+        let mimeType = fileURL.pathExtension.lowercased() == "jpg" ? "image/jpeg" : "image/png"
+        self.onAttachAnnotatedFile(
+          T3ImageViewerAttachedFile(uri: fileURL.absoluteString, name: fileName, mimeType: mimeType)
+        )
+        self.dismiss(animated: true) {
+          self.finishClose()
+        }
+      },
+      onCancel: { [weak self] in
+        self?.dismiss(animated: true)
+      }
+    )
+    present(T3ImageMarkupNavigation(markup: markup), animated: true)
+  }
 
   private func save() {
     let image = pages[currentIndex].isFull ? pages[currentIndex].image : nil
