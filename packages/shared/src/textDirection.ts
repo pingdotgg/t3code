@@ -52,7 +52,7 @@ export function textDirection(text: string): TextDirection | undefined {
 }
 
 const MARKDOWN_CODE_OR_URL =
-  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi;
+  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|<\/[a-z][a-z0-9-]*[ \t]*>|https?:\/\/\S+/gi;
 
 export function markdownProseDirection(markdown: string): TextDirection | undefined {
   return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));
