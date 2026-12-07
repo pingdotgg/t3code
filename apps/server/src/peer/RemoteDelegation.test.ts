@@ -118,8 +118,8 @@ interface BoxThread {
   readonly laterError: Ref.Ref<string | null>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
   readonly laterReply: Ref.Ref<string | null>;
-  /** The reply of a run queued there behind the later one; once set, the thread settles on it. */
-  readonly queuedReply: Ref.Ref<string | null>;
+  /** The reply of the wake for the later run's delegated work. */
+  readonly nestedReply: Ref.Ref<string | null>;
   /** A run there restarted, which its continuation finished with this reply. */
   readonly restart: Ref.Ref<{ readonly of: RunId; readonly reply: string } | null>;
   /** The model the provider there reported running the task's run. */
@@ -179,7 +179,7 @@ const makeBoxThread = Effect.gen(function* () {
     error: yield* Ref.make<string | null>(null),
     laterError: yield* Ref.make<string | null>(null),
     laterReply: yield* Ref.make<string | null>(null),
-    queuedReply: yield* Ref.make<string | null>(null),
+    nestedReply: yield* Ref.make<string | null>(null),
     restart: yield* Ref.make<{ readonly of: RunId; readonly reply: string } | null>(null),
     executedModel: yield* Ref.make<string | null>(null),
     waitedFor: yield* Ref.make<ReadonlyArray<RunId | undefined>>([]),
@@ -246,6 +246,7 @@ const serveBox = (thread: BoxThread) => {
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
+const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
 const boxToolkitLayer = (thread: BoxThread) => {
@@ -370,11 +371,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
             yield* Deferred.succeed(thread.nestedWaiting, undefined);
             yield* Deferred.await(thread.nestedSettled);
           }
-          // Settled, the thread's answer is the run queued behind it, once there is one.
-          const queued =
+          const woke =
             Option.isSome(laterDone) &&
             input.untilDelegatedWorkSettled === true &&
-            (yield* Ref.get(thread.queuedReply)) !== null;
+            (yield* Ref.get(thread.nestedReply)) !== null;
           // A restarted run is reported as its continuation, as the box follows the chain.
           const restarted = (yield* Ref.get(thread.restart))?.of;
           const latest = (runId: RunId) => (runId === restarted ? continuationOf(runId) : runId);
@@ -385,10 +385,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
               status: Option.isSome(laterDone) ? "completed" : "running",
             } as OrchestrationV2Run,
             timedOut: Option.isNone(laterDone),
-            ...(queued
+            ...(woke
               ? {
                   resultRun: {
-                    id: latest(boxQueuedRunId),
+                    id: latest(boxWakeRunId),
                     status: "completed",
                   } as OrchestrationV2Run,
                 }
@@ -442,7 +442,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
         }
         const reply = yield* Ref.get(thread.reply);
         const later = yield* Ref.get(thread.laterReply);
-        const queued = yield* Ref.get(thread.queuedReply);
+        const wakeReply = yield* Ref.get(thread.nestedReply);
         const error = yield* Ref.get(thread.error);
         const laterError = yield* Ref.get(thread.laterError);
         const restart = yield* Ref.get(thread.restart);
@@ -482,13 +482,13 @@ const boxToolkitLayer = (thread: BoxThread) => {
                     type: "error",
                   },
                 ]),
-            ...(queued === null
+            ...(wakeReply === null
               ? []
               : [
                   {
-                    id: TurnItemId.make("item:queued-reply"),
-                    runId: boxQueuedRunId,
-                    text: queued,
+                    id: TurnItemId.make("item:wake-reply"),
+                    runId: boxWakeRunId,
+                    text: wakeReply,
                     type: "assistant_message",
                   },
                 ]),
@@ -2342,7 +2342,7 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (queueBehind = true
       .pipe(Effect.map((sent) => (sent.structuredContent as { taskId: NodeId }).taskId));
   const started = yield* send("Now run the slow suite too.");
   const queued = queueBehind ? yield* send("Then the e2e suite.", "queue") : undefined;
-  return { thread, a, started, queued };
+  return { thread, a, started, queued, send };
 });
 
 it.effect("a follow-up queued there is pending here until its run starts there", () =>
@@ -2403,7 +2403,7 @@ it.effect("a follow-up ends here when its own run ends there, with another queue
 it.effect("a follow-up whose run there waits on its own task ends with the answer after it", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a, started } = yield* followUpsBehindEachOther(false);
+      const { thread, a, started, send } = yield* followUpsBehindEachOther(false);
       // The follow-up's run there ends after delegating a review of its own.
       yield* Ref.set(thread.nested, true);
       yield* Ref.set(thread.laterReply, "Started the review.");
@@ -2414,13 +2414,11 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
       );
       expect(first).toBe("waiting there");
 
-      // The review reports and wakes the thread there, whose next run answers.
-      yield* Ref.set(thread.queuedReply, "The review found nothing.");
+      // The next send queues while the thread there is answering the review's result.
+      yield* send("Then the e2e suite.", "queue");
+      yield* Ref.set(thread.nestedReply, "The review found nothing.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);
-      expect(yield* taskResult(a, started)).toMatchObject({
-        status: "completed",
-        result: "The review found nothing.",
-      });
+      expect((yield* taskResult(a, started))?.result).toBe("The review found nothing.");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
