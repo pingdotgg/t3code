@@ -5,6 +5,7 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
+  scopedProjectKeys: null as ReadonlySet<string> | null,
   scratch: false,
   projectVisible: true,
   update: vi.fn().mockResolvedValue({ _tag: "Success" }),
@@ -29,6 +30,9 @@ vi.mock("../../state/entities", () => ({
     worktreePath: state.worktreePath,
   }),
 }));
+vi.mock("../../hooks/useSidebarProjectScope", () => ({
+  useSidebarProjectScope: () => ({ scopedProjectKeys: state.scopedProjectKeys }),
+}));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.update }));
 vi.mock("../../state/query", () => ({
@@ -50,6 +54,7 @@ import { ThreadWorkspaceControl } from "./ThreadWorkspaceControl";
 it.each([null, "/repo/worktrees/atlas"])(
   "tracks the live branch for checkout %s without waiting for thread metadata",
   async (worktreePath) => {
+    state.scopedProjectKeys = null;
     state.scratch = false;
     state.projectVisible = true;
     state.update.mockClear();
@@ -78,6 +83,7 @@ it.each([null, "/repo/worktrees/atlas"])(
 );
 
 it("ignores project-list reconciliation after navigation but saves an explicit selection", async () => {
+  state.scopedProjectKeys = null;
   state.scratch = true;
   state.projectVisible = true;
   state.refName = undefined;
@@ -104,6 +110,23 @@ it("ignores project-list reconciliation after navigation but saves an explicit s
     .toHaveTextContent("Choose project");
   expect(state.update).not.toHaveBeenCalled();
   state.projectVisible = true;
+  await screen.rerender(control("project-thread"));
+  state.scopedProjectKeys = new Set(["environment:scratch"]);
+  await screen.rerender(control("project-thread"));
+  await expect
+    .element(page.getByRole("option", { name: "Project", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Thread project" }))
+    .toHaveTextContent("Project");
+  expect(state.update).not.toHaveBeenCalled();
+  state.scopedProjectKeys = new Set();
+  await screen.rerender(control("project-thread"));
+  await expect
+    .element(page.getByRole("option", { name: "No project", exact: true }))
+    .not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+  state.scopedProjectKeys = new Set(["environment:scratch"]);
   await screen.rerender(control("project-thread"));
   await page.getByRole("option", { name: "No project", exact: true }).click();
   expect(state.update).toHaveBeenCalledExactlyOnceWith({

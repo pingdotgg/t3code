@@ -12,6 +12,7 @@ import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
 
 const entities = vi.hoisted(() => ({
+  scopedProjectKeys: null as ReadonlySet<string> | null,
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
@@ -42,6 +43,13 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     }),
   };
 });
+vi.mock("../hooks/useSidebarProjectScope", () => ({
+  useSidebarProjectScope: () => ({
+    projectScopeKeys: [],
+    scopedProjectKeys: entities.scopedProjectKeys,
+    scopedProjectRefs: entities.scopedProjectKeys === null ? null : [],
+  }),
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -54,6 +62,7 @@ function setup(state: Partial<typeof entities> = {}) {
   // that is not listed here hides the default "New thread in <project>" row.
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  entities.scopedProjectKeys = state.scopedProjectKeys ?? null;
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
@@ -75,6 +84,54 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("opens a shared project within the selected scope and hides excluded projects", async () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const projectId = ProjectId.make("acme");
+    const project = (environmentId: typeof local, id = projectId): Project => ({
+      environmentId,
+      id,
+      title: id === projectId ? "Acme" : "Excluded",
+      workspaceRoot: `/work/${id}`,
+      repositoryIdentity: {
+        canonicalKey: `github.com/example/${id}`,
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: `https://github.com/example/${id}.git`,
+        },
+      },
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+    });
+    setup({
+      scopedProjectKeys: new Set(["remote:acme"]),
+      projects: [project(local), project(remote), project(local, ProjectId.make("excluded"))],
+      threads: [
+        makeThreadFixture({
+          environmentId: local,
+          projectId,
+          id: ThreadId.make("newer"),
+          latestUserMessageAt: "2026-03-03T00:00:00.000Z",
+        }),
+        makeThreadFixture({
+          environmentId: remote,
+          projectId,
+          id: ThreadId.make("selected"),
+          latestUserMessageAt: "2026-03-02T00:00:00.000Z",
+        }),
+      ],
+    });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "Excluded" });
+    await expect.element(page.getByRole("option", { name: /Excluded/ })).not.toBeInTheDocument();
+    await page.getByPlaceholder("Search commands, projects, and threads...").fill("Acme");
+    await page.getByRole("option", { name: /Acme/ }).first().click();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/remote/selected"));
+  });
+
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");

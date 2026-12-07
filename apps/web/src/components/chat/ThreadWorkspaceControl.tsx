@@ -1,3 +1,4 @@
+import { useSidebarProjectScope } from "../../hooks/useSidebarProjectScope";
 import { useState } from "react";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -31,6 +32,11 @@ export function ThreadWorkspaceControl({
 }) {
   const thread = useThreadShell(scopeThreadRef(environmentId, threadId));
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const { scopedProjectKeys } = useSidebarProjectScope();
+  const selectableProjects = projects.filter(
+    (project) =>
+      scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${project.id}`),
+  );
   const project = projects.find((project) => project.id === thread?.projectId);
   const cwd = thread?.worktreePath ?? project?.workspaceRoot ?? null;
   const checkoutRefName = useEnvironmentQuerySelector(
@@ -64,7 +70,7 @@ export function ThreadWorkspaceControl({
         onValueChange={(value, details) => {
           // Option reconciliation must never reassign a conversation.
           if (details.reason !== "item-press") return;
-          const target = projects.find((candidate) => candidate.id === value);
+          const target = selectableProjects.find((candidate) => candidate.id === value);
           if (!target || target.id === thread.projectId) return;
           setPending(true);
           void updateMetadata({ environmentId, input: { threadId, projectId: target.id } }).finally(
@@ -76,7 +82,7 @@ export function ThreadWorkspaceControl({
           <SelectValue>{project?.title ?? "Choose project"}</SelectValue>
         </SelectTrigger>
         <SelectContent>
-          {projects.map((candidate) => (
+          {selectableProjects.map((candidate) => (
             <SelectItem key={candidate.id} value={candidate.id}>
               {candidate.title}
             </SelectItem>
