@@ -1314,12 +1314,11 @@ function windowsShellPayloadProgramName(
           raw,
         );
       // cmd keeps a lone quoted path only without /s and with exactly two quotes; otherwise it
-      // strips the outer pair. A lone quoted string with no argument may be an inline script.
+      // strips the outer pair. An option-like word inside the quotes marks an inline script.
       const keepsQuotes =
         !tokens.slice(start, index).some((token) => token.toLowerCase() === "/s") &&
         raw.split('"').length === 3 &&
-        index + 2 < tokens.length &&
-        !redirections.has(index + 2);
+        !/\s[-/]/u.test(quotedPath?.[2] ?? "");
       if (
         quotedPath?.[3] === '"' &&
         (quotedPath[1] || keepsQuotes) &&
