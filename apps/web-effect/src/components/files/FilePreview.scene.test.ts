@@ -199,6 +199,10 @@ it.effect(
       );
       s.type(HtmlLocator.label("Comment on lines L3"), "Unsent note");
 
+      // A file whose lines break on lone CR keeps a draft on a line it still has.
+      s.loaded("file", file("const a = 1;\rconst b = 2;\rconst c = 3;"));
+      s.expect(HtmlLocator.label("Comment on lines L3")).toExist();
+
       s.loaded("file", file("const a = 1;\n"));
       s.expect(HtmlLocator.label("Comment on lines L3")).toBeAbsent();
     }),
