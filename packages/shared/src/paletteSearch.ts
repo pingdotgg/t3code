@@ -758,13 +758,22 @@ const NON_ASCII = /[\u0080-\uffff]/;
 const MESSAGE_WORD_START_LENGTH = 4;
 const MESSAGE_PREFIX = 0.8;
 
+// The last position at or before `from` that is not a combining accent, keeping
+// index 0 for leading marks as `foldSearchField` does so "Cafe\u0301Tools" splits like "CaféTools".
+function skipAccentsBack(text: string, from: number): number {
+  let position = from;
+  while (position > 0 && COMBINING_ACCENT.test(text[position]!)) position--;
+  return position;
+}
+
 function startsWordAt(text: string, index: number): boolean {
   const character = text[index]!;
   // A token that opens with punctuation (such as ".ts") brings its own boundary.
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
+  const previousIndex = skipAccentsBack(text, index - 1);
   return isWordStart(
-    text[index - 2] ?? "",
-    text[index - 1] ?? "",
+    text[skipAccentsBack(text, previousIndex - 1)] ?? "",
+    text[previousIndex] ?? "",
     character,
     text[skipAccents(text, index + 1)] ?? "",
   );
