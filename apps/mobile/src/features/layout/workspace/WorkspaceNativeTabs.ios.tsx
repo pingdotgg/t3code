@@ -232,6 +232,14 @@ export function WorkspaceNativeTabs(props: {
             setProvenance(nativeEvent.provenance);
             if (nativeEvent.actionOrigin === "programmaticJs") return;
             const tab = workspaceTabForNativeSlot(primaryTabs, nativeEvent.selectedScreenKey);
+            // react-native-screens scrolls a re-tapped tab itself only when it finds the list.
+            if (
+              tab &&
+              tab !== "settings" &&
+              nativeEvent.isRepeated &&
+              !nativeEvent.hasTriggeredSpecialEffect
+            )
+              workspace.requestScrollToTop(tab);
             if (tab) selectTab(tab);
           }}
         >
