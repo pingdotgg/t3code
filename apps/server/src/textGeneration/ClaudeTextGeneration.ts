@@ -470,7 +470,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           Effect.fail(
             new TextGenerationError({
               operation,
-              detail: `Claude CLI returned unexpected output format. If the Claude binary is a wrapper script, check what it prints to stdout. Output started with: ${rawStdout.trim().slice(0, 200)}`,
+              detail:
+                "Claude CLI returned unexpected output format. If the Claude binary is a wrapper script, make sure it prints nothing to stdout after Claude's output.",
               cause,
             }),
           ),
