@@ -1,4 +1,5 @@
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { routineSpan } from "@t3tools/shared/observability";
 import { characterEntities } from "character-entities";
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import * as Cache from "effect/Cache";
@@ -89,8 +90,12 @@ const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
 const HTML_ATTRIBUTE_RE =
   /([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g;
-const ICON_REL_RE = new RegExp(String.raw`\brel\s*:\s*${ICON_REL_VALUE}`, "i");
-const ICON_HREF_RE = /\bhref\s*:\s*["']([^"'?#]+)/i;
+const ICON_REL_RE = new RegExp(
+  String.raw`(?:^|[\s,{]|\*\/)(?:"rel"|'rel'|rel)\s*:\s*${ICON_REL_VALUE}`,
+  "i",
+);
+const ICON_HREF_RE =
+  /(?:^|[\s,{]|\*\/)(?:"href"|'href'|href)\s*:\s*(["'])((?:\\[^?#]|(?!\1)[^\\?#])+)/i;
 // https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
 const HTML_C1_REPLACEMENTS: Readonly<Partial<Record<number, number>>> = {
   0x80: 0x20ac,
@@ -159,8 +164,8 @@ export class ProjectFaviconResolver extends Context.Service<
   }
 >()("t3/project/ProjectFaviconResolver") {}
 
-function decodeHtmlHref(href: string, html: boolean): string {
-  return href.replace(
+export function decodeHtmlAttribute(value: string, html: boolean): string {
+  return value.replace(
     /&(?:([a-z][a-z\d]*)([;=]?)|#(?:(\d+)|x([a-f\d]+));?)/gi,
     (reference, name?: string, terminator?: string, decimal?: string, hex?: string) => {
       if (name !== undefined) {
@@ -195,21 +200,26 @@ function* extractIconHrefs(source: string, html: boolean): Generator<string> {
         quoted: quotedValue !== undefined,
       });
     }
-    const rel = attributes
-      .get("rel")
-      ?.value.toLowerCase()
+    const rawRel = attributes.get("rel")?.value;
+    if (rawRel === undefined) continue;
+    const rel = (html ? decodeHtmlAttribute(rawRel, true) : rawRel)
+      .toLowerCase()
       .split(/[\t\n\f\r ]+/);
-    if (!rel?.includes("icon")) continue;
+    if (!rel.includes("icon")) continue;
     const href = attributes.get("href");
     // An unquoted `{...}` is a JSX expression, not a path.
     if (!href || (!href.quoted && href.value.startsWith("{"))) continue;
-    const path = decodeHtmlHref(href.value, html).split(/[?#]/, 1)[0];
+    const path = decodeHtmlAttribute(href.value, html).split(/[?#]/, 1)[0];
     if (path) yield path;
   }
   for (const run of source.split("}")) {
     if (!ICON_REL_RE.test(run)) continue;
-    const hrefMatch = run.match(ICON_HREF_RE);
-    if (hrefMatch?.[1]) yield hrefMatch[1];
+    const [, quote, href] = run.match(ICON_HREF_RE) ?? [];
+    if (href) {
+      yield href.replace(/\\([\s\S])/g, (escape, character: string) =>
+        character === quote ? character : escape,
+      );
+    }
   }
 }
 
@@ -235,7 +245,7 @@ const optionOnMissing = <A, R>(
     ),
   );
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -257,7 +267,9 @@ export const make = Effect.gen(function* () {
     return candidates;
   };
 
-  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile")(function* (
+  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
+    attributes: routineSpan,
+  })(function* (
     projectCwd: string,
     relativeCandidates: ReadonlyArray<string>,
     candidateScope: "workspace" | "filesystem",
@@ -364,12 +376,13 @@ export const make = Effect.gen(function* () {
   });
 
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file; scope exit interrupts remaining probes.
+  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
+  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
   const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkScoped(probe(item)));
+    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
     for (const fiber of fibers) {
       const found = yield* Fiber.join(fiber);
       if (found) {
@@ -377,7 +390,7 @@ export const make = Effect.gen(function* () {
       }
     }
     return null;
-  }, Effect.scoped);
+  });
 
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,

@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -30,6 +32,7 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
@@ -123,6 +126,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
+      // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
+      acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
@@ -271,15 +276,12 @@ export function antigravityThinkingConfig(
 }
 
 /**
- * Runtime 1.4 lists `gemini-3.8-flash` where 1.3 listed `gemini-3.8-flash-high`. The agent
- * still accepts the old IDs, so pass them through; the current model may have no thinking option.
+ * The listed model a runtime 1.3 ID belongs to: 1.4 lists `gemini-3.8-flash` where 1.3 listed
+ * `gemini-3.8-flash-high`. The agent still accepts a saved old ID, so pass it through; the
+ * current model may have no thinking option.
  */
-function legacyAntigravityFamily(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-  model: string,
-) {
-  return antigravityModelOptions(configOptions)
-    .map((option) => option.value)
+export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: string) {
+  return listed
     .filter((family) => model.startsWith(`${family}-`))
     .toSorted((left, right) => right.length - left.length)[0];
 }
@@ -292,12 +294,14 @@ function resolveAntigravityModel(input: {
   const modelConfig = input.configOptions.find((option) => option.id === "model");
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-  const options = antigravityModelOptions(input.configOptions);
-  return input.defaultModel &&
-    (options.some((option) => option.value === input.defaultModel) ||
-      legacyAntigravityFamily(input.configOptions, input.defaultModel) !== undefined)
-    ? input.defaultModel
-    : current;
+  if (!input.defaultModel) return current;
+  const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
+  // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
+  return (
+    (listed.includes(input.defaultModel)
+      ? input.defaultModel
+      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
+  );
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -321,17 +325,17 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     });
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const options = antigravityModelOptions(configOptions);
-    const legacyFamily = options.some((option) => option.value === resolved)
+    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    const legacyFamily = listed.includes(resolved)
       ? undefined
-      : legacyAntigravityFamily(configOptions, resolved);
+      : legacyAntigravityFamily(listed, resolved);
     if (legacyFamily !== undefined) {
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
       return legacyFamily;
     }
-    if (!options.some((option) => option.value === resolved)) {
+    if (!listed.includes(resolved)) {
       return yield* Effect.fail(
         input.mapError(
           EffectAcpErrors.AcpRequestError.invalidParams(
@@ -530,7 +534,11 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+      blocks.push({
+        type: "image",
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: imageMimeTypeFromBytes(bytes) ?? mimeType,
+      });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {
@@ -558,3 +566,45 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   }
   return blocks;
 });
+
+const decodeAntigravityMcpConfig = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mcpServers: Schema.Record(
+        Schema.String,
+        Schema.Struct({ disabled: Schema.optional(Schema.Boolean) }),
+      ),
+    }),
+  ),
+);
+
+/**
+ * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
+ * misses their tools, and delegated tasks start a new agy process every turn. agy rewrites
+ * `antigravity-acp/mcp/<server>/` once a server lists its tools; a broken server costs the cap.
+ */
+export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
+  function* (profileDirectory: string, spawnedAt: number) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* fs
+      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+    if (Option.isNone(config)) return;
+    const names = Object.entries(config.value.mcpServers)
+      .filter(([, server]) => server.disabled !== true)
+      .map(([name]) => name);
+    const loaded = (name: string) =>
+      fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
+        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
+        Effect.orElseSucceed(() => false),
+      );
+    yield* Effect.forEach(names, loaded).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("100 millis"),
+        while: (ready) => !ready.every(Boolean),
+      }),
+      Effect.timeoutOption("5 seconds"),
+    );
+  },
+);

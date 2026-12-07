@@ -1,41 +1,45 @@
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
+const planParser = unified().use(remarkParse).freeze();
+
 function headingText(line: string): string | null {
-  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/s);
   if (!heading) return null;
   const text = heading[1] ?? "";
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-export function proposedPlanTitle(planMarkdown: string): string | null {
-  let fence = "";
-  let comment = false;
-  for (const line of planMarkdown.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    const [, marker = "", info = ""] = line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/) ?? [];
-    if (fence) {
-      if (marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(info)) {
-        fence = "";
-      }
-      continue;
-    }
-    if (comment || /^ {0,3}<!--/.test(line)) {
-      comment = !line.includes("-->");
-      continue;
-    }
-    // CommonMark: a backtick fence's info string cannot contain a backtick.
-    if (marker && (marker[0] !== "`" || !info.includes("`"))) {
-      fence = marker;
-      continue;
-    }
-    const heading = headingText(line);
-    if (heading) return heading;
+function* planHeadings(lines: readonly string[]) {
+  for (const node of planParser.parse(lines.join("\n")).children) {
+    if (node.type !== "heading" || !node.position) continue;
+    const index = node.position.start.line - 1;
+    const end = node.position.end.line - 1;
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    if (heading) yield { index, end, text: heading };
   }
-  return null;
 }
 
-export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
-  const lines = planMarkdown
-    .replace(/^\uFEFF/, "")
-    .trimEnd()
-    .split(/\r?\n/);
+export function proposedPlanTitle(planMarkdown: string): string | null {
+  const [title] = planHeadings(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/));
+  return title?.text ?? null;
+}
+
+/** The separator line is a zero-based index into the returned Markdown. */
+export function displayedPlanMarkdown(planMarkdown: string): {
+  markdown: string;
+  separatorLine?: number;
+} {
+  const source = planMarkdown.replace(/^\uFEFF/, "");
+  const lines = source.trimEnd().split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -52,24 +56,45 @@ export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
     start += 1;
   }
   const firstPreambleBlock = preambleBlocks[0];
-  if (headingText(lines[start] ?? "")) {
-    start += 1;
-  } else if (firstPreambleBlock) {
-    return lines.slice(firstPreambleBlock.start).join("\n");
+  if (!title && firstPreambleBlock) {
+    return { markdown: lines.slice(firstPreambleBlock.start).join("\n") };
   }
+  const contentStart = start;
+  if (title) start = title.end + 1;
   while (lines[start]?.trim().length === 0) {
     start += 1;
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+    start = nextHeading.end + 1;
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
-  if (!firstPreambleBlock) return body;
+  if (title && title.index > contentStart) {
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
+    if (!body) return { markdown: before };
+    // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
+    // Use a label absent from the plan so the definition cannot resolve an authored reference.
+    const usedLabels = new Set(`${before}\n${body}`.match(/\d+/g));
+    let label = 0;
+    while (usedLabels.has(String(label))) label += 1;
+    return {
+      markdown: `${before}\n\n[${label}]: <>\n\n${body}`,
+      separatorLine: before.split("\n").length + 1,
+    };
+  }
+  if (!firstPreambleBlock) return { markdown: body };
   const preamble = preambleBlocks
     .map(({ start, end }) => lines.slice(start, end).join("\n"))
     .join("\n");
-  return body ? `${preamble}\n\n${body}` : preamble;
+  return { markdown: body ? `${preamble}\n\n${body}` : preamble };
+}
+
+export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
+  return displayedPlanMarkdown(planMarkdown).markdown;
 }
