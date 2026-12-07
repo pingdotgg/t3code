@@ -1,13 +1,14 @@
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../i18n/I18n.ts";
+import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import { Button } from "./Button.ts";
 import { ImageLightbox, ImageLightboxRelay, ShowLightbox } from "./ImageLightbox.ts";
 
@@ -41,7 +42,8 @@ const Preview = Html.component({ name: "Preview", model: Schema.Null, message: M
   })
   .pipe(Component.provide(ShowLightbox.layer.pipe(Layer.provideMerge(ImageLightbox.layer))));
 
-const testLayer = Layer.mergeAll(TestGlobalEvents.layer).pipe(Layer.provideMerge(TestHost.layer()));
+// The relay reads host file access and mints asset URLs through the app's services.
+const testLayer = LayersFixtures.makeTestWith({ url: "/" }, TestGlobalEvents.layer);
 
 it.effect("opens a gallery, turns it with buttons and arrows, and closes", () =>
   Effect.gen(function* () {

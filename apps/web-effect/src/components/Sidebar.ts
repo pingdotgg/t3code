@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
+import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -867,6 +868,7 @@ const EMPTY_LIST_CHIP =
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
     return {
+      shortcutContext: {},
       search: "",
       searchHighlight: null,
       messageOrder: null,
@@ -921,6 +923,7 @@ export const SidebarNoDeps = SidebarDef.make({
     };
   },
   update: {
+    ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     // The message search follows `search` through the `messageSearch` query.
     UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: null }),
     ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
@@ -1384,6 +1387,13 @@ export const SidebarNoDeps = SidebarDef.make({
             ),
           ),
         ),
+      // apps/web's threadShortcutContext for the shown thread's panels.
+      props.selectedThread != null &&
+        Subscription.make("shortcut-context", props.selectedThread.threadId, (threadId) =>
+          watchShortcutContext(threadId, (values) =>
+            SidebarMessage.ChangedShortcutContext({ values }),
+          ),
+        ),
       // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
       undoShown !== null &&
         Subscription.make("undoExpiry", undoShown.token, (token) =>
@@ -1522,12 +1532,16 @@ export const SidebarNoDeps = SidebarDef.make({
               const claimed = model.undo.claimsShortcut && props.collapsed !== true;
               const undo = resolveHandledCommand(press, THREAD_UNDO_COMMAND, {
                 keybindings,
-                context: { editableFocus: press.editable && !claimed },
+                context: {
+                  ...threadPanelsContext(model.shortcutContext),
+                  editableFocus: press.editable && !claimed,
+                },
               });
               if (undo !== null) return SidebarMessage.PressedUndoKey({ code: press.code });
             }
             const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS, {
               keybindings,
+              context: threadPanelsContext(model.shortcutContext),
             });
             return command === null ? undefined : SidebarMessage.PressedShortcut({ command });
           },
@@ -1543,6 +1557,7 @@ export const SidebarNoDeps = SidebarDef.make({
             if (overlayOpen && model.selection.length === 0) return undefined;
             const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS, {
               keybindings,
+              context: threadPanelsContext(model.shortcutContext),
             });
             if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (

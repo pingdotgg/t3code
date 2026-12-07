@@ -59,6 +59,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./composer-shortcut-context": {
+      "types": "./src/composerShortcutContext.ts",
+      "default": "./src/composerShortcutContext.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"

@@ -26,6 +26,7 @@ import { msg } from "gt-i18n";
 import { Check, Copy, Image as ImageIcon, Text as TextIcon } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { readMediaBlob } from "../../lib/mediaContent.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Popover } from "../../ui/index.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
@@ -50,13 +51,7 @@ const includesAccessibility = (source: SnapShotSource) =>
 
 /** apps/web's readMediaPng: the image as PNG, which every clipboard accepts. */
 async function readPng(url: string): Promise<Blob> {
-  const response = await fetch(url).catch(() => null);
-  if (!response?.ok) {
-    throw translatableError(
-      msg("The file could not be fetched. Check the connection and try again."),
-    );
-  }
-  const blob = await response.blob();
+  const blob = await readMediaBlob(url);
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
   const objectUrl = URL.createObjectURL(blob);
   const image = new Image();

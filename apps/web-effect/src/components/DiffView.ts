@@ -1,4 +1,10 @@
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
+import {
+  chatShortcutContext,
+  ShortcutValues,
+  shortcutValuesKey,
+  ThreadShortcutContext,
+} from "./threadShortcutContext.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
@@ -210,6 +216,8 @@ export const DiffViewModel = Schema.Struct({
   activeId: Schema.String,
   width: Schema.Number,
   explorerOpen: Schema.Boolean,
+  /** What the thread's chat publishes of apps/web's getShortcutContext. */
+  shortcutContext: ShortcutValues,
   addMenuOpen: Schema.Boolean,
   maximized: Schema.Boolean,
   /** The window is 980px or narrower: an unmaximized panel is a modal sheet over the chat. */
@@ -261,6 +269,7 @@ export const DiffViewModel = Schema.Struct({
 export type DiffViewModel = typeof DiffViewModel.Type;
 
 export const DiffViewMessage = UiSchema.TaggedEnum({
+  ChangedShortcutContext: { values: ShortcutValues },
   PressedTab: { id: Schema.String },
   PressedCloseTab: { id: Schema.String },
   ReorderedTab: { id: Schema.String, toIndex: Schema.Number },
@@ -1115,6 +1124,7 @@ export const DiffViewNoDeps = Html.component({
       activeId,
       width: storedWidth.readOr(DEFAULT_WIDTH),
       explorerOpen: storedExplorerOpen.readOr(true),
+      shortcutContext: {},
       addMenuOpen: false,
       maximized: false,
       sheet: false,
@@ -1146,6 +1156,7 @@ export const DiffViewNoDeps = Html.component({
     return step.run(focusSurface(activeId === "" ? LAUNCHER_ID : activeId, 0, true));
   },
   update: {
+    ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     PressedTab: ($, { id }) => {
       if ($.model.shiftPressedId === id) return $.evolve({ shiftPressedId: null });
       const next = { ...$.model, activeId: id };
@@ -1678,6 +1689,15 @@ export const DiffViewNoDeps = Html.component({
     const model = withDiffContext(stored, queries.diffContext);
     const launcher = launcherKinds(props, model);
     const restoresOwner = ownerKey(ownerOf(props));
+    // apps/web's previewOpen: the open panel shows a preview the runtime can draw.
+    const shown = shownSurfaces(props, model);
+    const active = shown.find((surface) => surface.id === model.activeId) ?? shown[0] ?? null;
+    const panelValues: ShortcutValues = {
+      previewOpen:
+        props.open !== false &&
+        active?.kind === "preview" &&
+        surfaceAvailability(props, model).browser,
+    };
     return [
       // What reopening put back into this panel, now or before it mounted.
       Subscription.make("panel-restores", restoresOwner, (key) =>
@@ -1690,6 +1710,24 @@ export const DiffViewNoDeps = Html.component({
           Stream.map((views) => DiffViewMessage.ReceivedPanelRestores({ views: [...views] })),
         ),
       ),
+      threadId.length > 0 &&
+        Subscription.make("shortcut-context", threadId, () =>
+          Stream.unwrap(
+            Effect.map(ThreadShortcutContext, (context) =>
+              context
+                .watch(threadId)
+                .pipe(Stream.map((values) => DiffViewMessage.ChangedShortcutContext({ values }))),
+            ),
+          ),
+        ),
+      threadId.length > 0 &&
+        Subscription.make("shortcut-publish", `${threadId}:${shortcutValuesKey(panelValues)}`, () =>
+          Stream.unwrap(
+            Effect.map(ThreadShortcutContext, (context) =>
+              context.publish(threadId, "panel", panelValues),
+            ),
+          ),
+        ),
       props.cwd.length > 0 &&
         Subscription.make(
           `git-repository-${props.cwd}`,
@@ -1745,9 +1783,10 @@ export const DiffViewNoDeps = Html.component({
             const launched = launcherShortcut(press, launcher);
             if (launched !== null) return DiffViewMessage.PickedAddSurface({ kind: launched });
             if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+            // apps/web's RightPanelTabs: the chat's context, with the panel open.
             const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
               keybindings: keybindingsOf(queries.config),
-              context: { rightPanelOpen: true },
+              context: chatShortcutContext(model.shortcutContext, null, { rightPanelOpen: true }),
             });
             return command === null || isShortcutBlockedByOpenLayer(command)
               ? undefined
@@ -2225,7 +2264,11 @@ export const DiffViewNoDeps = Html.component({
           if (surface.attachment !== undefined) {
             return AttachmentPreview(h, {
               key: surface.id,
-              props: { attachment: surface.attachment, theme: props.theme },
+              props: {
+                attachment: surface.attachment,
+                theme: props.theme,
+                ...(threadId.length > 0 ? { attachTo: threadId } : {}),
+              },
             });
           }
           // A tab restored on load opens before the thread's workspace is known; reading a file
@@ -2497,6 +2540,7 @@ export const DiffViewNoDeps = Html.component({
               props: {
                 reference,
                 theme: props.theme,
+                ...(threadId.length > 0 ? { shortcutScope: threadId } : {}),
                 ...(props.onScreen === false ? { onScreen: false } : {}),
               },
               onEmit: (event) => {

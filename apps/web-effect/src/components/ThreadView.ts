@@ -73,7 +73,10 @@ import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thre
 import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
-import { asText, messagesFor } from "../i18n/messages.ts";
+import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { AttachmentImage } from "./thread/AttachmentImage.ts";
+import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { attachmentContextId, compatibleRuntimeModes } from "../domain/composer/composerLogic.ts";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { clampManagedRuntimeMode } from "@t3tools/contracts";
@@ -124,7 +127,13 @@ import {
   RevealCitation,
   TrackChatCanvas,
 } from "./thread/mounts.ts";
-import { DeliverCitation } from "./preview/PreviewComposerInbox.ts";
+import { DeliverCitation, previewFilesOf } from "./preview/PreviewComposerInbox.ts";
+import {
+  chatShortcutContext,
+  ShortcutValues,
+  shortcutValuesKey,
+  ThreadShortcutContext,
+} from "./threadShortcutContext.ts";
 import {
   citationFromHash,
   citationLocations,
@@ -185,6 +194,8 @@ import {
   ThreadSnapshot,
   type ContextChip,
   type ThreadMeta,
+  isFileAttachment,
+  isImageAttachment,
 } from "../domain/thread/timeline.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
@@ -353,6 +364,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** What the thread's composer and right panel publish of apps/web's getShortcutContext. */
+  shortcutContext: ShortcutValues,
   findOpen: Schema.Boolean,
   /**
    * What the find bar's live region last said: each search's or step's outcome, once. Streaming
@@ -1718,6 +1731,7 @@ const ThreadViewBase = Html.component({
         confirmingDelete: null,
         confirmingArchive: null,
         operateGranted: null,
+        shortcutContext: {},
         findOpen: false,
         findAnnouncement: "",
         findQuery: "",
@@ -2704,6 +2718,7 @@ const ThreadViewBase = Html.component({
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
       PressedScrollToBottom: ($) =>
         $.evolve({ scrollRequest: scrollToEnd, followRelease: "following", anchor: null }),
+      ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
       ReceivedOperateAccess: ($, { granted }) => {
         const step = $.evolve({ operateGranted: granted });
         // apps/web ChatHeader: losing the scope ends a rename.
@@ -2782,18 +2797,37 @@ const ThreadViewBase = Html.component({
         workspaceCheckSubscription(model, snapshot, props),
         Subscription.make("operate-access", props.environmentId, (environmentId) =>
           Stream.fromEffect(
-            Effect.flatMap(Environments.Environments, (environments) =>
-              environments.sessionGrants(environmentId),
-            ).pipe(
-              Effect.map((grants) =>
-                ThreadViewMessage.ReceivedOperateAccess({
-                  granted:
-                    grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
-                }),
-              ),
-            ),
+            Environments.sessionGrantsScopeOnceConnected(
+              environmentId,
+              AuthOrchestrationOperateScope,
+            ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
           ).pipe(Stream.catchCause(() => Stream.empty)),
         ),
+        Subscription.make("shortcut-context", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ThreadShortcutContext, (context) =>
+              context
+                .watch(threadId)
+                .pipe(Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values }))),
+            ),
+          ),
+        ),
+        // apps/web's getShortcutContext: the chat's terminal drawer, right panel and turn, which the
+        // composer's and panels' shortcuts read too.
+        (() => {
+          const threadId = props.threadId;
+          const values = threadShortcutValues(props, snapshot);
+          return Subscription.make(
+            "shortcut-publish",
+            `${threadId}:${shortcutValuesKey(values)}`,
+            () =>
+              Stream.unwrap(
+                Effect.map(ThreadShortcutContext, (context) =>
+                  context.publish(threadId, "thread", values),
+                ),
+              ),
+          );
+        })(),
         Subscription.make("citation-location", props.threadId, () =>
           citationLocations.pipe(
             Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
@@ -2808,7 +2842,14 @@ const ThreadViewBase = Html.component({
             if (model.findOpen && press.key === "Escape" && openFloatingLayer() === null) {
               return ThreadViewMessage.ToggledFind();
             }
-            const command = resolveShortcutCommand(press, { keybindings });
+            const command = resolveShortcutCommand(press, {
+              keybindings,
+              context: chatShortcutContext(
+                model.shortcutContext,
+                null,
+                threadShortcutValues(props, snapshot),
+              ),
+            });
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();
@@ -3045,7 +3086,11 @@ const ThreadViewBase = Html.component({
             onContinueWithoutProject: ThreadViewMessage.PressedMoveWorkspace({ mode: "scratch" }),
             onCheck: ThreadViewMessage.PressedCheckWorkspace(),
           }),
-        meta?.guestShare != null && renderGuestPendingMessages(h, m, meta.guestShare),
+        meta?.guestShare != null &&
+          renderGuestPendingMessages(h, m, meta.guestShare, {
+            threadId: h.props.threadId,
+            canOperate: model.operateGranted === true,
+          }),
       ];
 
       const root = h.div
@@ -3462,6 +3507,13 @@ const ThreadViewBase = Html.component({
                           props: {
                             ...(hidden ? { onScreen: false } : {}),
                             parentTakesFileDrops: true,
+                            // apps/web's canAttachPreviewFile; a subagent shows no composer.
+                            previewFiles: previewFilesOf(
+                              h.props.threadId,
+                              model.operateGranted === true,
+                              h.queries.config,
+                              snapshot !== null,
+                            ),
                             threadId: h.props.threadId,
                             environmentId: h.props.environmentId,
                             cwd: h.props.cwd,
@@ -4552,10 +4604,76 @@ function renderGuestShareIndicator(
  * apps/web GuestPendingMessages: a guest's messages wait at the end of the timeline until the
  * owner sends or dismisses each one. Sent ones then show as normal messages with the guest's name.
  */
-function renderGuestPendingMessages(h: H, m: M, share: NonNullable<ThreadMeta["guestShare"]>) {
+function renderGuestPendingMessages(
+  h: H,
+  m: M,
+  share: NonNullable<ThreadMeta["guestShare"]>,
+  owner: { readonly threadId: ThreadId; readonly canOperate: boolean },
+) {
   const pending = share.messages.filter((message) => message.status === "pending");
   if (pending.length === 0) return null;
   const guestName = share.guestName ?? m(msg("Guest"));
+  // apps/web: the guest's images open as one gallery, as the thread's own media.
+  const gallery = pending.flatMap((message) =>
+    (message.attachments ?? []).filter(isImageAttachment).map((image) => ({
+      attachmentId: image.id,
+      name: image.name,
+      sizeBytes: image.sizeBytes,
+    })),
+  );
+  const attachments = (message: (typeof pending)[number]) => {
+    const images = (message.attachments ?? []).filter(isImageAttachment);
+    const files = (message.attachments ?? []).filter(isFileAttachment);
+    if (images.length === 0 && files.length === 0) return null;
+    return h.div.class("flex flex-col items-end gap-2").children(
+      images.length > 0 &&
+        h.div.class("grid w-[210px] grid-cols-2 gap-2").children(
+          images.map((image) =>
+            h.div
+              .key(image.id)
+              .class(
+                "aspect-[4/3] overflow-hidden rounded-lg border border-border/80 bg-background/70",
+              )
+              .children(
+                AttachmentImage(h, {
+                  key: image.id,
+                  props: {
+                    attachmentId: image.id,
+                    name: image.name,
+                    sizeBytes: image.sizeBytes,
+                    guestShareId: null,
+                    fit: "cover",
+                    gallery,
+                    attachTo: owner.threadId,
+                  },
+                }),
+              ),
+          ),
+        ),
+      files.map((file) =>
+        PlainButton(h, {
+          onPress: ThreadViewMessage.RequestedOpenAttachment({
+            attachment: {
+              attachmentId: file.id,
+              name: file.name,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+            },
+          }),
+        })
+          .key(`file:${file.id}`)
+          .attr("aria-label", m(msg`Preview ${{ name: file.name }}`))
+          .class("flex min-w-0 cursor-pointer items-center gap-2 py-1 text-sm hover:underline")
+          .children(
+            FileTypeIcon(h, file.name, 16),
+            h.span.class("min-w-0 truncate").children(file.name),
+            h.span
+              .class("shrink-0 text-xs text-muted-foreground")
+              .children(formatAttachmentSize(file.sizeBytes, m, localeOf(m))),
+          ),
+      ),
+    );
+  };
   return h.ol
     .key("guest-pending")
     .attr(
@@ -4588,43 +4706,34 @@ function renderGuestPendingMessages(h: H, m: M, share: NonNullable<ThreadMeta["g
                 "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed border-guest/50 bg-transparent p-3 text-foreground",
               )
               .children(
-                (message.attachments ?? []).length > 0 &&
-                  h.ul
-                    .class("flex flex-wrap gap-1 text-xs text-muted-foreground")
-                    .children(
-                      (message.attachments ?? []).map((attachment) =>
-                        h.li
-                          .key(attachment.id)
-                          .class("rounded-md border border-border px-1.5 py-0.5")
-                          .children(attachment.name),
-                      ),
-                    ),
+                attachments(message),
                 message.text &&
                   h.p
                     .class("text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]")
                     .children(message.text),
               ),
-            h.div.class("flex items-center gap-1 pe-1").children(
-              Button(h, {
-                variant: "ghost-muted",
-                size: "xs",
-                onPress: ThreadViewMessage.PressedResolveGuestMessage({
-                  guestMessageId: message.id,
-                  decision: "dismiss",
-                }),
-              })
-                .attr("aria-label", m(msg`Dismiss message from ${{ guestName }}`))
-                .children(m(msg("Dismiss"))),
-              Button(h, {
-                size: "xs",
-                onPress: ThreadViewMessage.PressedResolveGuestMessage({
-                  guestMessageId: message.id,
-                  decision: "send",
-                }),
-              })
-                .attr("aria-label", m(msg`Send message from ${{ guestName }}`))
-                .children(m(msg("Send"))),
-            ),
+            owner.canOperate &&
+              h.div.class("flex items-center gap-1 pe-1").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "xs",
+                  onPress: ThreadViewMessage.PressedResolveGuestMessage({
+                    guestMessageId: message.id,
+                    decision: "dismiss",
+                  }),
+                })
+                  .attr("aria-label", m(msg`Dismiss message from ${{ guestName }}`))
+                  .children(m(msg("Dismiss"))),
+                Button(h, {
+                  size: "xs",
+                  onPress: ThreadViewMessage.PressedResolveGuestMessage({
+                    guestMessageId: message.id,
+                    decision: "send",
+                  }),
+                })
+                  .attr("aria-label", m(msg`Send message from ${{ guestName }}`))
+                  .children(m(msg("Send"))),
+              ),
           ),
       ),
     );
@@ -4951,6 +5060,17 @@ function renderHeader(
       }),
     );
 }
+
+/** The thread view's part of apps/web's getShortcutContext. */
+const threadShortcutValues = (
+  props: ThreadViewProps,
+  snapshot: ThreadSnapshot | null,
+): ShortcutValues => ({
+  terminalOpen: props.terminalOpen,
+  rightPanelOpen: props.diffPanelOpen,
+  turnRunning: snapshot !== null && isThreadActiveStatus(snapshot.detail.status),
+  draftThreadRoute: false,
+});
 
 /** What the title menu offers: the server's support and this session's scope, as apps/web reads them. */
 function menuAccess(

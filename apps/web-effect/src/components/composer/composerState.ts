@@ -17,6 +17,7 @@ import {
   TurnItemId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
+import { MarkedText } from "@t3tools/client-runtime/errors";
 import { UiAtom, UiSchema } from "effect/ui";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -222,6 +223,29 @@ export const ComposerProps = Schema.Struct({
    * canvas: the composer then takes only thread drags, and the chat's overlay stays up over it.
    */
   parentTakesFileDrops: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's Add to chat for previewed files: the thread whose previews hand files to this
+   * composer, whether they offer it (canAttachPreviewFile), whether the session may still operate
+   * the thread, and whether the composer is the shown thread's (composerBelongsToThread).
+   */
+  /**
+   * The chat whose shortcut context this composer shares with its panels and thread keys:
+   * `threadId` unless set, as a draft's composer has none.
+   */
+  shortcutScope: Schema.optional(Schema.String),
+  /**
+   * The chat's own part of the shortcut context (its terminal drawer and right panel), for a chat
+   * with no thread view to publish it: a draft.
+   */
+  chatShortcuts: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  previewFiles: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      offered: Schema.Boolean,
+      operate: Schema.Boolean,
+      ready: Schema.Boolean,
+    }),
+  ),
   /**
    * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
@@ -527,6 +551,10 @@ export const ComposerModel = Schema.Struct({
   retainedReviewComments: Schema.Array(ReviewCommentContext),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
+  /** apps/web's pendingDraftWork: a previewed file is on its way into this draft. */
+  previewFilesPending: Schema.Boolean,
+  /** The rest of apps/web's getShortcutContext, as the chat's thread view and panels publish it. */
+  threadShortcuts: Schema.Record(Schema.String, Schema.Boolean),
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
   holdingRestoreKey: Schema.Boolean,
   /** Focus is in the composer; on a phone, a composer without it rests as one row. */
@@ -779,6 +807,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     annotation: Schema.NullOr(PreviewAnnotationContextRecord),
     send: Schema.Boolean,
   },
+  /** apps/web's onAttachPreviewFile: a previewed file read for the draft, staged in place. */
+  ReceivedPreviewFile: { file: Schema.instanceOf(File) },
+  /** apps/web's onAttachPreviewFile failure; `error` null when nothing better is known. */
+  FailedPreviewFile: { error: Schema.NullOr(MarkedText) },
+  /** apps/web: the file was read, but the composer no longer belongs to the shown thread. */
+  RefusedPreviewFile: {},
+  ChangedPreviewFilesPending: { pending: Schema.Boolean },
+  ChangedThreadShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },
   /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */

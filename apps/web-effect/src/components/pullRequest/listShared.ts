@@ -1,4 +1,5 @@
 import { Command, Component } from "effect/ui";
+import { PAGE_SHORTCUT_CONTEXT } from "../threadShortcutContext.ts";
 import type { View } from "effect/ui";
 import { type Html, HtmlSubscription } from "effect/ui/html";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
@@ -857,7 +858,8 @@ export const listPanelShortcuts = <Toggled, Closed>(input: {
       if (press.defaultPrevented || press.composing || press.repeat) return undefined;
       const command = resolveHandledCommand(press, handled, {
         keybindings: input.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-        context: { rightPanelOpen: input.panelShows },
+        // apps/web's pages' getShortcutContext: no terminal, preview or model picker.
+        context: { ...PAGE_SHORTCUT_CONTEXT, rightPanelOpen: input.panelShows },
       });
       if (command === null || isShortcutBlockedByOpenLayer(command)) return undefined;
       return command === "rightPanel.close" ? (input.closed as Toggled | Closed) : input.toggled;

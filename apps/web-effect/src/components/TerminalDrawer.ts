@@ -1,4 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  ShortcutValues,
+  threadPanelsContext,
+  watchShortcutContext,
+} from "./threadShortcutContext.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
@@ -133,6 +138,8 @@ const TerminalGroup = Schema.Struct({
 type TerminalGroup = typeof TerminalGroup.Type;
 
 export const TerminalDrawerModel = Schema.Struct({
+  /** What the thread's chat publishes of apps/web's shortcut context. */
+  shortcutContext: ShortcutValues,
   groups: Schema.Array(TerminalGroup),
   /** The focused terminal; its group is the one shown. */
   activeId: Schema.String,
@@ -172,6 +179,7 @@ export const TerminalDrawerModel = Schema.Struct({
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
 
 export const TerminalDrawerMessage = UiSchema.TaggedEnum({
+  ChangedShortcutContext: { values: ShortcutValues },
   ReportedTerminal: { terminalId: Schema.String, event: GhosttyTerminalEvent },
   FocusedPane: { terminalId: Schema.String },
   PressedNewTerminal: {},
@@ -541,6 +549,7 @@ export const TerminalDrawer = Html.component({
         reveal ??
         (terminalIds.includes(stored?.activeId ?? "") ? stored!.activeId : terminalIds[0]!);
       return {
+        shortcutContext: {},
         groups,
         activeId,
         sessions: Object.fromEntries(terminalIds.map((id) => [id, fresh])),
@@ -556,6 +565,7 @@ export const TerminalDrawer = Html.component({
       };
     },
     update: {
+      ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
       RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
       RequestedCloseTooltip: ($, { id }) =>
         $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
@@ -740,6 +750,11 @@ export const TerminalDrawer = Html.component({
       },
     },
     subscriptions: ({ props }) => [
+      Subscription.make("shortcut-context", props.threadId, (threadId) =>
+        watchShortcutContext(threadId, (values) =>
+          TerminalDrawerMessage.ChangedShortcutContext({ values }),
+        ),
+      ),
       // Showing the named terminal is idempotent, so a remount that delivers it again is harmless.
       props.revealTerminalId != null &&
         Subscription.make("reveal", props.revealTerminalId, (terminalId) =>
@@ -1030,7 +1045,8 @@ export const TerminalDrawer = Html.component({
                 if (press.composing || press.repeat) return undefined;
                 const command = resolveHandledCommand(press, TERMINAL_SHORTCUTS, {
                   keybindings: props.keybindings,
-                  context: TERMINAL_CONTEXT,
+                  // apps/web's threadShortcutContext, with focus in this terminal.
+                  context: { ...threadPanelsContext(model.shortcutContext), ...TERMINAL_CONTEXT },
                 });
                 switch (command) {
                   case "terminal.close":

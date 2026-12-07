@@ -1,3 +1,12 @@
+import {
+  composerRequiresModifier,
+  composerShortcutEmpty,
+} from "@t3tools/client-runtime/composer-shortcut-context";
+import {
+  shortcutValuesKey,
+  ThreadShortcutContext,
+  type ShortcutValues,
+} from "./threadShortcutContext.ts";
 import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { mFallback, msg, part, plural } from "gt-i18n";
@@ -42,6 +51,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
+  replaceComposerContextReferencesWithCaret,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -122,7 +132,7 @@ import type { QueuedAttachmentUploadStates } from "@t3tools/client-runtime/state
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import * as SnapShots from "../services/desktop/SnapShots.ts";
-import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
+import { type PreviewFileDelivery, PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
   cleanUpTranscript,
@@ -198,7 +208,7 @@ import {
   citationCommentDismissal,
   insertCitation,
   pullRequestLink,
-  removeAttachmentReference,
+  removeAttachmentReferenceWithCaret,
   replaceRange,
   responseContextRecord,
   isSoftwareKeyboardEnter,
@@ -2075,20 +2085,79 @@ const questionOptionForKey = (
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
   press: KeyPressLike,
-  model: Pick<ComposerView, "catalog" | "panel">,
+  model: ComposerView,
   props: ComposerProps,
   composerFocus: boolean,
 ) =>
   resolveShortcutCommand(press, {
     keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    // apps/web's getShortcutContext: the chat's terminal drawer and right panel, then the
+    // composer's own state and where focus sits.
     context: {
+      terminalOpen: false,
+      previewOpen: false,
+      rightPanelOpen: false,
+      ...model.threadShortcuts,
+      ...props.chatShortcuts,
       composerFocus,
       turnRunning: props.isRunning,
       draftThreadRoute: props.threadId === undefined,
-      modelPickerOpen: model.panel === "model",
       terminalFocus: activeElementMatches("[data-terminal-owner]"),
+      ...composerShortcutValues(model, props),
     },
   });
+
+/** The composer's part of apps/web's getShortcutContext, which the chat's other shortcuts read. */
+const composerShortcutValues = (model: ComposerView, props: ComposerProps): ShortcutValues => ({
+  modelPickerOpen: model.panel === "model",
+  composerEmpty: composerShortcutEmpty({
+    editingQueuedMessage: model.replacing !== null,
+    pendingQuestion: props.pendingQuestion != null,
+    hasNonPromptContent:
+      model.attachments.length > 0 ||
+      model.pending.length > 0 ||
+      model.reattach.length > 0 ||
+      model.annotations.length > 0 ||
+      model.threadMentions.length > 0 ||
+      model.replyTo !== null,
+    preparingImages: model.uploading > 0,
+    pendingDraftWork: model.previewFilesPending,
+    dictating: dictating(model),
+    prompt: model.draft,
+  }),
+  composerRequiresModifier: composerRequiresModifier(model.settings.sendShortcut, model.draft),
+});
+
+/** The chat whose shortcut context the composer shares: its thread, or its draft's. */
+const shortcutScopeOf = (props: ComposerProps) => props.shortcutScope ?? props.threadId;
+
+const shortcutScopeSubscriptions = (props: ComposerProps, values: ShortcutValues) => {
+  const scope = shortcutScopeOf(props);
+  if (scope === undefined) return [];
+  const chat = props.chatShortcuts;
+  return [
+    chat !== undefined &&
+      Subscription.make("shortcut-publish-chat", `${scope}:${shortcutValuesKey(chat)}`, () =>
+        Stream.unwrap(
+          Effect.map(ThreadShortcutContext, (context) => context.publish(scope, "thread", chat)),
+        ),
+      ),
+    Subscription.make("shortcut-publish", `${scope}:${shortcutValuesKey(values)}`, () =>
+      Stream.unwrap(
+        Effect.map(ThreadShortcutContext, (context) => context.publish(scope, "composer", values)),
+      ),
+    ),
+    Subscription.make("shortcut-watch", scope, () =>
+      Stream.unwrap(
+        Effect.map(ThreadShortcutContext, (context) =>
+          context
+            .watch(scope)
+            .pipe(Stream.map((values) => ComposerMessage.ChangedThreadShortcuts({ values }))),
+        ),
+      ),
+    ),
+  ];
+};
 
 /** Whether the composer acts on `command` now; others keep the browser's default. */
 const handlesDocumentCommand = (
@@ -4737,29 +4806,30 @@ const landAttachments = (
       (replaces ?? []).map((contextId) => [contextId, attachmentReference(attachment)] as const),
     ),
   );
-  const draft =
+  // The caret moves with the chips it follows: a staged file's chip changes length as it lands.
+  const rewritten =
     takeovers.size === 0 && drop.size === 0
-      ? $.model.draft
-      : replaceComposerContextReferences($.model.draft, (occurrence) =>
-          drop.has(occurrence.contextId)
-            ? ""
-            : (takeovers.get(occurrence.contextId) ?? occurrence.source),
+      ? { text: $.model.draft, caret: $.model.cursor ?? $.model.draft.length }
+      : replaceComposerContextReferencesWithCaret(
+          $.model.draft,
+          $.model.cursor ?? $.model.draft.length,
+          (occurrence) =>
+            drop.has(occurrence.contextId)
+              ? ""
+              : (takeovers.get(occurrence.contextId) ?? occurrence.source),
         );
+  const draft = rewritten.text;
   const referenced = landed.filter((entry) => entry.inlineChip).map((entry) => entry.attachment);
   if (referenced.length === 0) {
     if (draft !== $.model.draft) {
-      return writeDraft($, draft, Math.min($.model.cursor ?? draft.length, draft.length), {
+      return writeDraft($, draft, rewritten.caret, {
         stored: { attachments, previews, imageBytes },
       }).evolve(next);
     }
     const persist = persistAttachments($, attachments, $.model.draft, previews, imageBytes);
     return $.evolve(next).run(...(persist === null ? [] : [persist]));
   }
-  const inserted = insertAttachmentReferences(
-    draft,
-    Math.min($.model.cursor ?? draft.length, draft.length),
-    referenced,
-  );
+  const inserted = insertAttachmentReferences(draft, rewritten.caret, referenced);
   return writeDraft($, inserted.text, inserted.cursor, {
     placeCaret: true,
     stored: { attachments, previews, imageBytes },
@@ -5514,6 +5584,7 @@ const pickQuestionOption = (
 };
 
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
+  if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
   const question = openQuestion($.model, $.props);
   if (question !== null) return advanceQuestion($, question);
   // apps/web: with nothing to send, Enter (and the button) resume a thread that can go on.
@@ -5763,6 +5834,73 @@ const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFail
   }).run(
     HeldSendFailures.set(uploadOwner($.props), []),
     RestoreHeldUploads.make({ uploads: failures.flatMap((failure) => failure.waiting) }),
+  );
+};
+
+/**
+ * apps/web's attachment target key: the open question's draft while one takes the composer's
+ * files, else the composer's own. A previewed file lands only in the draft it was added for.
+ */
+const previewFileTarget = (
+  model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) => {
+  const progress = openQuestion(model, props);
+  return progress === null
+    ? "draft"
+    : `question:${progress.pending.requestId}:${progress.question.id}`;
+};
+
+/** The composer as a taker of previewed files, and its draft's claim while one is read. */
+const previewFileSubscriptions = (
+  { threadId, offered, operate, ready }: NonNullable<ComposerProps["previewFiles"]>,
+  target: string,
+) => [
+  Subscription.make("preview-files", `${threadId}:${target}:${offered}:${operate}:${ready}`, () =>
+    Stream.unwrap(
+      Effect.map(PreviewComposerInbox, (inbox) =>
+        inbox
+          .receivePreviewFiles(threadId, { target, offered, operate, ready })
+          .pipe(Stream.map(previewFileMessage)),
+      ),
+    ),
+  ),
+  Subscription.make("preview-files-pending", `${threadId}:${target}`, () =>
+    Stream.unwrap(
+      Effect.map(PreviewComposerInbox, (inbox) =>
+        inbox
+          .previewFilesPending(threadId, target)
+          .pipe(Stream.map((pending) => ComposerMessage.ChangedPreviewFilesPending({ pending }))),
+      ),
+    ),
+  ),
+];
+
+const previewFileMessage = (delivery: PreviewFileDelivery) => {
+  switch (delivery._tag) {
+    case "Read":
+      return ComposerMessage.ReceivedPreviewFile({ file: delivery.file });
+    case "Failed":
+      return ComposerMessage.FailedPreviewFile({ error: delivery.error });
+    case "NotReady":
+      return ComposerMessage.RefusedPreviewFile();
+  }
+};
+
+/** apps/web's pendingDraftWork notice: a previewed file still on its way holds the draft. */
+const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => {
+  const m = messagesFor($.reads.i18n.locale);
+  return $.send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-preview-files-pending",
+      variant: "info",
+      title: m(msg("Still bringing attached context into this message.")),
+      description:
+        retry === "send"
+          ? m(msg("Send again once its chip resolves."))
+          : m(msg("Stash again once its chip resolves.")),
+    }),
   );
 };
 
@@ -6094,6 +6232,8 @@ const selectModelOption = ($: ComposerStep, id: string, value: string | boolean)
 };
 
 const stashDraft = ($: ComposerStep) => {
+  // Stashing clears the draft, which a file still on its way would then land in alone.
+  if ($.model.previewFilesPending) return previewFilesPendingNotice($, "stash");
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
@@ -6379,6 +6519,8 @@ export const ComposerNoDeps = ComposerDef.make({
       annotations: [],
       retainedReviewComments: [],
       sendAfterUpload: false,
+      previewFilesPending: false,
+      threadShortcuts: {},
       holdingRestoreKey: false,
       composerFocused: false,
       mobileViewport: false,
@@ -6880,6 +7022,35 @@ export const ComposerNoDeps = ComposerDef.make({
               ? $.evolve({ sendAfterUpload: true })
               : submit($, false),
       ),
+    // apps/web stages a previewed file without taking focus from the preview.
+    ReceivedPreviewFile: ($, { file }) => uploadFiles($, messagesFor($.reads.i18n.locale), [file]),
+    FailedPreviewFile: ($, { error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-preview-file",
+          variant: "error",
+          title: m(msg("Unable to add to chat")),
+          description:
+            error === null ? m(msg("The attachment is unavailable.")) : resolveMarkedText(error, m),
+        }),
+      );
+    },
+    RefusedPreviewFile: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-preview-file",
+          variant: "error",
+          title: m(msg("Unable to add to chat")),
+          description: m(msg("The chat isn't ready to accept input right now.")),
+        }),
+      );
+    },
+    ChangedPreviewFilesPending: ($, { pending }) => $.evolve({ previewFilesPending: pending }),
+    ChangedThreadShortcuts: ($, { values }) => $.evolve({ threadShortcuts: values }),
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
@@ -7094,12 +7265,15 @@ export const ComposerNoDeps = ComposerDef.make({
     RemovedPendingAttachment: ($, { id }) => {
       const removed = $.model.pending.find((entry) => entry.id === id);
       const gone = new Set(removed?.replaces ?? []);
-      const text =
+      const rewritten =
         gone.size === 0
-          ? $.model.draft
-          : replaceComposerContextReferences($.model.draft, (occurrence) =>
-              gone.has(occurrence.contextId) ? "" : occurrence.source,
+          ? { text: $.model.draft, caret: $.model.cursor ?? $.model.draft.length }
+          : replaceComposerContextReferencesWithCaret(
+              $.model.draft,
+              $.model.cursor ?? $.model.draft.length,
+              (occurrence) => (gone.has(occurrence.contextId) ? "" : occurrence.source),
             );
+      const text = rewritten.text;
       const revoke = [
         ...(removed?.previewUrl?.startsWith("blob:") === true
           ? [RevokePreview.make({ url: removed.previewUrl })]
@@ -7110,10 +7284,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ...releaseParkedUpload($, id),
       ];
       return $.combine(
-        ($) =>
-          text === $.model.draft
-            ? $.model
-            : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length)),
+        ($) => (text === $.model.draft ? $.model : writeDraft($, text, rewritten.caret)),
         ($) => withoutParkedUpload($, id),
         // A held send stops waiting for a file removed while it uploaded.
         ($) =>
@@ -7316,7 +7487,14 @@ export const ComposerNoDeps = ComposerDef.make({
     RemovedAttachment: ($, { id }) => {
       const removed = $.model.attachments.find((a) => a.id === id);
       const attachments = $.model.attachments.filter((a) => a.id !== id);
-      const text = removed ? removeAttachmentReference($.model.draft, removed) : $.model.draft;
+      const rewritten = removed
+        ? removeAttachmentReferenceWithCaret(
+            $.model.draft,
+            $.model.cursor ?? $.model.draft.length,
+            removed,
+          )
+        : { text: $.model.draft, caret: $.model.cursor ?? $.model.draft.length };
+      const text = rewritten.text;
       const preview = $.model.previews[id];
       const full = $.model.fullImages[id];
       const commands: Array<DraftCommand> = removed
@@ -7329,10 +7507,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (full) commands.push(RevokePreview.make({ url: full }));
       const persist = persistAttachments($, attachments, text);
       if (persist) commands.push(persist);
-      const step =
-        text === $.model.draft
-          ? $
-          : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length));
+      const step = text === $.model.draft ? $ : writeDraft($, text, rewritten.caret);
       const without = <A>(map: Readonly<Record<string, A>>) =>
         Object.fromEntries(Object.entries(map).filter(([key]) => key !== id));
       return step
@@ -7379,11 +7554,13 @@ export const ComposerNoDeps = ComposerDef.make({
       if (replacing === null || replacing.existing === null || removed === undefined) {
         return $.model;
       }
-      const text = removeAttachmentReference($.model.draft, removed);
-      const step =
-        text === $.model.draft
-          ? $
-          : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length));
+      const rewritten = removeAttachmentReferenceWithCaret(
+        $.model.draft,
+        $.model.cursor ?? $.model.draft.length,
+        removed,
+      );
+      const text = rewritten.text;
+      const step = text === $.model.draft ? $ : writeDraft($, text, rewritten.caret);
       return step.evolve({
         replacing: {
           ...replacing,
@@ -8731,6 +8908,12 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
         ),
+      ...(props.previewFiles === undefined
+        ? []
+        : previewFileSubscriptions(props.previewFiles, previewFileTarget(stored, props))),
+      // apps/web reads the composer for every chat shortcut, and the chat's panels for the
+      // composer's: each side publishes its part under the chat's scope.
+      ...shortcutScopeSubscriptions(props, composerShortcutValues(model, props)),
     ];
   },
   view: (h, stored) => {

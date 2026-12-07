@@ -2169,8 +2169,14 @@ function annotationScreenshot(
 const isSnapShotSource = Schema.is(SnapShotSource);
 
 // apps/web isImageAttachment: legacy file attachments with an image type are images too.
-const isImageAttachment = (attachment: ChatAttachment) =>
+export const isImageAttachment = (attachment: ChatAttachment) =>
   attachment.type === "image" || (attachment.type === "file" && imageMimeType(attachment) !== null);
+
+/** apps/web isFileAttachment: a file that is not one of those images. */
+export const isFileAttachment = (
+  attachment: ChatAttachment,
+): attachment is Extract<ChatAttachment, { type: "file" }> =>
+  attachment.type === "file" && !isImageAttachment(attachment);
 
 function contextImages(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,

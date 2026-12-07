@@ -38,6 +38,7 @@ import type { M } from "gt-i18n";
 import {
   type AssetResource,
   AuthFilesystemReadScope,
+  EnvironmentId,
   FileManagerRevealKind,
   ThreadId,
 } from "@t3tools/contracts";
@@ -89,6 +90,7 @@ import {
   applyImages,
   audioPath,
   audioSourceRequest,
+  type HostImage,
   imageGallery,
   MintedMedia,
   prepareImages,
@@ -96,6 +98,9 @@ import {
   type ImageRequest,
 } from "./markdown/images.ts";
 import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbox.ts";
+
+/** A gallery image's host file, which its media actions mint afresh. */
+const HostImageSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 
@@ -1329,7 +1334,10 @@ const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
   );
 
 /** A press on a previewable image opens the message's gallery at it. */
-function listenForImagePreview(node: HTMLElement, open: (gallery: LightboxGallery) => void) {
+function listenForImagePreview(
+  node: HTMLElement,
+  open: (gallery: ReturnType<typeof imageGallery>) => void,
+) {
   const press = (event: Event) => {
     const target = event.target;
     if (!(target instanceof HTMLImageElement) || target.dataset.t3Image === undefined) return;
@@ -1391,7 +1399,7 @@ export const MountWordsMarkdown = Mount.make(
       const lightbox = yield* ImageLightbox;
       const runFork = Effect.runForkWith(yield* Effect.context<never>());
       if (typeof window !== "undefined" && "addEventListener" in node) {
-        listenForImagePreview(node, (gallery) => runFork(lightbox.show(gallery)));
+        listenForImagePreview(node, ({ items, index }) => runFork(lightbox.show({ items, index })));
         listenForMarkdownCopy(node);
       }
       yield* Effect.forkScoped(highlighted());
@@ -1467,7 +1475,11 @@ type DrawEvent =
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
   | { readonly _tag: "openFile"; readonly path: string }
-  | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
+  | {
+      readonly _tag: "gallery";
+      readonly gallery: LightboxGallery;
+      readonly hosts: ReadonlyArray<HostImage | null>;
+    }
   | { readonly _tag: "changeRequest"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
   | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string };
@@ -1553,7 +1565,9 @@ const DrawChatMarkdown = Mount.makeStream(
       send = (event) => Queue.offerUnsafe(queue, event);
       for (const event of early.splice(0)) send(event);
       if (typeof window !== "undefined" && "addEventListener" in node) {
-        listenForImagePreview(node, (gallery) => offer({ _tag: "gallery", gallery }));
+        listenForImagePreview(node, ({ items, index, hosts }) =>
+          offer({ _tag: "gallery", gallery: { items, index }, hosts }),
+        );
         listenForMarkdownCopy(node);
         // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
         node.addEventListener("requestedretry", (event) => {
@@ -1733,7 +1747,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedOpenFile: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
-  PressedImage: { gallery: LightboxGallery },
+  PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
 });
 
@@ -1882,24 +1896,50 @@ export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages
   );
 }
 
+/** A timeline's markdown (one that acts for its thread): its media offer Add to chat. */
+const timelineAttachTo = (props: {
+  readonly actions?: boolean | undefined;
+  readonly threadId?: ThreadId | undefined;
+}) => (props.actions === true && props.threadId !== undefined ? { attachTo: props.threadId } : {});
+
 /** apps/web MarkdownFileLink's "Preview media": the file in the lightbox. */
 class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
   args: {
     threadId: ThreadId,
     path: Schema.String,
     kind: Schema.Literals(["image", "video"]),
+    /** The lightbox's `attachTo`, for a timeline's markdown. */
+    attachTo: Schema.optional(ThreadId),
+    /** The thread's environment, which the lightbox's media actions mint the file from. */
+    environmentId: Schema.optional(EnvironmentId),
   },
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       const lightbox = yield* ImageLightbox;
-      return ({ threadId, path, kind }) =>
+      return ({ threadId, path, kind, attachTo, environmentId }) =>
         mediaFileUrl(api, threadId, path, false).pipe(
           Effect.flatMap((src) =>
             lightbox.show({
-              items: [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
+              items: [
+                {
+                  src,
+                  name: path.split(/[\\/]/).at(-1) ?? path,
+                  kind,
+                  remote: false,
+                  ...(environmentId === undefined
+                    ? {}
+                    : {
+                        asset: {
+                          environmentId,
+                          resource: mediaFileResource(threadId, path, false),
+                        },
+                      }),
+                },
+              ],
               index: 0,
+              ...(attachTo === undefined ? {} : { attachTo }),
             }),
           ),
           Effect.as(Component.noop),
@@ -1996,6 +2036,8 @@ export const ChatMarkdown = Html.component({
     actions: Schema.optional(Schema.Boolean),
     /** The message's thread: host images and media previews load through its asset URLs. */
     threadId: Schema.optional(ThreadId),
+    /** The thread's environment, which media actions mint its host files' URLs from afresh. */
+    environmentId: Schema.optional(EnvironmentId),
     /** The host's file manager, which names the Reveal item; the browser's platform otherwise. */
     revealKind: Schema.optional(FileManagerRevealKind),
     environmentLabels: Schema.optional(EnvironmentLabels),
@@ -2113,6 +2155,10 @@ export const ChatMarkdown = Html.component({
               ? closed
               : closed.run(
                   PreviewMedia.make({
+                    ...timelineAttachTo($.props),
+                    ...($.props.environmentId === undefined
+                      ? {}
+                      : { environmentId: $.props.environmentId }),
                     threadId,
                     path: target.path,
                     kind: target.media,
@@ -2166,7 +2212,26 @@ export const ChatMarkdown = Html.component({
           : $.run(ResolveMarkdownImages.make({ threadId, requests }));
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
-      PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
+      PressedImage: ($, { gallery, hosts }) => {
+        const { environmentId, threadId } = $.props;
+        // apps/web's markdown asset images: their media actions mint the host file afresh.
+        const items =
+          environmentId === undefined || threadId === undefined
+            ? gallery.items
+            : gallery.items.map((item, at) => {
+                const host = hosts[at];
+                return host == null
+                  ? item
+                  : {
+                      ...item,
+                      asset: {
+                        environmentId,
+                        resource: mediaFileResource(threadId, host.path, host.hostOnly),
+                      },
+                    };
+              });
+        return $.run(ShowLightbox.make({ ...gallery, items, ...timelineAttachTo($.props) }));
+      },
       PressedContextChip: ($, { contextId, anchorId }) =>
         $.emit(ChatMarkdownEvents.PressedContextChip({ contextId, anchorId })),
     },
@@ -2221,7 +2286,10 @@ export const ChatMarkdown = Html.component({
                 case "openFile":
                   return ChatMarkdownMessage.PressedOpenFile({ path: event.path });
                 case "gallery":
-                  return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
+                  return ChatMarkdownMessage.PressedImage({
+                    gallery: event.gallery,
+                    hosts: [...event.hosts],
+                  });
                 case "changeRequest":
                   return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
                 case "context":

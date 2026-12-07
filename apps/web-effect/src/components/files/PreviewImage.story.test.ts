@@ -1,6 +1,7 @@
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { msg } from "gt-i18n";
 
 import { Toast } from "../../ui/index.ts";
 import { ImageActionError, SaveImage } from "./imageActions.ts";
@@ -44,7 +45,15 @@ it.effect("the image's menu saves it under its file name and says why a save fai
       name: "logo.png",
     });
     assert.isNull(s.model.menu);
-    s.fail(SaveImage, new ImageActionError({ failure: { _tag: "Status", status: 403 } })).sent(
+    s.fail(
+      SaveImage,
+      new ImageActionError({
+        failure: {
+          _tag: "Read",
+          text: [msg`The file could not be fetched (HTTP ${{ status: 403 }}).`],
+        },
+      }),
+    ).sent(
       Toast.Owner,
       Toast.update("preview-image-action", {
         variant: "error",

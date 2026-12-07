@@ -10,7 +10,7 @@ import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import { runAttachmentUploadCycle } from "./attachments.ts";
+import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -107,4 +107,21 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
+});
+
+describe("previewFileMimeType", () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it("reads a generic image's type from its bytes and keeps any definite type", () => {
+    expect(
+      previewFileMimeType({ kind: "image", reportedType: "application/octet-stream", head: png }),
+    ).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "", head: png })).toBe("image/png");
+    expect(previewFileMimeType({ kind: "image", reportedType: "image/jpeg; q=1", head: png })).toBe(
+      "image/jpeg",
+    );
+    expect(
+      previewFileMimeType({ kind: "video", reportedType: "application/octet-stream", head: png }),
+    ).toBe("application/octet-stream");
+  });
 });

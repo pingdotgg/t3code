@@ -127,6 +127,8 @@ export const AppModel = Schema.Struct({
   /** The last `seq` given to an ask. */
   requestSeq: Schema.Number,
   error: Schema.NullOr(Schema.String),
+  /** What the shown thread's chat publishes of apps/web's shortcut context (its preview). */
+  routeShortcuts: Schema.Record(Schema.String, Schema.Boolean),
   /** Where focus sits, as keybinding `when` clauses read it. */
   focus: Schema.Struct({
     terminalFocus: Schema.Boolean,
@@ -255,6 +257,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
   PressedShortcut: { command: Schema.String },
   ChangedViewport: { narrow: Schema.Boolean },
+  ChangedRouteShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ChangedFocus: {
     focus: Schema.Struct({
       terminalFocus: Schema.Boolean,

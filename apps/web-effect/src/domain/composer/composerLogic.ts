@@ -780,14 +780,31 @@ export function atomicReferenceDeletion(
 }
 
 /** Removes an attachment's reference and the space after it. */
-export function removeAttachmentReference(text: string, attachment: AttachmentRef): string {
+/**
+ * The text without `attachment`'s chip (and the space after it), with `caret` moved along so it
+ * never points inside what is left.
+ */
+export function removeAttachmentReferenceWithCaret(
+  text: string,
+  caret: number,
+  attachment: AttachmentRef,
+): { readonly text: string; readonly caret: number } {
   const contextId = attachmentContextId(attachment);
   const occurrence = collectComposerContextReferences(text).find(
     (reference) => reference.contextId === contextId,
   );
-  if (!occurrence) return text;
+  if (!occurrence) return { text, caret: Math.min(caret, text.length) };
   const end = text[occurrence.end] === " " ? occurrence.end + 1 : occurrence.end;
-  return text.slice(0, occurrence.start) + text.slice(end);
+  const next = text.slice(0, occurrence.start) + text.slice(end);
+  return {
+    text: next,
+    caret:
+      caret >= end
+        ? caret - (end - occurrence.start)
+        : caret > occurrence.start
+          ? occurrence.start
+          : caret,
+  };
 }
 
 /** A desktop capture's source, which only an image carries. */

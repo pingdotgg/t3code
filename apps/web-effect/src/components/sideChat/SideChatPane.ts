@@ -57,7 +57,12 @@ import {
   ResolveChangeRequestLink,
 } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
-import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
+import { DeliverCitation, previewFilesOf } from "../preview/PreviewComposerInbox.ts";
+import {
+  chatShortcutContext,
+  ShortcutValues,
+  ThreadShortcutContext,
+} from "../threadShortcutContext.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
 import {
   closedFind,
@@ -119,6 +124,8 @@ const SideChatPaneModel = Schema.Struct({
   fileDragActive: Schema.Boolean,
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** What the side chat's composer publishes of apps/web's getShortcutContext. */
+  shortcutContext: ShortcutValues,
   /** As ThreadView's queue: the message loaded into the composer, and whether all are listed. */
   editingQueuedRunId: Schema.NullOr(RunId),
   showAllQueued: Schema.Boolean,
@@ -170,6 +177,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SucceededDelete: {},
   FailedDelete: { message: Schema.String },
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  ChangedShortcutContext: { values: ShortcutValues },
   PressedCancelQueued: { runId: RunId },
   PressedSendQueuedNow: { runId: RunId },
   PressedEditQueued: { runId: RunId, text: Schema.String },
@@ -472,6 +480,7 @@ const SideChatPaneBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     operateGranted: null,
+    shortcutContext: {},
     editingQueuedRunId: null,
     showAllQueued: false,
     composerRequest: null,
@@ -595,6 +604,7 @@ const SideChatPaneBase = Html.component({
       );
     },
     ReceivedOperateAccess: ($, { granted }) => $.evolve({ operateGranted: granted }),
+    ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     PressedCancelQueued: ($, { runId }) =>
       $.run(
         UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
@@ -753,18 +763,21 @@ const SideChatPaneBase = Html.component({
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
   subscriptions: ({ props }) => [
+    Subscription.make("shortcut-context", props.threadId, (threadId) =>
+      Stream.unwrap(
+        Effect.map(ThreadShortcutContext, (context) =>
+          context
+            .watch(threadId)
+            .pipe(Stream.map((values) => SideChatPaneMessage.ChangedShortcutContext({ values }))),
+        ),
+      ),
+    ),
     Subscription.make("operate-access", props.environmentId, (environmentId) =>
       Stream.fromEffect(
-        Effect.flatMap(Environments.Environments, (environments) =>
-          environments.sessionGrants(environmentId),
-        ).pipe(
-          Effect.map((grants) =>
-            SideChatPaneMessage.ReceivedOperateAccess({
-              granted:
-                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
-            }),
-          ),
-        ),
+        Environments.sessionGrantsScopeOnceConnected(
+          environmentId,
+          AuthOrchestrationOperateScope,
+        ).pipe(Effect.map((granted) => SideChatPaneMessage.ReceivedOperateAccess({ granted }))),
       ).pipe(Stream.catchCause(() => Stream.empty)),
     ),
   ],
@@ -866,8 +879,13 @@ const SideChatPaneBase = Html.component({
           (press) => {
             if (press.composing) return undefined;
             if (model.findOpen && press.key === "Escape") return SideChatPaneMessage.ClosedFind();
+            // apps/web's side chat is its own ChatView, with no terminal drawer or right panel.
             return resolveShortcutCommand(press, {
               keybindings: keybindingsOf(h.queries.config),
+              context: chatShortcutContext(model.shortcutContext, props.threadId, {
+                turnRunning: isRunning,
+                draftThreadRoute: false,
+              }),
             }) === "chat.find" && findEnabled(h.queries.config)
               ? SideChatPaneMessage.PressedFindShortcut()
               : undefined;
@@ -1029,6 +1047,13 @@ const SideChatPaneBase = Html.component({
                 environmentId: props.environmentId,
                 sideChat: true,
                 parentTakesFileDrops: true,
+                // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.
+                previewFiles: previewFilesOf(
+                  props.threadId,
+                  model.operateGranted === true,
+                  h.queries.config,
+                  true,
+                ),
                 ...(props.embedded === true
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),

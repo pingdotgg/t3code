@@ -1,5 +1,12 @@
 import { Command, Component } from "effect/ui";
-import { GUEST_ATTACHMENT_ROUTE, GUEST_SHARE_PARAM, GuestShareId } from "@t3tools/contracts";
+import {
+  AssetResource,
+  EnvironmentId,
+  GUEST_ATTACHMENT_ROUTE,
+  GUEST_SHARE_PARAM,
+  GuestShareId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -36,6 +43,12 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
     guestShareId: Schema.NullOr(GuestShareId),
     /** A video opens in the lightbox's player. */
     kind: Schema.optional(Schema.Literals(["image", "video"])),
+    /** The lightbox's `attachTo`: shown from this thread's timeline. */
+    attachTo: Schema.optional(ThreadId),
+    /** apps/web's video `asset`: what the lightbox's media actions mint afresh. */
+    videoAsset: Schema.optional(
+      Schema.Struct({ environmentId: EnvironmentId, resource: AssetResource }),
+    ),
   },
   success: Component.Noop,
 }) {
@@ -43,7 +56,7 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       const lightbox = yield* ImageLightbox;
-      return ({ images, index, guestShareId, kind = "image" }) =>
+      return ({ images, index, guestShareId, kind = "image", attachTo, videoAsset }) =>
         Effect.forEach(
           images,
           (image) => attachmentUrl(api, image, guestShareId, "inline").pipe(Effect.option),
@@ -56,8 +69,10 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
                 name: image.name,
                 kind,
                 remote: false,
+                ...(kind === "video" && videoAsset !== undefined ? { asset: videoAsset } : {}),
               })),
               index,
+              ...(attachTo === undefined ? {} : { attachTo }),
             }),
           ),
           Effect.as(Component.noop),

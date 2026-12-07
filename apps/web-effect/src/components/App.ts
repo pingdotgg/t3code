@@ -1,4 +1,5 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -544,6 +545,7 @@ export const AppNoDeps = Html.component({
         requestSeq: 0,
         error: null,
         focus: NO_FOCUS_CONTEXT,
+        routeShortcuts: {},
         paintedRoute: "",
         ...linked?.request,
       });
@@ -984,6 +986,7 @@ export const AppNoDeps = Html.component({
         }),
       PressedWorkspaceFocusKey: ($, { backward }) => $.run(MoveWorkspaceFocus.make({ backward })),
       ChangedFocus: ($, { focus }) => $.evolve({ focus }),
+      ChangedRouteShortcuts: ($, { values }) => $.evolve({ routeShortcuts: values }),
       // Below md the sidebar overlays the page, so it starts closed there.
       ChangedViewport: ($, { narrow }) => {
         // A page load on Workflows collapses the sidebar once the window's width is known.
@@ -1516,6 +1519,18 @@ export const AppNoDeps = Html.component({
             ),
           ),
         ),
+        // apps/web's readRoutePanelsOpen: the shown thread's preview, which its right panel publishes.
+        (() => {
+          const thread = activeThreadOf(model);
+          return (
+            thread !== null &&
+            Subscription.make("route-shortcuts", thread.threadId, (threadId) =>
+              watchShortcutContext(threadId, (values) =>
+                AppMessage.ChangedRouteShortcuts({ values }),
+              ),
+            )
+          );
+        })(),
         // The page's keys: one keydown listener per phase. History runs in the capture phase, before
         // a focused editor can consume its key, as in apps/web.
         HtmlSubscription.onDocument(

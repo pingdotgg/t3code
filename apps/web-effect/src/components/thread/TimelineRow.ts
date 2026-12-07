@@ -1,3 +1,8 @@
+import {
+  mediaFileReference,
+  mediaReferenceFileName,
+} from "@t3tools/client-runtime/media-reference";
+import { videoMimeType } from "@t3tools/shared/video";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
@@ -256,6 +261,41 @@ export const TimelineRowProps = Schema.Struct({
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
+
+/**
+ * apps/web's buildAttachmentVideoAsset: a sent video's asset, which its media actions mint afresh.
+ * The guest page has no environment to mint it from.
+ */
+const videoAssetOf = (
+  props: Pick<TimelineRowProps, "environmentId" | "guestShareId" | "row">,
+  attachmentId: string,
+  name: string,
+) => {
+  if (props.environmentId === undefined || props.guestShareId !== null) return {};
+  const file =
+    props.row._tag === "UserMessage"
+      ? props.row.attachments.find((entry) => entry.attachmentId === attachmentId)
+      : undefined;
+  const mimeType =
+    file === undefined
+      ? undefined
+      : (videoMimeType({ name: file.name, mimeType: file.mimeType }) ?? file.mimeType);
+  return {
+    videoAsset: {
+      environmentId: props.environmentId,
+      resource: {
+        _tag: "attachment" as const,
+        attachmentId,
+        fileName: name,
+        ...(mimeType ? { mimeType } : {}),
+      },
+    },
+  };
+};
+
+/** apps/web's timeline media: what the lightbox's Add to chat attaches to, for an owner who acts. */
+const attachToOf = (props: Pick<TimelineRowProps, "threadId" | "readOnly" | "guestShareId">) =>
+  !props.readOnly && props.guestShareId === null ? { attachTo: props.threadId } : {};
 
 const ApprovalDecision = ProviderApprovalDecision;
 
@@ -525,7 +565,13 @@ function markdown(
   source: string,
   row: Pick<
     TimelineRowProps,
-    "theme" | "cwd" | "threadId" | "readOnly" | "guestShareId" | "canOpenInBrowser"
+    | "theme"
+    | "cwd"
+    | "threadId"
+    | "readOnly"
+    | "guestShareId"
+    | "canOpenInBrowser"
+    | "environmentId"
   >,
   options: {
     readonly className?: string;
@@ -548,6 +594,7 @@ function markdown(
       findText: options.findText ?? false,
       actions,
       ...(actions ? { threadId: row.threadId } : {}),
+      ...(actions && row.environmentId !== undefined ? { environmentId: row.environmentId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
@@ -644,6 +691,7 @@ function annotationPopover(
   chip: ContextChip,
   anchorId: string,
   guestShareId: GuestShareId | null,
+  attach: ReturnType<typeof attachToOf>,
 ) {
   return Popover.Root<TimelineRowMessage, Component.Requirements<typeof AttachmentImage>>(h, {
     key: `annotation:${anchorId}`,
@@ -677,7 +725,12 @@ function annotationPopover(
                           .children(
                             AttachmentImage(h, {
                               key: chip.screenshot.attachmentId,
-                              props: { ...chip.screenshot, guestShareId, fit: "contain" },
+                              props: {
+                                ...chip.screenshot,
+                                guestShareId,
+                                fit: "contain",
+                                ...attach,
+                              },
                             }),
                           ),
                     h.div
@@ -991,6 +1044,7 @@ function renderUserMessage(
                         : "cover",
                   gallery: images,
                   sentIn,
+                  ...attachToOf(props),
                 },
                 onEmit: (event) =>
                   TimelineRowMessage.ResolvedImageUrl({
@@ -1010,7 +1064,13 @@ function renderUserMessage(
             .children(
               AttachmentImage(h, {
                 key: file.attachmentId,
-                props: { ...file, guestShareId: props.guestShareId, media: "video", fit: "cover" },
+                props: {
+                  ...file,
+                  guestShareId: props.guestShareId,
+                  media: "video",
+                  fit: "cover",
+                  ...attachToOf(props),
+                },
               }),
             ),
         ),
@@ -1386,7 +1446,14 @@ function renderUserMessage(
         ),
       popoverChip?.kind === "preview-annotation" &&
         model.chipPopover !== null &&
-        annotationPopover(h, m, popoverChip, model.chipPopover.anchorId, props.guestShareId),
+        annotationPopover(
+          h,
+          m,
+          popoverChip,
+          model.chipPopover.anchorId,
+          props.guestShareId,
+          attachToOf(props),
+        ),
       // apps/web UserMessageProjectedStatus.
       row.projectedStatus !== undefined &&
         h.div
@@ -2197,9 +2264,30 @@ function viewedImageStrip(
 ) {
   const images = viewedImageAssets(row, props);
   if (images.length === 0) return null;
+  const environmentId = props.environmentId;
   const shown = images.flatMap(({ path, asset }) => {
     const url = model.viewedImageUrls[path];
-    return typeof url === "string" ? [{ src: `${url}${asset.srcFragment}`, name: asset.alt }] : [];
+    if (typeof url !== "string" || environmentId === undefined) return [];
+    const { resource } = asset;
+    // apps/web assetMediaActionsSource: the file's own name, from its path.
+    const filePath =
+      resource._tag === "media-file"
+        ? resource.path
+        : resource._tag === "workspace-file" && props.cwd
+          ? `${props.cwd.replace(/[\\/]+$/, "")}/${resource.path}`
+          : undefined;
+    const fileName =
+      filePath === undefined
+        ? undefined
+        : mediaReferenceFileName(mediaFileReference(filePath, props.cwd || undefined));
+    return [
+      {
+        src: `${url}${asset.srcFragment}`,
+        name: asset.alt,
+        asset: { environmentId, resource },
+        ...(fileName === undefined ? {} : { fileName }),
+      },
+    ];
   });
   return h.div
     .attr("data-image-gallery", "")
@@ -4323,6 +4411,7 @@ export const TimelineRow = Html.component({
                       images: row.images,
                       index,
                       guestShareId: $.props.guestShareId,
+                      ...attachToOf($.props),
                     }),
                   );
             }
@@ -4337,24 +4426,38 @@ export const TimelineRow = Html.component({
                     index: 0,
                     kind: "video",
                     guestShareId: $.props.guestShareId,
+                    ...attachToOf($.props),
+                    ...videoAssetOf($.props, attachmentId, file.name),
                   }),
                 )
-              : $.run(
-                  OpenAttachment.make({
-                    attachmentId,
-                    name: file.name,
-                    download: false,
-                    guestShareId: $.props.guestShareId,
-                  }).pipe(
-                    Command.map((opened) =>
-                      TimelineRowMessage.SettledAttachment({
+              : // apps/web's onFileOpen: a sent file previews in the right panel; the guest page has none.
+                $.props.guestShareId === null
+                ? $.emit(
+                    TimelineRowEvents.RequestedOpenAttachment({
+                      attachment: {
+                        attachmentId,
                         name: file.name,
-                        download: false,
-                        opened,
-                      }),
+                        mimeType: file.mimeType,
+                        sizeBytes: file.sizeBytes,
+                      },
+                    }),
+                  )
+                : $.run(
+                    OpenAttachment.make({
+                      attachmentId,
+                      name: file.name,
+                      download: false,
+                      guestShareId: $.props.guestShareId,
+                    }).pipe(
+                      Command.map((opened) =>
+                        TimelineRowMessage.SettledAttachment({
+                          name: file.name,
+                          download: false,
+                          opened,
+                        }),
+                      ),
                     ),
-                  ),
-                );
+                  );
           }
         }
       },
@@ -4372,7 +4475,8 @@ export const TimelineRow = Html.component({
                 fullscreen: event.fullscreen,
               }),
             ),
-      PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
+      PressedViewedImage: ($, gallery) =>
+        $.run(ShowLightbox.make({ ...gallery, ...attachToOf($.props) })),
       LoadedToolIcon: ($, { src }) =>
         $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "loaded" as const }) }).run(
           RememberToolIcon.make({ src, loaded: true }),
@@ -4486,7 +4590,14 @@ export const TimelineRow = Html.component({
         const index = images.findIndex((image) => image.attachmentId === attachmentId);
         return index < 0
           ? $
-          : $.run(ExpandImages.make({ images, index, guestShareId: $.props.guestShareId }));
+          : $.run(
+              ExpandImages.make({
+                images,
+                index,
+                guestShareId: $.props.guestShareId,
+                ...attachToOf($.props),
+              }),
+            );
       },
       ResolvedImageUrl: ($, { attachmentId, url }) =>
         $.model.imageUrls[attachmentId] === url
@@ -4499,6 +4610,8 @@ export const TimelineRow = Html.component({
             index: 0,
             kind: "video",
             guestShareId: $.props.guestShareId,
+            ...attachToOf($.props),
+            ...videoAssetOf($.props, attachmentId, name),
           }),
         ),
       PressedAttachment: ($, { attachmentId, name, download }) => {
