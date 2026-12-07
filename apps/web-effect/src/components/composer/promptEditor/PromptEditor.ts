@@ -206,12 +206,12 @@ export const MountPromptEditor = Mount.makeStream(
               textChanged: true,
             });
           }
-          // apps/web keeps focus that moved to a sidebar rename field or the draft's project
-          // picker (where "start without a project" sends it) while the editor loaded.
-          const keepsFocus = host.ownerDocument.activeElement?.matches(
-            "[data-sidebar-row] input, [data-draft-project-trigger]",
-          );
-          if (wantsFocus && keepsFocus !== true) {
+          // apps/web's editor takes focus as it mounts only when nothing else holds it, or it was
+          // already in the prompt: focus that moved to a menu or a field while it loaded stays.
+          const active = host.ownerDocument.activeElement;
+          const focusFree =
+            active === null || active === host.ownerDocument.body || host.contains(active);
+          if (wantsFocus && focusFree) {
             controller.focusAt(typed.length > 0 ? typed.length : latest.cursor);
           }
         };

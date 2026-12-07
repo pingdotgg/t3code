@@ -339,3 +339,34 @@ it.live.each(PICKERS)("the pins in $name name the pin shortcut, as apps/web", (p
     });
   }).pipe(Effect.provide(twoMachines)),
 );
+
+it.live("the prompt editor leaves focus where it is as it attaches, as apps/web", () =>
+  Effect.gen(function* () {
+    // Something outside the composer holds focus while the editor loads, as an open menu would.
+    const elsewhere = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const button = document.body.appendChild(document.createElement("button"));
+        button.textContent = "Elsewhere";
+        return button;
+      }),
+      (button) => Effect.sync(() => button.remove()),
+    );
+    yield* mountApp((router) =>
+      router.push(AppRoute.NewThread()).pipe(
+        Effect.andThen(
+          step(async () => {
+            await expect.poll(() => router.location().url).toMatch(/^\/draft\//);
+            elsewhere.focus();
+            await expect
+              .poll(() => document.querySelector('[data-editor-loaded="true"]'))
+              .not.toBe(null);
+          }),
+        ),
+      ),
+    );
+    yield* step(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  }).pipe(Effect.provide(twoMachines)),
+);
