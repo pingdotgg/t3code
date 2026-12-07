@@ -52,6 +52,7 @@ import type {
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
+  keepsUsageRecord,
   makeUsageDayFormatter,
   preAggregateFileRecords,
   resolveModelAliases,
@@ -108,6 +109,10 @@ const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
 const FILE_ROLLUP_CONTEXT_LIMIT = 2;
 const SCOPED_WALK_SETTLE_MS = 2_000;
+// A reused walk misses usage written after it, so a settled thread reuses one only this long.
+const SCOPED_WALK_REUSE_MS = 60_000;
+const CURSOR_ATTRIBUTION_GAP_MESSAGE =
+  "Some Cursor account usage could not be matched to this thread's conversations; the thread total may be incomplete.";
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -441,6 +446,8 @@ export const make = Effect.gen(function* () {
         dirsKey: string;
         threadId: ThreadId | undefined;
         activityKey: string | undefined;
+        /** Roots the walk found missing; a reuse lists them again in case they appeared. */
+        absentDirs: Set<string>;
         done: Deferred.Deferred<void>;
       }
     | undefined;
@@ -1555,6 +1562,7 @@ export const make = Effect.gen(function* () {
     retentionCutoffMs: number,
     awaitRefresh: boolean,
     transcriptsFromMemory: boolean,
+    rewalkDirs: ReadonlySet<string>,
     scansFromMemory: boolean,
     startedAtMs: number,
     maxStaleMs: number | undefined,
@@ -1635,7 +1643,7 @@ export const make = Effect.gen(function* () {
             return scanTranscriptDir(
               dir,
               windowStartMs,
-              transcriptsFromMemory || freshAt !== undefined,
+              (transcriptsFromMemory && !rewalkDirs.has(dir.dir)) || freshAt !== undefined,
             );
           },
           { concurrency: TRANSCRIPT_DIR_CONCURRENCY },
@@ -1914,20 +1922,24 @@ export const make = Effect.gen(function* () {
       );
       const scanDirs = Effect.gen(function* () {
         let skipWalk = fromMemory;
+        let rewalkDirs: ReadonlySet<string> = new Set();
         const candidate = lastWalk;
         if (
           scope !== undefined &&
           scope.settledAtMs !== null &&
           !fromMemory &&
+          !awaitRefresh &&
           distinctRoots &&
           resolved.pending.length === 0 &&
           candidate?.dirsKey === dirsKey &&
           candidate.windowStartMs <= windowStartMs &&
           candidate.startedAtMs >= scope.settledAtMs + SCOPED_WALK_SETTLE_MS &&
+          startedAtMs - candidate.startedAtMs <= SCOPED_WALK_REUSE_MS &&
           (candidate.threadId !== scope.threadId || candidate.activityKey === scope.activityKey)
         ) {
           yield* Deferred.await(candidate.done);
           skipWalk = lastWalk === candidate && coversWindow();
+          if (skipWalk) rewalkDirs = candidate.absentDirs;
         }
         const scan = collectDirs(
           resolved,
@@ -1936,10 +1948,11 @@ export const make = Effect.gen(function* () {
           retentionCutoffMs,
           awaitRefresh,
           skipWalk,
+          rewalkDirs,
           provisional,
           startedAtMs,
           maxStaleMs,
-        );
+        ).pipe(Effect.tap((collected) => Effect.sync(() => orderWalkedFiles(collected.scanned))));
         if (skipWalk) return yield* scan;
 
         return yield* Effect.acquireUseRelease(
@@ -1950,14 +1963,21 @@ export const make = Effect.gen(function* () {
               dirsKey,
               threadId: scope?.threadId,
               activityKey: scope?.activityKey,
+              absentDirs: new Set<string>(),
               done: Deferred.makeUnsafe<void>(),
             };
             lastWalk = walk;
             return walk;
           }),
-          () =>
+          (walk) =>
             scan.pipe(
-              Effect.tap((collected) => Effect.sync(() => orderWalkedFiles(collected.scanned))),
+              Effect.tap((collected) =>
+                Effect.sync(() => {
+                  for (const [index, { dir }] of resolved.dirs.entries()) {
+                    if (collected.scanned[index]?.files === null) walk.absentDirs.add(dir);
+                  }
+                }),
+              ),
             ),
           (walk, exit) =>
             Effect.sync(() => {
@@ -2260,6 +2280,7 @@ export const make = Effect.gen(function* () {
       malformedRecords: 0,
       sessionIds: new Set<string>(),
       counted: false,
+      relevant: false,
     }));
     const sourceIndexes = new Map<string, number>();
     for (const [index, { provider, dir }] of scannedDirs.entries()) {
@@ -2274,8 +2295,23 @@ export const make = Effect.gen(function* () {
           ? undefined
           : [...(instanceIds ?? [])].flatMap((instanceId) => {
               const sessions = scope.sessionsByInstance.get(instanceId);
-              return sessions === undefined ? [] : [sessions];
+              return sessions === undefined || sessions.size === 0 ? [] : [sessions];
             });
+      stats.relevant = sessionMaps !== undefined && sessionMaps.length > 0;
+      const belongsToThread = (sessionId: string) =>
+        sessionMaps?.some((sessions) => sessions.has(sessionId)) ?? true;
+      const threadWindows = sessionMaps?.flatMap((sessions) => [...sessions.values()].flat()) ?? [];
+      const overlapsThread = (timestampMs: number) =>
+        threadWindows.some(
+          (window) =>
+            window.startMs <= timestampMs && (window.endMs === null || timestampMs < window.endMs),
+        );
+      // Cursor account events carry the conversation they billed, if any. One with no usable
+      // conversation, or a source none of whose events match, may be this thread's usage.
+      const cursorAttribution =
+        sessionMaps !== undefined && provider === "cursor"
+          ? { matched: false, blank: false, foreign: false }
+          : undefined;
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
@@ -2330,7 +2366,12 @@ export const make = Effect.gen(function* () {
             : file.malformedRecords.filter(inWindow);
         if (records.length === 0 && fileMalformed.length === 0) continue;
 
-        stats.malformedRecords += fileMalformed.length;
+        // A thread's gap comes only from transcripts it wrote, not from the rest of the directory.
+        const fileBelongsToThread =
+          sessionMaps === undefined ||
+          belongsToThread(file.path) ||
+          file.records.some((record) => belongsToThread(record.sessionId));
+        if (fileBelongsToThread) stats.malformedRecords += fileMalformed.length;
         if (records.length === 0) {
           stats.skippedFiles += 1;
           continue;
@@ -2364,7 +2405,26 @@ export const make = Effect.gen(function* () {
             stats.counted = true;
             if (record.sessionId.length > 0) stats.sessionIds.add(record.sessionId);
           }
+          if (cursorAttribution === undefined) continue;
+          const blank = record.sessionId.trim().length === 0;
+          if (!blank && belongsToThread(record.sessionId)) cursorAttribution.matched = true;
+          else if (
+            inWindow(record.timestampMs) &&
+            keepsUsageRecord(input.modelFilter, record) &&
+            overlapsThread(record.timestampMs)
+          ) {
+            if (blank) cursorAttribution.blank = true;
+            else cursorAttribution.foreign = true;
+          }
         }
+      }
+
+      if (
+        cursorAttribution !== undefined &&
+        (cursorAttribution.blank || (cursorAttribution.foreign && !cursorAttribution.matched))
+      ) {
+        if (stats.status !== "failed") stats.status = "partial";
+        stats.messages.push(CURSOR_ATTRIBUTION_GAP_MESSAGE);
       }
 
       if (sourceDir === undefined) continue;
@@ -2377,6 +2437,7 @@ export const make = Effect.gen(function* () {
       target.counted ||= stats.counted;
       target.refreshing ||= stats.refreshing;
       target.present ||= stats.present;
+      target.relevant ||= stats.relevant;
       for (const sessionId of stats.sessionIds) target.sessionIds.add(sessionId);
       if (stats.status === "failed" || (stats.status === "partial" && target.status !== "failed")) {
         target.status = stats.status;
@@ -2390,6 +2451,7 @@ export const make = Effect.gen(function* () {
     ] of scannedDirs.entries()) {
       if (sourceDir !== undefined) continue;
       const stats = sourceStats[index]!;
+      if (scope !== undefined && !stats.relevant) continue;
       const missing = !stats.present && stats.scannedFiles === 0;
       const sourceMessage =
         [...new Set(stats.messages)].join(" ") ||

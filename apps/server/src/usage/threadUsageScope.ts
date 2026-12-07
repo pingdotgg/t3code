@@ -52,6 +52,10 @@ export interface ThreadUsageScope {
 const THREAD_USAGE_FIELDS = ["runs", "attempts", "providerThreads", "subagents"] as const;
 type ThreadUsageRecords = ProjectionRecords<(typeof THREAD_USAGE_FIELDS)[number]>;
 type RunStart = { readonly runId: RunId; readonly ordinal: number; readonly startMs: number };
+type TargetRunIndex = {
+  readonly runIds: ReadonlySet<RunId>;
+  readonly firstRunIdByUserMessageId: ReadonlyMap<MessageId, RunId>;
+};
 type ScopeEntry = { all: boolean; readonly runIds: Set<RunId> };
 type PendingScope = {
   readonly threadId: ThreadId;
@@ -91,6 +95,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
   const transfersByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2ContextTransfer>>();
   const sentMessagesByThread = new Map<ThreadId, ReadonlyArray<SentMessage>>();
   const runStartsByThread = new Map<ThreadId, Array<RunStart>>();
+  const targetRunIndexByThread = new Map<ThreadId, TargetRunIndex>();
   const resolvedSessionIds = new Map<string, string>();
   const scopes = new Map<ThreadId, ScopeEntry>();
   const pending: Array<PendingScope> = [{ threadId: rootThreadId, all: true, runIds: [] }];
@@ -212,48 +217,57 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
           .map((run) => run.id);
       }
       if (childRunIds.length === 0) {
-        let transfers = transfersByThread.get(request.threadId);
+        let transfers = transfersByThread.get(task.childThreadId);
         if (transfers === undefined) {
-          const transferRecords = yield* reader.getThreadRecords(request.threadId, [
+          const transferRecords = yield* reader.getThreadRecords(task.childThreadId, [
             "contextTransfers",
           ]);
           transfers = transferRecords.contextTransfers;
-          transfersByThread.set(request.threadId, transfers);
+          transfersByThread.set(task.childThreadId, transfers);
         }
+        const childRecords = recordsByThread.get(task.childThreadId);
+        const otherTaskRunIds = new Set(
+          childRecords?.runs.flatMap((run) =>
+            run.delegatedTaskId !== undefined && run.delegatedTaskId !== task.id ? [run.id] : [],
+          ) ?? [],
+        );
         const exactRunIds: Array<RunId> = [];
         const untaggedRunIds: Array<RunId> = [];
+        const taggedOtherParentRunIds = new Set<RunId>();
         for (const transfer of transfers) {
           if (
             transfer.type !== "subagent_spawn" ||
-            transfer.sourceThreadId !== request.threadId ||
             transfer.targetThreadId !== task.childThreadId ||
             transfer.targetRunId === null
           ) {
             continue;
           }
+          if (
+            transfer.sourcePoint.runId !== undefined &&
+            (transfer.sourceThreadId !== request.threadId ||
+              transfer.sourcePoint.runId !== task.runId)
+          ) {
+            taggedOtherParentRunIds.add(transfer.targetRunId);
+          }
+          if (transfer.sourceThreadId !== request.threadId) continue;
+          if (otherTaskRunIds.has(transfer.targetRunId)) continue;
           if (transfer.sourcePoint.runId === task.runId) exactRunIds.push(transfer.targetRunId);
           else if (transfer.sourcePoint.runId === undefined)
             untaggedRunIds.push(transfer.targetRunId);
         }
         childRunIds = exactRunIds;
-        if (exactRunIds.length === 0 && untaggedRunIds.length > 0) {
-          childRunIds = untaggedRunIds;
-          inferredTaskIds.add(task.id);
+        if (exactRunIds.length === 0) {
+          const eligibleUntaggedRunIds = untaggedRunIds.filter(
+            (runId) => !taggedOtherParentRunIds.has(runId),
+          );
+          if (eligibleUntaggedRunIds.length > 0) {
+            childRunIds = eligibleUntaggedRunIds;
+            inferredTaskIds.add(task.id);
+          }
         }
         if (childRunIds.length === 0) {
-          const provenRunIds = new Set(
-            transfers.flatMap((transfer) =>
-              transfer.type === "subagent_spawn" &&
-              transfer.targetThreadId === task.childThreadId &&
-              transfer.targetRunId !== null &&
-              transfer.sourcePoint.runId !== undefined
-                ? [transfer.targetRunId]
-                : [],
-            ),
-          );
-          const childRecords = recordsByThread.get(task.childThreadId);
           const firstRun = childRecords?.runs.find(
-            (run) => run.delegatedTaskId === undefined && !provenRunIds.has(run.id),
+            (run) => run.delegatedTaskId === undefined && !taggedOtherParentRunIds.has(run.id),
           );
           if (firstRun !== undefined) {
             childRunIds = [firstRun.id];
@@ -300,13 +314,25 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         targetRecords = yield* reader.getThreadRecords(message.threadId, THREAD_USAGE_FIELDS);
         recordsByThread.set(message.threadId, targetRecords);
       }
-      const targetRun =
-        (message.runId === null
-          ? undefined
-          : targetRecords.runs.find((run) => run.id === message.runId)) ??
-        targetRecords.runs.find((run) => run.userMessageId === message.messageId);
-      if (targetRun !== undefined) {
-        pending.push({ threadId: message.threadId, all: false, runIds: [targetRun.id] });
+      let targetRunIndex = targetRunIndexByThread.get(message.threadId);
+      if (targetRunIndex === undefined) {
+        const runIds = new Set<RunId>();
+        const firstRunIdByUserMessageId = new Map<MessageId, RunId>();
+        for (const run of targetRecords.runs) {
+          runIds.add(run.id);
+          if (!firstRunIdByUserMessageId.has(run.userMessageId)) {
+            firstRunIdByUserMessageId.set(run.userMessageId, run.id);
+          }
+        }
+        targetRunIndex = { runIds, firstRunIdByUserMessageId };
+        targetRunIndexByThread.set(message.threadId, targetRunIndex);
+      }
+      const targetRunId =
+        message.runId !== null && targetRunIndex.runIds.has(message.runId)
+          ? message.runId
+          : targetRunIndex.firstRunIdByUserMessageId.get(message.messageId);
+      if (targetRunId !== undefined) {
+        pending.push({ threadId: message.threadId, all: false, runIds: [targetRunId] });
       }
     }
   }

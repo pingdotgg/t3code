@@ -179,7 +179,14 @@ const makeReader = (
       attempts: fixture.attempts ?? [],
       providerThreads: fixture.providerThreads ?? [],
       subagents: fixture.subagents ?? [],
-      contextTransfers: fixture.contextTransfers ?? [],
+      contextTransfers: fields.some((field) => field === "contextTransfers")
+        ? [...fixtures.values()].flatMap((entry) =>
+            (entry.contextTransfers ?? []).filter(
+              (transfer) =>
+                transfer.sourceThreadId === thread || transfer.targetThreadId === thread,
+            ),
+          )
+        : [],
       messages: (fixture.messages ?? []).filter(
         (message) =>
           (filter?.messageRunIds === undefined ||
@@ -1290,6 +1297,135 @@ it.effect("infers a legacy child task run from an untagged spawn transfer", () =
       { threads: 2, inferredTasks: 1 },
     );
   }),
+);
+
+it.effect(
+  "does not infer an untagged spawn transfer when the target run is tagged to another parent run",
+  () =>
+    Effect.gen(function* () {
+      const root = threadId("untagged-other-parent-root");
+      const parent = threadId("untagged-other-parent-parent");
+      const child = threadId("untagged-other-parent-child");
+      const rootRun = makeRun(root, "untagged-other-parent-root-run", null, 10, 20);
+      const inScopeParentRun = makeRun(parent, "untagged-other-parent-in-scope", null, 30, 40, {
+        delegatedTaskId: taskId("untagged-other-parent-root-task"),
+      });
+      const otherParentRun = makeRun(parent, "untagged-other-parent-other", null, 50, 60);
+      const targetRun = makeRun(
+        child,
+        "untagged-other-parent-target",
+        "untagged-other-provider",
+        100,
+      );
+      const reader = makeReader(
+        new Map([
+          [
+            root,
+            {
+              runs: [rootRun],
+              subagents: [makeTask(root, "untagged-other-parent-root-task", rootRun.id, parent)],
+            },
+          ],
+          [
+            parent,
+            {
+              runs: [inScopeParentRun, otherParentRun],
+              subagents: [
+                makeTask(parent, "untagged-other-parent-task", inScopeParentRun.id, child),
+              ],
+              contextTransfers: [
+                makeTransfer(parent, child, targetRun.id),
+                makeTransfer(parent, child, targetRun.id, otherParentRun.id),
+              ],
+            },
+          ],
+          [
+            child,
+            {
+              runs: [targetRun],
+              providerThreads: [
+                makeProviderThread("untagged-other-provider", "untagged-other-session"),
+              ],
+            },
+          ],
+        ]),
+      );
+
+      const scope = yield* resolveThreadUsageScope(reader, root);
+      expectScope(scope, {}, { threads: 2 });
+      expect(scope.inferredTasks).toBe(0);
+    }),
+);
+
+it.effect(
+  "does not infer an untagged spawn transfer when the target run is tagged to another parent thread",
+  () =>
+    Effect.gen(function* () {
+      const root = threadId("untagged-foreign-parent-root");
+      const parent = threadId("untagged-foreign-parent-parent");
+      const foreignParent = threadId("untagged-foreign-parent-other");
+      const child = threadId("untagged-foreign-parent-child");
+      const rootRun = makeRun(root, "untagged-foreign-parent-root-run", null, 10, 20);
+      const inScopeParentRun = makeRun(parent, "untagged-foreign-parent-in-scope", null, 30, 40, {
+        delegatedTaskId: taskId("untagged-foreign-parent-root-task"),
+      });
+      const foreignParentRun = makeRun(
+        foreignParent,
+        "untagged-foreign-parent-other-run",
+        null,
+        50,
+        60,
+      );
+      const targetRun = makeRun(
+        child,
+        "untagged-foreign-parent-target",
+        "untagged-foreign-provider",
+        100,
+      );
+      const reader = makeReader(
+        new Map([
+          [
+            root,
+            {
+              runs: [rootRun],
+              subagents: [makeTask(root, "untagged-foreign-parent-root-task", rootRun.id, parent)],
+            },
+          ],
+          [
+            parent,
+            {
+              runs: [inScopeParentRun],
+              subagents: [
+                makeTask(parent, "untagged-foreign-parent-task", inScopeParentRun.id, child),
+              ],
+              contextTransfers: [makeTransfer(parent, child, targetRun.id)],
+            },
+          ],
+          [
+            foreignParent,
+            {
+              runs: [foreignParentRun],
+              contextTransfers: [
+                makeTransfer(foreignParent, child, targetRun.id, foreignParentRun.id),
+              ],
+            },
+          ],
+          [
+            child,
+            {
+              runs: [targetRun],
+              providerThreads: [
+                makeProviderThread("untagged-foreign-provider", "untagged-foreign-session"),
+              ],
+            },
+          ],
+        ]),
+      );
+
+      const scope = yield* resolveThreadUsageScope(reader, root);
+      expectScope(scope, {}, { threads: 2 });
+      expect(scope.inferredTasks).toBe(0);
+    }),
 );
 
 it.effect("includes restart continuations of an in-scope child run", () =>

@@ -5,6 +5,7 @@ import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
+  type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
   type UsageThreadScope,
@@ -292,14 +293,14 @@ describe("resolveThreadCost", () => {
   });
 
   it("marks a missing scope unsupported", () => {
-    expect(resolveThreadCost(usageFor([bucket()]), undefined)).toEqual({
+    expect(resolveThreadCost(usageFor([bucket()]), undefined, [])).toEqual({
       status: "unavailable",
       reason: "unsupportedServer",
     });
   });
 
   it("marks an empty thread as having no usage", () => {
-    expect(resolveThreadCost(usageFor([]), scope)).toEqual({
+    expect(resolveThreadCost(usageFor([]), scope, [])).toEqual({
       status: "unavailable",
       reason: "noUsage",
     });
@@ -310,13 +311,14 @@ describe("resolveThreadCost", () => {
       resolveThreadCost(
         usageFor([bucket({ costUsd: 0, costSource: "unpriced", unpricedRecords: 1 })]),
         scope,
+        [],
       ),
     ).toEqual({ status: "unavailable", reason: "unpriced" });
   });
 
   it("reports full coverage when all usage is priced and scoped", () => {
     const usage = usageFor([bucket()]);
-    expect(resolveThreadCost(usage, scope)).toEqual({
+    expect(resolveThreadCost(usage, scope, [])).toEqual({
       status: "complete",
       usage,
       scope,
@@ -326,31 +328,105 @@ describe("resolveThreadCost", () => {
   });
 
   it("reports remote task coverage gaps", () => {
-    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, remoteTasks: 1 })).toMatchObject({
-      status: "partial",
-      gaps: ["remoteTasks"],
-    });
+    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, remoteTasks: 1 }, [])).toMatchObject(
+      {
+        status: "partial",
+        gaps: ["remoteTasks"],
+      },
+    );
   });
 
   it("reports inferred task coverage gaps", () => {
-    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, inferredTasks: 1 })).toMatchObject({
+    expect(
+      resolveThreadCost(usageFor([bucket()]), { ...scope, inferredTasks: 1 }, []),
+    ).toMatchObject({
       status: "partial",
       gaps: ["inferredTasks"],
     });
   });
 
   it("reports unread threads as a coverage gap", () => {
-    expect(resolveThreadCost(usageFor([bucket()]), { ...scope, unreadThreads: 1 })).toMatchObject({
+    expect(
+      resolveThreadCost(usageFor([bucket()]), { ...scope, unreadThreads: 1 }, []),
+    ).toMatchObject({
       status: "partial",
       gaps: ["unreadThreads"],
     });
   });
 
+  const source = (overrides: Partial<UsageSource> = {}): UsageSource => ({
+    fingerprint: {
+      hostId: "thread-cost",
+      provider: "claude",
+      resolvedHomePath: "/thread-cost",
+      volumeId: "thread-cost-volume",
+    },
+    status: "ok",
+    scannedFiles: 1,
+    skippedFiles: 0,
+    malformedRecords: 0,
+    distinctSessions: 1,
+    message: null,
+    ...overrides,
+  });
+
+  it.each(["partial", "failed"] as const)("reports a %s source as one coverage gap", (status) => {
+    expect(
+      resolveThreadCost(usageFor([bucket()]), scope, [
+        source({ status }),
+        source({ status: "failed" }),
+      ]),
+    ).toMatchObject({ status: "partial", gaps: ["unreadSources"] });
+  });
+
+  it("keeps full coverage for healthy, missing, or refreshing sources", () => {
+    expect(
+      resolveThreadCost(usageFor([bucket()]), scope, [
+        source(),
+        source({ status: "missing" }),
+        source({ refreshing: true }),
+      ]),
+    ).toMatchObject({ status: "complete", gaps: [] });
+  });
+
   it("reports unread threads as unavailable when no usage was read", () => {
-    expect(resolveThreadCost(usageFor([]), { ...scope, unreadThreads: 1 })).toEqual({
+    expect(resolveThreadCost(usageFor([]), { ...scope, unreadThreads: 1 }, [])).toEqual({
       status: "unavailable",
       reason: "unreadable",
     });
+  });
+
+  it.each(["partial", "failed"] as const)(
+    "reports a %s source as unreadable when no usage was read",
+    (status) => {
+      expect(resolveThreadCost(usageFor([]), scope, [source({ status })])).toEqual({
+        status: "unavailable",
+        reason: "unreadable",
+      });
+    },
+  );
+
+  it("keeps noUsage for healthy, missing, or refreshing sources when no usage was read", () => {
+    expect(
+      resolveThreadCost(usageFor([]), scope, [
+        source(),
+        source({ status: "missing" }),
+        source({ refreshing: true }),
+      ]),
+    ).toEqual({
+      status: "unavailable",
+      reason: "noUsage",
+    });
+  });
+
+  it("keeps unpriced unavailable when nonzero usage has no priced records even with failed sources", () => {
+    expect(
+      resolveThreadCost(
+        usageFor([bucket({ costUsd: 0, costSource: "unpriced", unpricedRecords: 1 })]),
+        scope,
+        [source({ status: "failed" })],
+      ),
+    ).toEqual({ status: "unavailable", reason: "unpriced" });
   });
 
   it("reports a partial unpriced share", () => {
@@ -358,7 +434,7 @@ describe("resolveThreadCost", () => {
       bucket(),
       bucket({ costUsd: 0, costSource: "unpriced", unpricedRecords: 1 }),
     ]);
-    expect(resolveThreadCost(usage, scope)).toMatchObject({
+    expect(resolveThreadCost(usage, scope, [])).toMatchObject({
       status: "partial",
       gaps: ["unpriced"],
       unpricedShare: 0.5,

@@ -246,7 +246,11 @@ const make = Effect.gen(function* () {
         instanceIds,
         ...(refreshing
           ? { files: [], refreshing: true }
-          : { files: null, message: failureMessage ?? CURSOR_ACCOUNT_READ_ERROR }),
+          : {
+              files: null,
+              status: "failed",
+              message: failureMessage ?? CURSOR_ACCOUNT_READ_ERROR,
+            }),
       } satisfies ProviderUsageScan;
     }
     // Account history spans machines; a stable fingerprint prevents duplicate environment counts.

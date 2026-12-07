@@ -3,6 +3,7 @@ import type {
   ExecutionEnvironmentCapabilities,
   ThreadId,
   UsageModelFilter,
+  UsageSource,
   UsageSummaryInput,
   UsageThreadScope,
 } from "@t3tools/contracts";
@@ -29,7 +30,12 @@ export type ThreadCostUnavailableReason =
   | "noUsage"
   | "unreadable"
   | "unpriced";
-export type ThreadCostGap = "remoteTasks" | "inferredTasks" | "unreadThreads" | "unpriced";
+export type ThreadCostGap =
+  | "remoteTasks"
+  | "inferredTasks"
+  | "unreadThreads"
+  | "unreadSources"
+  | "unpriced";
 export type ThreadCost =
   | { readonly status: "unavailable"; readonly reason: ThreadCostUnavailableReason }
   | {
@@ -43,9 +49,13 @@ export type ThreadCost =
 export function resolveThreadCost(
   usage: MergedUsage,
   scope: UsageThreadScope | undefined,
+  sources: ReadonlyArray<UsageSource>,
 ): ThreadCost {
   if (scope === undefined) return { status: "unavailable", reason: "unsupportedServer" };
-  if (usage.records === 0 && scope.unreadThreads > 0) {
+  const hasUnreadSources = sources.some(
+    (source) => source.status === "partial" || source.status === "failed",
+  );
+  if (usage.records === 0 && (scope.unreadThreads > 0 || hasUnreadSources)) {
     return { status: "unavailable", reason: "unreadable" };
   }
   if (usage.records === 0) return { status: "unavailable", reason: "noUsage" };
@@ -55,6 +65,7 @@ export function resolveThreadCost(
   if (scope.remoteTasks > 0) gaps.push("remoteTasks");
   if (scope.inferredTasks > 0) gaps.push("inferredTasks");
   if (scope.unreadThreads > 0) gaps.push("unreadThreads");
+  if (hasUnreadSources) gaps.push("unreadSources");
   if (unpricedShare > 0) gaps.push("unpriced");
   return {
     status: gaps.length > 0 ? "partial" : "complete",

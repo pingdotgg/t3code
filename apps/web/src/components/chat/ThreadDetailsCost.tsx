@@ -327,7 +327,9 @@ function GapReasons({
                       other: part`${{ count: unreadThreads }} threads' usage can't be read`,
                     },
                   )}`
-                : gt`Excludes ${{ share: formatPercent(share) }} unpriced records`}
+                : gap === "unreadSources"
+                  ? gt`Some usage couldn't be read or assigned to this thread`
+                  : gt`Excludes ${{ share: formatPercent(share) }} unpriced records`}
         </span>
       ))}
     </div>

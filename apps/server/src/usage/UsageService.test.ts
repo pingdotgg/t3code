@@ -331,7 +331,11 @@ const HOUR_MS = 60 * 60 * 1000;
 function makeFakeCursor() {
   const state = {
     accountKey: "account-a",
-    events: [] as { readonly timestampMs: number; readonly outputTokens: number }[],
+    events: [] as {
+      readonly timestampMs: number;
+      readonly outputTokens: number;
+      readonly sessionId?: string;
+    }[],
     error: null as string | null,
     gate: undefined as Deferred.Deferred<void> | undefined,
     started: undefined as Deferred.Deferred<void> | undefined,
@@ -349,7 +353,7 @@ function makeFakeCursor() {
       const occurrences = new Map<string, number>();
       const records = state.events
         .filter(({ timestampMs }) => timestampMs >= sinceMs && timestampMs <= untilMs)
-        .map(({ timestampMs, outputTokens }): UsageRecord => {
+        .map(({ timestampMs, outputTokens, sessionId = "conversation-1" }): UsageRecord => {
           const key = `${timestampMs}:${outputTokens}`;
           const occurrence = occurrences.get(key) ?? 0;
           occurrences.set(key, occurrence + 1);
@@ -357,7 +361,7 @@ function makeFakeCursor() {
             provider: "cursor",
             timestampMs,
             model: "claude-fable-5",
-            sessionId: "conversation-1",
+            sessionId,
             totals: {
               uncachedInputTokens: 0,
               cachedInputTokens: 0,
@@ -1453,6 +1457,192 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect.each([
+    {
+      label: "other conversations' events",
+      foreignId: "conversation-2",
+      threadTokens: 7,
+      gap: false,
+    },
+    { label: "events without a conversation", foreignId: " ", threadTokens: 7, gap: true },
+    {
+      label: "no event of the thread's conversation",
+      foreignId: "conversation-2",
+      threadTokens: 0,
+      gap: true,
+    },
+  ])(
+    "attributes Cursor account usage to a thread exactly, with $label",
+    ({ foreignId, threadTokens, gap }) =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        yield* TestClock.setTime(CURSOR_NOW);
+        const threadId = ThreadId.make("usage-cursor-thread");
+        const cursor = makeFakeCursor();
+        cursor.state.events = [
+          ...(threadTokens > 0
+            ? [{ timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: threadTokens }]
+            : []),
+          { timestampMs: CURSOR_NOW - 2 * HOUR_MS, outputTokens: 11, sessionId: foreignId },
+          // Before the thread existed: never this thread's usage.
+          { timestampMs: CURSOR_NOW - 30 * HOUR_MS, outputTokens: 13, sessionId: "" },
+        ];
+        const getThreadRecords = (() =>
+          Effect.succeed({
+            thread: { createdAt: DateTime.makeUnsafe(CURSOR_NOW - 4 * HOUR_MS) },
+            runs: [],
+            providerThreads: [
+              {
+                providerInstanceId: ProviderInstanceId.make("cursor"),
+                appThreadId: threadId,
+                nativeThreadRef: { nativeId: "conversation-1" },
+              },
+            ],
+            subagents: [],
+            attempts: [],
+          })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+        yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(cursor.read);
+          const all = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          const thread = yield* service.readSummary({ ...WINDOW, threadId, awaitRefresh: true });
+          assert.strictEqual(totalOutputTokens(all), threadTokens + 24);
+          assert.strictEqual(cursorSource(all)?.status, "ok");
+          assert.strictEqual(totalOutputTokens(thread), threadTokens);
+          assert.strictEqual(cursorSource(thread)?.status, gap ? "partial" : "ok");
+          if (gap) assert.match(cursorSource(thread)?.message ?? "", /could not be matched/);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-thread",
+              home,
+              settings: withDefaultInstances(settings, "cursor"),
+              platform: "darwin",
+              environment: { CURSOR_API_KEY: "environment-key" },
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "marks an attempted no-cache Cursor failure as failed while preserving priced totals, provisional, missing, and cached failure behavior",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* TestClock.setTime(CURSOR_NOW);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5", "claude-session-1")),
+        );
+        const threadId = ThreadId.make("usage-cursor-failed-thread");
+        const getThreadRecords = (() =>
+          Effect.succeed({
+            thread: { createdAt: DateTime.makeUnsafe(Date.parse("2026-08-01T09:00:00Z")) },
+            runs: [],
+            providerThreads: [
+              {
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                appThreadId: threadId,
+                nativeThreadRef: { nativeId: "claude-session-1" },
+              },
+              {
+                providerInstanceId: ProviderInstanceId.make("cursor"),
+                appThreadId: threadId,
+                nativeThreadRef: { nativeId: "conversation-1" },
+              },
+            ],
+            subagents: [],
+            attempts: [],
+          })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+        const cursor = makeFakeCursor();
+        cursor.state.error = "Cursor API unavailable";
+        cursor.state.gate = yield* Deferred.make<void>();
+        cursor.state.started = yield* Deferred.make<void>();
+
+        yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(cursor.read);
+          const pendingFiber = yield* Effect.forkChild(
+            service.readSummary({ ...WINDOW, threadId, provisional: true }),
+          );
+          yield* Deferred.await(cursor.state.started!);
+          const pending = yield* Fiber.join(pendingFiber);
+          assert.isTrue(cursorSource(pending)?.refreshing);
+          assert.strictEqual(cursorSource(pending)?.status, "ok");
+
+          yield* Deferred.succeed(cursor.state.gate!, undefined);
+          cursor.state.gate = undefined;
+          cursor.state.started = undefined;
+
+          const all = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          const thread = yield* service.readSummary({ ...WINDOW, threadId, awaitRefresh: true });
+          assert.strictEqual(cursorSource(all)?.status, "failed");
+          assert.match(cursorSource(all)?.message ?? "", /Cursor API unavailable/);
+          assert.strictEqual(cursorSource(thread)?.status, "failed");
+          assert.match(cursorSource(thread)?.message ?? "", /Cursor API unavailable/);
+          const threadCost = thread.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+          const allCost = all.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+          assert.strictEqual(totalOutputTokens(thread), 5);
+          assert.isAbove(threadCost, 0);
+          assert.strictEqual(totalOutputTokens(all), 5);
+          assert.strictEqual(allCost, threadCost);
+
+          yield* TestClock.adjust(Duration.minutes(2));
+          cursor.state.error = null;
+          cursor.state.events = [{ timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 7 }];
+          const recovered = yield* service.readSummary({ ...WINDOW, threadId, awaitRefresh: true });
+          assert.strictEqual(cursorSource(recovered)?.status, "ok");
+          assert.strictEqual(totalOutputTokens(recovered), 12);
+
+          yield* TestClock.adjust(Duration.minutes(2));
+          cursor.state.error = "Cursor API unavailable";
+          const cachedFailure = yield* service.readSummary({
+            ...WINDOW,
+            threadId,
+            awaitRefresh: true,
+          });
+          assert.strictEqual(cursorSource(cachedFailure)?.status, "partial");
+          assert.match(cursorSource(cachedFailure)?.message ?? "", /Cursor API unavailable/);
+          assert.strictEqual(totalOutputTokens(cachedFailure), 12);
+          yield* service.awaitPersisted;
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-failed",
+              home,
+              settings: withDefaultInstances(settings, "claudeAgent", "cursor"),
+              ratesDocument: COPY_RATES,
+              platform: "darwin",
+              environment: { CURSOR_API_KEY: "environment-key" },
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+
+        const missingSummary = yield* Effect.gen(function* () {
+          const service = yield* makeWithCursor(() =>
+            Effect.succeed({ accountKey: null, records: [], missing: true, error: null }),
+          );
+          const summary = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          yield* service.awaitPersisted;
+          return summary;
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-missing",
+              home,
+              settings: withDefaultInstances(settings, "cursor"),
+              platform: "darwin",
+              environment: { CURSOR_API_KEY: "environment-key" },
+            }),
+          ),
+        );
+        assert.isUndefined(cursorSource(missingSummary));
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "does not restore saved Cursor usage after the API key becomes an unresolved secret",
     () =>
@@ -2193,11 +2383,215 @@ describe("UsageService", () => {
         });
         assert.strictEqual(outputTokens(saved), 7);
         assert.isTrue(saved.sources[0]?.refreshing);
+
+        // Warm daily mixed-session file: a sequential unscoped scan builds the per-file rollup,
+        // which subsequent scoped daily reads must bypass while unscoped reads keep using it.
+        const warmAll = yield* service.readSummary(WINDOW);
+        assert.strictEqual(outputTokens(warmAll), 15);
+        const warmSource = yield* ofThread("source");
+        const warmFork = yield* ofThread("fork");
+        assert.strictEqual(outputTokens(warmSource), 3);
+        assert.strictEqual(outputTokens(warmFork), 7);
+        assert.strictEqual(warmFork.sources[0]?.distinctSessions, 1);
+        assert.strictEqual(outputTokens(yield* service.readSummary(WINDOW)), 15);
+
+        // Scoped ifRevision compares against the thread's buckets and keeps threadScope.
+        const forkUnchanged = yield* service.readSummary({
+          ...WINDOW,
+          threadId: ThreadId.make("fork"),
+          ifRevision: warmFork.revision,
+        });
+        assert.strictEqual(forkUnchanged.notModified, true);
+        assert.deepStrictEqual(forkUnchanged.buckets, []);
+        assert.deepStrictEqual(forkUnchanged.threadScope, warmFork.threadScope);
+        const forkWithAllRevision = yield* service.readSummary({
+          ...WINDOW,
+          threadId: ThreadId.make("fork"),
+          ifRevision: warmAll.revision,
+        });
+        assert.isUndefined(forkWithAllRevision.notModified);
+        assert.strictEqual(outputTokens(forkWithAllRevision), 7);
       }).pipe(
         Effect.scoped,
         Effect.provide(
           layerService({
             prefix: "usage-service-thread-filter-test",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+
+      // Deterministic controlled read: pausing the first scan mid-read proves concurrent
+      // scoped and unscoped requests do not coalesce in either arrival order.
+      const canonicalTranscript = yield* Effect.promise(() => NodeFSP.realpath(transcript));
+      const originalOpen = yield* Effect.promise(
+        async () =>
+          (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).open,
+      );
+      for (const order of ["unscoped-first", "scoped-first"] as const) {
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const firstReadCaptured = Promise.withResolvers<void>();
+          const releaseFirstRead = Promise.withResolvers<void>();
+          const open = vi.mocked(NodeFSP.open);
+          let transcriptOpens = 0;
+          open.mockImplementation(async (...args) => {
+            const handle = await originalOpen(...args);
+            if (args[0] !== canonicalTranscript || ++transcriptOpens !== 1) return handle;
+            const read = handle.read.bind(handle);
+            Object.defineProperty(handle, "read", {
+              value: async (...readArgs: Parameters<typeof handle.read>) => {
+                const result = await read(...readArgs);
+                firstReadCaptured.resolve();
+                await releaseFirstRead.promise;
+                return result;
+              },
+            });
+            return handle;
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              releaseFirstRead.resolve();
+              open.mockImplementation(originalOpen);
+            }),
+          );
+
+          const forkInput = { ...WINDOW, threadId: ThreadId.make("fork") };
+          const firstFiber = yield* service
+            .readSummary(order === "unscoped-first" ? WINDOW : forkInput)
+            .pipe(Effect.forkChild);
+          yield* Effect.promise(() => firstReadCaptured.promise);
+
+          const second = yield* service.readSummary(
+            order === "unscoped-first" ? forkInput : WINDOW,
+          );
+          releaseFirstRead.resolve();
+          const first = yield* Fiber.join(firstFiber);
+
+          const unscoped = order === "unscoped-first" ? first : second;
+          const scoped = order === "unscoped-first" ? second : first;
+          assert.strictEqual(outputTokens(unscoped), 15);
+          assert.isUndefined(unscoped.threadScope);
+          assert.strictEqual(outputTokens(scoped), 7);
+          assert.isDefined(scoped.threadScope);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: `usage-service-thread-concurrent-${order}`,
+              home,
+              settings,
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lists only a thread's sources, with gaps only from its own transcripts", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const codexDir = NodePath.join(home, "codex", "sessions");
+      const codexLines = (sessionId: string, inconsistent: boolean) =>
+        [
+          { type: "session_meta", timestamp: "2026-08-01T09:30:00Z", payload: { id: sessionId } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          { totalInput: 100, totalOutput: 20, input: 100, output: 20 },
+          ...(inconsistent
+            ? [{ totalInput: 110, totalOutput: 22, input: 10, output: 2, lastTotal: 99 }]
+            : []),
+        ]
+          .map((line) =>
+            "type" in line
+              ? encodeUnknownJsonString(line)
+              : encodeUnknownJsonString({
+                  type: "event_msg",
+                  timestamp: "2026-08-01T10:00:00Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      last_token_usage: {
+                        input_tokens: line.input,
+                        output_tokens: line.output,
+                        total_tokens:
+                          "lastTotal" in line ? line.lastTotal : line.input + line.output,
+                      },
+                      total_token_usage: {
+                        input_tokens: line.totalInput,
+                        output_tokens: line.totalOutput,
+                        total_tokens: line.totalInput + line.totalOutput,
+                      },
+                    },
+                  },
+                }),
+          )
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(codexDir, { recursive: true });
+        await NodeFSP.writeFile(transcript, claudeLine(1, 3));
+        await NodeFSP.writeFile(
+          NodePath.join(codexDir, "rollout-thread.jsonl"),
+          codexLines("codex-thread", false),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(codexDir, "rollout-other.jsonl"),
+          codexLines("codex-other", true),
+        );
+      });
+      const providerThread = (instance: string, nativeId: string) => ({
+        providerInstanceId: ProviderInstanceId.make(instance),
+        nativeThreadRef: { nativeId },
+      });
+      const threads: Record<string, ReturnType<typeof providerThread>[]> = {
+        both: [providerThread("claudeAgent", "session-1"), providerThread("codex", "codex-thread")],
+        claude: [providerThread("claudeAgent", "session-1")],
+      };
+      const getThreadRecords = ((threadId: ThreadId) =>
+        Effect.succeed({
+          thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
+          runs: [],
+          providerThreads: (threads[threadId] ?? []).map((thread) => ({
+            ...thread,
+            appThreadId: threadId,
+          })),
+          subagents: [],
+          attempts: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+      const statuses = (summary: UsageSummary) =>
+        summary.sources.map((source) => [source.fingerprint.provider, source.status]);
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const ofThread = (id: string) =>
+          service.readSummary({ ...WINDOW, threadId: ThreadId.make(id) });
+
+        assert.includeDeepMembers(statuses(yield* service.readSummary(WINDOW)), [
+          ["claude", "ok"],
+          ["codex", "partial"],
+        ]);
+        assert.deepStrictEqual(statuses(yield* ofThread("both")), [
+          ["claude", "ok"],
+          ["codex", "ok"],
+        ]);
+        assert.deepStrictEqual(statuses(yield* ofThread("claude")), [["claude", "ok"]]);
+
+        yield* replaceFile(
+          NodePath.join(codexDir, "rollout-thread.jsonl"),
+          codexLines("codex-thread", true),
+        );
+        assert.deepStrictEqual(statuses(yield* ofThread("both")), [
+          ["claude", "ok"],
+          ["codex", "partial"],
+        ]);
+        assert.deepStrictEqual(statuses(yield* ofThread("claude")), [["claude", "ok"]]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-thread-sources",
             home,
             settings,
             projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
@@ -2426,19 +2820,117 @@ describe("UsageService", () => {
           reused.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
         );
 
-        runs.push(makeRun("completed-after-walk", DateTime.makeUnsafe(firstWalkMs + 1_000)));
+        // An explicit refresh walks again, and an ordinary read reuses a walk for a minute at most.
+        assert.strictEqual(
+          totalOutputTokens(
+            yield* service.readSummary({ ...WINDOW, threadId, awaitRefresh: true }),
+          ),
+          12,
+        );
+        assert.strictEqual(walkCount(), 2);
+        yield* writeUsage("late.jsonl", 4, 13);
+        yield* TestClock.adjust(Duration.seconds(55));
         assert.strictEqual(totalOutputTokens(yield* read), 12);
         assert.strictEqual(walkCount(), 2);
+        yield* TestClock.adjust(Duration.seconds(6));
+        assert.strictEqual(totalOutputTokens(yield* read), 25);
+        assert.strictEqual(walkCount(), 3);
+
+        runs.push(makeRun("completed-after-walk", DateTime.makeUnsafe(firstWalkMs + 1_000)));
+        assert.strictEqual(totalOutputTokens(yield* read), 25);
+        assert.strictEqual(walkCount(), 4);
 
         runs.push(makeRun("running", null));
         yield* writeUsage("running.jsonl", 3, 11);
-        assert.strictEqual(totalOutputTokens(yield* read), 23);
-        assert.strictEqual(walkCount(), 3);
+        assert.strictEqual(totalOutputTokens(yield* read), 36);
+        assert.strictEqual(walkCount(), 5);
         yield* service.awaitPersisted;
       }).pipe(
         Effect.provide(
           layerService({
             prefix: "usage-service-settled-scope",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lists a transcript root created after a reused walk found it missing", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      // A missing root cannot resolve a symlinked temp directory, so configure canonical paths.
+      const home = yield* Effect.promise(() => NodeFSP.realpath(fixture.home));
+      const transcript = NodePath.join(home, NodePath.relative(fixture.home, fixture.transcript));
+      const settings = {
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            config: { homePath: NodePath.join(home, "claude") },
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: NodePath.join(home, "codex") },
+          },
+        },
+      };
+      const threadId = ThreadId.make("usage-late-root");
+      const start = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:01:00Z"));
+      const getThreadRecords = (() =>
+        Effect.succeed({
+          thread: { createdAt: start },
+          runs: [
+            {
+              id: RunId.make("late-root-run"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              startedAt: start,
+              completedAt: DateTime.makeUnsafe("2026-08-01T10:00:30Z"),
+            },
+          ],
+          providerThreads: [
+            {
+              appThreadId: threadId,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              nativeThreadRef: { nativeId: "session-1" },
+            },
+          ],
+          subagents: [],
+          attempts: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+      const claudeRoot = NodePath.join(home, "claude", "projects");
+      const codexRoot = NodePath.join(home, "codex", "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.rm(claudeRoot, { recursive: true, force: true });
+        await NodeFSP.mkdir(codexRoot, { recursive: true });
+      });
+      const canonicalCodexRoot = yield* Effect.promise(() => NodeFSP.realpath(codexRoot));
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const read = service.readSummary({ ...WINDOW, threadId });
+        const codexWalks = () =>
+          vi.mocked(NodeFSP.readdir).mock.calls.filter(([p]) => p === canonicalCodexRoot).length;
+
+        assert.strictEqual(totalOutputTokens(yield* read), 0);
+        assert.strictEqual(codexWalks(), 1);
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(transcript), { recursive: true });
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.utimes(transcript, BEFORE_NARROW_WINDOW, BEFORE_NARROW_WINDOW);
+        });
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.strictEqual(totalOutputTokens(yield* read), 5);
+        // Roots the walk listed stay reused.
+        assert.strictEqual(codexWalks(), 1);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-late-root",
             home,
             settings,
             projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
@@ -2985,7 +3477,7 @@ describe("UsageService", () => {
         const sessions = NodePath.join(home, "codex", "sessions");
         const rollout = (sessionId: string, outputTokens: number) =>
           [
-            { type: "session_meta", payload: { id: sessionId } },
+            { type: "session_meta", timestamp: "2026-08-01T09:30:00Z", payload: { id: sessionId } },
             { type: "turn_context", payload: { model: "gpt-6-astra" } },
             {
               type: "event_msg",
@@ -3420,8 +3912,42 @@ describe("UsageService", () => {
             claudeLine(2, 7).replace("2026-08-01T10:00:00Z", "2026-08-02T12:00:00Z"),
           );
         });
+        const maxStaleThreadId = ThreadId.make("max-stale-thread");
+        const maxStaleProjection = {
+          getThreadRecords: ((threadId: ThreadId) =>
+            threadId === maxStaleThreadId
+              ? Effect.succeed({
+                  thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
+                  runs: [],
+                  providerThreads: [
+                    {
+                      appThreadId: maxStaleThreadId,
+                      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                      nativeThreadRef: {
+                        driver: ProviderDriverKind.make("claudeAgent"),
+                        nativeId: "thread-session",
+                        strength: "strong" as const,
+                      },
+                    },
+                  ],
+                  subagents: [],
+                  attempts: [],
+                  contextTransfers: [],
+                })
+              : Effect.fail(
+                  new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+                )) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
+          listMessagesSentBy: () => Effect.succeed([]),
+        };
         const service = yield* UsageService.make.pipe(
-          Effect.provide(layerService({ prefix: "usage-service-max-stale", home, settings })),
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-max-stale",
+              home,
+              settings,
+              projectionStore: maxStaleProjection,
+            }),
+          ),
         );
 
         const wide = yield* service.readSummary(WINDOW);
@@ -3464,6 +3990,70 @@ describe("UsageService", () => {
         yield* TestClock.adjust("65 seconds");
         const expired = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
         assert.strictEqual(totalOutputTokens(expired), 25);
+
+        // Whole-window BEFORE thread request: scoped maxStaleMs bypasses summaryCache without evicting it.
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            transcript,
+            claudeLine(5, 6, "claude-fable-5", "thread-session").replace(
+              "2026-08-01T10:00:00Z",
+              "2026-08-02T14:30:00Z",
+            ),
+          ),
+        );
+        const wholeBefore = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(wholeBefore), 31);
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            transcript,
+            claudeLine(6, 9).replace("2026-08-01T10:00:00Z", "2026-08-02T14:40:00Z"),
+          ),
+        );
+        yield* TestClock.adjust("10 seconds");
+        const scopedAfterWhole = yield* service.readSummary({
+          ...WINDOW,
+          threadId: maxStaleThreadId,
+          maxStaleMs: 60_000,
+        });
+        assert.strictEqual(totalOutputTokens(scopedAfterWhole), 6);
+        const wholeStillCached = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(wholeStillCached), 31);
+
+        // Whole-window AFTER thread request: thread request does not populate summaryCache, so
+        // a following unscoped maxStaleMs read computes the whole window from shared parsed records.
+        yield* Effect.gen(function* () {
+          const serviceAfterThread = yield* UsageService.make;
+          const scopedFirst = yield* serviceAfterThread.readSummary({
+            ...WINDOW,
+            threadId: maxStaleThreadId,
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(totalOutputTokens(scopedFirst), 6);
+
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(
+              transcript,
+              claudeLine(7, 4).replace("2026-08-01T10:00:00Z", "2026-08-02T14:50:00Z"),
+            ),
+          );
+          yield* TestClock.adjust("10 seconds");
+          const wholeAfterThread = yield* serviceAfterThread.readSummary({
+            ...WINDOW,
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(totalOutputTokens(wholeAfterThread), 40);
+          assert.strictEqual(totalOutputTokens(yield* serviceAfterThread.readSummary(WINDOW)), 44);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-max-stale-after-thread",
+              home,
+              settings,
+              projectionStore: maxStaleProjection,
+            }),
+          ),
+        );
       }),
   );
 
@@ -3726,6 +4316,114 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(savedRepriced), 5);
           assert.closeTo(savedRepriced.buckets[0]?.costUsd ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
         }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+
+        // Restart/provisional saved summary cache isolation in both startup orders on a mixed-session file.
+        const scopedThreadId = ThreadId.make("persisted-summary-thread");
+        const scopedProjection = {
+          getThreadRecords: ((threadId: ThreadId) =>
+            threadId === scopedThreadId
+              ? Effect.succeed({
+                  thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
+                  runs: [],
+                  providerThreads: [
+                    {
+                      appThreadId: scopedThreadId,
+                      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                      nativeThreadRef: {
+                        driver: ProviderDriverKind.make("claudeAgent"),
+                        nativeId: "session-1",
+                        strength: "strong" as const,
+                      },
+                    },
+                  ],
+                  subagents: [],
+                  attempts: [],
+                  contextTransfers: [],
+                })
+              : Effect.fail(
+                  new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+                )) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"],
+          listMessagesSentBy: () => Effect.succeed([]),
+        };
+        for (const order of ["unscoped-first", "scoped-first"] as const) {
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              transcript,
+              claudeLine(1, 5, "claude-fable-5", "session-1") +
+                claudeLine(2, 7, "claude-fable-5", "session-2"),
+            ),
+          );
+          yield* Effect.gen(function* () {
+            const seed = yield* UsageService.make;
+            assert.strictEqual(totalOutputTokens(yield* seed.readSummary(WINDOW)), 12);
+            yield* seed.awaitPersisted;
+
+            yield* Effect.promise(() =>
+              NodeFSP.appendFile(transcript, claudeLine(3, 9, "claude-fable-5", "session-2")),
+            );
+            const restarted = yield* UsageService.make;
+            if (order === "unscoped-first") {
+              const unscopedFast = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+              assert.strictEqual(totalOutputTokens(unscopedFast), 12);
+              assert.isTrue(
+                unscopedFast.sources.find((s) => s.fingerprint.provider === "claude")?.refreshing,
+              );
+              const scopedFast = yield* restarted.readSummary({
+                ...WINDOW,
+                provisional: true,
+                threadId: scopedThreadId,
+              });
+              assert.strictEqual(totalOutputTokens(scopedFast), 5);
+              assert.isTrue(
+                scopedFast.sources.find((s) => s.fingerprint.provider === "claude")?.refreshing,
+              );
+              assert.strictEqual(
+                totalOutputTokens(
+                  yield* restarted.readSummary({ ...WINDOW, threadId: scopedThreadId }),
+                ),
+                5,
+              );
+              assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 21);
+            } else {
+              const scopedFirst = yield* restarted.readSummary({
+                ...WINDOW,
+                provisional: true,
+                threadId: scopedThreadId,
+              });
+              assert.strictEqual(totalOutputTokens(scopedFirst), 5);
+              assert.isTrue(
+                scopedFirst.sources.find((s) => s.fingerprint.provider === "claude")?.refreshing,
+              );
+              const unscopedAfter = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+              assert.strictEqual(totalOutputTokens(unscopedAfter), 12);
+              assert.isTrue(
+                unscopedAfter.sources.find((s) => s.fingerprint.provider === "claude")?.refreshing,
+              );
+              yield* restarted.awaitPersisted;
+
+              const restartedAgain = yield* UsageService.make;
+              const unscopedPersisted = yield* restartedAgain.readSummary({
+                ...WINDOW,
+                provisional: true,
+              });
+              assert.strictEqual(totalOutputTokens(unscopedPersisted), 12);
+              assert.strictEqual(totalOutputTokens(yield* restartedAgain.readSummary(WINDOW)), 21);
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              layerService({
+                prefix: `usage-service-persisted-summary-${order}`,
+                home,
+                settings,
+                ratesDocument: {
+                  "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+                },
+                projectionStore: scopedProjection,
+              }),
+            ),
+          );
+        }
       }),
   );
 

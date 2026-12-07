@@ -347,7 +347,7 @@ const threadCostAtom = Atom.family((key: string) => {
     const merged = mergeUsage([{ environmentId, label: "", summary }], USAGE_CONTRACT_VERSION);
     answered =
       merged.contractMismatches.length === 0
-        ? resolveThreadCost(merged, summary.threadScope)
+        ? resolveThreadCost(merged, summary.threadScope, summary.sources)
         : { status: "unavailable", reason: "readFailed" };
     return answered;
   }).pipe(Atom.withLabel(`web-usage:thread-cost:${key}`));

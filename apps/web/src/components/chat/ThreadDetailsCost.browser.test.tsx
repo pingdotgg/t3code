@@ -45,7 +45,7 @@ const partial: ThreadCost = {
     models: [...usage.models, model("model-unpriced", 0, 1)],
   },
   scope: { threads: 2, remoteTasks: 1, inferredTasks: 0, activeThreadIds: [], unreadThreads: 2 },
-  gaps: ["remoteTasks", "unreadThreads", "unpriced"],
+  gaps: ["remoteTasks", "unreadThreads", "unreadSources", "unpriced"],
   unpricedShare: 0.2,
 };
 const unavailable: ThreadCost = { status: "unavailable", reason: "unreadable" };
@@ -66,6 +66,9 @@ async function expectGapReasonsOnSeparateLines() {
   const unread = page.getByText("2 threads' usage can't be read");
   await expect.element(remote).toBeVisible();
   await expect.element(unread).toBeVisible();
+  await expect
+    .element(page.getByText("Some usage couldn't be read or assigned to this thread"))
+    .toBeVisible();
   const remoteBounds = remote.element().getBoundingClientRect();
   const unreadBounds = unread.element().getBoundingClientRect();
   expect(remoteBounds.bottom).toBeLessThan(unreadBounds.top);
