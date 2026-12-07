@@ -9,6 +9,7 @@ import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, CircleAlert, Pin, PinOff, SlidersHorizontal } from "lucide";
 
+import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { Button, LucideIcon, Menu } from "../../ui/index.ts";
 import {
   isPinnedSectionBoundary,
@@ -45,7 +46,7 @@ export interface EnvironmentRow {
 }
 
 // apps/web's ProjectPinButton beside the row, so pressing it does not tick the environment.
-const pinToggle = (h: H, m: M, row: EnvironmentRow) => {
+const pinToggle = (h: H, m: M, row: EnvironmentRow, shortcut: string | null) => {
   const action = row.pinned
     ? m(msg`Unpin ${{ name: row.label }}`)
     : m(msg`Pin ${{ name: row.label }}`);
@@ -61,7 +62,7 @@ const pinToggle = (h: H, m: M, row: EnvironmentRow) => {
   })
     .attr("tabindex", "-1")
     .attr("aria-label", action)
-    .attr("title", action)
+    .attr("title", shortcut === null ? action : m(msg`${{ action }} (${{ shortcut }})`))
     .class(
       "group/pin shrink-0",
       row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
@@ -102,6 +103,7 @@ export const EnvironmentFilter = (
   },
 ) => {
   const { m } = options;
+  const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings: options.keybindings });
   const pinHighlighted = () => {
     const row = options.rows.find((candidate) => candidate.key === options.highlighted);
     return row === undefined
@@ -200,7 +202,7 @@ export const EnvironmentFilter = (
                                   : null,
                               ),
                           ),
-                        pinToggle(h, options.m, row),
+                        pinToggle(h, options.m, row, pinShortcut),
                       ),
                   ),
               ),

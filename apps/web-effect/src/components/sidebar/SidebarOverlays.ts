@@ -1,6 +1,7 @@
 import { Html } from "effect/ui/html";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
+import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -225,6 +226,7 @@ export function ProjectScopePopover(
     ? model.projectActive
     : null;
   const activeProject = visible.find((project) => projectKey(project.ref) === active);
+  const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
   const scope = model.projectScope;
   const inScope = (project: SidebarProject) => includesProject(scope, project.ref);
   return Popover.Content(h, popover, {
@@ -356,9 +358,13 @@ export function ProjectScopePopover(
             ),
           visible.map((project) => {
             const pinned = project.pinned === true;
-            const pinLabel = pinned
+            const pinAction = pinned
               ? m(msg`Unpin ${{ name: project.title }}`)
               : m(msg`Pin ${{ name: project.title }}`);
+            const pinLabel =
+              pinShortcut === null
+                ? pinAction
+                : m(msg`${{ action: pinAction }} (${{ shortcut: pinShortcut }})`);
             const key = projectKey(project.ref);
             return (
               h.div

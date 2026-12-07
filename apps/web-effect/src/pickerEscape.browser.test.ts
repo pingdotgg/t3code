@@ -327,3 +327,15 @@ it.live.each(ENVIRONMENT_PICKERS)(
       });
     }).pipe(Effect.provide(twoMachines)),
 );
+
+it.live.each(PICKERS)("the pins in $name name the pin shortcut, as apps/web", (picker) =>
+  Effect.gen(function* () {
+    yield* mountApp(picker.go);
+    yield* step(async () => {
+      await picker.trigger().click();
+      await expect.element(picker.popup()).toBeVisible();
+      await expect.element(picker.pin()).toBeVisible();
+      expect(picker.pin().element().getAttribute("title")).toMatch(/^Pin .+ \(.*P\)$/);
+    });
+  }).pipe(Effect.provide(twoMachines)),
+);
