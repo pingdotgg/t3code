@@ -158,7 +158,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await otherHome.recover();
       assert.deepEqual(recovered, []);
 
-      const records = NodePath.join(appDataDirectory, "t3code-backend-recovery");
+      const records = NodePath.join(appDataDirectory, "context-agent-desktop-backend-recovery");
       for (const name of await NodeFSP.readdir(records))
         await NodeFSP.chmod(NodePath.join(records, name), 0o644);
       await recovery.recover();

@@ -468,6 +468,10 @@
       "types": "./src/devHome.ts",
       "import": "./src/devHome.ts"
     },
+    "./appHome": {
+      "types": "./src/appHome.ts",
+      "import": "./src/appHome.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
