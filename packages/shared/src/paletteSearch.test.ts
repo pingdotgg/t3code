@@ -39,6 +39,10 @@ describe("scoreThreadSearch", () => {
         thread("Share auth across worktrees"),
       ]),
     ).toEqual(["Share auth across worktrees", "Authentication cleanup", "Fix oauth redirect"]);
+    // A vowel sign continues the word, so "किताबें" is a prefix match for "किताब".
+    expect(
+      rankTitles("किताब", [thread("मेरी किताबें", { activityAt: NOW }), thread("मेरी किताब")]),
+    ).toEqual(["मेरी किताब", "मेरी किताबें"]);
     expect(
       rankTitles("share auth", [
         thread("Share authentication cleanup", {

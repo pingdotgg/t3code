@@ -315,10 +315,15 @@ function matchToken(
       // "t3code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
       const whole =
         end >= field.text.length ||
-        field.wordStarts[end] === 1 ||
-        !ALPHANUMERIC.test(field.text[end]!);
+        (!marksContinueWord(field.text, end) &&
+          (field.wordStarts[end] === 1 || !ALPHANUMERIC.test(field.text[end]!)));
       let runEnd = index + token.length;
-      for (let at = end; at < field.text.length && ALPHANUMERIC.test(field.text[at]!); runEnd++)
+      for (
+        let at = end;
+        at < field.text.length &&
+        (ALPHANUMERIC.test(field.text[at]!) || marksContinueWord(field.text, at));
+        runEnd++
+      )
         at = field.accented ? skipAccents(field.text, at + 1) : at + 1;
       const score = whole ? WHOLE_WORD : 0.7 + (0.2 * token.length) / (runEnd - index);
       if (best === null || score > best.score) {
