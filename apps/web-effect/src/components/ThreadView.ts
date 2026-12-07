@@ -1401,12 +1401,12 @@ const sendTarget = (snapshot: ThreadSnapshot | null) => ({
 });
 
 /**
- * apps/web's threadHasStarted: the thread has run or holds items. Before its snapshot arrives the
- * shell row says, and with neither it counts as not started, as apps/web's does.
+ * apps/web's threadHasStarted: the thread has run, holds items, or has a live session. Before its
+ * snapshot arrives the shell row says, and with neither it counts as not started, as apps/web's does.
  */
 const threadStarted = (snapshot: ThreadSnapshot | null, fallback: ThreadItem | null | undefined) =>
   snapshot !== null
-    ? snapshot.rows.length > 0
+    ? snapshot.rows.length > 0 || snapshot.meta.runtimeStatus !== null
     : fallback != null &&
       (fallback.latestRunRequestedAt != null || fallback.latestMessagePreview !== null);
 

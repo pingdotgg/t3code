@@ -1253,13 +1253,19 @@ describe("ThreadView progressive find", () => {
         });
         vi.stubGlobal("window", { localStorage: storage });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
-        const sentTo = (rows: ReadonlyArray<readonly [string, string]>) =>
+        const sentTo = (rows: ReadonlyArray<readonly [string, string]>, runtimeStatus?: string) =>
           Effect.map(Story.make(ThreadView, props), (s) => {
+            const loaded = snapshot(rows);
             s.loaded("worktreeSetup", null)
               .loaded("childInputs", [])
               .keepPending("config")
               .keepPending("settings")
-              .loaded("thread", snapshot(rows))
+              .loaded(
+                "thread",
+                runtimeStatus === undefined
+                  ? loaded
+                  : { ...loaded, meta: { ...loaded.meta, runtimeStatus } },
+              )
               .send(ThreadViewMessage.SubmittedComposerPrompt({ text: "go" }));
             const args = s.pending.find((pending) => pending.command.name === "t3/SendMessage")
               ?.command.args;
@@ -1268,6 +1274,11 @@ describe("ThreadView progressive find", () => {
           });
         assert.deepInclude(yield* sentTo([]), { provider: "codex", model: "gpt-5" });
         assert.deepInclude(yield* sentTo([["m-1", "hello"]]), {
+          provider: "devReplay",
+          model: "showcase",
+        });
+        // A live session counts as started even before it holds any items.
+        assert.deepInclude(yield* sentTo([], "ready"), {
           provider: "devReplay",
           model: "showcase",
         });
