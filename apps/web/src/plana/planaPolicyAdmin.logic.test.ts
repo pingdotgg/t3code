@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  MANAGED_CLIENT_SETTING_ROWS,
+  MANAGED_SERVER_SETTING_ROWS,
   createInitialPolicyDraft,
   draftToPolicyDocument,
   policyDocumentToDraft,
@@ -95,6 +97,30 @@ describe("planaPolicyAdmin.logic", () => {
       const themed = { ...original, settings: { ...original.settings, defaultTheme } };
       const edited = draftToPolicyDocument({ ...policyDocumentToDraft(themed), supportUrl: "x" });
       expect(edited.settings).toEqual(themed.settings);
+    }
+  });
+
+  it("offers only values the policy validators accept", () => {
+    for (const row of [...MANAGED_SERVER_SETTING_ROWS, ...MANAGED_CLIENT_SETTING_ROWS]) {
+      const values =
+        row.control._tag === "switch"
+          ? [true, false]
+          : row.control.options.map((option) => option.value);
+      for (const value of values) {
+        for (const locked of [true, false]) {
+          const field = row.scope === "server" ? "settings" : "clientSettings";
+          const draft = {
+            ...createInitialPolicyDraft(undefined),
+            [field]: { [row.key]: { value, locked } },
+          };
+          expect([row.key, value, locked, validatePolicyDraft(draft)]).toEqual([
+            row.key,
+            value,
+            locked,
+            undefined,
+          ]);
+        }
+      }
     }
   });
 });

@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   PLANA_DEFAULT_CLIENT_SETTINGS,
   PLANA_DEFAULT_HIDDEN_SURFACES,
   type ClientSettingsPatch,
+  type ManagedPolicySetting,
   type RuntimeMode,
   type UiShell,
   type UiSurface,
@@ -32,7 +34,8 @@ import { Switch } from "../components/ui/switch";
 import { globalManagedPolicyAtom } from "../state/server";
 import {
   ALL_UI_SURFACES,
-  MANAGED_CLIENT_SETTING_FIELDS,
+  MANAGED_CLIENT_SETTING_ROWS,
+  MANAGED_SERVER_SETTING_ROWS,
   RUNTIME_MODE_OPTIONS,
   controlPlaneTargetKey,
   copyTextToClipboard,
@@ -45,6 +48,8 @@ import {
   resolvePreviewRows,
   saveControlPlaneSecret,
   validatePolicyDraft,
+  withDraftSetting,
+  type ManagedSettingRow,
   type PolicyAdminDraft,
   type PolicyAdminScope,
   type PolicyAdminTab,
@@ -56,6 +61,106 @@ import {
 // Theme ids cannot contain "_", so this never collides with one.
 const NO_THEME = "__none";
 const POLICY_THEMES = [PLANA_THEME, ...BUILT_IN_THEMES];
+
+function ManagedSettingRowView(props: {
+  readonly row: ManagedSettingRow;
+  readonly entry: ManagedPolicySetting | undefined;
+  readonly currentValue: unknown;
+  readonly disabled: boolean;
+  readonly onChange: (value: unknown) => void;
+  /** Org scope only: set or clear the org rule. */
+  readonly onOrgChange: ((entry: ManagedPolicySetting | undefined) => void) | undefined;
+  readonly onUserReset: (() => void) | undefined;
+}): ReactNode {
+  const { row, entry, currentValue, disabled } = props;
+  const control = row.control;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium text-foreground">{row.label}</span>
+          {entry ? (
+            <Badge size="sm" variant={entry.locked ? "warning" : "info"}>
+              {entry.locked ? "Locked by org" : "Org default"}
+            </Badge>
+          ) : (
+            <Badge size="sm" variant="secondary">
+              Inherited
+            </Badge>
+          )}
+        </div>
+        <span className="text-xs text-muted-foreground">{row.description}</span>
+      </div>
+
+      <div className="flex items-center gap-2">
+        {control._tag === "switch" ? (
+          <Switch
+            checked={Boolean(currentValue)}
+            disabled={disabled}
+            onCheckedChange={(checked) => props.onChange(Boolean(checked))}
+          />
+        ) : (
+          <Select
+            disabled={disabled}
+            onValueChange={(value) => {
+              if (value) props.onChange(value);
+            }}
+            value={String(currentValue)}
+          >
+            <SelectTrigger aria-label={row.label}>
+              <span>
+                {control.options.find((option) => option.value === String(currentValue))?.label ??
+                  "Inherit"}
+              </span>
+            </SelectTrigger>
+            <SelectPopup>
+              {control.options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )}
+
+        {props.onOrgChange && entry ? (
+          <>
+            <Button
+              onClick={() => props.onOrgChange?.({ value: entry.value, locked: !entry.locked })}
+              size="xs"
+              type="button"
+              variant={entry.locked ? "secondary" : "outline"}
+            >
+              {entry.locked ? <LockIcon className="size-3" /> : <LockOpenIcon className="size-3" />}
+              {entry.locked ? "Locked" : "Default"}
+            </Button>
+            <Button
+              aria-label={`Reset ${row.label}`}
+              onClick={() => props.onOrgChange?.(undefined)}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <RotateCcwIcon className="size-3" />
+            </Button>
+          </>
+        ) : null}
+
+        {props.onUserReset ? (
+          <Button
+            aria-label={`Reset ${row.label}`}
+            onClick={props.onUserReset}
+            size="icon-xs"
+            type="button"
+            variant="ghost"
+          >
+            <RotateCcwIcon className="size-3" />
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function PlanaPolicyAdminPage(): ReactNode {
   const activePolicy = useAtomValue(globalManagedPolicyAtom);
@@ -72,7 +177,8 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
     createInitialPolicyDraft(activePolicy),
   );
-  const themeValue = draft.defaultTheme === undefined ? NO_THEME : String(draft.defaultTheme.value);
+  const themeRule = draft.settings.defaultTheme;
+  const themeValue = themeRule === undefined ? NO_THEME : String(themeRule.value);
   const [userOverrides, setUserOverrides] = useState<ClientSettingsPatch>({});
   const [secrets, setSecrets] = useState<ReadonlyArray<RemoteSecretMeta>>([]);
   const [auditEntries, setAuditEntries] = useState<ReadonlyArray<RemoteAuditRow>>([]);
@@ -285,22 +391,8 @@ export function PlanaPolicyAdminPage(): ReactNode {
     }));
   };
 
-  const updateOrgClientSetting = (key: string, value: unknown, locked: boolean) => {
-    setDraft((prev) => ({
-      ...prev,
-      clientSettings: {
-        ...prev.clientSettings,
-        [key]: { value, locked },
-      },
-    }));
-  };
-
-  const clearOrgClientSetting = (key: string) => {
-    setDraft((prev) => {
-      const next = { ...prev.clientSettings };
-      delete next[key];
-      return { ...prev, clientSettings: next };
-    });
+  const updateOrgSetting = (row: ManagedSettingRow, entry: ManagedPolicySetting | undefined) => {
+    setDraft((prev) => withDraftSetting(prev, row, entry));
   };
 
   return (
@@ -456,9 +548,9 @@ export function PlanaPolicyAdminPage(): ReactNode {
           ))}
         </div>
 
-        {statusMessage ? (
+        {(statusMessage ?? validationError) ? (
           <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
-            {statusMessage}
+            {statusMessage ?? validationError}
           </p>
         ) : null}
 
@@ -569,19 +661,22 @@ export function PlanaPolicyAdminPage(): ReactNode {
                     <div className="w-44 shrink-0">
                       <Select
                         onValueChange={(value) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            defaultTheme:
-                              value === NO_THEME || value === null
-                                ? undefined
-                                : { value, locked: true },
-                          }))
+                          setDraft((prev) => {
+                            const { defaultTheme: _old, ...rest } = prev.settings;
+                            return {
+                              ...prev,
+                              settings:
+                                value === NO_THEME || value === null
+                                  ? rest
+                                  : { ...rest, defaultTheme: { value, locked: true } },
+                            };
+                          })
                         }
                         value={themeValue}
                       >
                         <SelectTrigger aria-label="Organization theme">
                           <span>
-                            {draft.defaultTheme === undefined
+                            {themeRule === undefined
                               ? "None"
                               : (POLICY_THEMES.find((theme) => theme.id === themeValue)?.label ??
                                 (themeValue || "Stock theme"))}
@@ -610,152 +705,51 @@ export function PlanaPolicyAdminPage(): ReactNode {
                     <p className="text-xs text-muted-foreground">
                       {scope === "user"
                         ? "Stored for this user. Clients do not apply user overrides yet; only the org policy reaches devices."
-                        : "Set org defaults (unlocked) or enforce locked values on Web and Desktop. Mobile enforces tool call visibility only."}
+                        : "Set org defaults (unlocked) or enforce locked values on Web and Desktop."}
                     </p>
                   </div>
 
-                  {MANAGED_CLIENT_SETTING_FIELDS.map((field) => {
-                    const orgEntry = draft.clientSettings[field.key];
-                    const userValue = (userOverrides as Record<string, unknown>)[field.key];
+                  {MANAGED_CLIENT_SETTING_ROWS.map((row) => {
+                    const orgEntry = draft.clientSettings[row.key];
+                    const userValue = (userOverrides as Record<string, unknown>)[row.key];
                     const defaultValue =
-                      (PLANA_DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[field.key] ??
-                      (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[field.key];
-                    const currentValue =
-                      scope === "defaults"
-                        ? defaultValue
-                        : scope === "user"
-                          ? (userValue ?? orgEntry?.value ?? defaultValue)
-                          : (orgEntry?.value ?? defaultValue);
+                      (PLANA_DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key] ??
+                      (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key];
                     const isLockedByOrg = orgEntry?.locked === true;
-
                     return (
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5"
-                        key={field.key}
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-foreground">
-                              {field.label}
-                            </span>
-                            {orgEntry ? (
-                              <Badge size="sm" variant={orgEntry.locked ? "warning" : "info"}>
-                                {orgEntry.locked ? "Locked by org" : "Org default"}
-                              </Badge>
-                            ) : (
-                              <Badge size="sm" variant="secondary">
-                                Inherited
-                              </Badge>
-                            )}
-                          </div>
-                          <span className="text-xs text-muted-foreground">{field.description}</span>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {field.control === "boolean" ? (
-                            <Switch
-                              checked={Boolean(currentValue)}
-                              disabled={scope === "defaults" || (scope === "user" && isLockedByOrg)}
-                              onCheckedChange={(checked) => {
-                                if (scope === "user") {
-                                  setUserOverrides((prev) => ({
-                                    ...prev,
-                                    [field.key]: Boolean(checked),
-                                  }));
-                                } else {
-                                  updateOrgClientSetting(
-                                    field.key,
-                                    Boolean(checked),
-                                    orgEntry?.locked ?? false,
-                                  );
-                                }
-                              }}
-                            />
-                          ) : (
-                            <Select
-                              disabled={scope === "defaults" || (scope === "user" && isLockedByOrg)}
-                              onValueChange={(value) => {
-                                if (!value) return;
-                                if (scope === "user") {
-                                  setUserOverrides((prev) => ({ ...prev, [field.key]: value }));
-                                } else {
-                                  updateOrgClientSetting(
-                                    field.key,
-                                    value,
-                                    orgEntry?.locked ?? false,
-                                  );
-                                }
-                              }}
-                              value={String(currentValue)}
-                            >
-                              <SelectTrigger aria-label={field.label}>
-                                <span>
-                                  {field.options?.find((opt) => opt.value === String(currentValue))
-                                    ?.label ?? "Inherit"}
-                                </span>
-                              </SelectTrigger>
-                              <SelectPopup>
-                                {field.options?.map((opt) => (
-                                  <SelectItem key={opt.value} value={opt.value}>
-                                    {opt.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectPopup>
-                            </Select>
-                          )}
-
-                          {scope === "org" && orgEntry ? (
-                            <>
-                              <Button
-                                onClick={() =>
-                                  updateOrgClientSetting(
-                                    field.key,
-                                    orgEntry.value,
-                                    !orgEntry.locked,
-                                  )
-                                }
-                                size="xs"
-                                type="button"
-                                variant={orgEntry.locked ? "secondary" : "outline"}
-                              >
-                                {orgEntry.locked ? (
-                                  <LockIcon className="size-3" />
-                                ) : (
-                                  <LockOpenIcon className="size-3" />
-                                )}
-                                {orgEntry.locked ? "Locked" : "Default"}
-                              </Button>
-                              <Button
-                                aria-label={`Reset ${field.label}`}
-                                onClick={() => clearOrgClientSetting(field.key)}
-                                size="icon-xs"
-                                type="button"
-                                variant="ghost"
-                              >
-                                <RotateCcwIcon className="size-3" />
-                              </Button>
-                            </>
-                          ) : null}
-
-                          {scope === "user" && userValue !== undefined ? (
-                            <Button
-                              aria-label={`Reset ${field.label}`}
-                              onClick={() =>
+                      <ManagedSettingRowView
+                        currentValue={
+                          scope === "defaults"
+                            ? defaultValue
+                            : scope === "user"
+                              ? (userValue ?? orgEntry?.value ?? defaultValue)
+                              : (orgEntry?.value ?? defaultValue)
+                        }
+                        disabled={scope === "defaults" || (scope === "user" && isLockedByOrg)}
+                        entry={orgEntry}
+                        key={row.key}
+                        onChange={(value) => {
+                          if (scope === "user") {
+                            setUserOverrides((prev) => ({ ...prev, [row.key]: value }));
+                          } else {
+                            updateOrgSetting(row, { value, locked: isLockedByOrg });
+                          }
+                        }}
+                        onOrgChange={
+                          scope === "org" ? (entry) => updateOrgSetting(row, entry) : undefined
+                        }
+                        onUserReset={
+                          scope === "user" && userValue !== undefined
+                            ? () =>
                                 setUserOverrides((prev) => {
                                   const next = { ...prev } as Record<string, unknown>;
-                                  delete next[field.key];
+                                  delete next[row.key];
                                   return next as ClientSettingsPatch;
                                 })
-                              }
-                              size="icon-xs"
-                              type="button"
-                              variant="ghost"
-                            >
-                              <RotateCcwIcon className="size-3" />
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
+                            : undefined
+                        }
+                        row={row}
+                      />
                     );
                   })}
                 </section>
@@ -763,78 +757,117 @@ export function PlanaPolicyAdminPage(): ReactNode {
             ) : null}
 
             {tab === "limits" ? (
-              <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-                <h2 className="text-sm font-medium text-foreground">Server-Enforced Limits</h2>
-                <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
-                  <div>
-                    <div className="text-sm font-medium text-foreground">Max runtime mode</div>
-                    <div className="text-xs text-muted-foreground">
-                      Caps agent permission mode across every thread in this org.
-                    </div>
-                  </div>
-                  <Select
-                    disabled={scope === "defaults"}
-                    onValueChange={(value) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        maxRuntimeMode: (value ?? "") as RuntimeMode | "",
-                      }))
-                    }
-                    value={draft.maxRuntimeMode}
-                  >
-                    <SelectTrigger aria-label="Max runtime mode">
-                      <span>
-                        {RUNTIME_MODE_OPTIONS.find((opt) => opt.value === draft.maxRuntimeMode)
-                          ?.label ?? "No ceiling"}
-                      </span>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {RUNTIME_MODE_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value || "none"} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-
-                {(
-                  [
-                    [
-                      "telemetryAllowed",
-                      "Allow telemetry",
-                      "Turning off disables product usage telemetry for managed hosts.",
-                    ],
-                    [
-                      "connectAllowed",
-                      "Allow T3 Connect",
-                      "Turning off blocks T3 Connect relay tunnels for this org.",
-                    ],
-                    [
-                      "webhookTasksAllowed",
-                      "Allow webhook tasks",
-                      "Controls whether scheduled tasks and workflows can expose webhooks.",
-                    ],
-                  ] as const
-                ).map(([key, label, desc]) => (
-                  <div
-                    className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5"
-                    key={key}
-                  >
+              <>
+                {scope === "user" ? null : (
+                  <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
                     <div>
-                      <div className="text-sm font-medium text-foreground">{label}</div>
-                      <div className="text-xs text-muted-foreground">{desc}</div>
+                      <h2 className="text-sm font-medium text-foreground">
+                        Managed Server Settings
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        Applied by each user's environment. Locked values refuse changes there.
+                      </p>
                     </div>
-                    <Switch
-                      checked={draft[key]}
+
+                    {MANAGED_SERVER_SETTING_ROWS.map((row) => {
+                      const orgEntry = draft.settings[row.key];
+                      const defaultValue = (DEFAULT_SERVER_SETTINGS as Record<string, unknown>)[
+                        row.key
+                      ];
+                      return (
+                        <ManagedSettingRowView
+                          currentValue={
+                            scope === "defaults" ? defaultValue : (orgEntry?.value ?? defaultValue)
+                          }
+                          disabled={scope === "defaults"}
+                          entry={orgEntry}
+                          key={row.key}
+                          onChange={(value) =>
+                            updateOrgSetting(row, { value, locked: orgEntry?.locked === true })
+                          }
+                          onOrgChange={
+                            scope === "org" ? (entry) => updateOrgSetting(row, entry) : undefined
+                          }
+                          onUserReset={undefined}
+                          row={row}
+                        />
+                      );
+                    })}
+                  </section>
+                )}
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+                  <h2 className="text-sm font-medium text-foreground">Server-Enforced Limits</h2>
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
+                    <div>
+                      <div className="text-sm font-medium text-foreground">Max runtime mode</div>
+                      <div className="text-xs text-muted-foreground">
+                        Caps agent permission mode across every thread in this org.
+                      </div>
+                    </div>
+                    <Select
                       disabled={scope === "defaults"}
-                      onCheckedChange={(checked) =>
-                        setDraft((prev) => ({ ...prev, [key]: Boolean(checked) }))
+                      onValueChange={(value) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          maxRuntimeMode: (value ?? "") as RuntimeMode | "",
+                        }))
                       }
-                    />
+                      value={draft.maxRuntimeMode}
+                    >
+                      <SelectTrigger aria-label="Max runtime mode">
+                        <span>
+                          {RUNTIME_MODE_OPTIONS.find((opt) => opt.value === draft.maxRuntimeMode)
+                            ?.label ?? "No ceiling"}
+                        </span>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {RUNTIME_MODE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value || "none"} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
                   </div>
-                ))}
-              </section>
+
+                  {(
+                    [
+                      [
+                        "telemetryAllowed",
+                        "Allow telemetry",
+                        "Turning off disables product usage telemetry for managed hosts.",
+                      ],
+                      [
+                        "connectAllowed",
+                        "Allow T3 Connect",
+                        "Turning off blocks T3 Connect relay tunnels for this org.",
+                      ],
+                      [
+                        "webhookTasksAllowed",
+                        "Allow webhook tasks",
+                        "Controls whether scheduled tasks and workflows can expose webhooks.",
+                      ],
+                    ] as const
+                  ).map(([key, label, desc]) => (
+                    <div
+                      className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5"
+                      key={key}
+                    >
+                      <div>
+                        <div className="text-sm font-medium text-foreground">{label}</div>
+                        <div className="text-xs text-muted-foreground">{desc}</div>
+                      </div>
+                      <Switch
+                        checked={draft[key]}
+                        disabled={scope === "defaults"}
+                        onCheckedChange={(checked) =>
+                          setDraft((prev) => ({ ...prev, [key]: Boolean(checked) }))
+                        }
+                      />
+                    </div>
+                  ))}
+                </section>
+              </>
             ) : null}
 
             {tab === "secrets" ? (

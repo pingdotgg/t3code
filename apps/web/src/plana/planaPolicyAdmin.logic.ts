@@ -1,11 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 import {
+  ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   ManagedPolicyDocument,
   RuntimeMode,
+  ServerSettings,
   UiSurface,
   resolveUiShell,
   validateManagedClientSettings,
+  validateManagedServerSettings,
   type ClientSettings,
   type ClientSettingsPatch,
   type ManagedPolicySetting,
@@ -21,81 +24,76 @@ import {
   applyManagedClientSettings,
 } from "../managedClientSettings.logic";
 import { effectiveHiddenSurfaces } from "../uiSurfaces.logic";
+import {
+  CLIENT_SETTING_ADMIN,
+  SERVER_SETTING_ADMIN,
+  type AdminSettingRow,
+} from "./policyAdminSettings";
 
 export type PolicyAdminScope = "defaults" | "org" | "user";
 export type PolicyAdminTab = "ui" | "limits" | "secrets" | "audit";
 
-export interface ManagedClientFieldOption {
-  readonly value: string;
-  readonly label: string;
-}
+export type ManagedSettingScope = "server" | "client";
 
-export interface ManagedClientFieldDescriptor {
-  readonly key: keyof ClientSettings & string;
+export type ManagedSettingControl =
+  | { readonly _tag: "switch" }
+  | {
+      readonly _tag: "select";
+      readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+    };
+
+export interface ManagedSettingRow {
+  readonly scope: ManagedSettingScope;
+  readonly key: string;
   readonly label: string;
   readonly description: string;
-  readonly control: "select" | "boolean";
-  readonly options?: ReadonlyArray<ManagedClientFieldOption>;
+  readonly control: ManagedSettingControl;
 }
 
-/** Curated client settings surfaced in the Scope-Switcher Admin UI. */
-export const MANAGED_CLIENT_SETTING_FIELDS: ReadonlyArray<ManagedClientFieldDescriptor> = [
-  {
-    key: "toolCallVisibility",
-    label: "Tool call visibility",
-    description: "Controls how much raw agent tool output appears inside chat threads.",
-    control: "select",
-    options: [
-      { value: "zen", label: "Zen (cleanest)" },
-      { value: "hideAll", label: "Hide all tool calls" },
-      { value: "hideSuccessful", label: "Hide successful" },
-      { value: "showAll", label: "Show all" },
-    ],
-  },
-  {
-    key: "language",
-    label: "Default language",
-    description: "Interface language applied before a user picks their own locale.",
-    control: "select",
-    options: [
-      { value: "sv", label: "Svenska (sv)" },
-      { value: "en", label: "English (en)" },
-      { value: "system", label: "System locale" },
-    ],
-  },
-  {
-    key: "sidebarThreadSortOrder",
-    label: "Sidebar thread sort order",
-    description: "Default ordering for conversations in Plana and T3 sidebars.",
-    control: "select",
-    options: [
-      { value: "updated_at", label: "Recently updated" },
-      { value: "created_at", label: "Recently created" },
-    ],
-  },
-  {
-    key: "fontFamilySans",
-    label: "Interface font",
-    description: "Typeface for the interface; users can still pick their own unless locked.",
-    control: "select",
-    options: [
-      { value: "Instrument Sans Variable", label: "Instrument Sans (Plana)" },
-      { value: "Inter Variable", label: "Inter (T3 Code)" },
-    ],
-  },
-  {
-    key: "showSkillsInSlashMenu",
-    label: "Show skills in slash menu",
-    description: "Include agent skill shortcuts in the composer `/` menu.",
-    control: "boolean",
-  },
-  {
-    key: "proactivePanelsEnabled",
-    label: "Proactive side panels",
-    description: "Allow side panels to open automatically when agents produce artifacts.",
-    control: "boolean",
-  },
-];
+const settingControl = (key: string, schema: Schema.Top, row: AdminSettingRow) => {
+  if (row.options !== undefined) {
+    return {
+      _tag: "select" as const,
+      options: Object.entries(row.options).map(([value, label]) => ({ value, label })),
+    };
+  }
+  const ast = schema.ast;
+  if (ast._tag === "Boolean") return { _tag: "switch" as const };
+  if (ast._tag === "Union") {
+    const values = ast.types.map((member) =>
+      member._tag === "Literal" && typeof member.literal === "string" ? member.literal : undefined,
+    );
+    if (values.every((value) => value !== undefined)) {
+      return {
+        _tag: "select" as const,
+        options: values.map((value) => ({ value, label: value })),
+      };
+    }
+  }
+  throw new Error(`Admin row "${key}" needs options: its schema has no switch or select control`);
+};
+
+const adminRows = (
+  scope: ManagedSettingScope,
+  fields: Readonly<Record<string, Schema.Top>>,
+  table: Readonly<Record<string, AdminSettingRow | null>>,
+): ReadonlyArray<ManagedSettingRow> =>
+  Object.entries(table).flatMap(([key, row]) => {
+    const schema = fields[key];
+    if (row === null || schema === undefined) return [];
+    return [{ scope, key, ...row, control: settingControl(key, schema, row) }];
+  });
+
+export const MANAGED_SERVER_SETTING_ROWS = adminRows(
+  "server",
+  ServerSettings.fields,
+  SERVER_SETTING_ADMIN,
+);
+export const MANAGED_CLIENT_SETTING_ROWS = adminRows(
+  "client",
+  ClientSettingsSchema.fields,
+  CLIENT_SETTING_ADMIN,
+);
 
 export const ALL_UI_SURFACES: ReadonlyArray<{
   readonly id: UiSurface;
@@ -134,10 +132,10 @@ export interface PolicyAdminDraft {
   readonly webhookTasksAllowed: boolean;
   readonly clientSettings: Readonly<Record<string, ManagedPolicySetting>>;
   /**
-   * The policy's `defaultTheme` rule as loaded, until the theme control replaces it. Undefined
-   * leaves the theme to users; `{ value: "", locked: true }` locks the stock theme.
+   * The policy's server `settings`. Without `defaultTheme` the theme is left to users;
+   * `{ value: "", locked: true }` locks the stock theme.
    */
-  readonly defaultTheme: ManagedPolicySetting | undefined;
+  readonly settings: Readonly<Record<string, ManagedPolicySetting>>;
 }
 
 export function createInitialPolicyDraft(
@@ -155,8 +153,20 @@ export function createInitialPolicyDraft(
     connectAllowed: activePolicy?.limits?.connect !== false,
     webhookTasksAllowed: activePolicy?.limits?.webhookTasks !== false,
     clientSettings: { ...activePolicy?.clientSettings },
-    defaultTheme: activePolicy === undefined ? { value: PLANA_THEME.id, locked: true } : undefined,
+    settings:
+      activePolicy === undefined ? { defaultTheme: { value: PLANA_THEME.id, locked: true } } : {},
   };
+}
+
+/** Sets or, with `undefined`, clears the org rule for one setting row. */
+export function withDraftSetting(
+  draft: PolicyAdminDraft,
+  row: ManagedSettingRow,
+  entry: ManagedPolicySetting | undefined,
+): PolicyAdminDraft {
+  const field = row.scope === "server" ? "settings" : "clientSettings";
+  const { [row.key]: _old, ...rest } = draft[field];
+  return { ...draft, [field]: entry === undefined ? rest : { ...rest, [row.key]: entry } };
 }
 
 export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDocument {
@@ -186,17 +196,11 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
   );
   const hasClientSettings = Object.keys(clientEntries).length > 0;
 
-  const { defaultTheme: _oldDefaultTheme, ...preservedSettings } = base?.settings ?? {};
-  const settings = {
-    ...preservedSettings,
-    ...(draft.defaultTheme === undefined ? {} : { defaultTheme: draft.defaultTheme }),
-  };
-
   return {
     schemaVersion: 1,
     organization,
     ...(supportUrl ? { supportUrl } : {}),
-    ...(Object.keys(settings).length > 0 ? { settings } : {}),
+    ...(Object.keys(draft.settings).length > 0 ? { settings: { ...draft.settings } } : {}),
     ui: {
       ...(base?.ui?.settingsSections !== undefined
         ? { settingsSections: base.ui.settingsSections }
@@ -218,6 +222,13 @@ export function validatePolicyDraft(draft: PolicyAdminDraft): string | undefined
   const decoded = decodeDocumentStrictExit(document);
   if (Exit.isFailure(decoded)) {
     return "Policy draft does not match ManagedPolicyDocument schema.";
+  }
+  const serverCheck = validateManagedServerSettings(
+    document.settings ?? {},
+    document.limits?.maxRuntimeMode,
+  );
+  if (serverCheck._tag === "Invalid") {
+    return serverCheck.reason;
   }
   const clientCheck = validateManagedClientSettings(document.clientSettings ?? {});
   if (clientCheck._tag === "Invalid") {
@@ -262,7 +273,7 @@ export function resolvePreviewRows(input: {
     shell: input.draft.shell,
   });
 
-  return MANAGED_CLIENT_SETTING_FIELDS.map((field) => {
+  return MANAGED_CLIENT_SETTING_ROWS.map((field) => {
     const orgEntry = input.draft.clientSettings[field.key];
     const hasUser = field.key in input.userOverrides;
     const hasPlanaDefault =
@@ -279,7 +290,7 @@ export function resolvePreviewRows(input: {
     }
     return {
       key: field.key,
-      value: resolved[field.key],
+      value: (resolved as Readonly<Record<string, unknown>>)[field.key],
       origin,
       locked: orgEntry?.locked === true,
     };
@@ -299,7 +310,7 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
     connectAllowed: document.limits?.connect !== false,
     webhookTasksAllowed: document.limits?.webhookTasks !== false,
     clientSettings: { ...document.clientSettings },
-    defaultTheme: document.settings?.defaultTheme,
+    settings: { ...document.settings },
   };
 }
 
