@@ -45,11 +45,14 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
+  const canCite = onCite !== undefined;
+  const readable =
+    selection !== null && readFromHere?.canRead(selection.citation.messageId) === true;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node to place it beside the selection before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
+    if (!toolbar || !selection || (!canCite && !readable)) return;
     const { x, y } = resolveSelectionActionPosition({
       bounds: selection.viewportRect,
       selectionRect: selection.selectionRect,
@@ -58,7 +61,7 @@ export function AssistantSelectionToolbar({
     });
     toolbar.style.left = `${x}px`;
     toolbar.style.top = `${y}px`;
-  }, [selection]);
+  }, [selection, canCite, readable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
@@ -190,14 +193,13 @@ export function AssistantSelectionToolbar({
     return true;
   };
   const { messageId } = selection.citation;
-  const readable = readFromHere?.canRead(messageId) === true;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !readable) return null;
+  if (!canCite && !readable) return null;
   return createPortal(
     <div
       ref={toolbarRef}
@@ -228,7 +230,7 @@ export function AssistantSelectionToolbar({
         </Button>
       ) : null}
       {readable ? (
-        <Button type="button" size="sm" variant="outline" onClick={read}>
+        <Button type="button" size="sm" variant="glass" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
