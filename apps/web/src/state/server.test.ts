@@ -166,8 +166,11 @@ describe("createShortcutKeybindingsAtom", () => {
     });
     expect(harness.cmdN()).toBe("terminal.toggle");
 
-    // Without a policy, Plana's default hidden surfaces drop dev shortcuts too.
-    harness.registry.set(harness.primaryConfigAtom, config(terminalOnCmdN));
+    // The Plana shell's default hidden surfaces drop dev shortcuts too.
+    harness.registry.set(
+      harness.primaryConfigAtom,
+      config(terminalOnCmdN, undefined, { shell: "plana" }),
+    );
     expect(harness.cmdN()).toBe("chat.new");
 
     harness.registry.set(
@@ -184,12 +187,9 @@ describe("createShortcutKeybindingsAtom", () => {
   });
 
   it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {
-    // The T3 Code shell hides no surfaces, so default shortcuts pass through unfiltered.
-    const t3Config = (rules: readonly KeybindingRule[]) =>
-      config(rules, undefined, { shell: "default" });
     const emptyOverrides = makeHarness({
       primaryEnvironmentId: PRIMARY,
-      primaryConfig: t3Config([]),
+      primaryConfig: config([]),
     });
     expect(emptyOverrides.keybindings()).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
     expect(emptyOverrides.cmdN()).toBe("chat.new");
@@ -207,7 +207,7 @@ describe("createShortcutKeybindingsAtom", () => {
     const withUnbind = makeHarness({
       primaryEnvironmentId: PRIMARY,
       primaryConfig: {
-        ...t3Config([]),
+        ...config([]),
         keybindings: overrides,
       },
     });
@@ -231,7 +231,7 @@ describe("createShortcutKeybindingsAtom", () => {
     const withReorderedSteer = makeHarness({
       primaryEnvironmentId: PRIMARY,
       primaryConfig: {
-        ...t3Config([]),
+        ...config([]),
         keybindings: extractedSteer,
       },
     });
