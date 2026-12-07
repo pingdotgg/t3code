@@ -14980,5 +14980,7 @@
     ]
   ],
   "aee6ee218f9a6d73": "Odznacza ten wątek.",
-  "7e2ae05570ad9a39": "Zaznacza ten wątek."
+  "7e2ae05570ad9a39": "Zaznacza ten wątek.",
+  "cca8316e14c28fbb": "Połączenia ChatGPT nie raportują limitów. Rozłączenie zatrzymuje działające wątki. W ustawieniach aplikacji webowej lub desktopowej kliknij „Rozłącz”, wybierz „Użyj istniejącego CLI”, zainstaluj Codex w razie potrzeby i zaloguj się przez ChatGPT w tym środowisku.",
+  "21b078be54232b57": "Połączenia ChatGPT nie raportują limitów. Rozłączenie zatrzymuje działające wątki. W ustawieniach aplikacji webowej lub desktopowej kliknij „Rozłącz”, wybierz „Użyj istniejącego CLI”, zainstaluj Codex w razie potrzeby i zaloguj się przez ChatGPT w tym środowisku."
 }

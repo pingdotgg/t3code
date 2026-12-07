@@ -13938,5 +13938,7 @@
     ]
   ],
   "aee6ee218f9a6d73": "Désélectionne ce fil.",
-  "7e2ae05570ad9a39": "Sélectionne ce fil."
+  "7e2ae05570ad9a39": "Sélectionne ce fil.",
+  "cca8316e14c28fbb": "Les connexions ChatGPT ne signalent pas de limites. La déconnexion arrête les fils en cours d’exécution. Dans les paramètres web ou bureau, cliquez sur « Déconnecter », choisissez « Utiliser la CLI existante », installez Codex si nécessaire et connectez-vous avec ChatGPT dans cet environnement.",
+  "21b078be54232b57": "Les connexions ChatGPT ne signalent pas de limites. La déconnexion arrête les fils en cours d’exécution. Dans les paramètres web ou bureau, cliquez sur « Déconnecter », choisissez « Utiliser la CLI existante », installez Codex si nécessaire et connectez-vous avec ChatGPT dans cet environnement."
 }

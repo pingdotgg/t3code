@@ -4,12 +4,14 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
+  CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  type ExternalUsageLink,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -332,6 +334,57 @@ function ProviderDot(props: { readonly driver: string; readonly size: number }) 
   );
 }
 
+function ExternalUsageCard(props: {
+  readonly link: ExternalUsageLink;
+  readonly embedded?: boolean;
+}) {
+  const { link, embedded = false } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const message =
+    link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message)
+      ? m(
+          msg(
+            "ChatGPT connections do not report limits. Disconnect stops running threads. In web or desktop settings, click Disconnect, choose Use existing CLI, install Codex if needed, and sign in with ChatGPT on that environment.",
+          ),
+        )
+      : link.message;
+  return (
+    <View
+      layout={embedded ? { gap: 4, padding: 12 } : { gap: 4, padding: 12, borderWidth: 1 }}
+      style={
+        embedded
+          ? { background: theme.groupedCard, cornerRadius: 20, cornerCurve: "continuous" }
+          : { borderColor: theme.border, cornerRadius: 12 }
+      }
+    >
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <View layout={{ flex: 1 }}>
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {link.label}
+          </Text>
+        </View>
+        <OpenLink url={link.url} label={m(msg("Manage usage"))} />
+      </View>
+      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+        {link.accounts.join(", ")}
+      </Text>
+      {message ? (
+        <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+          {message}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 /** Subscription limits for the selected environments, pooled per provider like apps/mobile. */
 export function UsageLimitsSection(props: {
   readonly now: number;
@@ -348,6 +401,10 @@ export function UsageLimitsSection(props: {
   const quotaSources = collectHttpQuotaSources(selected);
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
+  const poolDrivers = new Set(pools.map((pool) => pool.driver));
+  const standaloneExternalLinks = externalLinks.filter(
+    (link) => link.driver === null || !poolDrivers.has(link.driver),
+  );
   const empty =
     pools.length === 0 &&
     notices.length === 0 &&
@@ -429,27 +486,15 @@ export function UsageLimitsSection(props: {
               />
             );
           })}
+          {externalLinks
+            .filter((link) => link.driver === pool.driver)
+            .map((link) => (
+              <ExternalUsageCard key={link.url} link={link} embedded />
+            ))}
         </View>
       ))}
-      {externalLinks.map((link) => (
-        <View
-          key={link.url}
-          layout={{ gap: 8, padding: 16, borderWidth: 1 }}
-          style={{ borderColor: theme.border, cornerRadius: 12 }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {link.label}
-          </Text>
-          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-            {link.accounts.join(", ")}
-          </Text>
-          {link.message ? (
-            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-              {link.message}
-            </Text>
-          ) : null}
-          <ManageUsage url={link.url} />
-        </View>
+      {standaloneExternalLinks.map((link) => (
+        <ExternalUsageCard key={link.url} link={link} />
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
         <View

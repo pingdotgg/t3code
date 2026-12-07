@@ -13743,5 +13743,7 @@
     ]
   ],
   "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
-  "7e2ae05570ad9a39": "Markerar denna tråd."
+  "7e2ae05570ad9a39": "Markerar denna tråd.",
+  "cca8316e14c28fbb": "ChatGPT-anslutningar rapporterar inte gränser. Att koppla från stoppar pågående trådar. Klicka på ”Koppla från” i webb- eller skrivbordsinställningarna, välj ”Använd befintligt CLI”, installera Codex vid behov och logga in med ChatGPT i den miljön.",
+  "21b078be54232b57": "ChatGPT-anslutningar rapporterar inte gränser. Att koppla från stoppar pågående trådar. Klicka på ”Koppla från” i webb- eller skrivbordsinställningarna, välj ”Använd befintligt CLI”, installera Codex vid behov och logga in med ChatGPT i den miljön."
 }

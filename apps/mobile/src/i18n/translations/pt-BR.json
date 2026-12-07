@@ -13881,5 +13881,7 @@
     ]
   ],
   "aee6ee218f9a6d73": "Desmarca esta thread.",
-  "7e2ae05570ad9a39": "Seleciona esta thread."
+  "7e2ae05570ad9a39": "Seleciona esta thread.",
+  "cca8316e14c28fbb": "Conexões do ChatGPT não informam limites. Desconectar interrompe threads em execução. Nas configurações da web ou do desktop, clique em “Desconectar”, escolha “Usar o CLI existente”, instale o Codex se necessário e entre com o ChatGPT nesse ambiente.",
+  "21b078be54232b57": "Conexões do ChatGPT não informam limites. Desconectar interrompe threads em execução. Nas configurações da web ou do desktop, clique em “Desconectar”, escolha “Usar o CLI existente”, instale o Codex se necessário e entre com o ChatGPT nesse ambiente."
 }
