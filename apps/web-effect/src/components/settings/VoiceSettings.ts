@@ -13,9 +13,8 @@ import {
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
   CloudSpeechKeys,
-  CloudSpeechModel,
-  CloudSpeechModelId,
   CloudSpeechProvider,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   ModelSelection,
   EnvironmentId,
@@ -70,7 +69,6 @@ import { withSearchFallbacks } from "./searchFallbacks.ts";
 import { languageLabel } from "./voiceModelBrowserLogic.ts";
 import {
   Button,
-  Combobox,
   Dialog,
   Input,
   Label,
@@ -82,17 +80,21 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { MicrophoneTest } from "./CoreMicrophoneTest.ts";
-import { comboboxContains } from "../../lib/comboboxFilter.ts";
+import { catalogCombobox } from "./CatalogCombobox.ts";
+import { OpenRouterSignIn } from "./OpenRouterSignIn.ts";
+import { SECRET_INPUT_CLASS } from "./ReadAloudKeyDialog.ts";
+import { GetCloudSpeechKeys } from "../../queries/settings/GetCloudSpeechKeys.ts";
+import { GetCloudSpeechModels } from "../../queries/settings/GetCloudSpeechModels.ts";
+import { ReadAloudSettingsSection } from "./ReadAloudSettings.ts";
 
 /** A product name, shown untranslated, as apps/web. */
 const APPLE_SPEECH_LABEL = "Apple Speech";
 
 // apps/web's CloudVoiceConfiguration: consent to send audio to a cloud provider through an
-// environment, with the provider's API key (and OpenRouter's model) saved there. Secret-provider
-// references are not offered here; a pasted key is.
+// environment, with the provider's API key saved there, or OpenRouter's from signing in. OpenRouter's
+// model is chosen in voice settings. Secret-provider references are not offered; a pasted key is.
 
 const isApiKey = Schema.is(CloudSpeechApiKey);
-const isModelId = Schema.is(CloudSpeechModelId);
 
 const FocusKeyField = Mount.make("FocusKeyField", { args: {} }, (node: HTMLInputElement) =>
   Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop)),
@@ -106,6 +108,7 @@ const CloudVoiceDialogProps = Schema.Struct({
   active: Schema.Boolean,
   /** The environment is connected, so its keys can be read and saved. */
   connected: Schema.Boolean,
+  /** OpenRouter's model this device dictates with, which enabling keeps. */
   currentModel: Schema.NullOr(Schema.String),
 });
 
@@ -113,15 +116,9 @@ const CloudVoiceDialogMessage = UiSchema.TaggedEnum({
   CompletedLoadCloudKeys: { keys: CloudSpeechKeys },
   FailedLoadCloudKeys: {},
   PressedRetryCloudKeys: {},
-  CompletedLoadCloudModels: { models: Schema.Array(CloudSpeechModel) },
-  FailedLoadCloudModels: {},
-  PressedRetryCloudModels: {},
   UpdatedKeyDraft: { value: Schema.Redacted(Schema.String) },
-  RequestedOpenModels: {},
-  RequestedCloseModels: {},
-  UpdatedModelQuery: { value: Schema.String },
-  PickedCloudModel: { model: Schema.NullOr(Schema.String) },
   PressedSubmitCloud: {},
+  SignedInOpenRouter: {},
   PressedUseSavedKey: {},
   PressedRemoveKey: {},
   PressedConfirmRemoveKey: {},
@@ -132,16 +129,20 @@ const CloudVoiceDialogMessage = UiSchema.TaggedEnum({
 
 const CloudVoiceDialogEvents = UiSchema.TaggedEnum({ Closed: {} });
 
-/** The device preferences that send audio to `provider` through `environmentId`. */
+/**
+ * The device preferences that send audio to `provider` through `environmentId`. OpenRouter keeps
+ * the model chosen in voice settings, and starts at the default.
+ */
 const cloudDestination = (
   provider: CloudSpeechProvider,
   environmentId: EnvironmentId,
-  model: string,
+  model: string | null,
 ): CoreDevicePreferencesPatch => ({
   voiceDestination: "cloud",
   voiceEnvironmentId: environmentId,
   voiceCloudProvider: provider,
-  voiceCloudModel: provider === "openrouter" && isModelId(model) ? model : null,
+  voiceCloudModel:
+    provider === "openrouter" ? (model ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL) : null,
 });
 
 class LoadCloudKeys extends Command.Service<LoadCloudKeys>()("t3/settingsCore/LoadCloudKeys", {
@@ -163,21 +164,13 @@ class LoadCloudKeys extends Command.Service<LoadCloudKeys>()("t3/settingsCore/Lo
   );
 }
 
-class LoadCloudModels extends Command.Service<LoadCloudModels>()(
-  "t3/settingsCore/LoadCloudModels",
-  { args: { environmentId: EnvironmentId }, success: CloudVoiceDialogMessage, mode: "switch" },
+/** Reads the environment's saved keys again, after signing in with OpenRouter. */
+class RefreshCloudKeys extends Command.Service<RefreshCloudKeys>()(
+  "t3/settingsCore/RefreshCloudKeys",
+  { success: Component.Noop },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ environmentId }) =>
-        api.cloudSpeechModels(environmentId).pipe(
-          Effect.match({
-            onSuccess: (models) => CloudVoiceDialogMessage.CompletedLoadCloudModels({ models }),
-            onFailure: () => CloudVoiceDialogMessage.FailedLoadCloudModels(),
-          }),
-        );
-    }),
+    Effect.succeed(() => GetCloudSpeechKeys.invalidate().pipe(Effect.as(Component.noop))),
   );
 }
 
@@ -224,13 +217,8 @@ const CloudVoiceDialog = Html.component({
   model: Schema.Struct({
     keys: Schema.NullOr(CloudSpeechKeys),
     keysFailed: Schema.Boolean,
-    models: Schema.NullOr(Schema.Array(CloudSpeechModel)),
-    modelsFailed: Schema.Boolean,
     /** `Redacted`, so the Router never writes this dialog's state into history. */
     draft: Schema.Redacted(Schema.String),
-    model: Schema.String,
-    modelQuery: Schema.String,
-    modelsOpen: Schema.Boolean,
     remove: Schema.Boolean,
     busy: Schema.Boolean,
     failed: Schema.Boolean,
@@ -250,22 +238,13 @@ const CloudVoiceDialog = Html.component({
       const step = $.set({
         keys: null,
         keysFailed: false,
-        models: null,
-        modelsFailed: false,
         draft: Redacted.make(""),
-        model: $.props.active ? ($.props.currentModel ?? "") : "",
-        modelQuery: "",
-        modelsOpen: false,
         remove: false,
         busy: false,
         failed: false,
       });
       if (!$.props.connected) return step;
-      const { environmentId } = $.props;
-      const keys = step.run(LoadCloudKeys.make({ environmentId }));
-      return $.props.provider === "openrouter"
-        ? keys.run(LoadCloudModels.make({ environmentId }))
-        : keys;
+      return step.run(LoadCloudKeys.make({ environmentId: $.props.environmentId }));
     },
     update: {
       CompletedLoadCloudKeys: ($, { keys }) => $.evolve({ keys, keysFailed: false }),
@@ -274,49 +253,41 @@ const CloudVoiceDialog = Html.component({
         $.evolve({ keysFailed: false }).run(
           LoadCloudKeys.make({ environmentId: $.props.environmentId }),
         ),
-      CompletedLoadCloudModels: ($, { models }) => {
-        const picked = models.find((entry) => entry.id === $.model.model);
-        return $.evolve({ models, modelsFailed: false, modelQuery: picked?.name ?? "" });
-      },
-      FailedLoadCloudModels: ($) => $.evolve({ modelsFailed: true }),
-      PressedRetryCloudModels: ($) =>
-        $.evolve({ modelsFailed: false }).run(
-          LoadCloudModels.make({ environmentId: $.props.environmentId }),
-        ),
       UpdatedKeyDraft: ($, { value }) => $.evolve({ draft: value, failed: false }),
-      RequestedOpenModels: ($) => $.evolve({ modelsOpen: true }),
-      RequestedCloseModels: ($) => $.evolve({ modelsOpen: false }),
-      UpdatedModelQuery: ($, { value }) => $.evolve({ modelQuery: value }),
-      PickedCloudModel: ($, { model }) =>
-        $.evolve({
-          model: model ?? "",
-          modelQuery: $.model.models?.find((entry) => entry.id === model)?.name ?? "",
-          modelsOpen: false,
-        }),
       PressedSubmitCloud: ($) => {
         const state = cloudDialogState($.props, $.model, cloudScopes($.queries.grants));
         if (!state.canSubmit || $.model.busy) return $.model;
-        const { provider, environmentId, active } = $.props;
-        const grantChanges = !active || state.modelChanged;
-        const enable = grantChanges
-          ? cloudDestination(provider, environmentId, $.model.model)
-          : null;
+        const { provider, environmentId, active, currentModel } = $.props;
+        const enable = active ? null : cloudDestination(provider, environmentId, currentModel);
         if (state.credential !== undefined && (!state.routed || state.keyChanged)) {
           return $.evolve({ busy: true, failed: false }).run(
             SaveCloudVoice.make({ environmentId, provider, key: state.credential, enable }),
           );
         }
-        // A model-only change never writes to the environment.
         return enable === null
           ? $.emit(CloudVoiceDialogEvents.Closed())
           : $.evolve({ busy: true }).run(SaveCloudVoice.make({ environmentId, provider, enable }));
+      },
+      // OpenRouter saved the key it created on the environment.
+      SignedInOpenRouter: ($) => {
+        const { provider, environmentId, active, currentModel } = $.props;
+        const step = $.run(RefreshCloudKeys.make({}));
+        return active
+          ? step.emit(CloudVoiceDialogEvents.Closed())
+          : step.evolve({ busy: true }).run(
+              SaveCloudVoice.make({
+                environmentId,
+                provider,
+                enable: cloudDestination(provider, environmentId, currentModel),
+              }),
+            );
       },
       PressedUseSavedKey: ($) =>
         $.evolve({ busy: true }).run(
           SaveCloudVoice.make({
             environmentId: $.props.environmentId,
             provider: $.props.provider,
-            enable: cloudDestination($.props.provider, $.props.environmentId, $.model.model),
+            enable: cloudDestination($.props.provider, $.props.environmentId, $.props.currentModel),
           }),
         ),
       PressedRemoveKey: ($) => $.evolve({ remove: true }),
@@ -352,11 +323,17 @@ const CloudVoiceDialog = Html.component({
           CloudVoiceDialogMessage.UpdatedKeyDraft({ value: Redacted.make(value) }),
       })
         .attr("id", "voice-cloud-key")
-        .attr("type", "password")
+        .attr("type", "text")
         .attr("name", "key")
         .attr("autocomplete", "off")
+        .attr("autocapitalize", "off")
+        .attr("autocorrect", "off")
         .attr("spellcheck", "false")
+        .attr("data-1p-ignore", "true")
+        .attr("data-lpignore", "true")
+        .attr("data-bwignore", "true")
         .attr("maxlength", "4096")
+        .class(SECRET_INPUT_CLASS)
         .attr("aria-label", m(msg`${{ company }} API key`))
         .attr(
           "placeholder",
@@ -367,113 +344,32 @@ const CloudVoiceDialog = Html.component({
         .on("keydown", ({ key }) =>
           key === "Enter" ? CloudVoiceDialogMessage.PressedSubmitCloud() : undefined,
         );
+      const hint =
+        state.typed && state.credential === undefined
+          ? m(msg("Enter an API key, not a URL or secret reference."))
+          : active && !routed
+            ? m(msg("Updating the key keeps dictation enabled."))
+            : routed && saved
+              ? m(msg("Leave blank to keep the saved key."))
+              : null;
       const keyField = [
-        Label(h)
-          .attr("for", "voice-cloud-key")
-          .children(routed && saved ? m(msg("Replace API key")) : m(msg("API key"))),
+        routed && connected
+          ? OpenRouterSignIn(h, {
+              key: "openrouter-sign-in",
+              props: { environmentId: h.props.environmentId, disabled: model.busy },
+              onEmit: { SignedIn: () => CloudVoiceDialogMessage.SignedInOpenRouter() },
+            })
+          : null,
+        // OpenRouter's sign-in divider names the key field instead.
+        routed
+          ? null
+          : Label(h)
+              .attr("for", "voice-cloud-key")
+              .children(m(msg("API key"))),
         // apps/web's autoFocus: the field mounts once the saved-key check answers.
         routed ? keyInput : keyInput.onMount(FocusKeyField({})),
-        h.p
-          .class("text-sm text-muted-foreground")
-          .children(
-            state.typed && state.credential === undefined
-              ? m(msg("Enter an API key, not a URL or secret reference."))
-              : active && !routed
-                ? m(msg("Updating the key keeps dictation enabled."))
-                : routed && saved
-                  ? m(msg("Leave blank to keep the saved key."))
-                  : m(msg`Anyone with dictation access to ${{ environment }} can bill this key.`),
-          ),
+        hint === null ? null : h.p.class("text-sm text-muted-foreground").children(hint),
       ];
-      const query = model.modelQuery.trim();
-      const picked = model.models?.find((entry) => entry.id === model.model);
-      const listed = (model.models ?? []).filter(
-        (entry) =>
-          entry.name === model.modelQuery ||
-          comboboxContains(entry.name, query) ||
-          comboboxContains(entry.id, query),
-      );
-      const delisted =
-        active &&
-        h.props.currentModel !== null &&
-        model.models !== null &&
-        !model.models.some((entry) => entry.id === h.props.currentModel);
-      const modelPicker =
-        model.models === null
-          ? model.modelsFailed
-            ? Button(h, {
-                size: "sm",
-                variant: "outline",
-                onPress: CloudVoiceDialogMessage.PressedRetryCloudModels(),
-              }).children(m(msg("Retry loading models")))
-            : h.p
-                .attr("role", "status")
-                .class("text-sm text-muted-foreground")
-                .children(m(msg("Loading transcription models…")))
-          : h.div.class("grid gap-1").children(
-              Combobox.Root(h, {
-                key: "voice-cloud-model",
-                props: {
-                  open: model.modelsOpen,
-                  inputValue: model.modelQuery,
-                  items: model.models.map((entry) => ({ value: entry.id, label: entry.name })),
-                  filteredItems: listed.map((entry) => ({ value: entry.id, label: entry.name })),
-                  value: model.model || null,
-                  autoHighlight: true,
-                  disabled: model.busy,
-                },
-                onEmit: Combobox.events(h, {
-                  onOpen: () => CloudVoiceDialogMessage.RequestedOpenModels(),
-                  onClose: () => CloudVoiceDialogMessage.RequestedCloseModels(),
-                  onPick: (value) => CloudVoiceDialogMessage.PickedCloudModel({ model: value }),
-                  onInputValue: (value) => CloudVoiceDialogMessage.UpdatedModelQuery({ value }),
-                }),
-                view: (combobox) =>
-                  h.div.class("contents").children(
-                    Combobox.Input(h, combobox, {
-                      label: m(msg("OpenRouter model")),
-                      placeholder: m(msg("Search transcription models")),
-                      size: "sm",
-                      resolve: m,
-                    }),
-                    Combobox.Content(h, combobox, {
-                      empty: m(msg("No transcription model matches.")),
-                      resolve: m,
-                      children: combobox.items.map(({ value, label }) =>
-                        combobox
-                          .item({
-                            element: h.div.class(
-                              "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
-                            ),
-                            value,
-                          })
-                          .children(
-                            h.span
-                              .class("flex min-w-0 flex-col")
-                              .children(
-                                h.span.class("truncate").children(label),
-                                h.span
-                                  .class("truncate text-xs text-muted-foreground")
-                                  .children(value),
-                              ),
-                          ),
-                      ),
-                    }),
-                  ),
-              }),
-              delisted
-                ? h.p
-                    .attr("role", "alert")
-                    .class("text-sm text-destructive")
-                    .children(
-                      m(
-                        msg`OpenRouter no longer lists ${{ current: h.props.currentModel ?? "" }}. Dictation stays off until you choose another model.`,
-                      ),
-                    )
-                : picked
-                  ? h.p.class("truncate text-xs text-muted-foreground").children(picked.id)
-                  : null,
-            );
       const body = !connected
         ? h.p.children(
             scopes.loading && h.props.connected
@@ -494,9 +390,6 @@ const CloudVoiceDialog = Html.component({
                 ? h.div
                     .class("grid gap-3")
                     .children(
-                      h.div
-                        .class("grid gap-2")
-                        .children(Label(h).children(m(msg("Model"))), modelPicker),
                       state.editingKey
                         ? h.div.class("grid gap-2").children(keyField)
                         : !saved
@@ -532,7 +425,7 @@ const CloudVoiceDialog = Html.component({
               onPress: CloudVoiceDialogMessage.PressedConfirmRemoveKey(),
             }).children(m(msg("Remove key")))
           : routed
-            ? saved !== undefined
+            ? saved !== undefined && (saved || scopes.canManage)
               ? Button(h, {
                   size: "sm",
                   disabled: model.busy || !state.canSubmit,
@@ -567,9 +460,7 @@ const CloudVoiceDialog = Html.component({
                   model.remove
                     ? m(msg`Remove the ${{ company }} key?`)
                     : active
-                      ? routed
-                        ? m(msg("Manage OpenRouter dictation"))
-                        : m(msg`Manage ${{ company }} key`)
+                      ? m(msg`Manage ${{ company }} key`)
                       : m(msg`Use ${{ name }} for dictation?`),
                 ),
                 Dialog.Description(h, dialog).children(
@@ -619,10 +510,104 @@ const CloudVoiceDialog = Html.component({
   })
   .pipe(
     Component.provide(LoadCloudKeys.layer),
-    Component.provide(LoadCloudModels.layer),
+    Component.provide(RefreshCloudKeys.layer),
     Component.provide(SaveCloudVoice.layer),
     Component.provide(GetSessionGrants.layer),
   );
+
+const OpenRouterDictationModelMessage = UiSchema.TaggedEnum({
+  ChangedOpen: { open: Schema.Boolean },
+  UpdatedQuery: { value: Schema.String },
+  PickedModel: { model: Schema.String },
+  PressedRetry: {},
+});
+
+/** Reads OpenRouter's transcription models again after a failed read. */
+class RetryCloudModels extends Command.Service<RetryCloudModels>()(
+  "t3/settingsCore/RetryCloudModels",
+  { success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() => GetCloudSpeechModels.invalidate().pipe(Effect.as(Component.noop))),
+  );
+}
+
+/** apps/web's OpenRouterDictationModel: the OpenRouter model dictation transcribes with. */
+const OpenRouterDictationModel = Html.component({
+  name: "OpenRouterDictationModel",
+  props: Schema.Struct({ environmentId: EnvironmentId, model: Schema.String }),
+  model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
+  message: OpenRouterDictationModelMessage,
+  events: UiSchema.TaggedEnum({ PickedModel: { model: Schema.String } }),
+  reads: { i18n: I18n },
+  queries: {
+    models: {
+      query: GetCloudSpeechModels,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+  },
+  restore: false,
+})
+  .make({
+    init: () => ({ open: false, query: "" }),
+    update: {
+      ChangedOpen: ($, { open }) => $.set({ open, query: "" }),
+      UpdatedQuery: ($, { value }) => $.evolve({ query: value }),
+      PickedModel: ($, { model }) => {
+        const step = $.set({ open: false, query: "" });
+        return model === "" || model === $.props.model
+          ? step
+          : step.emit({ _tag: "PickedModel", model });
+      },
+      PressedRetry: ($) => $.run(RetryCloudModels.make({})),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const models = h.queries.models;
+      if (AsyncResult.isSuccess(models)) {
+        const current = h.props.model;
+        const delisted = !models.value.some((entry) => entry.id === current);
+        return h.div.class("grid gap-1").children(
+          catalogCombobox(h, m, {
+            key: "voice-cloud-model",
+            items: models.value,
+            value: current,
+            open: model.open,
+            query: model.query,
+            label: m(msg("OpenRouter model")),
+            placeholder: m(msg("Search transcription models")),
+            empty: m(msg("No transcription model matches.")),
+            showIds: true,
+            onOpen: OpenRouterDictationModelMessage.ChangedOpen({ open: true }),
+            onClose: OpenRouterDictationModelMessage.ChangedOpen({ open: false }),
+            onPick: (value) => OpenRouterDictationModelMessage.PickedModel({ model: value }),
+            onQuery: (value) => OpenRouterDictationModelMessage.UpdatedQuery({ value }),
+          }),
+          delisted
+            ? h.p
+                .attr("role", "alert")
+                .class("text-sm text-destructive")
+                .children(
+                  m(
+                    msg`OpenRouter no longer lists ${{ current }}. Dictation stays off until you choose another model.`,
+                  ),
+                )
+            : null,
+        );
+      }
+      return AsyncResult.isFailure(models)
+        ? Button(h, {
+            size: "sm",
+            variant: "outline",
+            onPress: OpenRouterDictationModelMessage.PressedRetry(),
+          }).children(m(msg("Retry loading models")))
+        : h.p
+            .attr("role", "status")
+            .class("text-sm text-muted-foreground")
+            .children(m(msg("Loading transcription models…")));
+    },
+  })
+  .pipe(Component.provide([GetCloudSpeechModels.layer, RetryCloudModels.layer]));
 
 /** apps/web's useEnvironmentScope reads for the dialog: dictate there, and manage its keys. */
 function cloudScopes<E>(grants: AsyncResult.AsyncResult<SessionGrantsResult, E>) {
@@ -796,9 +781,7 @@ const CleanupModelControl = Html.component({
 
 type CloudDialogModel = {
   readonly keys: CloudSpeechKeys | null;
-  readonly models: ReadonlyArray<CloudSpeechModel> | null;
   readonly draft: Redacted.Redacted<string>;
-  readonly model: string;
 };
 
 function cloudDialogState(
@@ -811,22 +794,16 @@ function cloudDialogState(
   const trimmed = Redacted.value(model.draft).trim();
   const credential = isApiKey(trimmed) ? Redacted.make(trimmed) : undefined;
   const keyChanged = credential !== undefined;
-  const modelChosen =
-    isModelId(model.model) && (model.models?.some((entry) => entry.id === model.model) ?? false);
   const keyReady = trimmed ? credential !== undefined : saved === true;
-  const modelChanged = model.model !== (props.active ? (props.currentModel ?? "") : "");
   return {
     routed,
     saved,
     typed: trimmed.length > 0,
     credential,
     keyChanged,
-    modelChanged,
     // Fixed providers edit the key only when nothing is saved or the device already uses them.
     editingKey: scopes.canManage && saved !== undefined && (routed || props.active || !saved),
-    canSubmit: routed
-      ? modelChosen && keyReady && (!props.active || modelChanged || keyChanged)
-      : credential !== undefined,
+    canSubmit: routed ? keyReady && (!props.active || keyChanged) : credential !== undefined,
   };
 }
 
@@ -1002,11 +979,8 @@ const VoiceDestinationRow = Html.component({
         chosen !== undefined &&
         chosen.voiceTranscription === false;
       const grants = AsyncResult.isSuccess(h.queries.grants) ? h.queries.grants.value : null;
-      // OpenRouter users without settings access still manage their own model choice.
-      const canManageKey =
-        cloudProvider === "openrouter" || grantsScope(grants, AuthSettingsWriteScope);
-      const manageLabel =
-        cloudProvider === "openrouter" ? m(msg("Manage OpenRouter")) : m(msg("Manage key"));
+      const canManageKey = grantsScope(grants, AuthSettingsWriteScope);
+      const manageLabel = m(msg("Manage key"));
       const pending = model.pendingCloud;
       const pendingEnvironment =
         pending === null
@@ -1743,6 +1717,31 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                 !onEnvironment && "transcription-test",
               ],
         ),
+        cloudProvider === "openrouter" && device.voiceEnvironmentId !== null
+          ? Settings.Row(h, {
+              title: m(msg({ context: "speech-to-text model setting" })`Model`),
+              description: m(msg("The OpenRouter model that transcribes your dictation.")),
+              controls: [
+                h.div.class("w-64 max-w-full").children(
+                  OpenRouterDictationModel(h, {
+                    key: `openrouter-dictation-model-${device.voiceEnvironmentId}`,
+                    props: {
+                      environmentId: device.voiceEnvironmentId,
+                      model: device.voiceCloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+                    },
+                    onEmit: {
+                      PickedModel: ({ model: picked }) =>
+                        device.voiceEnvironmentId === null
+                          ? undefined
+                          : setDevice(
+                              cloudDestination("openrouter", device.voiceEnvironmentId, picked),
+                            ),
+                    },
+                  }),
+                ),
+              ],
+            })
+          : null,
         onEnvironment && context.speech === null && context.speechError === null
           ? Settings.Row(h, {
               title: m(msg("Language")),
@@ -1958,6 +1957,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           : null,
       ],
     }),
+    ReadAloudSettingsSection(h, { key: "read-aloud", props: {} }),
   ];
 }
 

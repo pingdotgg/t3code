@@ -98,6 +98,9 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         setLabel: Effect.fn("Environments.setLabel")(function* () {}),
         pullRequestRouting: Stream.succeed(new Map()),
         setPullRequestRouting: Effect.fn("Environments.setPullRequestRouting")(function* () {}),
+        prepared: Effect.fn("Environments.prepared")(function* () {
+          return yield* Effect.succeedNone;
+        }),
         sessionGrants: Effect.fn("Environments.sessionGrants")(() =>
           Effect.succeed({
             authenticated: true,

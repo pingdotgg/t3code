@@ -11,6 +11,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
+import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 import { Icons } from "../Icons.ts";
 import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { findInRows } from "./threadFind.ts";
@@ -108,6 +109,8 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   NavigatedUp: {},
   /** The reader neared unloaded history: the page above the top when null, else the gap's. */
   NearedUnloadedHistory: { seamItemId: Schema.NullOr(Schema.String) },
+  /** Read aloud's Jump to current asked for a reply virtualization dropped. */
+  RequestedReadAloudReveal: { messageId: Schema.String },
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -135,6 +138,12 @@ type AttemptFoldRow = Extract<ThreadRow, { _tag: "AttemptFold" }>;
 type FoldRow = TurnFoldRow | AttemptFoldRow;
 
 const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schema.String) });
+/** The reply read aloud's Jump to current scrolls back in, for the request it was made under. */
+const ReadAloudReveal = Schema.Struct({
+  rowId: Schema.String,
+  nonce: Schema.Number,
+  request: Schema.Number,
+});
 
 /**
  * Where the list scrolls: the reader's place while the request it opened on is current, else the
@@ -142,10 +151,24 @@ const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schem
  */
 function scrollTarget(
   props: ThreadTimelineProps,
-  model: { readonly opening: typeof Opening.Type | null; readonly reopened: number },
+  model: {
+    readonly opening: typeof Opening.Type | null;
+    readonly reopened: number;
+    readonly readAloudReveal: typeof ReadAloudReveal.Type | null;
+  },
   itemKeyOfRow: ReadonlyMap<string, string>,
 ) {
   const request = props.scrollRequest;
+  const reveal = model.readAloudReveal;
+  const revealKey = reveal === null ? undefined : itemKeyOfRow.get(reveal.rowId);
+  // Until the next scroll request, which the reader's own navigation makes.
+  if (reveal !== null && reveal.request === request.nonce && revealKey !== undefined) {
+    return {
+      key: revealKey,
+      align: "center" as const,
+      id: `${props.threadId}:read-aloud:${reveal.nonce}`,
+    };
+  }
   const opening = openingOf(props, model);
   const resumes = opening !== null && opening.nonce === request.nonce;
   const rowId = resumes ? opening.rowId : request.rowId;
@@ -585,6 +608,7 @@ export const ThreadTimeline = Html.component({
     placement: Schema.Literals(["waiting", "scrolling", "placed"]),
     /** apps/web fullscreenAppRowId: the app or page row in full screen stays rendered. */
     fullscreenRowId: Schema.NullOr(Schema.String),
+    readAloudReveal: Schema.NullOr(ReadAloudReveal),
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
@@ -600,6 +624,7 @@ export const ThreadTimeline = Html.component({
     reopened: model.reopened + 1,
     placement: "waiting" as const,
     fullscreenRowId: null,
+    readAloudReveal: null,
   }),
 }).make({
   init: ($) => ({
@@ -614,6 +639,7 @@ export const ThreadTimeline = Html.component({
     reopened: 0,
     fullscreenRowId: null,
     released: false,
+    readAloudReveal: null,
   }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
@@ -650,6 +676,20 @@ export const ThreadTimeline = Html.component({
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
+    RequestedReadAloudReveal: ($, { messageId }) => {
+      const row = $.props.rows.find(
+        (candidate) => candidate._tag === "AssistantMessage" && candidate.messageId === messageId,
+      );
+      return row === undefined
+        ? $
+        : $.evolve({
+            readAloudReveal: {
+              rowId: row.id,
+              nonce: ($.model.readAloudReveal?.nonce ?? 0) + 1,
+              request: $.props.scrollRequest.nonce,
+            },
+          });
+    },
     NearedUnloadedHistory: ($, { seamItemId }) =>
       $.emit(
         seamItemId === null
@@ -728,6 +768,16 @@ export const ThreadTimeline = Html.component({
           ? (firstRow.entries[0]?.id ?? firstRow.id)
           : firstRow.id;
     return root.children(
+      h.span
+        .key("read-aloud")
+        .attr("hidden", "")
+        .onMount(
+          FollowReadAloudTimeline({
+            threadKey: `${props.environmentId ?? ""}:${props.threadId}`,
+          }).pipe(
+            Mount.map((messageId) => ThreadTimelineMessage.RequestedReadAloudReveal({ messageId })),
+          ),
+        ),
       h.div
         .key("history-prefetch")
         .attr("aria-hidden", "true")

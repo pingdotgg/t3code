@@ -212,6 +212,7 @@ import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
 import type { MarkdownContextChip } from "../../lib/markdown/contextChips.ts";
+import { ReadAloudButton, ReadAloudRoot, readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 
 // Opened only from a plan card's menu; it loads on first use.
 const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
@@ -269,6 +270,7 @@ const SubagentTarget = Schema.Struct({
 type SubagentTarget = typeof SubagentTarget.Type;
 
 export const TimelineRowMessage = UiSchema.TaggedEnum({
+  FailedReadAloud: { id: Schema.String, error: Schema.String },
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
   PressedCopy: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
@@ -1561,16 +1563,25 @@ function renderAssistantMessage(
       ? m(msg`(empty response)`)
       : row.text;
   const meta = assistantShowsMeta(row);
+  const speechId = readAloudId(readAloudThreadKey(props), row.messageId);
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      citationSource(
-        h,
-        row.messageId,
-        markdown(h, text, props, { findText: true, insights: true }),
-      ),
+      h.div
+        .onMount(
+          ReadAloudRoot({ id: speechId, markdown: row.text }).pipe(
+            Mount.map((error) => TimelineRowMessage.FailedReadAloud({ id: speechId, error })),
+          ),
+        )
+        .children(
+          citationSource(
+            h,
+            row.messageId,
+            markdown(h, text, props, { findText: true, insights: true }),
+          ),
+        ),
       !meta &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
@@ -1601,10 +1612,19 @@ function renderAssistantMessage(
               .attr("aria-label", m(msg("Reply to this response")))
               .attr("title", m(msg("Reply to this response")))
               .children(ThreadIcons.reply(h, 12)),
+          !empty &&
+            ReadAloudButton(h, {
+              key: "read-aloud",
+              props: { id: speechId, text: row.text },
+            }),
           timestampText(h, m, row.updatedAt, props, locale),
         ),
     );
 }
+
+/** The thread a reply is read aloud in, as apps/web's route thread key. */
+const readAloudThreadKey = (props: Pick<TimelineRowProps, "environmentId" | "threadId">) =>
+  `${props.environmentId ?? ""}:${props.threadId}`;
 
 function entryIcon(h: H, entry: WorkEntry) {
   if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
@@ -4180,6 +4200,8 @@ export const TimelineRow = Html.component({
       PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
+      FailedReadAloud: ($, { id, error }) =>
+        $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
       PressedCopy: ($, { id, text, kind }) => {
         // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
         const row = $.props.row;

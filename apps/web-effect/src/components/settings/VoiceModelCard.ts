@@ -4,10 +4,10 @@ import type { Html } from "effect/ui/html";
 import { type SpeechRecommendationRole, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { AudioLines, Check, Download, Languages, Star, Trash2, Unlink, X } from "lucide";
+import { AudioLines, Check, Download, Languages, Star, Trash2, Unplug, X } from "lucide";
 
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
-import { Badge, Button, LucideIcon } from "../../ui/index.ts";
+import { Badge, Button, LucideIcon, Tooltip } from "../../ui/index.ts";
 import { formatBenchmarkNumber, formatModelSize, languageLabel } from "./voiceModelBrowserLogic.ts";
 
 // apps/web's ModelCard and ModelBenchmarks (VoiceSettingsPanel.tsx, SpeechModelComparison.tsx).
@@ -102,6 +102,9 @@ export const modelCard = <Msg, R = never>(
   options: ModelCardOptions<Msg, R>,
 ) => {
   const { model } = options;
+  const removeLabel = model.linkedFrom
+    ? m(msg`Stop using your ${{ name: model.name }} file; the file stays on disk`)
+    : m(msg`Delete ${{ name: model.name }}`);
   const downloading = model.state === "downloading" || model.state === "verifying";
   const percent = speechModelDownloadPercent(model.downloaded ?? 0, model.size);
   const icon = (node: Parameters<typeof LucideIcon>[1]) =>
@@ -259,19 +262,20 @@ export const modelCard = <Msg, R = never>(
                     onPress: options.onSelect,
                   }).children(m(msg("Use model"))),
           model.state === "installed"
-            ? Button(h, {
-                size: "icon-sm",
-                variant: "outline",
-                disabled: options.busy,
-                onPress: options.onDelete,
+            ? Tooltip.Trigger(h, {
+                key: `delete-${model.id}`,
+                label: removeLabel,
+                render: (trigger) =>
+                  Button(h, {
+                    element: trigger(h.button),
+                    size: "icon-sm",
+                    variant: "outline",
+                    disabled: options.busy,
+                    onPress: options.onDelete,
+                  })
+                    .attr("aria-label", removeLabel)
+                    .children(LucideIcon(h, model.linkedFrom ? Unplug : Trash2, { size: 16 })),
               })
-                .attr(
-                  "aria-label",
-                  model.linkedFrom
-                    ? m(msg`Stop using your ${{ name: model.name }} file; the file stays on disk`)
-                    : m(msg`Delete ${{ name: model.name }}`),
-                )
-                .children(LucideIcon(h, model.linkedFrom ? Unlink : Trash2, { size: 16 }))
             : null,
         ),
       ),

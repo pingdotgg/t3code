@@ -210,15 +210,17 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
  * apps/web's ComposerBannerStack in its Dock: each notice is its own attached card, consecutive
  * cards join edge to edge, and the last tucks under the composer surface below it.
  */
-export const ComposerBannerStack = <R = never>(
+export const ComposerBannerStack = <R = never, P = never>(
   h: H,
   items: ReadonlyArray<ComposerBannerItem>,
   /** apps/web's top drawer, such as an open question: the last card, against the composer. */
   drawer: View.Content<ComposerMessage, R> | null = null,
   /** apps/web's shoulder tab beside the cards, such as the stash badge. */
   shoulder: View.Content<ComposerMessage> | null = null,
+  /** apps/web's ReadAloudBar, after the notices; it draws nothing while nothing is read. */
+  player: View.Content<ComposerMessage, P> | null = null,
 ) => {
-  if (items.length === 0 && !drawer && !shoulder) return null;
+  if (items.length === 0 && !drawer && !shoulder && !player) return null;
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
@@ -235,6 +237,12 @@ export const ComposerBannerStack = <R = never>(
             .class(ATTACHMENT, FADE_IN)
             .children(NoticeCard(h, item)),
         ),
+        player !== null &&
+          h.div
+            .key("read-aloud")
+            .attr("data-slot", "composer-banner-attachment")
+            .class(ATTACHMENT, FADE_IN, "not-has-data-[composer-banner-surface=attached]:hidden")
+            .children(player),
         drawer !== null &&
           h.div
             .key("drawer")

@@ -8,6 +8,7 @@ import { snapshotFromDetail, ThreadRow } from "../../domain/thread/timeline.ts";
 import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
 import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
+import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -165,6 +166,7 @@ describe("ThreadTimeline", () => {
         gaps: [{ seamItemId: "seam-1", atEnd: false }],
       };
       s.expectMount(TrackTimelineNavigation({ scrollContainer: null }));
+      s.expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }));
       // Held while the list places itself, so opening a thread loads nothing of its own.
       s.expectMount(
         PrefetchEarlierHistory({
@@ -177,6 +179,30 @@ describe("ThreadTimeline", () => {
       s.mounted(PrefetchEarlierHistory, "seam-1").emitted(
         ThreadTimelineEvents.RequestedLoadGap({ seamItemId: "seam-1" }),
       );
+    }),
+  );
+
+  it.effect("scrolls a reply read aloud back in when Jump to current asks for it", () =>
+    Effect.gen(function* () {
+      const reply = ThreadRow.AssistantMessage({
+        id: "row-reply",
+        messageId: "reply-1",
+        foldId: null,
+        runId: null,
+        text: "The answer.",
+        streaming: false,
+        createdAt: "",
+        updatedAt: "",
+        status: "completed",
+        embedsResult: false,
+        canFork: false,
+      });
+      const s = yield* Story.make(ThreadTimeline, { ...props, rows: [reply, ...rows] });
+      s.send(ThreadTimelineMessage.RequestedReadAloudReveal({ messageId: "reply-1" }));
+      assert.deepStrictEqual(s.model.readAloudReveal, { rowId: "row-reply", nonce: 1, request: 4 });
+      // A reply that is no longer in this thread's rows leaves the list where it is.
+      s.send(ThreadTimelineMessage.RequestedReadAloudReveal({ messageId: "gone" }));
+      assert.strictEqual(s.model.readAloudReveal?.nonce, 1);
     }),
   );
 });

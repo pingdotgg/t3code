@@ -170,6 +170,7 @@ import {
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
+import { ReadAloudBar } from "./thread/ReadAloud.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
@@ -9079,6 +9080,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 open: model.panel === "stash",
                 pulseKey: model.stashPulse,
               }),
+              ReadAloudBar(h, { key: "read-aloud", props: {} }),
             )?.key("banners"),
             h.div
               .key("surface")

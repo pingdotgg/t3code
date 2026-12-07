@@ -9,6 +9,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { readableReplies } from "../thread/ReadAloud.ts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
@@ -962,7 +963,11 @@ const SideChatPaneBase = Html.component({
             .children(
               CiteSelectionToolbar(h, {
                 key: "cite-selection",
-                props: { environmentId: props.environmentId, threadId: props.threadId },
+                props: {
+                  environmentId: props.environmentId,
+                  threadId: props.threadId,
+                  readable: readableReplies(snapshot?.rows ?? []),
+                },
                 onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
               }),
               h.div

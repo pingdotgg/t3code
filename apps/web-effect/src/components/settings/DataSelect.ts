@@ -1,9 +1,9 @@
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
+import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
 
-import { Mic, MicOff, Monitor } from "lucide";
+import { Mic, MicOff, Monitor, Volume2, VolumeX } from "lucide";
 
 import { inputClass, LucideIcon, Select } from "../../ui/index.ts";
 import { RuntimeModeIcon } from "../composer/ComposerControls.ts";
@@ -83,7 +83,13 @@ export const DataSelectProps = Schema.Struct({
   width: Schema.optional(Schema.String),
   /** Draws each choice's icon, as apps/web's permissions and transcription selects do. */
   iconSet: Schema.optional(
-    Schema.Literals(["runtime-mode", "voice-destination", "environment", "diff-color-scheme"]),
+    Schema.Literals([
+      "runtime-mode",
+      "voice-destination",
+      "read-aloud",
+      "environment",
+      "diff-color-scheme",
+    ]),
   ),
 });
 
@@ -96,10 +102,37 @@ export const DataSelectMessage = UiSchema.TaggedEnum({
 export const DataSelectEvents = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
 
 /** apps/web's "Transcribe with" icons: off, an environment, or a destination set elsewhere. */
-const choiceIcon = <M>(h: Html.H<M>, iconSet: "voice-destination" | "environment", value: string) =>
+const choiceIcon = <M>(
+  h: Html.H<M>,
+  iconSet: "voice-destination" | "read-aloud" | "environment",
+  value: string,
+) =>
   iconSet === "environment"
     ? voiceDestinationIcon(h, "environment:")
-    : voiceDestinationIcon(h, value);
+    : iconSet === "read-aloud"
+      ? readAloudIcon(h, value)
+      : voiceDestinationIcon(h, value);
+
+/**
+ * apps/web's SpeechProviderIcon for read aloud: off, system voices, an environment's local model,
+ * or a hosted provider's mark. A value is `off`, `system`, or `<provider>:<environment>`.
+ */
+const readAloudIcon = <M>(h: Html.H<M>, value: string) => {
+  const provider = value.split(":", 1)[0] ?? value;
+  const icon = READ_ALOUD_ICONS[provider];
+  if (icon !== undefined) return packageIcon(h, icon);
+  return h.span.class("inline-flex shrink-0").children(
+    LucideIcon(h, provider === "off" ? VolumeX : provider === "system" ? Volume2 : Monitor, {
+      size: 16,
+    }),
+  );
+};
+
+const READ_ALOUD_ICONS: Record<string, typeof openRouterIcon> = {
+  openrouter: openRouterIcon,
+  xai: xaiIcon,
+  elevenlabs: elevenLabsIcon,
+};
 
 const CLOUD_DRIVERS: Record<string, { driver: string; name: string }> = {
   "cloud:openai": { driver: "codex", name: "OpenAI" },
@@ -118,22 +151,24 @@ const voiceDestinationIcon = <M>(h: Html.H<M>, value: string) => {
   const cloud = CLOUD_DRIVERS[provider];
   if (cloud !== undefined) return ProviderIcon(h, { ...cloud, displayName: cloud.name, size: 16 });
   const icon = PACKAGE_ICONS[provider];
-  if (icon !== undefined) {
-    return h
-      .el("svg")
-      .attrs({ viewBox: icon.viewBox, width: "16", height: "16", "aria-hidden": "true" })
-      .attr("class", "size-4 shrink-0 fill-(--icon-light) dark:fill-(--icon-dark)")
-      .attr("style", `--icon-light:${icon.fill.light};--icon-dark:${icon.fill.dark}`)
-      .children(
-        icon.paths.map((path, index) => h.el("path").key(String(index)).attrs({ d: path.d })),
-      );
-  }
+  if (icon !== undefined) return packageIcon(h, icon);
   return h.span.class("inline-flex shrink-0").children(
     LucideIcon(h, value === "off" ? MicOff : value.startsWith("environment:") ? Monitor : Mic, {
       size: 16,
     }),
   );
 };
+
+/** A provider's package mark, as apps/web's ProviderPackageIcon. */
+export const packageIcon = <M>(h: Html.H<M>, icon: typeof openRouterIcon) =>
+  h
+    .el("svg")
+    .attrs({ viewBox: icon.viewBox, width: "16", height: "16", "aria-hidden": "true" })
+    .attr("class", "size-4 shrink-0 fill-(--icon-light) dark:fill-(--icon-dark)")
+    .attr("style", `--icon-light:${icon.fill.light};--icon-dark:${icon.fill.dark}`)
+    .children(
+      icon.paths.map((path, index) => h.el("path").key(String(index)).attrs({ d: path.d })),
+    );
 
 /** apps/web's diff colors trigger: deletion and addition dots, in the scheme's order. */
 const diffColorDots = <M>(h: Html.H<M>, scheme: string) =>
@@ -150,7 +185,7 @@ const diffColorDots = <M>(h: Html.H<M>, scheme: string) =>
 /** The icon a trigger leads with for the picked value, per `iconSet`. */
 const triggerIcon = <M>(
   h: Html.H<M>,
-  iconSet: "voice-destination" | "environment" | "diff-color-scheme",
+  iconSet: "voice-destination" | "read-aloud" | "environment" | "diff-color-scheme",
   value: string,
 ) => (iconSet === "diff-color-scheme" ? diffColorDots(h, value) : choiceIcon(h, iconSet, value));
 
@@ -282,7 +317,9 @@ export const DataSelectComponent = Html.component({
                           .itemText(h.div.class("min-w-0 flex-1"))
                           .children(redactedText(h, choice.redaction)),
                       )
-                  : h.props.iconSet === "voice-destination" || h.props.iconSet === "environment"
+                  : h.props.iconSet === "voice-destination" ||
+                      h.props.iconSet === "read-aloud" ||
+                      h.props.iconSet === "environment"
                     ? select
                         .item({
                           element: h.div.class(
@@ -294,7 +331,9 @@ export const DataSelectComponent = Html.component({
                         // apps/web names a cloud item "OpenAI via {environment}" beside its short text.
                         .attr(
                           "aria-label",
-                          h.props.iconSet === "voice-destination" && choice.menuLabel !== undefined
+                          (h.props.iconSet === "voice-destination" ||
+                            h.props.iconSet === "read-aloud") &&
+                            choice.menuLabel !== undefined
                             ? choice.label
                             : undefined,
                         )

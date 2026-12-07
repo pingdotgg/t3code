@@ -43,6 +43,7 @@ import {
   type ConnectionTarget,
   type SupervisorConnectionPhase,
   type SupervisorConnectionState,
+  type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { msg, type M } from "gt-i18n";
 import {
@@ -274,6 +275,13 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       permission: PullRequestRoutingPermission,
     ) => Effect.Effect<void, ConnectionAttemptError | EnvironmentNotRegisteredError>;
+    /**
+     * The environment's live connection, for client-runtime's environment HTTP helpers; none
+     * while it is not connected.
+     */
+    readonly prepared: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<PreparedConnection>>;
     /** Which scopes this client's session on the environment grants, read from the host. */
     readonly sessionGrants: (
       environmentId: EnvironmentId,
@@ -893,6 +901,11 @@ const make = Effect.gen(function* () {
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
       if (entry === undefined) return yield* new EnvironmentNotRegisteredError({ environmentId });
       yield* pullRequestRoutingPermissions.set(entry, permission);
+    }),
+    prepared: Effect.fn("Environments.prepared")(function* (environmentId: EnvironmentId) {
+      return yield* registry
+        .run(environmentId, currentPrepared)
+        .pipe(Effect.orElseSucceed(() => Option.none<PreparedConnection>()));
     }),
     sessionGrants: Effect.fn("Environments.sessionGrants")(function* (
       environmentId: EnvironmentId,

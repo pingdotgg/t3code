@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
+  ReadAloudSettings,
   EnvironmentId,
   MessageId,
   ThreadId,
@@ -18,7 +19,7 @@ import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
-import { Quote } from "lucide";
+import { Quote, Volume2 } from "lucide";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
 import {
@@ -33,7 +34,11 @@ import {
 } from "../../lib/selectionActions.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button, LucideIcon } from "../../ui/index.ts";
+import { Button, LucideIcon, Toast } from "../../ui/index.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import { ReadAloud } from "../../services/ReadAloud.ts";
+import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
+import { AsyncResult } from "effect/reactivity";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
 const FIND_ACTIVE_HIGHLIGHT = "t3-thread-find-active";
@@ -309,7 +314,7 @@ export const WatchCiteSelection = Mount.makeStream(
         const viewport = node.parentElement;
         if (viewport === null) return;
         let args = initial;
-        const button = () => node.querySelector<HTMLButtonElement>("button");
+        const button = () => node.querySelector<HTMLElement>("[data-cite-selection]");
         const report = (next: CiteSelectionReport) => Queue.offerUnsafe(queue, next);
         // A selection can cross blocks with different clipping ancestors.
         const selectionVisible = (range: Range) => {
@@ -419,8 +424,8 @@ export const WatchCiteSelection = Mount.makeStream(
             event.isComposing ||
             event.defaultPrevented ||
             target === null ||
-            target.disabled ||
-            target.contains(event.target as Node)
+            target.querySelector("button:enabled") === null ||
+            (event.target instanceof Node && target.contains(event.target))
           ) {
             return;
           }
@@ -454,6 +459,8 @@ export const WatchCiteSelection = Mount.makeStream(
 const CiteSelectionMessage = UiSchema.TaggedEnum({
   Reported: { report: CiteSelectionReport },
   PressedCite: {},
+  PressedReadFromHere: {},
+  FinishedReadFromHere: { id: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedEscape: {},
 });
 
@@ -462,6 +469,46 @@ export const CiteSelectionEvents = UiSchema.TaggedEnum({
 });
 
 const CiteButton = Html.ref("CiteSelectionButton", "button");
+const ReadButton = Html.ref("ReadFromHereButton", "button");
+
+/**
+ * apps/web's "Read from here": reads a reply aloud from the start of the page's selection, then
+ * clears the selection, which also dismisses the toolbar.
+ */
+class ReadFromSelection extends Command.Service<ReadFromSelection>()(
+  "t3/thread/ReadFromSelection",
+  {
+    args: { id: Schema.String, markdown: Schema.String, settings: ReadAloudSettings },
+    success: CiteSelectionMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const { controller, highlight } = yield* ReadAloud;
+      return ({ id, markdown, settings }) =>
+        Effect.gen(function* () {
+          const selection = globalThis.getSelection?.() ?? null;
+          const range =
+            selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+          const from =
+            range === null
+              ? null
+              : highlight.sourceAt(id, markdown, range.startContainer, range.startOffset);
+          selection?.removeAllRanges();
+          yield* Effect.promise(() =>
+            from === null
+              ? controller.start(id, markdown, settings)
+              : controller.start(id, markdown, settings, from),
+          );
+          const state = controller.getSnapshot();
+          return CiteSelectionMessage.FinishedReadFromHere({
+            id,
+            error: state.id === id && state.status === "error" ? (state.error ?? null) : null,
+          });
+        });
+    }),
+  );
+}
 
 /** Clears the page's selection once it was cited, which also dismisses the button. */
 const ClearSelection = Command.make("t3/thread/ClearSelection", { args: {} }, () =>
@@ -477,7 +524,12 @@ const ClearSelection = Command.make("t3/thread/ClearSelection", { args: {} }, ()
  */
 export const CiteSelectionToolbar = Html.component({
   name: "CiteSelectionToolbar",
-  props: Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  props: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    /** The thread's finished replies by message id, which read aloud can read from here. */
+    readable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  }),
   model: Schema.Struct({
     shown: Schema.NullOr(
       Schema.Struct({ citation: AssistantCitation, x: Schema.Number, y: Schema.Number }),
@@ -486,85 +538,140 @@ export const CiteSelectionToolbar = Html.component({
   message: CiteSelectionMessage,
   events: CiteSelectionEvents,
   reads: { i18n: I18n },
+  queries: { settings: { query: LiveClientSettings, args: () => ({}) } },
   // A selection belongs to the page it was made on.
   restore: false,
-}).make({
-  init: () => ({ shown: null }),
-  update: {
-    Reported: ($, { report }) =>
-      CiteSelectionReport.match(report, {
-        Selected: (shown) => $.set({ shown }),
-        Cleared: () => ($.model.shown === null ? $ : $.set({ shown: null })),
-        RequestedFocus: () =>
-          $.run(HtmlCommand.focus(CiteButton, () => Component.noop, { preventScroll: true })),
-      }),
-    PressedCite: ($) => {
-      const shown = $.model.shown;
-      if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
-        return $;
-      }
-      return $.set({ shown: null })
-        .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
-        .run(ClearSelection.make());
-    },
-    PressedEscape: ($) => $.set({ shown: null }),
-  },
-  view: (h, model) => {
-    const m = messagesFor(h.reads.i18n.locale);
-    const shown = model.shown;
-    const tooLong =
-      shown !== null && shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
-    return h.div
-      .class("contents")
-      .onMount(
-        WatchCiteSelection({
-          environmentId: h.props.environmentId,
-          threadId: h.props.threadId,
-        }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
-      )
-      .children(
-        shown !== null &&
-          Button(h, {
-            size: "xs",
-            variant: "glass",
-            position: "fixed",
-            disabled: tooLong,
-            onPress: CiteSelectionMessage.PressedCite(),
-          })
-            .ref(CiteButton)
-            .attr("data-cite-selection", "")
-            .attr(
-              "aria-label",
-              tooLong
-                ? m(msg("Selection is too long to cite"))
-                : m(msg("Cite selection in composer")),
-            )
-            // Kept inside the window, as apps/web's measured clamp: the button moves back by
-            // however far its own box would cross the edge.
-            .style({
-              left: `${Math.max(8, shown.x)}px`,
-              top: `${Math.max(8, shown.y)}px`,
-              translate: `min(0px, calc(100vw - 8px - ${shown.x}px - 100%)) min(0px, calc(100vh - 8px - ${shown.y}px - 100%))`,
-            })
-            .class("z-50 max-w-[calc(100vw-1rem)]")
-            .on(
-              "keydown",
-              ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),
-              {
-                preventDefault: true,
-              },
-            )
-            .children(
-              LucideIcon(h, Quote, { size: 14 }).attr("aria-hidden", "true"),
-              h.span.children(
-                tooLong
-                  ? m(msg("Shorten selection"))
-                  : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
-              ),
+})
+  .make({
+    init: () => ({ shown: null }),
+    update: {
+      Reported: ($, { report }) =>
+        CiteSelectionReport.match(report, {
+          Selected: (shown) => $.set({ shown }),
+          Cleared: () => ($.model.shown === null ? $ : $.set({ shown: null })),
+          RequestedFocus: () => {
+            const shown = $.model.shown;
+            const citable =
+              shown !== null && shown.citation.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+            return $.run(
+              HtmlCommand.focus(citable ? CiteButton : ReadButton, () => Component.noop, {
+                preventScroll: true,
+              }),
+            );
+          },
+        }),
+      PressedCite: ($) => {
+        const shown = $.model.shown;
+        if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+          return $;
+        }
+        return $.set({ shown: null })
+          .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
+          .run(ClearSelection.make());
+      },
+      PressedReadFromHere: ($) => {
+        const shown = $.model.shown;
+        const settings = readAloudSettingsOf($.queries.settings);
+        const markdown = shown === null ? undefined : $.props.readable?.[shown.citation.messageId];
+        if (shown === null || settings === null || markdown === undefined) return $;
+        return $.set({ shown: null }).run(
+          ReadFromSelection.make({
+            id: readAloudId(
+              `${$.props.environmentId}:${$.props.threadId}`,
+              shown.citation.messageId,
             ),
-      );
-  },
-});
+            markdown,
+            settings,
+          }),
+        );
+      },
+      FinishedReadFromHere: ($, { id, error }) =>
+        error === null
+          ? $
+          : $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
+      PressedEscape: ($) => $.set({ shown: null }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const shown = model.shown;
+      const tooLong =
+        shown !== null && shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+      const settings = readAloudSettingsOf(h.queries.settings);
+      // Read aloud reads only finished replies, as the reply's own button does.
+      const readable =
+        shown !== null &&
+        settings !== null &&
+        settings.provider !== "off" &&
+        h.props.readable?.[shown.citation.messageId] !== undefined;
+      return h.div
+        .class("contents")
+        .onMount(
+          WatchCiteSelection({
+            environmentId: h.props.environmentId,
+            threadId: h.props.threadId,
+          }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
+        )
+        .children(
+          shown !== null &&
+            h.div
+              .attr("role", "toolbar")
+              .attr("aria-label", m(msg("Selection actions")))
+              .attr("data-cite-selection", "")
+              // Kept inside the window, as apps/web's measured clamp: the toolbar moves back by
+              // however far its own box would cross the edge.
+              .style({
+                left: `${Math.max(8, shown.x)}px`,
+                top: `${Math.max(8, shown.y)}px`,
+                translate: `min(0px, calc(100vw - 8px - ${shown.x}px - 100%)) min(0px, calc(100vh - 8px - ${shown.y}px - 100%))`,
+              })
+              .class("fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1")
+              .on(
+                "keydown",
+                ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),
+                { preventDefault: true },
+              )
+              .children(
+                Button(h, {
+                  size: "xs",
+                  variant: "glass",
+                  disabled: tooLong,
+                  onPress: CiteSelectionMessage.PressedCite(),
+                })
+                  .ref(CiteButton)
+                  .attr(
+                    "aria-label",
+                    tooLong
+                      ? m(msg("Selection is too long to cite"))
+                      : m(msg("Cite selection in composer")),
+                  )
+                  .children(
+                    LucideIcon(h, Quote, { size: 14 }).attr("aria-hidden", "true"),
+                    h.span.children(
+                      tooLong
+                        ? m(msg("Shorten selection"))
+                        : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
+                    ),
+                  ),
+                readable &&
+                  Button(h, {
+                    size: "xs",
+                    variant: "glass",
+                    onPress: CiteSelectionMessage.PressedReadFromHere(),
+                  })
+                    .ref(ReadButton)
+                    .children(
+                      LucideIcon(h, Volume2, { size: 14 }).attr("aria-hidden", "true"),
+                      h.span.children(m(msg("Read from here"))),
+                    ),
+              ),
+        );
+    },
+  })
+  .pipe(Component.provide([LiveClientSettings.layer, ReadFromSelection.layer]));
+
+const readAloudSettingsOf = (
+  settings: AsyncResult.AsyncResult<{ readonly readAloud: ReadAloudSettings }, unknown>,
+) => (AsyncResult.isSuccess(settings) ? settings.value.readAloud : null);
 
 const CITATION_HIGHLIGHT = "t3-assistant-citation";
 const CITATION_HIGHLIGHT_MS = 3000;

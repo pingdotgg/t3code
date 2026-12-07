@@ -12,6 +12,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { readableReplies } from "./thread/ReadAloud.ts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   formatAssistantCitationHref,
@@ -3341,6 +3342,7 @@ const ThreadViewBase = Html.component({
                             props: {
                               environmentId: h.props.environmentId,
                               threadId: h.props.threadId,
+                              readable: readableReplies(snapshot?.rows ?? []),
                             },
                             onEmit: ({ citation }) =>
                               ThreadViewMessage.CitedSelection({ citation }),

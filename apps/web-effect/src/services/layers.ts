@@ -20,6 +20,7 @@ import * as ServerConfig from "./ServerConfig.ts";
 import * as LinkedThreadsApi from "./LinkedThreadsApi.ts";
 import * as LinkedThreadViews from "./LinkedThreadViews.ts";
 import * as LinkedEnvironments from "./LinkedEnvironments.ts";
+import * as ReadAloud from "./ReadAloud.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as T3Connect from "./T3Connect.ts";
 import * as T3Server from "./T3Server.ts";
@@ -56,6 +57,7 @@ export const layer = Layer.mergeAll(
   SourceControlAcrossEnvironments.layer.pipe(Layer.provide(SourceControlApi.layer)),
   WorkflowsApi.layer,
   OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
+  ReadAloud.layer.pipe(Layer.provide(settingsCore)),
   DeviceApi.layer,
   LinkedThreadsApi.layer,
   LinkedThreadViews.layer,

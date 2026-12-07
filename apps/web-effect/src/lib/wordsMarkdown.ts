@@ -164,6 +164,36 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
+const speechMathCache = new Map<string, ReadonlyArray<{ start: number; end: number }>>();
+
+/**
+ * Marks each rendered formula with its markdown range, which read aloud tints while it says the
+ * formula, as apps/web's wordsHast `data-math-start`. Words' formulas are the only SVGs it draws.
+ */
+function tagSpeechMath(node: HTMLElement, markdown: string) {
+  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(markdown)) return;
+  const formulas = [...node.querySelectorAll<SVGElement>("svg")].filter(
+    (svg) => !svg.parentElement?.closest("svg"),
+  );
+  if (formulas.length === 0) return;
+  let ranges = speechMathCache.get(markdown);
+  if (ranges === undefined) {
+    ranges = markdownMathRanges(markdown);
+    if (speechMathCache.size >= MAX_RENDERED_CACHE) {
+      const oldest = speechMathCache.keys().next().value;
+      if (oldest !== undefined) speechMathCache.delete(oldest);
+    }
+    speechMathCache.set(markdown, ranges);
+  }
+  if (ranges.length !== formulas.length) return;
+  formulas.forEach((svg, index) => {
+    const range = ranges[index];
+    if (range === undefined) return;
+    svg.dataset.speechMathStart = String(range.start);
+    svg.dataset.speechMathEnd = String(range.end);
+  });
+}
+
 // A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
 const renderedHtmlCache = new Map<string, string>();
 const MAX_RENDERED_CACHE = 300;
@@ -1312,6 +1342,7 @@ function renderMarkdown(
     );
     node.replaceChildren(template.content);
     autolink(node, absoluteFilePathLinks);
+    if (input.userMessage !== true) tagSpeechMath(node, input.markdown);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
     // Ahead of file chips, which would read a citation's path as a file.
