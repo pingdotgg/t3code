@@ -673,6 +673,38 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 2);
     }),
   );
+
+  it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
+    Effect.gen(function* () {
+      let rateLimited = true;
+      const { relay, publications } = yield* makeTestRelay({
+        respond: () =>
+          rateLimited
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status: 429 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = false;
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>

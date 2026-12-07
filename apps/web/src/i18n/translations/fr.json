@@ -24163,5 +24163,9 @@
         "other": ["Importer ", ["count"], " projets et leurs fils"]
       }
     ]
-  ]
+  ],
+  "b6b373dd217d8ca9": "Demander en discussion annexe",
+  "00599d4c3d46849e": "Rechercher dans le fichier",
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement."
 }
