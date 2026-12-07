@@ -1157,6 +1157,8 @@ const make = Effect.gen(function* () {
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
+    // Work counts from the run that answers, so sends queued after it are left out.
+    let anchorOrdinal = selectedRun.ordinal;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const found = runs.find((candidate) => candidate.id === targetRunId);
       if (found === undefined) {
@@ -1172,6 +1174,7 @@ const make = Effect.gen(function* () {
             ? (latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal)) ??
               found)
             : found;
+      if (current.id === steeredIntoRunId) anchorOrdinal = current.ordinal;
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
       const pending =
@@ -1195,7 +1198,7 @@ const make = Effect.gen(function* () {
       // counts when it continues a counted run or received a counted run's task results; one a
       // send or another run's results started does not. Notification wakes name no run and count.
       const laterRuns = all.runs
-        .filter((run) => input.runId !== undefined && run.ordinal > selectedRun.ordinal)
+        .filter((run) => input.runId !== undefined && run.ordinal > anchorOrdinal)
         .toSorted((a, b) => a.ordinal - b.ordinal);
       const laterMessages =
         laterRuns.length === 0

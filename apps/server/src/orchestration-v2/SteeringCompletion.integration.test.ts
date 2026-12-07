@@ -3347,6 +3347,14 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
         createdBy: "agent",
         creationSource: "mcp",
       } as const;
+      if (mode === "queue") {
+        yield* threadManagement.sendToThread({
+          ...input,
+          commandId: CommandId.make("unrelated"),
+          messageId: MessageId.make("message:unrelated"),
+          text: "Then tidy the changelog",
+        });
+      }
       const accepted = yield* threadManagement.sendToThread(input);
       assert.equal(accepted.delivery, mode === "queue" ? "queued" : "steered");
       const active = started[0]!;
@@ -3392,7 +3400,7 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       yield* worker.drain();
 
       if (mode === "queue") {
-        assert.lengthOf(started, 1);
+        assert.lengthOf(started, 2);
         assert.lengthOf(steered, 1);
         const waited = yield* threadManagement.waitForThread({
           projectId: input.projectId,
@@ -3402,6 +3410,8 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
           untilDelegatedWorkSettled: true,
         });
         assert.equal(waited.run?.status, "completed");
+        assert.equal(waited.timedOut, false);
+        assert.equal(waited.run?.id, active.runId);
         return;
       }
 
