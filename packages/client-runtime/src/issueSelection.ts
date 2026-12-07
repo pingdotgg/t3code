@@ -73,7 +73,7 @@ export function issueLabelsAfterPicks(
   return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
 }
 
-export const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
+const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
   detail.assignees.some((actor) => actor.login.toLowerCase() === candidate.login.toLowerCase());
 
 const pickedOther = (draft: SelectionDraft<IssueAssigneeCandidate>, id: string) =>
