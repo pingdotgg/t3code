@@ -136,6 +136,7 @@ import type { QueuedAttachmentUploadStates } from "@t3tools/client-runtime/state
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import * as SnapShots from "../services/desktop/SnapShots.ts";
+import { soundCaptures } from "./desktop/snapshot/snapShotSound.ts";
 import { type PreviewFileDelivery, PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
@@ -3696,6 +3697,7 @@ const snapShotMessages = Stream.unwrap(
         mode === "off"
           ? Stream.empty
           : snapShots.arrivals.pipe(
+              soundCaptures,
               Stream.filter(
                 (arrival) =>
                   arrival._tag !== "Started" ||
