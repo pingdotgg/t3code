@@ -988,7 +988,8 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
           mode,
           steps,
           "scroll-long",
-          "wheel-up",
+          // Names the distance, so results from before the gesture was checked do not compare.
+          `wheel-up-${SCROLL_DISTANCE_PX}px`,
           async () => {
             for (let tick = 0; tick < SCROLL_WHEEL_TICKS; tick++) {
               await h.page.mouse.wheel(0, -SCROLL_WHEEL_PX);

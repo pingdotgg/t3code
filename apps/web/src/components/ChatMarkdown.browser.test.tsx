@@ -219,8 +219,12 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
   ).toBe("STRONG");
   expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
+  // The read-aloud ::highlight rules match only under this marker.
+  const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
+  expect(marked()).toBe(true);
   readAloudController.stop();
   await reading;
+  expect(marked()).toBe(false);
   expect(painted("t3-read-aloud-word")).toEqual([]);
   expect(painted("t3-read-aloud-block")).toEqual([]);
 });
