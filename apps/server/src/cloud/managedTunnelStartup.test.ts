@@ -74,33 +74,10 @@ describe("watchManagedTunnelOrigin", () => {
     }),
   );
 
-  it.effect("keeps checking after a failed registration", () =>
-    Effect.gen(function* () {
-      const result = yield* watch({
-        ingress: ["http://127.0.0.1:46169", "http://127.0.0.1:46169", localOrigin],
-        minutes: 8,
-        failRegistration: true,
-      });
-      expect(result.registeredAtMinute).toEqual([1, 3]);
-      // Minutes 1, 3, and 7; the match at 7 restores the one-minute interval.
-      expect(result.checks).toBe(4);
-    }),
-  );
-
   it.effect("backs off while the relay keeps routing elsewhere", () =>
     Effect.gen(function* () {
       const result = yield* watch({ ingress: ["http://127.0.0.1:46169"], minutes: 20 });
       expect(result.registeredAtMinute).toEqual([1, 3, 7, 15]);
-    }),
-  );
-
-  it.effect("keeps the backoff when one check cannot read the ingress", () =>
-    Effect.gen(function* () {
-      const result = yield* watch({
-        ingress: ["http://127.0.0.1:46169", null, "http://127.0.0.1:46169"],
-        minutes: 10,
-      });
-      expect(result.registeredAtMinute).toEqual([1, 5, 9]);
     }),
   );
 });

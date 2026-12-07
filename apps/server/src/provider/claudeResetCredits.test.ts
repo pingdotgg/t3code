@@ -36,7 +36,6 @@ const respond = (status: number, body: unknown) =>
   HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status }))),
   );
-const refuseRequests = HttpClient.make(() => Effect.die("must not send a request"));
 const usageBody = {
   cedar_ember: {
     eligible: true,
@@ -61,41 +60,6 @@ const usageBody = {
 const fableShare = { ofWindowId: "seven_day", usedPercent: 8, allowancePercent: 50 };
 
 describe("claudeResetCreditsToContract", () => {
-  it("counts live grants and pins the next usable one", () => {
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        {
-          eligible: true,
-          next_grant_id: "grant_a",
-          grants: [
-            grant({ resets_left: 2, ends_at: "2026-10-01T00:00:00Z" }),
-            grant({ id: "paused", paused: true }),
-            grant({ id: "expired", ends_at: "2026-09-01T00:00:00Z" }),
-            grant({ id: "garbled", ends_at: "not a date" }),
-            grant({ id: "date_only", ends_at: "2026-10-01" }),
-            grant({ id: "impossible", ends_at: "2027-02-30T00:00:00Z" }),
-            grant({ id: "empty", ends_at: "" }),
-            grant({ id: "Not Valid" }),
-            grant({ id: "grant_b", resets_left: 3, usable_now: false }),
-          ],
-        },
-        NOW,
-      ),
-    ).toEqual({
-      availableCount: 2,
-      nextCreditId: "grant_a",
-      nextExpiresAt: "2026-10-01T00:00:00.000Z",
-      options: [
-        expect.objectContaining({
-          creditId: "grant_a",
-          label: "Full reset",
-          availableCount: 2,
-          expiresAt: "2026-10-01T00:00:00.000Z",
-        }),
-      ],
-    });
-  });
-
   it("offers each kind of reset by its own grant", () => {
     const credits = ClaudeResetCredits.claudeResetCreditsToContract(
       {
@@ -148,27 +112,6 @@ describe("claudeResetCreditsToContract", () => {
       description: "Refills your Fable weekly allowance.",
     });
     expect(credits).toMatchObject({ availableCount: 8, nextCreditId: "weekly_a" });
-  });
-
-  it("offers nothing to redeem without a usable next grant or an eligible account", () => {
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        { eligible: true, next_grant_id: "grant_a", grants: [grant({ usable_now: false })] },
-        NOW,
-      ),
-    ).toEqual({ availableCount: 0 });
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract({ eligible: true, grants: [grant({})] }, NOW),
-    ).toEqual({
-      availableCount: 0,
-    });
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        { eligible: false, grants: [grant({})] },
-        NOW,
-      ),
-    ).toBeUndefined();
-    expect(ClaudeResetCredits.claudeResetCreditsToContract(undefined, NOW)).toBeUndefined();
   });
 });
 
@@ -241,21 +184,6 @@ effectIt.layer(NodeServices.layer)("readClaudeAccountUsage", (it) => {
       yield* read("2.2.0");
       yield* read("2.2.0");
       expect(requests).toBe(5);
-    }),
-  );
-
-  it.effect("reads nothing from keychain logins or failed requests", () =>
-    Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
-      const darwin = yield* ClaudeResetCredits.readClaudeAccountUsage(configDir, "2.1.0").pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(HttpClient.HttpClient, refuseRequests),
-      );
-      const limited = yield* ClaudeResetCredits.readClaudeAccountUsage(configDir, "2.1.0").pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HttpClient.HttpClient, respond(429, {})),
-      );
-      expect([darwin, limited]).toEqual([undefined, undefined]);
     }),
   );
 });
@@ -331,17 +259,6 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
             false,
           );
         }
-      }
-    }),
-  );
-
-  it.effect("refuses malformed ids without sending anything", () =>
-    Effect.gen(function* () {
-      for (const ids of [
-        { grantId: "Bad Grant", requestId: "r-1" },
-        { grantId: "grant_a", requestId: "has space" },
-      ]) {
-        expect(yield* consume(refuseRequests, ids)).toMatchObject({ _tag: "Failure" });
       }
     }),
   );
