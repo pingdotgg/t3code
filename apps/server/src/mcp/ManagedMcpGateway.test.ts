@@ -116,7 +116,7 @@ describe("ManagedMcpGateway", () => {
           .updateSettings({ managedMcpServers })
           .pipe(Effect.flatMap((next) => Queue.offer(changes, next)));
       const client = yield* McpTest.makeClient(
-        Layer.mergeAll(layerManagedMcp, layerToolSearch, layerCaller),
+        Layer.merge(layerManagedMcp, layerToolSearch).pipe(Layer.provide(layerCaller)),
         {
           protocols: [McpProtocol.v2025_06_18],
         },
