@@ -60,7 +60,8 @@ import {
 import {
   CheckOutPullRequest,
   CheckPullRequestHead,
-  GetPullRequest,
+  GetPullRequestActivity,
+  GetPullRequestDetail,
   GetPullRequestLinkedThreads,
   GetPullRequestStack,
   GetReviewGuidesEnabled,
@@ -138,13 +139,26 @@ type Result<Q extends { readonly success: { readonly Type: unknown } }> = AsyncR
 
 /** The panel's query results, as `update` and `view` both see them. */
 interface DetailResults {
-  readonly detail: Result<typeof GetPullRequest>;
+  readonly detail: Result<typeof GetPullRequestDetail>;
+  readonly activity: Result<typeof GetPullRequestActivity>;
   readonly stack: Result<typeof GetPullRequestStack>;
   readonly linked: Result<typeof GetPullRequestLinkedThreads>;
   readonly guides: Result<typeof GetReviewGuidesEnabled>;
 }
 
-const readOf = (queries: DetailResults) => Option.getOrNull(AsyncResult.value(queries.detail));
+/** The detail, with the activity once it arrives; a failed activity read says why. */
+const readOf = (queries: DetailResults) => {
+  const detail = Option.getOrNull(AsyncResult.value(queries.detail));
+  if (detail === null) return null;
+  return {
+    detail,
+    activity: Option.getOrNull(AsyncResult.value(queries.activity)),
+    activityError: Option.match(AsyncResult.error(queries.activity), {
+      onNone: () => null,
+      onSome: SourceControlApi.describeSourceControlError,
+    }),
+  };
+};
 
 /**
  * The reads joined, once each has answered, as apps/web paints them together. A failed stack,
@@ -191,20 +205,13 @@ const stackToastId = (reference: { readonly repository: string; readonly number:
   `pr-stack:${reference.repository}#${reference.number}`;
 
 const hostLabelOf = (
-  result: AsyncResult.AsyncResult<
-    { readonly detail: { readonly provider: SourceControlProviderKind } },
-    unknown
-  >,
+  result: AsyncResult.AsyncResult<{ readonly provider: SourceControlProviderKind }, unknown>,
 ) =>
-  sourceControlClients.get(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined)
-    .label;
+  sourceControlClients.get(AsyncResult.isSuccess(result) ? result.value.provider : undefined).label;
 
 const termOfDetail = (
-  result: AsyncResult.AsyncResult<
-    { readonly detail: { readonly provider: SourceControlProviderKind } },
-    unknown
-  >,
-) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined);
+  result: AsyncResult.AsyncResult<{ readonly provider: SourceControlProviderKind }, unknown>,
+) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.provider : undefined);
 
 export const PullRequestDetailPanel = Html.component({
   name: "PullRequestDetailPanel",
@@ -215,10 +222,15 @@ export const PullRequestDetailPanel = Html.component({
   reads: { i18n: I18n },
   queries: {
     detail: {
-      query: GetPullRequest,
+      query: GetPullRequestDetail,
       args: ({ props }) => ({ reference: props.reference }),
       // What arrived goes up to the list, and a Check out picked while it loaded runs.
       onChange: (result) => (result.waiting ? undefined : Msg.ReceivedPullRequestDetail()),
+    },
+    // Every tab but Guide shows it, and the panel opens on Summary, as apps/web's mounted tabs.
+    activity: {
+      query: GetPullRequestActivity,
+      args: ({ props }) => ({ reference: props.reference }),
     },
     stack: { query: GetPullRequestStack, args: ({ props }) => ({ reference: props.reference }) },
     linked: {
@@ -335,7 +347,7 @@ export const PullRequestDetailPanel = Html.component({
         if (!AsyncResult.isSuccess(result)) {
           return queued === null ? $ : $.evolve({ queuedCheckout: null, pending: null });
         }
-        const { detail } = result.value;
+        const detail = result.value;
         const step = $.evolve({ queuedCheckout: null }).emit(
           Events.Changed({ state: detail.state, isDraft: detail.isDraft, title: detail.title }),
         );

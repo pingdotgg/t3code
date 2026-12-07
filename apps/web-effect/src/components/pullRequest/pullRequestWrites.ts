@@ -98,12 +98,11 @@ export interface PullRequestLoaded {
   readonly stackFailed: boolean;
 }
 
+/** A refresh signal's read: the detail, and the activity unless that read failed. */
 const PullRequestHostRead = Schema.Struct({
   detail: PullRequestDetail,
   activity: Schema.NullOr(PullRequestActivity),
-  activityError: Schema.NullOr(Schema.String),
 });
-type PullRequestHostRead = typeof PullRequestHostRead.Type;
 
 export const PullRequestDataCases = {
   /** A refresh signal's read: stored unless the head moved under the reader. */
@@ -133,41 +132,46 @@ export type PullRequestDataMessage = typeof PullRequestDataMessage.Type;
 /** Everything the panel reads for one pull request, so a refresh or a write re-reads it all. */
 export const PullRequestDetailTag = Query.Tag("pullRequests/detail");
 
-const readPullRequest = (
-  api: SourceControlApi.SourceControlApi["Service"],
-  reference: PullRequestRefArgs,
-): Effect.Effect<PullRequestHostRead, SourceControlApi.SourceControlError> => {
-  const ref = toPullRequestRef(reference);
-  return Effect.all(
-    [api.pullRequestDetail(ref), api.pullRequestActivity(ref).pipe(Effect.result)],
-    { concurrency: "unbounded" },
-  ).pipe(
-    Effect.map(([detail, activity]) => ({
-      detail,
-      activity: activity._tag === "Success" ? activity.success : null,
-      activityError:
-        activity._tag === "Failure"
-          ? SourceControlApi.describeSourceControlError(activity.failure)
-          : null,
-    })),
-  );
-};
-
 /**
- * apps/web's detail and activity reads: what a row's panel paints from, so a reopened pull
- * request or one the pointer rested on shows without asking the host again.
+ * apps/web's detail read: what a row's panel paints from, so a reopened pull request or one the
+ * pointer rested on shows without asking the host again.
  */
-export class GetPullRequest extends Query.Service<GetPullRequest>()("pullRequests/GetPullRequest", {
-  args: { reference: PullRequestRefArgs },
-  success: PullRequestHostRead,
-  error: SourceControlApi.SourceControlError,
-  staleTime: "1 minute",
-  tags: [PullRequestDetailTag],
-}) {
+export class GetPullRequestDetail extends Query.Service<GetPullRequestDetail>()(
+  "pullRequests/GetPullRequestDetail",
+  {
+    args: { reference: PullRequestRefArgs },
+    success: PullRequestDetail,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "1 minute",
+    tags: [PullRequestDetailTag],
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference }) => readPullRequest(api, reference);
+      return ({ reference }) => api.pullRequestDetail(toPullRequestRef(reference));
+    }),
+  );
+}
+
+/**
+ * apps/web's activity read: comments, review threads and commits, a larger payload than the
+ * detail, read only by the tabs that show it.
+ */
+export class GetPullRequestActivity extends Query.Service<GetPullRequestActivity>()(
+  "pullRequests/GetPullRequestActivity",
+  {
+    args: { reference: PullRequestRefArgs },
+    success: PullRequestActivity,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "1 minute",
+    tags: [PullRequestDetailTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference }) => api.pullRequestActivity(toPullRequestRef(reference));
     }),
   );
 }
@@ -236,7 +240,8 @@ export class GetReviewGuidesEnabled extends Query.Service<GetReviewGuidesEnabled
 
 /** The panel's reads, which its component provides. */
 export const pullRequestDetailQueries = Layer.mergeAll(
-  GetPullRequest.layer,
+  GetPullRequestDetail.layer,
+  GetPullRequestActivity.layer,
   GetPullRequestStack.layer,
   GetPullRequestLinkedThreads.layer,
   GetReviewGuidesEnabled.layer,
@@ -244,7 +249,7 @@ export const pullRequestDetailQueries = Layer.mergeAll(
 
 /**
  * Starts the panel's reads once the pointer or focus has rested on a row, as apps/web does: the
- * host's detail and activity, and the server's guide setting. The stack waits for the click.
+ * host's detail and the server's guide setting. The activity and the stack wait for the click.
  */
 export class PrefetchPullRequest extends Command.Service<PrefetchPullRequest>()(
   "pullRequests/PrefetchPullRequest",
@@ -256,18 +261,18 @@ export class PrefetchPullRequest extends Command.Service<PrefetchPullRequest>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const context = yield* Effect.context<GetPullRequest | GetReviewGuidesEnabled>();
+      const context = yield* Effect.context<GetPullRequestDetail | GetReviewGuidesEnabled>();
       return ({ reference }) =>
         reference === null
           ? Effect.succeed(Component.noop)
           : Effect.sleep("150 millis").pipe(
-              Effect.andThen(GetPullRequest.prefetch({ reference })),
+              Effect.andThen(GetPullRequestDetail.prefetch({ reference })),
               Effect.andThen(GetReviewGuidesEnabled.prefetch(projectOf(reference))),
               Effect.provide(context),
               Effect.as(Component.noop),
             );
     }),
-  ).pipe(Layer.provide(Layer.mergeAll(GetPullRequest.layer, GetReviewGuidesEnabled.layer)));
+  ).pipe(Layer.provide(Layer.mergeAll(GetPullRequestDetail.layer, GetReviewGuidesEnabled.layer)));
 }
 
 /**
@@ -314,7 +319,12 @@ export class CheckPullRequestHead extends Command.Service<CheckPullRequestHead>(
       !Component.isNoop(message) &&
       message._tag === "CheckedPullRequestHead" &&
       !message.headChanged
-        ? [GetPullRequest.set({ reference }, message.read)]
+        ? [
+            GetPullRequestDetail.set({ reference }, message.read.detail),
+            ...(message.read.activity === null
+              ? []
+              : [GetPullRequestActivity.set({ reference }, message.read.activity)]),
+          ]
         : [],
   },
 ) {
@@ -322,7 +332,16 @@ export class CheckPullRequestHead extends Command.Service<CheckPullRequestHead>(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
       return ({ reference, shownHeadSha }) =>
-        readPullRequest(api, reference).pipe(
+        Effect.all(
+          [
+            api.pullRequestDetail(toPullRequestRef(reference)),
+            api
+              .pullRequestActivity(toPullRequestRef(reference))
+              .pipe(Effect.orElseSucceed(() => null)),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.map(([detail, activity]) => ({ detail, activity })),
           Effect.map((read) => ({
             read,
             headChanged:
