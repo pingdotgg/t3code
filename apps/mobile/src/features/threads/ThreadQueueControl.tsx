@@ -41,7 +41,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  getQueuedRunEdit,
+  useQueuedRunEdit,
+} from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -148,6 +152,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  // Best effort: a server without edit holds keeps the old behavior.
+  const holdForEdit = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
+    label: "hold queued message for edit",
+    reportFailure: false,
+  });
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
@@ -177,6 +186,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
+      const previous = getQueuedRunEdit(threadKey);
+      if (previous !== null && previous.runId !== runId) {
+        void holdForEdit({
+          ...target,
+          input: { threadId: target.threadId, runId: previous.runId, held: false },
+        });
+      }
+      void holdForEdit({ ...target, input: { threadId: target.threadId, runId, held: true } });
       beginQueuedRunEdit(
         threadKey,
         {
@@ -379,6 +396,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`}
+                      </Text>
+                    ) : run.editHeld === true ? (
+                      // Held by an edit open elsewhere or lost to a restart; Edit then Cancel releases it.
+                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-foreground-muted">
+                        {gt({
+                          context: "status badge on a queued message another edit holds back",
+                        })`Held for editing`}
                       </Text>
                     ) : null}
                   </Pressable>

@@ -753,6 +753,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queue.resume":
     case "queued-run.reorder":
     case "queued-run.cancel":
+    case "queued-run.edit-hold":
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
@@ -1138,7 +1139,9 @@ function worktreeSetupPending(
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+  const next = queuedRunsInDeliveryOrder(projection).find((run) => run.queueHeld !== true);
+  // A message being edited keeps its place: nothing behind it may start first.
+  return next?.editHeld === true ? undefined : next;
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -13538,6 +13541,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchQueuedRunEditHold = Effect.fn("Orchestrator.dispatchQueuedRunEditHold")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit-hold" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queuedRun = runs.find((candidate) => candidate.id === command.runId);
+    if (queuedRun === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} is not queued.`,
+      });
+    }
+    if ((queuedRun.editHeld === true) === command.held) return;
+    const { editHeld: _, ...released } = queuedRun;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "run.updated",
+      threadId: command.threadId,
+      runId: queuedRun.id,
+      ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+      providerInstanceId: queuedRun.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: command.held ? { ...queuedRun, editHeld: true } : released,
+    });
+  });
+
   const dispatchQueuedRunEdit = Effect.fn("Orchestrator.dispatchQueuedRunEdit")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -13616,10 +13650,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    // Saving ends the edit, so it releases the edit's hold.
+    const { editHeld: _editHeld, ...releasedRun } = queuedRun;
     let updatedRun =
       command.modelSelection === undefined
-        ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        ? queuedRun.editHeld === undefined
+          ? queuedRun
+          : releasedRun
+        : { ...releasedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({
@@ -17700,6 +17738,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queued-run.cancel":
         yield* dispatchQueuedRunCancel(command, events);
         break;
+      case "queued-run.edit-hold":
+        yield* dispatchQueuedRunEditHold(command, events);
+        break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
         break;
@@ -18116,6 +18157,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+      // The queue may have reached a message while it was held for editing.
+      (command.type === "queued-run.edit-hold" && !command.held) ||
+      command.type === "queued-run.edit" ||
+      (command.type === "queued-run.cancel" &&
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.runId === command.runId &&
+            event.payload.editHeld === true,
+        )) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
@@ -18519,7 +18570,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (run === undefined) return;
             const pending = projection.runs
               .filter(
-                (queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id,
+                (queued) =>
+                  queued.status === "queued" &&
+                  queued.steerWhenReadyRunId === run.id &&
+                  queued.editHeld !== true,
               )
               .toSorted(
                 (left, right) =>

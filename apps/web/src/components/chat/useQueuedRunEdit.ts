@@ -238,6 +238,14 @@ export function useQueuedRunEdit(input: {
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  // Best effort: a server without edit holds keeps the old behavior, and a run that left the
+  // queue meanwhile ends the edit through its exit watch.
+  const holdQueuedRun = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
+    reportFailure: false,
+  });
+  const setEditHold = (threadId: ThreadId, runId: RunId, held: boolean) => {
+    void holdQueuedRun({ environmentId, input: { threadId, runId, held } });
+  };
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -309,7 +317,11 @@ export function useQueuedRunEdit(input: {
 
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
     if (activeThreadId === null) return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    if (editing !== null && editing.runId !== request.runId) {
+      clearEditDraft(editing.runId);
+      setEditHold(editing.threadId, editing.runId, false);
+    }
+    setEditHold(activeThreadId, request.runId, true);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
@@ -416,6 +428,7 @@ export function useQueuedRunEdit(input: {
     if (editing === null) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
+    setEditHold(editing.threadId, editing.runId, false);
     focusComposerSoon();
   });
   /** Cancels the queued run of an edit already written to the stash. */

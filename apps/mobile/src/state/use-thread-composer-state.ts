@@ -263,6 +263,10 @@ export function useThreadComposerState(input: {
     label: "edit queued message",
     reportFailure: false,
   });
+  const holdQueuedRunForEdit = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
+    label: "hold queued message for edit",
+    reportFailure: false,
+  });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
@@ -502,8 +506,15 @@ export function useThreadComposerState(input: {
     : null;
 
   const cancelQueuedRunEdit = () => {
-    if (selectedThreadKey === null || savingQueuedEditRef.current) return;
+    const thread = selectedThreadShell;
+    if (!thread || selectedThreadKey === null || savingQueuedEditRef.current) return;
+    const edit = getQueuedRunEdit(selectedThreadKey);
     endQueuedRunEdit(selectedThreadKey);
+    if (edit === null) return;
+    void holdQueuedRunForEdit({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, runId: edit.runId, held: false },
+    });
   };
 
   const onRemoveQueuedEditAttachment = (attachmentId: string) => {

@@ -38,6 +38,7 @@ import {
   createThread,
   deleteThread,
   editQueuedRun,
+  holdQueuedRunForEdit,
   interruptThreadTurn,
   forkSideChat,
   forkThreadFromRun,
@@ -532,6 +533,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     editQueuedRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:edit-queued-run",
       execute: editQueuedRun,
+      scheduler,
+      concurrency,
+    }),
+    holdQueuedRunForEdit: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:hold-queued-run-for-edit",
+      execute: holdQueuedRunForEdit,
       scheduler,
       concurrency,
     }),

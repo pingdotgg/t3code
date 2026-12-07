@@ -10102,6 +10102,93 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a queued message held for editing waits for its save, then runs the edit", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("runtime-layer-queued-edit-hold");
+      const command = (key: string) => CommandId.make(`${threadId}:${key}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: command("create"),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Hold queued work for editing",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: `/tmp/${threadId}`,
+      });
+      for (const [key, type] of [
+        ["active", "start_immediately"],
+        ["queued", "queue_after_active"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: command(key),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${key}`),
+          text: `${key} text`,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type },
+        });
+      }
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const active = initial.runs.find((run) => run.status !== "queued")!;
+      const queued = initial.runs.find((run) => run.status === "queued")!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: command("hold"),
+        threadId,
+        runId: queued.id,
+        held: true,
+      });
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:active-completed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: { ...active, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      // Resume runs the queue before it returns, whether or not the run-end reaction has.
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: command("resume"),
+        threadId,
+      });
+      const held = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(held.runs.find((run) => run.id === queued.id)?.status, "queued");
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: command("save"),
+        threadId,
+        runId: queued.id,
+        text: "edited text",
+      });
+      const saved = yield* orchestrator.getThreadProjection(threadId);
+      const started = saved.runs.find((run) => run.id === queued.id);
+      assert.notEqual(started?.status, "queued");
+      assert.isUndefined(started?.editHeld);
+      assert.equal(
+        saved.messages.find((message) => message.id === queued.userMessageId)?.text,
+        "edited text",
+      );
+    }),
+  );
+
   it.effect("edits and removes queued runs", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -178,8 +178,19 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
-/** Opens a queued message in the composer; the edit ends by itself if the run starts. */
+// Best effort: a server without edit holds keeps the old behavior.
+function setEditHold(ref: ThreadRef, runId: RunId, held: boolean) {
+  void runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedRunForEdit, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runId, held },
+  });
+}
+
+/** Opens a queued message in the composer; the server holds it until the edit ends. */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+  const previous = queuedRunEdits.get(threadKey(ref));
+  if (previous !== null && previous.runId !== edit.runId) setEditHold(ref, previous.runId, false);
+  setEditHold(ref, edit.runId, true);
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
@@ -194,7 +205,9 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 export function endQueuedRunEdit(ref: ThreadRef) {
+  const edit = queuedRunEdits.get(threadKey(ref));
   queuedRunEdits.end(threadKey(ref));
+  if (edit !== null) setEditHold(ref, edit.runId, false);
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */

@@ -232,6 +232,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       msg({ context: "status badge on the queued message being edited" })`Editing`,
                     ).toLocaleUpperCase()}
                   </Text>
+                ) : run.editHeld === true ? (
+                  <Text fontSize={11} color={theme.muted}>
+                    {m(
+                      msg({
+                        context: "status badge on a queued message another edit holds back",
+                      })`Held for editing`,
+                    ).toLocaleUpperCase()}
+                  </Text>
                 ) : null}
                 <MenuOverlay
                   accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
