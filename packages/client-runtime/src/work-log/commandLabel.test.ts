@@ -15,6 +15,11 @@ describe("commandProgramName", () => {
     ['powershell -NoP -exec bypass -c "git status"', "git"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    // cmd keeps the quotes around a spaced executable path, or has its outer pair stripped
+    ['cmd /c "C:\\Program Files\\nodejs\\npm.cmd" test', "npm.cmd"],
+    ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
+    // a first word that is a program by itself starts an inline script
+    ['cmd /c "C:\\Python312\\python.exe scripts\\build.bat"', "python.exe"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {

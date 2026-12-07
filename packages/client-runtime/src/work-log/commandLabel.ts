@@ -508,6 +508,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
 function tokenizeShellCommand(
   command: string,
   redirections?: Map<number, boolean>,
+  tokenEnds?: number[],
 ): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -519,11 +520,12 @@ function tokenizeShellCommand(
   const parameterExpansionSubstitutionDepths: number[] = [];
   let tokenStarted = false;
   let tokenHasQuotes = false;
-  const pushToken = () => {
+  const pushToken = (end: number) => {
     if (tokenHasQuotes && redirections?.has(tokens.length)) {
       redirections.set(tokens.length, true);
     }
     tokens.push(current);
+    tokenEnds?.push(end);
   };
 
   for (let index = 0; index < input.length; index += 1) {
@@ -662,7 +664,7 @@ function tokenizeShellCommand(
         (tokenHasQuotes || !REDIRECTION_TOKEN_PREFIX.test(current))) ||
         (character === "&" && input[index + 1] === ">"))
     ) {
-      pushToken();
+      pushToken(index);
       current = "";
       tokenHasQuotes = false;
     }
@@ -683,7 +685,7 @@ function tokenizeShellCommand(
         continue;
       }
       if (tokenStarted) {
-        pushToken();
+        pushToken(index);
         current = "";
         tokenStarted = false;
         tokenHasQuotes = false;
@@ -703,7 +705,7 @@ function tokenizeShellCommand(
   ) {
     return null;
   }
-  if (tokenStarted) pushToken();
+  if (tokenStarted) pushToken(input.length);
   return tokens;
 }
 
@@ -1292,35 +1294,76 @@ type WindowsShellPayload = {
   readonly program: string | null;
 };
 
+// The file system is out of reach here, so this stands in for cmd's "names an existing
+// executable": one path to a .bat, .cmd, .com or .exe file whose first word is not a
+// program by itself (a path with no extension). A wildcard, an option, a second
+// drive or a name ending in a space cannot be part of one path.
+function looksLikeSpacedExecutablePath(text: string): boolean {
+  const firstWord = text.match(/^\S*/u)![0];
+  return (
+    /\s/u.test(text) &&
+    /\.(?:bat|cmd|com|exe)$/iu.test(text) &&
+    !/[*?]|\s[-\\/]|[\\/]\s|.:.*:|^(?![A-Za-z]:).*:/su.test(text) &&
+    /[\\/]/u.test(firstWord) &&
+    !firstWord.split(/[\\/]/u).at(-1)!.includes(".")
+  );
+}
+
+// cmd reads the text after /c or /k itself: it keeps the quotes when there are exactly
+// two, around an executable's name holding whitespace and none of &<>()@^| (never
+// with /s), and otherwise drops the first and the last quote. Returns the command
+// line cmd runs where the tokens misread it, else null.
+function cmdQuotedCommandLine(payload: string, stripsQuotes: boolean): string | null {
+  if (payload[0] !== '"') return null;
+  const lastQuote = payload.lastIndexOf('"');
+  if (payload[1] === '"') {
+    return lastQuote > 1 ? payload.slice(1, lastQuote) + payload.slice(lastQuote + 1) : null;
+  }
+  const quoted = payload.slice(1, lastQuote);
+  return !stripsQuotes && !/["&<>()@^|]/u.test(quoted) && looksLikeSpacedExecutablePath(quoted)
+    ? payload
+    : null;
+}
+
 function windowsShellPayloadProgramName(
   shell: string,
   tokens: ReadonlyArray<string>,
   redirections: ReadonlyMap<number, boolean>,
+  textAfterToken: (index: number) => string,
   start: number,
   depth: number,
   remainingCommand: string | null,
   separator: string | null,
   segmentsRemaining: number,
 ): WindowsShellPayload {
+  const parseScript = (script: string) =>
+    shellPayloadProgram(
+      "windows",
+      remainingCommand && separator ? `${script} ${separator} ${remainingCommand}` : script,
+      depth,
+      segmentsRemaining,
+    );
   const parsePayload = (startIndex: number): string | null => {
     const firstToken = tokens[startIndex];
     if (!firstToken) return null;
-    const payload =
+    return parseScript(
       startIndex + 1 < tokens.length && !hasWordSeparator(firstToken)
         ? `${firstToken} ${serializeShellTokens(tokens, startIndex + 1, redirections)}`
-        : firstToken;
-    const command =
-      remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
-    return shellPayloadProgram("windows", command, depth, segmentsRemaining);
+        : firstToken,
+    );
   };
 
   if (shell === "cmd" || shell === "cmd.exe") {
+    let stripsQuotes = false;
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
+      if (option === "/s") stripsQuotes = true;
       if (option !== "/c" && option !== "/k") continue;
+      const commandLine = cmdQuotedCommandLine(textAfterToken(index), stripsQuotes);
       return {
         matched: true,
-        program: parsePayload(index + 1),
+        program:
+          (commandLine === null ? null : parseScript(commandLine)) ?? parsePayload(index + 1),
       };
     }
     return { matched: false, program: null };
@@ -1632,10 +1675,9 @@ function parseCommandProgramName(
       : undefined);
   if (windowsPath) return staticProgramName(windowsPath);
   const redirections = new Map<number, boolean>();
-  const tokens = tokenizeShellCommand(
-    withoutShellLineContinuations(commandSplit.firstCommand),
-    redirections,
-  );
+  const commandText = withoutShellLineContinuations(commandSplit.firstCommand).trim();
+  const tokenEnds: number[] = [];
+  const tokens = tokenizeShellCommand(commandText, redirections, tokenEnds);
   if (tokens === null) return null;
   if (
     tokens.length === 1 &&
@@ -1813,6 +1855,7 @@ function parseCommandProgramName(
         lowerTokenProgram,
         tokens,
         redirections,
+        (tokenIndex) => commandText.slice(tokenEnds[tokenIndex]).trim(),
         index + 1,
         depth,
         commandSplit.remainingCommand,
