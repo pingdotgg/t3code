@@ -16,7 +16,7 @@ import {
 
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
-import { assigneeView, pullRequestNumber } from "./lanGroupBoard.logic";
+import { assigneeView, type NextStep, pullRequestNumber } from "./lanGroupBoard.logic";
 
 /** Who a task is for, with its icon: a person, someone's AI, or the group AI. */
 export function AssigneeLabel({
@@ -87,6 +87,113 @@ export function StageChip({ stage }: { readonly stage: LanGroupJobStage }) {
     >
       {labels[stage]}
     </span>
+  );
+}
+
+/** Who acts on a task next, in a sentence: "Waiting for 张三 to accept it", "Waiting for task X". */
+export function NextStepNote({
+  step,
+  members,
+  me,
+  className,
+}: {
+  readonly step: NextStep;
+  readonly members: ReadonlyArray<LanGroupMember>;
+  readonly me: LanGroupMemberId;
+  readonly className?: string;
+}) {
+  const gt = useGT();
+  const nameOf = (memberId: LanGroupMemberId | null) =>
+    (memberId === null ? undefined : members.find((member) => member.id === memberId)?.name) ??
+    gt("someone who left", { $context: "a group member no longer in the group" });
+  let text: string | null;
+  switch (step.kind) {
+    case "done":
+      text = null;
+      break;
+    case "removed":
+      text = gt("Taken off the board. It never counts as done.");
+      break;
+    case "waits":
+      text =
+        step.titles.length === 0
+          ? null
+          : step.titles.length === 1
+            ? gt("Waiting for task “{title}”", { title: step.titles[0] })
+            : gt("Waiting for task “{title}” and {count} more", {
+                title: step.titles[0],
+                count: step.titles.length - 1,
+              });
+      break;
+    case "approve":
+      text =
+        step.approver === me
+          ? gt("Waiting for you to accept it")
+          : gt("Waiting for {name} to accept it", { name: nameOf(step.approver) });
+      break;
+    case "ai":
+      text = gt("The AI is on it");
+      break;
+    case "review":
+      text =
+        step.reviewer === me
+          ? gt("Waiting for your review")
+          : gt("Waiting for {name} to review it", { name: nameOf(step.reviewer) });
+      break;
+    case "person":
+      text =
+        step.memberId === me
+          ? gt("Waiting for you", { $context: "a group task the user does themselves" })
+          : gt("Waiting for {name}", { name: nameOf(step.memberId) });
+      break;
+    case "failed":
+      text = gt("The AI could not finish this round. It waits for a retry or to be removed.");
+      break;
+    case "declined":
+      text = gt("The AI's owner declined it.");
+      break;
+  }
+  if (text === null) return null;
+  return (
+    <p
+      className={cn(
+        "text-xs",
+        step.kind === "failed" || step.kind === "declined"
+          ? "text-destructive-foreground"
+          : "text-muted-foreground",
+        className,
+      )}
+    >
+      {text}
+    </p>
+  );
+}
+
+/** "Handed out by 李四's AI": an AI gave this task out while working on another one. */
+export function OriginNote({
+  task,
+  members,
+  className,
+}: {
+  readonly task: LanGroupTask;
+  readonly members: ReadonlyArray<LanGroupMember>;
+  readonly className?: string;
+}) {
+  const gt = useGT();
+  const origin = task.origin;
+  if (origin == null) return null;
+  const by = origin.dispatchedBy;
+  const name = by.type === "member-ai" ? members.find((m) => m.id === by.memberId)?.name : null;
+  return (
+    <p className={cn("flex items-center gap-1 text-xs text-muted-foreground", className)}>
+      <BotIcon aria-hidden className="size-3.5 shrink-0" />
+      {by.type === "group-ai"
+        ? gt("Handed out by the group AI")
+        : gt("Handed out by {name}'s AI", {
+            name:
+              name ?? gt("someone who left", { $context: "a group member no longer in the group" }),
+          })}
+    </p>
   );
 }
 

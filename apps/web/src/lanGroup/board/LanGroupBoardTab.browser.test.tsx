@@ -1,6 +1,7 @@
 import "~/index.css";
 
 import type {
+  LanGroupCommand,
   LanGroupEvent,
   LanGroupId,
   LanGroupStreamItem,
@@ -46,27 +47,66 @@ interface FakeGroup extends Disposable {
   readonly task: (taskId: LanGroupTaskId) => LanGroupTask;
   /** Delivers a change as if the host had made it. */
   readonly push: (event: LanGroupEvent) => Promise<void>;
+  /** Commands the fake host does not act on, as the page sent them. */
+  readonly sent: Array<LanGroupCommand>;
 }
+
+/** The fake host leaves these to the test: it records them, and adds a task for task.create. */
+const RECORDED = new Set(["task.create", "task.assignToMyAi", "task.retry", "task.remove"]);
 
 /**
  * The prototypes' fake group as `who` sees it, the page's client for one test; `atReview` starts
- * it where prototype 03 is.
+ * it where prototype 03 is, or `shape` changes its tasks some other way.
  */
-function fakeGroup(who: "zhangsan" | "lisi", atReview: boolean): FakeGroup {
+function fakeGroup(
+  who: "zhangsan" | "lisi",
+  atReview: boolean,
+  shape: (tasks: ReadonlyArray<LanGroupTask>) => ReadonlyArray<LanGroupTask> = (tasks) => tasks,
+): FakeGroup {
   localStorage.setItem("t3.lanGroup.fakeAs", who);
   const client = createFakeLanGroupClient();
   const tasks = new Map<string, LanGroupTask>();
   const listeners = new Set<(item: LanGroupStreamItem) => void>();
+  const sent: Array<LanGroupCommand> = [];
   let seq = 1_000;
+  const push = (event: LanGroupEvent) =>
+    act(() => {
+      seq += 1;
+      for (const listener of listeners) listener({ type: "event", envelope: { seq, event } });
+    });
   const watched: LanGroupClient = {
     ...client,
+    command: async (groupId, command) => {
+      if (!RECORDED.has(command.type)) return client.command(groupId, command);
+      sent.push(command);
+      if (command.type !== "task.create") return {};
+      const created: LanGroupTask = {
+        ...tasks.get(TESTS)!,
+        id: `task-new-${sent.length}` as LanGroupTaskId,
+        title: command.title,
+        details: command.details,
+        acceptanceCriteria: command.acceptanceCriteria,
+        assignee: command.assignee,
+        waitsOn: command.waitsOn,
+        column: "todo",
+        progress: null,
+        requirement: null,
+      };
+      await push({ type: "task.upserted", task: created });
+      return { taskIds: [created.id] };
+    },
     subscribeGroup: (groupId, onItem, onError) => {
       const deliver = (item: LanGroupStreamItem) => {
         const shown: LanGroupStreamItem =
-          item.type === "snapshot" && atReview
+          item.type === "snapshot"
             ? {
                 ...item,
-                snapshot: { ...item.snapshot, tasks: item.snapshot.tasks.map(readyForReview) },
+                snapshot: {
+                  ...item.snapshot,
+                  tasks: shape(
+                    atReview ? item.snapshot.tasks.map(readyForReview) : item.snapshot.tasks,
+                  ),
+                },
               }
             : item;
         if (shown.type === "snapshot")
@@ -87,11 +127,8 @@ function fakeGroup(who: "zhangsan" | "lisi", atReview: boolean): FakeGroup {
   setLanGroupClientForTesting(watched);
   return {
     task: (taskId) => tasks.get(taskId) as LanGroupTask,
-    push: (event) =>
-      act(() => {
-        seq += 1;
-        for (const listener of listeners) listener({ type: "event", envelope: { seq, event } });
-      }),
+    push,
+    sent,
     [Symbol.dispose]() {
       setLanGroupClientForTesting(null);
       localStorage.removeItem("t3.lanGroup.fakeAs");
@@ -201,5 +238,98 @@ describe("LanGroupBoardTab", () => {
     expect(screen.container.textContent).not.toContain("Sent back. The AI gets your reason");
     await page.getByRole("button", { name: "Send back with a reason…" }).click();
     await expect.element(page.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("adds a task from the board, and one that comes after it", async () => {
+    using group = fakeGroup("zhangsan", false);
+    await page.viewport(1240, 860);
+    await using screen = await render(<Board initial={null} />);
+
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("发布 Excel 导出");
+    await page.getByRole("textbox", { name: "Done when" }).fill("打好标签\n\n通知财务");
+    await page.getByRole("button", { name: "Add task" }).click();
+    expect(group.sent[0]).toEqual({
+      type: "task.create",
+      title: "发布 Excel 导出",
+      details: "",
+      acceptanceCriteria: ["打好标签", "通知财务"],
+      assignee: { type: "group-ai" },
+      waitsOn: [],
+    });
+    // The new task's detail opens.
+    await expect.element(screen.getByRole("heading", { name: "发布 Excel 导出" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Hand on when done…" }).click();
+    await expect
+      .element(screen.getByText("The new task starts once “发布 Excel 导出” is done."))
+      .toBeVisible();
+    await page.getByRole("textbox", { name: "Title" }).fill("通知财务");
+    await page.getByRole("button", { name: "Add task" }).click();
+    expect(group.sent[1]).toMatchObject({
+      type: "task.create",
+      title: "通知财务",
+      waitsOn: ["task-new-1"],
+    });
+    await expect.element(screen.getByRole("heading", { name: "通知财务" })).toBeVisible();
+  });
+
+  it("shows why an AI's round failed and lets its requester retry it", async () => {
+    using group = fakeGroup("zhangsan", false, (tasks) =>
+      tasks.map((task) =>
+        task.id === TESTS && task.progress !== null
+          ? {
+              ...task,
+              column: "todo",
+              progress: { ...task.progress, stage: "failed", summary: "测试编译不过。" },
+            }
+          : task,
+      ),
+    );
+    await page.viewport(1240, 860);
+    await using screen = await render(<Board initial={TESTS} />);
+
+    // What the AI said when it stopped is its round's summary.
+    await expect.element(screen.getByText("测试编译不过。")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "The AI could not finish this round. It waits for a retry or to be removed.",
+        ),
+      )
+      .toBeVisible();
+    // The review still waits on it, so it cannot be removed.
+    await expect
+      .element(page.getByRole("button", { name: "Remove", exact: true }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    expect(group.sent).toEqual([{ type: "task.retry", taskId: TESTS, expectedRound: 0 }]);
+  });
+
+  it("hands my own task to my AI", async () => {
+    using group = fakeGroup("lisi", false, (tasks) => [
+      ...tasks,
+      {
+        ...tasks.find((task) => task.id === REVIEW)!,
+        id: "task-sign-off" as LanGroupTaskId,
+        title: "确认金额格式",
+        kind: "work",
+        reviews: [],
+        waitsOn: [],
+      },
+    ]);
+    await page.viewport(1240, 860);
+    await using screen = await render(<Board initial={"task-sign-off" as LanGroupTaskId} />);
+
+    await page.getByRole("button", { name: "Hand to my AI…" }).click();
+    await expect
+      .element(
+        screen.getByText("Your AI's settings for this group pick the model and reasoning effort."),
+      )
+      .toBeVisible();
+    await page.getByRole("button", { name: "Hand to my AI", exact: true }).click();
+    expect(group.sent).toEqual([
+      { type: "task.assignToMyAi", taskId: "task-sign-off", aiModel: null },
+    ]);
   });
 });

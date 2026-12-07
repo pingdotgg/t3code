@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { LanGroupBoardTab } from "../board/LanGroupBoardTab";
+import { LanGroupTodoBar } from "../board/LanGroupTodoBar";
 import type { LanGroupViewState } from "../client/reduce";
 import { LanGroupChat } from "./LanGroupChat";
 import { LanGroupMembersPanel } from "./LanGroupMembersPanel";
@@ -198,6 +199,7 @@ export function LanGroupView({
           </Alert>
         </div>
       ) : null}
+      <LanGroupTodoBar groupId={groupId} snapshot={snapshot} onOpenTask={openTask} />
       {tab === "chat" ? (
         <div className="flex min-h-0 flex-1">
           <LanGroupChat
@@ -207,7 +209,7 @@ export function LanGroupView({
             focus={focus}
             onOpenTask={openTask}
           />
-          <LanGroupMembersPanel snapshot={snapshot} />
+          <LanGroupMembersPanel snapshot={snapshot} onOpenTask={openTask} />
         </div>
       ) : tab === "board" ? (
         <div className="flex min-h-0 flex-1 flex-col">

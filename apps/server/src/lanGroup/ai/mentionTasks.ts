@@ -44,7 +44,7 @@ export const makeMentionTasks = Effect.gen(function* () {
         ),
       ];
       if (aiMemberIds.length === 0) return;
-      const { title, details } = taskFromMention(message.text, members);
+      const { title, details } = taskFromMention(message, members);
       for (const memberId of aiMemberIds) {
         yield* board.createTask(groupId, {
           title,
@@ -53,6 +53,7 @@ export const makeMentionTasks = Effect.gen(function* () {
           assignee: { type: "member-ai", memberId },
           requestedBy: authorId,
           sourceMessageId: message.id,
+          attachments: message.attachments ?? [],
         });
       }
     }

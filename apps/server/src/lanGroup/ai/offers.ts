@@ -9,6 +9,7 @@ import {
   type LanGroupCommandResult,
   type LanGroupId,
   type LanGroupMemberId,
+  type LanGroupRoundKind,
   type LanGroupTask,
   type LanGroupTaskProgress,
 } from "@t3tools/contracts";
@@ -47,6 +48,10 @@ const writeJob = Schema.encodeEffect(JobJson);
 const aiOf = (assignee: LanGroupAssignee): LanGroupAiRefType | null =>
   assignee.type === "member" ? null : assignee;
 
+// Tasks from before round kinds were kept: every later round was a review sending it back.
+const roundKindOf = (task: LanGroupTask): LanGroupRoundKind =>
+  task.roundKind ?? (task.round === 0 ? "first" : "returned");
+
 const isLanGroupError = Schema.is(LanGroupError);
 const unavailable = (cause: unknown) =>
   isLanGroupError(cause)
@@ -70,17 +75,25 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   /**
-   * Who asks for a round. A returned round is asked for by the reviewer who sent it back, so it
-   * starts without asking only if that person could have asked for it themselves.
+   * Who asks for a round: the task's requester, the reviewer who sent it back, the person who
+   * retried it, or the assignee who handed it to their AI. The AI's rules judge that person, so
+   * a returned round starts without asking only if its reviewer could have asked for it.
    */
-  const requesterOf = (task: LanGroupTask, tasks: ReadonlyArray<LanGroupTask>) => {
-    if (task.round === 0) return task.requestedBy;
+  const requesterOf = Effect.fn("LanGroupJobs.requesterOf")(function* (
+    groupId: LanGroupId,
+    task: LanGroupTask,
+    tasks: ReadonlyArray<LanGroupTask>,
+  ) {
+    const recorded = yield* board.roundRequester(groupId, task.id);
+    if (recorded !== null) return recorded;
+    if (task.round === 0 || roundKindOf(task) !== "returned") return task.requestedBy;
+    // Sent back before the board recorded who did it: its newest reviewer.
     const reviewers = tasks
       .filter((entry) => entry.kind === "review" && entry.reviews.includes(task.id))
       .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .flatMap((entry) => (entry.assignee.type === "member" ? [entry.assignee.memberId] : []));
     return reviewers[0] ?? task.requestedBy;
-  };
+  });
 
   /** The pushed branch of the AI work a task waited on; a review hands on what it checked. */
   const baseBranchOf = (task: LanGroupTask, tasks: ReadonlyArray<LanGroupTask>) => {
@@ -111,7 +124,7 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
   ) {
     const group = yield* bus.getGroup(groupId);
     const members = yield* bus.listMembers(groupId);
-    const requestedBy = requesterOf(task, tasks);
+    const requestedBy = yield* requesterOf(groupId, task, tasks);
     const requester = members.find((member) => member.id === requestedBy);
     const at = yield* now;
     const job: LanGroupJob = {
@@ -130,6 +143,10 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
       },
       returnReason: task.returnReason,
       baseBranch: baseBranchOf(task, tasks),
+      attachments: task.attachments ?? [],
+      origin: task.origin ?? null,
+      aiModel: task.aiModel ?? null,
+      roundKind: roundKindOf(task),
       offeredAt: at,
     };
     // One card per task, whatever the round; it follows the task from then on.

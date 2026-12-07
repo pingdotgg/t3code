@@ -434,30 +434,75 @@ export function normalizeDraft(
   return { title: clip(text(raw.title) || ordered[0]!.title, 120), tasks: ordered };
 }
 
-/** "@李四的 AI add tests" → a task titled "add tests". */
+// How each language writes the AI labels the composer inserts after "@" (the web catalogs'
+// "Group AI" and "{name}'s AI"), with the spacing people type by hand.
+const GROUP_AI_LABELS = [
+  "群 AI",
+  "群AI",
+  "Group AI",
+  "group AI",
+  "グループ AI",
+  "グループAI",
+  "그룹 AI",
+  "그룹AI",
+  "Gruppen-KI",
+  "IA del grupo",
+  "IA du groupe",
+  "IA do grupo",
+  "ИИ группы",
+  "Gruppens AI",
+];
+const MEMBER_AI_LABELS = [
+  "{name} 的 AI",
+  "{name}的 AI",
+  "{name} 的AI",
+  "{name}的AI",
+  "{name}'s AI",
+  "{name}’s AI",
+  "{name} の AI",
+  "{name}の AI",
+  "{name}のAI",
+  "{name}의 AI",
+  "{name}의AI",
+  "KI von {name}",
+  "IA de {name}",
+  "ИИ участника {name}",
+  "{name}s AI",
+];
+
+/**
+ * "@李四 的 AI add tests" → a task titled "add tests". The @s come out where the message says
+ * they are; a message without positions has every known way of writing them taken out instead.
+ */
 export function taskFromMention(
-  message: string,
+  message: Pick<LanGroupMessage, "text" | "mentionSpans">,
   members: ReadonlyArray<LanGroupMember>,
 ): { readonly title: string; readonly details: string } {
-  const labels = [
-    "群AI",
-    "群 AI",
-    "Group AI",
-    "group AI",
-    ...members.flatMap((member) => [
-      `${member.name}的 AI`,
-      `${member.name}的AI`,
-      `${member.name}'s AI`,
-      member.name,
-    ]),
-  ].toSorted((a, b) => b.length - a.length);
-  let details = message;
-  for (const label of labels) details = details.split(`@${label}`).join(" ");
+  let details = message.text;
+  const spans = (message.mentionSpans ?? []).filter(
+    (span) => span.start < span.end && span.end <= message.text.length,
+  );
+  if (spans.length > 0) {
+    // From the end, so earlier offsets stay right.
+    for (const span of spans.toSorted((a, b) => b.start - a.start)) {
+      const start = details[span.start - 1] === "@" ? span.start - 1 : span.start;
+      details = `${details.slice(0, start)} ${details.slice(span.end)}`;
+    }
+  } else {
+    const labels = [
+      ...GROUP_AI_LABELS,
+      ...members.flatMap((member) => [
+        ...MEMBER_AI_LABELS.map((label) => label.replace("{name}", member.name)),
+        member.name,
+      ]),
+    ].toSorted((a, b) => b.length - a.length);
+    for (const label of labels) details = details.split(`@${label}`).join(" ");
+  }
   details = details
     .split(/\r?\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .join("\n")
     .trim();
-  const firstLine = details.split("\n").find((line) => line !== "") ?? message.trim();
+  const firstLine = details.split("\n").find((line) => line !== "") ?? message.text.trim();
   return { title: clip(firstLine, TITLE_MAX), details };
 }

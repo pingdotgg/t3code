@@ -1,11 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type LanGroupAttachment,
+  LanGroupAttachmentId,
   type LanGroupDraftTask,
   LanGroupError,
+  lanGroupJobId,
   type LanGroupEvent,
   LanGroupId,
   type LanGroupMember,
   LanGroupMemberId,
+  type LanGroupMessageId,
   type LanGroupTask,
   type LanGroupTaskId,
   type LanGroupTaskProgress,
@@ -18,13 +22,19 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { LanGroupBoard, type LanGroupBoardCaller } from "../ports/LanGroupBoard.ts";
+import {
+  LanGroupBoard,
+  type LanGroupBoardCaller,
+  type LanGroupBoardCommand,
+} from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { layerBoard } from "./layer.ts";
 
 const OWNER = LanGroupMemberId.make("member-zhangsan");
 const LISI = LanGroupMemberId.make("member-lisi");
 const XIAOWANG = LanGroupMemberId.make("member-xiaowang");
+/** A member whose AI is not offered to the group. */
+const ZHAO = LanGroupMemberId.make("member-zhao");
 
 const member = (id: LanGroupMemberId, role: "owner" | "member"): LanGroupMember => ({
   id,
@@ -41,9 +51,25 @@ const published: Array<{ readonly groupId: string; readonly event: LanGroupEvent
 /** Runs before each publish; a test swaps it to slow delivery down or make it fail. */
 let beforePublish: (event: LanGroupEvent) => Effect.Effect<void, LanGroupError> = () => Effect.void;
 
+const SHEET: LanGroupAttachment = {
+  id: LanGroupAttachmentId.make("att-sheet"),
+  name: "订单导出.png",
+  mimeType: "image/png",
+  bytes: 12,
+};
+
 const fakeBus = Layer.mock(LanGroupBus)({
   listMembers: () =>
-    Effect.succeed([member(OWNER, "owner"), member(LISI, "member"), member(XIAOWANG, "member")]),
+    Effect.succeed([
+      member(OWNER, "owner"),
+      member(LISI, "member"),
+      member(XIAOWANG, "member"),
+      { ...member(ZHAO, "member"), ai: null },
+    ]),
+  readAttachment: (_groupId, attachmentId) =>
+    attachmentId === SHEET.id
+      ? Effect.succeed({ attachment: SHEET, data: new Uint8Array(12) })
+      : Effect.fail(new LanGroupError({ message: "No such attachment.", code: "not-found" })),
   publish: (groupId, event) =>
     Effect.suspend(() => beforePublish(event)).pipe(
       Effect.andThen(
@@ -434,8 +460,9 @@ it.layer(layer)("LanGroupBoard", (it) => {
       const declined = yield* board.applyProgress(groupId, idOf("tests"), progress(1, "declined"));
       assert.strictEqual(declined.column, "todo");
       const failed = yield* board.applyProgress(groupId, idOf("tests"), progress(1, "failed"));
-      assert.strictEqual(failed.column, "doing");
+      assert.strictEqual(failed.column, "todo");
       assert.strictEqual(failed.progress?.stage, "failed");
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), []);
     }),
   );
 
@@ -602,5 +629,401 @@ it.layer(layer)("LanGroupBoard", (it) => {
         assert.strictEqual((yield* board.snapshot(groupId)).tasks.length, 5);
       }),
     ),
+  );
+
+  it.effect("lets any member put a task on the board, after another one", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("create");
+      const create = (
+        memberId: LanGroupMemberId,
+        fields: Partial<Extract<LanGroupBoardCommand, { type: "task.create" }>> = {},
+      ) =>
+        board.handleCommand(caller(groupId, memberId), {
+          type: "task.create",
+          title: " Ship the export ",
+          details: "Tag a release.",
+          acceptanceCriteria: ["The tag is pushed"],
+          assignee: { type: "group-ai" },
+          waitsOn: [],
+          ...fields,
+        });
+
+      const result = yield* create(XIAOWANG, { attachmentIds: [SHEET.id] });
+      const created = yield* board.getTask(groupId, result.taskIds![0]!);
+      assert.strictEqual(created.title, "Ship the export");
+      assert.strictEqual(created.requestedBy, XIAOWANG);
+      assert.strictEqual(created.kind, "work");
+      assert.strictEqual(created.roundKind, "first");
+      assert.deepStrictEqual(created.attachments, [SHEET]);
+      assert.isTrue(
+        published.some(
+          ({ event }) => event.type === "task.upserted" && event.task.id === created.id,
+        ),
+      );
+
+      // "Hand on when done" from work under review waits on its review.
+      const after = yield* create(LISI, {
+        assignee: { type: "member", memberId: XIAOWANG },
+        waitsOn: [idOf("tests"), idOf("export")],
+      });
+      assert.deepStrictEqual((yield* board.getTask(groupId, after.taskIds![0]!)).waitsOn, [
+        idOf("check"),
+        idOf("export"),
+      ]);
+
+      const noAi = yield* Effect.flip(
+        create(LISI, { assignee: { type: "member-ai", memberId: ZHAO } }),
+      );
+      assert.strictEqual(noAi.code, "invalid");
+      const stranger = yield* Effect.flip(
+        create(LISI, {
+          assignee: { type: "member", memberId: LanGroupMemberId.make("member-gone") },
+        }),
+      );
+      assert.strictEqual(stranger.code, "invalid");
+      const nowhere = yield* Effect.flip(create(LISI, { waitsOn: ["task:missing" as never] }));
+      assert.strictEqual(nowhere.code, "invalid");
+      const noFile = yield* Effect.flip(create(LISI, { attachmentIds: ["att-gone" as never] }));
+      assert.strictEqual(noFile.code, "not-found");
+      const blank = yield* Effect.flip(create(LISI, { title: " " }));
+      assert.strictEqual(blank.code, "invalid");
+    }),
+  );
+
+  it.effect("hands a person's task to their own AI with the model they picked", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("to-my-ai");
+      const handOver = (memberId: LanGroupMemberId) =>
+        board.handleCommand(caller(groupId, memberId), {
+          type: "task.assignToMyAi",
+          taskId: idOf("fields"),
+          aiModel: { instanceId: "codex", model: "gpt-5" } as never,
+        });
+      const notMine = yield* Effect.flip(handOver(LISI));
+      assert.strictEqual(notMine.code, "forbidden");
+      yield* handOver(XIAOWANG);
+      const fields = yield* board.getTask(groupId, idOf("fields"));
+      assert.deepStrictEqual(fields.assignee, { type: "member-ai", memberId: XIAOWANG });
+      assert.deepStrictEqual(fields.aiModel, { instanceId: "codex", model: "gpt-5" } as never);
+      assert.strictEqual(fields.column, "todo");
+      // Its own owner asked for it, so the AI takes it as theirs.
+      assert.strictEqual(yield* board.roundRequester(groupId, fields.id), XIAOWANG);
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), ["fields"]);
+      // It is the AI's now, so the person no longer completes it by hand.
+      const byHand = yield* Effect.flip(
+        board.handleCommand(caller(groupId, XIAOWANG), {
+          type: "task.complete",
+          taskId: fields.id,
+        }),
+      );
+      assert.strictEqual(byHand.code, "invalid");
+
+      const task = yield* board.createTask(groupId, {
+        title: "Write the notes",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member", memberId: ZHAO },
+        requestedBy: OWNER,
+        sourceMessageId: null,
+      });
+      const noAi = yield* Effect.flip(
+        board.handleCommand(caller(groupId, ZHAO), {
+          type: "task.assignToMyAi",
+          taskId: task.id,
+          aiModel: null,
+        }),
+      );
+      assert.strictEqual(noAi.code, "invalid");
+    }),
+  );
+
+  it.effect("waits for a person to retry a failed round, once", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("retry");
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.complete",
+        taskId: idOf("fields"),
+      });
+      yield* board.applyProgress(groupId, idOf("export"), progress(0, "started"));
+      const failed = yield* board.applyProgress(
+        groupId,
+        idOf("export"),
+        progress(0, "failed", { branch: "lan/export" }),
+      );
+      assert.strictEqual(failed.column, "todo");
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), []);
+
+      const retry = (memberId: LanGroupMemberId, expectedRound: number) =>
+        board.handleCommand(caller(groupId, memberId), {
+          type: "task.retry",
+          taskId: idOf("export"),
+          expectedRound,
+        });
+      // The group AI's owner is the group owner; 李四 neither asked for it nor runs it.
+      const stranger = yield* Effect.flip(retry(LISI, 0));
+      assert.strictEqual(stranger.code, "forbidden");
+      const notThisRound = yield* Effect.flip(retry(OWNER, 1));
+      assert.strictEqual(notThisRound.code, "conflict");
+      yield* retry(OWNER, 0);
+      const retried = yield* board.getTask(groupId, idOf("export"));
+      assert.strictEqual(retried.round, 1);
+      assert.strictEqual(retried.roundKind, "retry");
+      assert.strictEqual(retried.progress?.stage, "offered");
+      assert.strictEqual(retried.progress?.branch, "lan/export");
+      assert.strictEqual(yield* board.roundRequester(groupId, retried.id), OWNER);
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), ["export"]);
+      // A second click on the same failure finds it retried already.
+      const twice = yield* Effect.flip(retry(OWNER, 0));
+      assert.strictEqual(twice.code, "conflict");
+      // A late report of the failed round changes nothing.
+      const late = yield* board.applyProgress(groupId, idOf("export"), progress(0, "failed"));
+      assert.strictEqual(late.progress?.stage, "offered");
+      const notFailed = yield* Effect.flip(retry(OWNER, 1));
+      assert.strictEqual(notFailed.code, "conflict");
+
+      // Someone's AI: its owner may retry it too.
+      yield* board.applyProgress(groupId, idOf("export"), progress(1, "awaiting-review"));
+      yield* board.applyProgress(groupId, idOf("tests"), progress(0, "failed"));
+      yield* board.handleCommand(caller(groupId, LISI), {
+        type: "task.retry",
+        taskId: idOf("tests"),
+        expectedRound: 0,
+      });
+      assert.strictEqual(yield* board.roundRequester(groupId, idOf("tests")), LISI);
+      assert.isNull(yield* board.roundRequester(groupId, idOf("release")));
+    }),
+  );
+
+  it.effect("removes a failed task nothing waits on, and never counts it as done", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("remove");
+      const remove = (memberId: LanGroupMemberId, taskId: LanGroupTaskId) =>
+        board.handleCommand(caller(groupId, memberId), { type: "task.remove", taskId });
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.complete",
+        taskId: idOf("fields"),
+      });
+      const notFailed = yield* Effect.flip(remove(OWNER, idOf("export")));
+      assert.strictEqual(notFailed.code, "conflict");
+      yield* board.applyProgress(groupId, idOf("export"), progress(0, "failed"));
+      // "tests" waits on it.
+      const waitedOn = yield* Effect.flip(remove(OWNER, idOf("export")));
+      assert.strictEqual(waitedOn.code, "conflict");
+      assert.include(waitedOn.message, "Task tests");
+
+      const side = yield* board.createTask(groupId, {
+        title: "Try a faster writer",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member-ai", memberId: LISI },
+        requestedBy: XIAOWANG,
+        sourceMessageId: null,
+      });
+      yield* board.applyProgress(groupId, side.id, progress(0, "failed"));
+      const notRequester = yield* Effect.flip(remove(LISI, side.id));
+      assert.strictEqual(notRequester.code, "forbidden");
+      yield* remove(XIAOWANG, side.id);
+      const removed = yield* board.getTask(groupId, side.id);
+      assert.isNotNull(removed.archivedAt);
+      assert.notStrictEqual(removed.column, "done");
+      // Removing again only sends it out again; retrying a removed task is refused.
+      yield* remove(OWNER, side.id);
+      const retry = yield* Effect.flip(
+        board.handleCommand(caller(groupId, XIAOWANG), {
+          type: "task.retry",
+          taskId: side.id,
+          expectedRound: 0,
+        }),
+      );
+      assert.strictEqual(retry.code, "conflict");
+      // Nothing can come to wait on it either.
+      const waitOnRemoved = yield* Effect.flip(
+        board.handleCommand(caller(groupId, XIAOWANG), {
+          type: "task.create",
+          title: "After it",
+          details: "",
+          acceptanceCriteria: [],
+          assignee: { type: "group-ai" },
+          waitsOn: [side.id],
+        }),
+      );
+      assert.strictEqual(waitOnRemoved.code, "invalid");
+      assert.notInclude(
+        (yield* board.readyAiTasks(groupId)).map((task) => task.id),
+        side.id,
+      );
+    }),
+  );
+
+  it.effect("lets a running AI hand out work within the chain's limits", () =>
+    Effect.gen(function* () {
+      const board = yield* LanGroupBoard;
+      const groupId = LanGroupId.make("group-delegate");
+      const root = yield* board.createTask(groupId, {
+        title: "Export to Excel",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "group-ai" },
+        requestedBy: XIAOWANG,
+        sourceMessageId: null,
+        attachments: [SHEET],
+      });
+      const delegate = (
+        parent: LanGroupTask,
+        callId: string,
+        assignee: LanGroupDraftTask["assignee"],
+        fields: Partial<Extract<LanGroupBoardCommand, { type: "job.delegate" }>> = {},
+      ) =>
+        board
+          .handleCommand(caller(groupId, OWNER), {
+            type: "job.delegate",
+            parentJobId: lanGroupJobId(parent.id, parent.round),
+            callId,
+            assignee,
+            title: `Part ${callId}`,
+            details: "",
+            acceptanceCriteria: [],
+            afterParent: false,
+            ...fields,
+          })
+          .pipe(Effect.flatMap((result) => board.getTask(groupId, result.taskIds![0]!)));
+      const running = (task: LanGroupTask) =>
+        board.applyProgress(groupId, task.id, progress(task.round, "started"));
+
+      const notRunning = yield* Effect.flip(delegate(root, "c0", { type: "group-ai" }));
+      assert.strictEqual(notRunning.code, "conflict");
+      yield* running(root);
+
+      const tests = yield* delegate(
+        root,
+        "c1",
+        { type: "member-ai", memberId: LISI },
+        { afterParent: true, attachmentIds: [SHEET.id] },
+      );
+      assert.deepStrictEqual(tests.origin, {
+        dispatchedBy: { type: "group-ai" },
+        parentTaskId: root.id,
+        rootTaskId: root.id,
+        depth: 1,
+      });
+      assert.strictEqual(tests.requestedBy, XIAOWANG);
+      assert.deepStrictEqual(tests.waitsOn, [root.id]);
+      assert.deepStrictEqual(tests.attachments, [SHEET]);
+      // The same tool call again finds the task it made.
+      const again = yield* delegate(root, "c1", { type: "member-ai", memberId: LISI });
+      assert.strictEqual(again.id, tests.id);
+      const notItsFile = yield* Effect.flip(
+        delegate(
+          root,
+          "c-file",
+          { type: "member", memberId: LISI },
+          { attachmentIds: ["att-other" as never] },
+        ),
+      );
+      assert.strictEqual(notItsFile.code, "invalid");
+
+      // Never back to an AI up the chain, and at most three levels down.
+      yield* running(tests);
+      const back = yield* Effect.flip(delegate(tests, "c2", { type: "group-ai" }));
+      assert.strictEqual(back.code, "conflict");
+      assert.include(back.message, "chain");
+      const second = yield* delegate(tests, "c3", { type: "member-ai", memberId: XIAOWANG });
+      assert.strictEqual(second.origin?.depth, 2);
+      assert.strictEqual(second.origin?.rootTaskId, root.id);
+      assert.deepStrictEqual(second.origin?.dispatchedBy, { type: "member-ai", memberId: LISI });
+      assert.strictEqual(second.requestedBy, XIAOWANG);
+      yield* running(second);
+      const third = yield* delegate(second, "c4", { type: "member-ai", memberId: OWNER });
+      assert.strictEqual(third.origin?.depth, 3);
+      yield* running(third);
+      const tooDeep = yield* Effect.flip(delegate(third, "c5", { type: "member", memberId: LISI }));
+      assert.strictEqual(tooDeep.code, "conflict");
+      assert.include(tooDeep.message, "levels");
+
+      // Eight tasks per root: two racing for the last place, one gets it.
+      for (const callId of ["p1", "p2", "p3", "p4"]) {
+        yield* delegate(root, callId, { type: "member", memberId: LISI });
+      }
+      const handedOut = (yield* board.snapshot(groupId)).tasks.filter(
+        (task) => task.origin?.rootTaskId === root.id,
+      );
+      assert.strictEqual(handedOut.length, 7);
+      const racing = yield* Effect.all(
+        [
+          Effect.exit(delegate(root, "last-a", { type: "member", memberId: LISI })),
+          Effect.exit(delegate(root, "last-b", { type: "member", memberId: XIAOWANG })),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.deepStrictEqual(racing.map((exit) => exit._tag).toSorted(), ["Failure", "Success"]);
+      const full = yield* Effect.flip(delegate(root, "p9", { type: "member", memberId: LISI }));
+      assert.strictEqual(full.code, "conflict");
+      // The parent's round moved on: its old job hands out nothing.
+      yield* board.applyProgress(groupId, root.id, progress(0, "awaiting-review"));
+      const finished = yield* Effect.flip(delegate(root, "late", { type: "group-ai" }));
+      assert.strictEqual(finished.code, "conflict");
+    }),
+  );
+
+  it.effect("puts a work plan on the board in one go, in order or at once", () =>
+    Effect.gen(function* () {
+      const board = yield* LanGroupBoard;
+      const groupId = LanGroupId.make("group-plan");
+      const steps = [
+        { assignee: { type: "group-ai" as const }, title: "Change the export", details: "" },
+        {
+          assignee: { type: "member-ai" as const, memberId: LISI },
+          title: "Add the tests",
+          details: "Empty data too.",
+        },
+        { assignee: { type: "member" as const, memberId: XIAOWANG }, title: "Try it", details: "" },
+      ];
+      const sourceMessageId = "msg-plan" as LanGroupMessageId;
+      const ordered = yield* board.createWorkPlan(groupId, {
+        plan: { mode: "sequential", steps },
+        requestedBy: OWNER,
+        sourceMessageId,
+        attachments: [SHEET],
+      });
+      assert.deepStrictEqual(
+        ordered.map((task) => task.title),
+        ["Change the export", "Add the tests", "Try it"],
+      );
+      assert.deepStrictEqual(
+        ordered.map((task) => task.waitsOn),
+        [[], [ordered[0]!.id], [ordered[1]!.id]],
+      );
+      assert.isTrue(ordered.every((task) => task.sourceMessageId === sourceMessageId));
+      assert.isTrue(ordered.every((task) => task.attachments?.[0]?.id === SHEET.id));
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), [
+        "Change the export",
+      ]);
+
+      const together = yield* board.createWorkPlan(groupId, {
+        plan: { mode: "parallel", steps: steps.slice(0, 2) },
+        requestedBy: OWNER,
+        sourceMessageId,
+        attachments: [],
+      });
+      assert.isTrue(together.every((task) => task.waitsOn.length === 0));
+
+      const before = (yield* board.snapshot(groupId)).tasks.length;
+      const refused = yield* Effect.flip(
+        board.createWorkPlan(groupId, {
+          plan: {
+            mode: "sequential",
+            steps: [
+              ...steps,
+              { assignee: { type: "member-ai", memberId: ZHAO }, title: "Last", details: "" },
+            ],
+          },
+          requestedBy: OWNER,
+          sourceMessageId,
+          attachments: [],
+        }),
+      );
+      assert.strictEqual(refused.code, "invalid");
+      assert.strictEqual((yield* board.snapshot(groupId)).tasks.length, before);
+    }),
   );
 });

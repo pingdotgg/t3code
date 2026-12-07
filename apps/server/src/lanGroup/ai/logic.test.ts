@@ -174,11 +174,52 @@ it("reads the model's JSON answer, and takes anything else as the reply", () => 
 });
 
 it("titles a task from a message to someone's AI", () => {
-  assert.deepStrictEqual(taskFromMention("@李四的 AI 补导出测试\n空数据也要测", members), {
-    title: "补导出测试",
-    details: "补导出测试\n空数据也要测",
-  });
-  assert.strictEqual(taskFromMention("@李四的AI", members).title, "@李四的AI");
+  const titled = (text: string) => taskFromMention({ text }, members).title;
+  assert.deepStrictEqual(
+    taskFromMention({ text: "@李四的 AI 补导出测试\n空数据也要测" }, members),
+    {
+      title: "补导出测试",
+      details: "补导出测试\n空数据也要测",
+    },
+  );
+  assert.strictEqual(titled("@李四的AI"), "@李四的AI");
+  // The composer writes the label of the sender's language, with its spaces.
+  assert.strictEqual(titled("@李四 的 AI 迭代一半的导出"), "迭代一半的导出");
+  assert.strictEqual(titled("@李四 の AI テストを追加"), "テストを追加");
+  assert.strictEqual(titled("@李四의 AI 테스트 추가"), "테스트 추가");
+  assert.strictEqual(titled("@KI von 李四 Tests ergänzen"), "Tests ergänzen");
+  assert.strictEqual(titled("@IA de 李四 añadir pruebas"), "añadir pruebas");
+  assert.strictEqual(titled("@ИИ участника 李四 добавить тесты"), "добавить тесты");
+  assert.strictEqual(titled("@李四s AI lägg till tester"), "lägg till tester");
+  assert.strictEqual(titled("@李四's AI and @群 AI add tests"), "and add tests");
+});
+
+it("takes the @s out where the message says they are", () => {
+  const text = "@Lisi 的 AI 先改导出，@Group AI 再补测试";
+  const at = (label: string) => text.indexOf(label);
+  assert.deepStrictEqual(
+    taskFromMention(
+      {
+        text,
+        mentionSpans: [
+          {
+            mention: { type: "member-ai", memberId: LISI },
+            start: at("@Lisi"),
+            end: at("@Lisi") + "@Lisi 的 AI".length,
+          },
+          // Without its "@": the "@" before it goes too.
+          {
+            mention: { type: "group-ai" },
+            start: at("Group AI"),
+            end: at("Group AI") + "Group AI".length,
+          },
+          { mention: { type: "group-ai" }, start: 5, end: 500 },
+        ],
+      },
+      members,
+    ),
+    { title: "先改导出， 再补测试", details: "先改导出， 再补测试" },
+  );
 });
 
 it("quotes what people wrote after the rules, where a message cannot end the quote", () => {
