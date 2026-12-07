@@ -21,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import type {
   ServerProcessDiagnosticsEntry,
@@ -43,6 +44,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
+  formatCpuPercentValue,
   formatDiagnosticsDuration,
   formatProcessName,
   formatShortProcessName,
@@ -329,6 +331,7 @@ function ProcessDiagnosticsTable({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [collapsedPids, setCollapsedPids] = useState<ReadonlySet<number>>(() => new Set());
   const visibleProcesses = visibleProcessTree(processes, collapsedPids);
 
@@ -406,7 +409,7 @@ function ProcessDiagnosticsTable({
                   />
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.cpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.rssBytes)}
@@ -490,6 +493,7 @@ function ProcessResourceHistoryChart({
   }>;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const maxCpuPercent = Math.max(1, ...buckets.map((bucket) => bucket.maxCpuPercent));
 
   return (
@@ -498,6 +502,8 @@ function ProcessResourceHistoryChart({
         {buckets.map((bucket) => {
           const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
           const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
+          const average = formatCpuPercentValue(bucket.avgCpuPercent, locale);
+          const peak = formatCpuPercentValue(bucket.maxCpuPercent, locale);
           return (
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
@@ -505,7 +511,7 @@ function ProcessResourceHistoryChart({
                 <div className="flex h-full min-w-1 flex-1 items-end">
                   <div className="relative h-full w-full">
                     <span className="sr-only">
-                      {gt`Average CPU ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak CPU ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+                      {gt`Average CPU ${{ average }}%, peak CPU ${{ peak }}%`}
                     </span>
                     <div
                       className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15 transition-colors"
@@ -518,7 +524,7 @@ function ProcessResourceHistoryChart({
                   </div>
                 </div>
               }
-              label={gt`Avg ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+              label={gt`Avg ${{ average }}%, peak ${{ peak }}%`}
             />
           );
         })}
@@ -565,6 +571,7 @@ function ProcessResourceHistoryTable({
   emptyLabel: string;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const shallowestChildDepth = processes.reduce<number | null>((minDepth, process) => {
     if (process.isServerRoot) return minDepth;
     return minDepth === null ? process.depth : Math.min(minDepth, process.depth);
@@ -641,13 +648,13 @@ function ProcessResourceHistoryTable({
                   {formatCpuTime(process.cpuSecondsApprox, m)}
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.currentCpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.currentCpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.avgCpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.avgCpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.maxCpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
                   {formatBytes(process.maxRssBytes)}
@@ -744,6 +751,7 @@ export function DiagnosticsSettingsPanel() {
 function DiagnosticsSettingsBody() {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { environment } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
@@ -985,7 +993,9 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label={gt`CPU`}
-            value={processData ? `${processData.totalCpuPercent.toFixed(1)}%` : "..."}
+            value={
+              processData ? `${formatCpuPercentValue(processData.totalCpuPercent, locale)}%` : "..."
+            }
             tooltip={gt`Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock

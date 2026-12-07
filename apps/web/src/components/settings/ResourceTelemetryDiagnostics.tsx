@@ -37,6 +37,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -64,6 +65,7 @@ import {
   shouldShowResourceMonitorRetry,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { formatCpuPercentValue } from "./DiagnosticsSettings.logic";
 import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -275,6 +277,7 @@ function AggregateCard({
   aggregate: ResourceTelemetryAggregate;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (
     <div className="relative overflow-hidden border-t border-border/60 px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
       <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
@@ -293,7 +296,10 @@ function AggregateCard({
         </div>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <MetricPair label={gt`CPU`} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
+        <MetricPair
+          label={gt`CPU`}
+          value={`${formatCpuPercentValue(aggregate.currentCpuPercent, locale)}%`}
+        />
         <MetricPair label={gt`Memory`} value={formatBytes(aggregate.currentRssBytes)} />
         <MetricPair label={gt`Read`} value={formatRate(aggregate.ioReadBytesPerSecond)} />
         <MetricPair label={gt`Write`} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
@@ -409,6 +415,7 @@ function ResourceHistoryChart({
   const gt = useGT();
   const maxCpu = resourceHistoryCpuScaleMax(buckets);
   const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.ioReadBytes + bucket.ioWriteBytes));
+  const locale = useFormattingLocale();
 
   return (
     <div className="border-t border-border/60 px-4 py-4 sm:px-5">
@@ -440,6 +447,8 @@ function ResourceHistoryChart({
             max: maxIo,
             minimumVisiblePercent: 1,
           });
+          const average = formatCpuPercentValue(bucket.avgCpuPercent, locale);
+          const peak = formatCpuPercentValue(bucket.maxCpuPercent, locale);
           return (
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
@@ -462,8 +471,8 @@ function ResourceHistoryChart({
               label={
                 <>
                   <div className="space-y-0.5">
-                    <div>{gt`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`}</div>
-                    <div>{gt`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`}</div>
+                    <div>{gt`CPU avg ${{ percent: average }}%`}</div>
+                    <div>{gt`CPU peak ${{ percent: peak }}%`}</div>
                     <div>{gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`}</div>
                     <div>{gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`}</div>
                   </div>
@@ -565,6 +574,7 @@ function ProcessTable({
 }) {
   const messages = useMessages();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const locale = useFormattingLocale();
   const visible = visibleResourceTelemetryProcesses(processes, collapsed);
   const toggle = (process: ResourceTelemetryProcess) => {
     const identityKey = processIdentityKey(process);
@@ -659,7 +669,7 @@ function ProcessTable({
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.cpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
@@ -708,6 +718,7 @@ function HistoryProcessTable({
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <div className="border-t border-border/60">
       <ScrollArea
@@ -787,7 +798,7 @@ function HistoryProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercentValue(process.maxCpuPercent, locale)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes)}
@@ -897,6 +908,7 @@ function ResourceTelemetryDiagnosticsBody({
 }) {
   const messages = useMessages();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const registry = useContext(RegistryContext);
   const [windowMs, setWindowMs] = useState(15 * 60_000);
   const selectedWindow =
@@ -1116,7 +1128,7 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={allT3 ? `${allT3.currentCpuPercent.toFixed(1)}%` : "..."}
+              value={allT3 ? `${formatCpuPercentValue(allT3.currentCpuPercent, locale)}%` : "..."}
               detail={
                 allT3
                   ? gt`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, messages) }} observed CPU time`

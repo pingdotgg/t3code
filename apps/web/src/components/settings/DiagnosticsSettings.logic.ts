@@ -1,4 +1,22 @@
 const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const cpuPercentFormats = new Map<string, Intl.NumberFormat>();
+
+export function formatCpuPercentValue(value: number, locale?: string): string {
+  const key = locale ?? "";
+  let format = cpuPercentFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    cpuPercentFormats.set(key, format);
+  }
+
+  // Keep toFixed's rounding at decimal ties before localizing the result.
+  const rounded = Number(value.toFixed(1));
+  return format.format(rounded === 0 ? 0 : rounded);
+}
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
