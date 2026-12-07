@@ -47,6 +47,38 @@ it.effect("SQLite paging keeps keyboard focus while the next page loads", () =>
   }),
 );
 
+it.effect(
+  "Space scrolls a focused SQLite table instead of typing into the composer, as apps/web (#50526)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+        url: "/files/app.sqlite?token=t",
+        name: "app.sqlite",
+        kind: "sqlite",
+        theme: "dark",
+      });
+      s.next(OpenBinary, BinaryPreviewMessage.LoadedFile({ sizeBytes: 12 }))
+        .next(
+          OpenBinary,
+          BinaryPreviewMessage.ReceivedDatabase({ tables: [{ name: "users", count: 1 }] }),
+        )
+        .end(OpenBinary)
+        .resolve(
+          AskBinary,
+          BinaryPreviewMessage.ReceivedRows({
+            rows: { table: "users", page: 0, columns: ["id"], rows: [["1"]] },
+          }),
+        )
+        .expect(
+          Locator.and(
+            Locator.attr("tabindex", "0"),
+            Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+          ),
+        )
+        .toExist();
+    }),
+);
+
 it.effect("an archive past the download limit shows its size and loads anyway when asked", () =>
   Effect.gen(function* () {
     const props = {

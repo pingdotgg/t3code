@@ -499,6 +499,7 @@ function mountGrid(
   );
   root.dir = "ltr";
   root.tabIndex = 0;
+  root.setAttribute("aria-keyshortcuts", "Space Shift+Space");
   root.setAttribute("role", "grid");
   root.setAttribute("aria-label", sheetName);
   root.setAttribute("aria-readonly", "true");

@@ -759,6 +759,7 @@ export const BinaryPreviewNoDeps = Html.component({
       h.div
         .ref(ArchiveListRef)
         .attr("tabindex", "-1")
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none")
         .children(
           h.table
@@ -838,6 +839,7 @@ export const BinaryPreviewNoDeps = Html.component({
     const rowsTable = (data: typeof Rows.Type) =>
       h.div
         .attr("tabindex", "0")
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto")
         .children(
           h.table

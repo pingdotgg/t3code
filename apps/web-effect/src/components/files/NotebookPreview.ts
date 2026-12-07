@@ -204,91 +204,101 @@ export const NotebookPreview = Html.component({
         ),
       SurfaceNotice(h, m(msg("Saved outputs only. Code is never executed."))),
       h.div.class("min-h-0 flex-1 overflow-auto").children(
-        h.div.class("mx-auto max-w-4xl space-y-5 px-5 py-6").children(
-          notebook.cells.slice(0, model.visible).map((cell, index) =>
-            h.section
-              .key(`cell${index}`)
-              .attr("aria-label", cellLabel(index))
-              .class("min-w-0 overflow-hidden rounded-md border border-border/60")
-              .children(
-                h.div
-                  .class(
-                    "border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground",
-                  )
+        h.div
+          .attr("tabindex", "-1")
+          .attr("aria-keyshortcuts", "Space Shift+Space")
+          .class("min-h-full outline-none")
+          .children(
+            h.div.class("mx-auto max-w-4xl space-y-5 px-5 py-6").children(
+              notebook.cells.slice(0, model.visible).map((cell, index) =>
+                h.section
+                  .key(`cell${index}`)
+                  .attr("aria-label", cellLabel(index))
+                  .class("min-w-0 overflow-hidden rounded-md border border-border/60")
                   .children(
-                    `${cell.kind === "code" ? notebook.language : cell.kind} · ${index + 1}`,
-                  ),
-                cell.kind === "markdown"
-                  ? ChatMarkdown(h, {
-                      key: "markdown",
-                      props: {
-                        markdown: cell.source,
-                        theme: props.theme,
-                        className: "t3-words-markdown t3-chat-markdown px-4 py-3",
-                        findText: false,
-                        // apps/web draws a notebook cell with no thread, so no mention chips.
-                        mentionKinds: "none",
-                      },
-                    })
-                  : cell.source.trim()
-                    ? h.div.class("t3-pierre-diff max-h-[360px] overflow-auto").children(
-                        h.div.onMount(
-                          RenderPierreFile({
-                            fileName: cellFileName(cell.kind, notebook.language),
-                            contents: cell.source,
-                            theme: props.theme,
-                            wrap: false,
-                            query: "",
-                            activeMatch: 0,
-                            revealLine: 0,
-                            commentable: false,
-                          }).pipe(Mount.map(() => Component.noop)),
-                        ),
+                    h.div
+                      .class(
+                        "border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground",
                       )
-                    : null,
-                cell.outputs.map((output, outputIndex) =>
-                  h.div
-                    .key(`out${outputIndex}`)
-                    .class("box-content border-t border-border/60")
-                    .children(
-                      output.kind === "html"
-                        ? h.iframe.class("block h-20 w-full border-0").onMount(
-                            MountNotebookOutputFrame({
-                              html: output.text,
-                              title: m(msg`Cell ${{ number: String(index + 1) }} HTML output`),
-                              theme: props.theme,
-                            }),
+                      .children(
+                        `${cell.kind === "code" ? notebook.language : cell.kind} · ${index + 1}`,
+                      ),
+                    cell.kind === "markdown"
+                      ? ChatMarkdown(h, {
+                          key: "markdown",
+                          props: {
+                            markdown: cell.source,
+                            theme: props.theme,
+                            className: "t3-words-markdown t3-chat-markdown px-4 py-3",
+                            findText: false,
+                            // apps/web draws a notebook cell with no thread, so no mention chips.
+                            mentionKinds: "none",
+                          },
+                        })
+                      : cell.source.trim()
+                        ? h.div.class("t3-pierre-diff max-h-[360px] overflow-auto").children(
+                            h.div.onMount(
+                              RenderPierreFile({
+                                fileName: cellFileName(cell.kind, notebook.language),
+                                contents: cell.source,
+                                theme: props.theme,
+                                wrap: false,
+                                query: "",
+                                activeMatch: 0,
+                                revealLine: 0,
+                                commentable: false,
+                              }).pipe(Mount.map(() => Component.noop)),
+                            ),
                           )
-                        : output.kind === "image"
-                          ? h.img
-                              .attr("src", output.text)
-                              .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
-                              .attr("loading", "lazy")
-                              .class("max-h-96 max-w-full p-4 object-contain")
-                          : h.pre
-                              .class("overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words")
-                              .children(output.text),
+                        : null,
+                    cell.outputs.map((output, outputIndex) =>
+                      h.div
+                        .key(`out${outputIndex}`)
+                        .class("box-content border-t border-border/60")
+                        .children(
+                          output.kind === "html"
+                            ? h.iframe.class("block h-20 w-full border-0").onMount(
+                                MountNotebookOutputFrame({
+                                  html: output.text,
+                                  title: m(msg`Cell ${{ number: String(index + 1) }} HTML output`),
+                                  theme: props.theme,
+                                }),
+                              )
+                            : output.kind === "image"
+                              ? h.img
+                                  .attr("src", output.text)
+                                  .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
+                                  .attr("loading", "lazy")
+                                  .class("max-h-96 max-w-full p-4 object-contain")
+                              : h.pre
+                                  .class(
+                                    "overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words",
+                                  )
+                                  .children(output.text),
+                        ),
                     ),
-                ),
-              ),
-          ),
-          count === 0
-            ? h.p.class("text-sm text-muted-foreground").children(m(msg("This notebook is empty.")))
-            : null,
-          remaining > 0
-            ? h.div.class("select-none").children(
-                Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  onPress: NotebookPreviewMessage.PressedShowMoreCells(),
-                }).children(
-                  m(
-                    msg`${plural({ count: remaining }, { one: part`Show more cells (${{ count: remaining }} remaining)`, other: part`Show more cells (${{ count: remaining }} remaining)` })}`,
                   ),
-                ),
-              )
-            : null,
-        ),
+              ),
+              count === 0
+                ? h.p
+                    .class("text-sm text-muted-foreground")
+                    .children(m(msg("This notebook is empty.")))
+                : null,
+              remaining > 0
+                ? h.div.class("select-none").children(
+                    Button(h, {
+                      variant: "outline",
+                      size: "sm",
+                      onPress: NotebookPreviewMessage.PressedShowMoreCells(),
+                    }).children(
+                      m(
+                        msg`${plural({ count: remaining }, { one: part`Show more cells (${{ count: remaining }} remaining)`, other: part`Show more cells (${{ count: remaining }} remaining)` })}`,
+                      ),
+                    ),
+                  )
+                : null,
+            ),
+          ),
       ),
     );
   },
