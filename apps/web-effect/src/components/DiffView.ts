@@ -496,7 +496,12 @@ const browserNewSurface = (profileId: string): Surface => ({
   revealLine: 0,
 });
 const TAB_DRAG_TYPE = "application/x-t3code-panel-tab";
-const storedWidth = storedJson("t3code.effect.rightPanel.width", Schema.Number);
+// apps/web's key and shape: each thread's panel keeps its own width.
+const storedWidth = (props: DiffViewProps) =>
+  storedJson(
+    `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`,
+    Schema.Finite,
+  );
 const DEFAULT_WIDTH = 540;
 // apps/web's preview panel: 360px to 70% of the window, leaving the chat column 360px.
 const MIN_WIDTH = 360;
@@ -1135,7 +1140,7 @@ export const DiffViewNoDeps = Html.component({
     const step = $.set({
       surfaces,
       activeId,
-      width: storedWidth.readOr(DEFAULT_WIDTH),
+      width: storedWidth($.props).readOr(DEFAULT_WIDTH),
       explorerOpen: storedExplorerOpen.readOr(true),
       shortcutContext: {},
       addMenuOpen: false,
@@ -1526,7 +1531,7 @@ export const DiffViewNoDeps = Html.component({
           return $;
       }
     },
-    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth.save(width)),
+    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth($.props).save(width)),
     PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
     ReceivedPreviewToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);

@@ -311,3 +311,23 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
     vi.unstubAllGlobals();
   }
 });
+
+it("each thread's panel keeps its own width in apps/web's key, so both apps open it as wide", () => {
+  const key = `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
+  const values = new Map([[key, "612"]]);
+  vi.stubGlobal("window", {
+    localStorage: { getItem: (name: string) => values.get(name) ?? null },
+  });
+  try {
+    const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+    assert.strictEqual(s.current.model.width, 612);
+    s.resolve(FocusSurface, true).send(DiffViewMessage.ResizedPanel({ width: 700 }));
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: { key, value: "700" },
+    });
+    s.resolve(PersistStoredValue, Component.noop);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
