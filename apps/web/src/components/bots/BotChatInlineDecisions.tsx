@@ -137,7 +137,7 @@ function DecisionCardList({
     <section
       aria-label={gt("Pending approvals for {name}", { name: botName })}
       data-slot="bot-inline-decisions"
-      className="my-3 flex flex-col gap-2"
+      className="mt-3 mb-1 flex flex-col gap-2"
     >
       {decisions.map((decision) => (
         <BotDecisionCard

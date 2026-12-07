@@ -1448,11 +1448,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent
+              row={item}
+              // BEGIN LILBOT-HOOK: bot-inline-decisions
+              botInlineDecisions={
+                botTimelineDecisions !== null && botTimelineDecisions.byRowId.has(item.id) ? (
+                  <BotTimelineAnchoredDecisions rowId={item.id} context={botTimelineDecisions} />
+                ) : undefined
+              }
+              // END LILBOT-HOOK
+            />
           </AudioPreviewUnmountContext>
-          {/* BEGIN LILBOT-HOOK: bot-inline-decisions */}
-          <BotTimelineAnchoredDecisions rowId={item.id} context={botTimelineDecisions} />
-          {/* END LILBOT-HOOK */}
         </div>
       </div>
     </TimelineRowCtx>
@@ -1729,7 +1735,17 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  // BEGIN LILBOT-HOOK: bot-inline-decisions
+  botInlineDecisions,
+  // END LILBOT-HOOK
+}: {
+  row: TimelineRow;
+  // BEGIN LILBOT-HOOK: bot-inline-decisions
+  botInlineDecisions?: ReactNode;
+  // END LILBOT-HOOK
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1803,7 +1819,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
-        <AssistantTimelineRow row={row} />
+        <AssistantTimelineRow
+          row={row}
+          // BEGIN LILBOT-HOOK: bot-inline-decisions
+          afterContent={botInlineDecisions}
+          // END LILBOT-HOOK
+        />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
@@ -1814,6 +1835,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {/* BEGIN LILBOT-HOOK: bot-inline-decisions */}
+      {!(row.kind === "message" && row.message.role === "assistant") ? botInlineDecisions : null}
+      {/* END LILBOT-HOOK */}
     </div>
   );
 });

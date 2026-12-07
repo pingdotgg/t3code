@@ -115,6 +115,28 @@ describe("anchorBotDecisionsToRows", () => {
     expect(result.unanchored.map((d) => d.id)).toEqual(["dec-old-pending"]);
   });
 
+  it("anchors inside the assistant message row instead of after assistant-meta", () => {
+    const rows: BotTimelineAnchorRow[] = [
+      makeUserRow("u1", "2026-12-07T08:14:00.000Z"),
+      makeAssistantRow("a1", "2026-12-07T08:14:12.000Z"),
+      { id: "meta-1", kind: "assistant-meta", createdAt: "2026-12-07T08:14:12.000Z" },
+      makeUserRow("u2", "2026-12-07T08:16:00.000Z"),
+    ];
+    const decision = makeDecision({
+      id: "dec-in-reply" as BotDecisionId,
+      createdAt: "2026-12-07T08:14:05.000Z",
+    });
+
+    const result = anchorBotDecisionsToRows({
+      rows,
+      decisions: [decision],
+      nowMs: Date.parse("2026-12-07T08:17:00.000Z"),
+    });
+
+    expect(result.byRowId.get("a1")?.map((d) => d.id)).toEqual(["dec-in-reply"]);
+    expect(result.byRowId.get("meta-1")).toBeUndefined();
+  });
+
   it("places pending decisions in unanchored when the timeline has no rows yet", () => {
     const decision = makeDecision({ id: "dec-empty" as BotDecisionId });
     const result = anchorBotDecisionsToRows({

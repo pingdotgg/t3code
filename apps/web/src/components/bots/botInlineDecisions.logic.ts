@@ -27,7 +27,7 @@ function parseIsoMs(raw: string | null | undefined): number | null {
 }
 
 function isTransientRow(kind: string): boolean {
-  return kind === "working" || kind === "thinking";
+  return kind === "working" || kind === "thinking" || kind === "assistant-meta";
 }
 
 function pickAnchorRowId(
@@ -35,6 +35,12 @@ function pickAnchorRowId(
   startIndex: number,
   endIndex: number,
 ): string {
+  for (let index = endIndex; index >= startIndex; index -= 1) {
+    const row = rows[index];
+    if (row !== undefined && row.kind === "message" && row.message?.role === "assistant") {
+      return row.id;
+    }
+  }
   for (let index = endIndex; index >= startIndex; index -= 1) {
     const row = rows[index];
     if (row !== undefined && !isTransientRow(row.kind)) {
