@@ -12589,6 +12589,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
+      if (
+        runtimeRequest.responseCapability.type === "live" &&
+        approvalTurnItem?.type === "user_input_request" &&
+        answers !== undefined
+      ) {
+        const questionIds = new Set(approvalTurnItem.questions.map((question) => question.id));
+        const unknownKey = Object.keys(answers).find((key) => !questionIds.has(key));
+        if (unknownKey !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `No question has the id "${unknownKey}". Key each answer by a question id.`,
+          });
+        }
+      }
       const resolvedNodeStatus =
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)

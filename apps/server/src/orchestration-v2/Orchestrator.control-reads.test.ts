@@ -800,7 +800,13 @@ it.effect(
             updatedAt: now,
             type: "user_input_request",
             requestId,
-            questions: [],
+            // "invalid" keeps the value checks below from failing on the key instead.
+            questions: ["text", "list", "codex", "invalid"].map((id) => ({
+              id,
+              header: id,
+              question: id,
+              options: [],
+            })),
           },
         });
         const answers = { text: "Blue", list: ["Red"], codex: { answers: ["Green"] } };
