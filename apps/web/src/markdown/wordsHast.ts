@@ -279,6 +279,10 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       stack.push(element);
       if (tagName === "svg") svgDepth++;
     }
+    // An HTML parser drops the line ending right after `<pre>` and `<listing>`.
+    if (!inSvg && (tagName === "pre" || tagName === "listing")) {
+      last += /^(?:\r\n?|\n)/.exec(html.slice(last, last + 2))?.[0].length ?? 0;
+    }
   }
   text(html.length);
   for (const anchor of anchors) {
