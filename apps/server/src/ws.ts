@@ -160,6 +160,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as BoardService from "./board/BoardService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2060,6 +2061,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const board = yield* BoardService.BoardService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3177,6 +3179,16 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.boardSubscribe]: (input) => board.subscribe(input.projectId),
+        [WS_METHODS.boardUpsertColumn]: (input) => board.upsertColumn(input),
+        [WS_METHODS.boardDeleteColumn]: (input) => board.deleteColumn(input),
+        [WS_METHODS.boardReorderColumns]: (input) => board.reorderColumns(input),
+        [WS_METHODS.boardAddCard]: (input) => board.addCard(input),
+        [WS_METHODS.boardRemoveCard]: (input) => board.removeCard(input),
+        [WS_METHODS.boardMoveCard]: (input) =>
+          board.moveCard(input, { createdBy: "user", creationSource: "web" }),
+        [WS_METHODS.boardUndoMove]: (input) => board.undoMove(input),
+        [WS_METHODS.boardRetryCard]: (input) => board.retryCard(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

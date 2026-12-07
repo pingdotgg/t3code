@@ -1,4 +1,18 @@
 import {
+  Board,
+  BoardCardAddInput,
+  BoardCardMoveInput,
+  BoardCardMoveResult,
+  BoardCardRemoveInput,
+  BoardCardRetryInput,
+  BoardCardUndoInput,
+  BoardColumnDeleteInput,
+  BoardColumnsReorderInput,
+  BoardColumnUpsertInput,
+  BoardError,
+  BoardSubscribeInput,
+} from "./board.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -692,6 +706,15 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  boardSubscribe: "board.subscribe",
+  boardUpsertColumn: "board.upsertColumn",
+  boardDeleteColumn: "board.deleteColumn",
+  boardReorderColumns: "board.reorderColumns",
+  boardAddCard: "board.addCard",
+  boardRemoveCard: "board.removeCard",
+  boardMoveCard: "board.moveCard",
+  boardUndoMove: "board.undoMove",
+  boardRetryCard: "board.retryCard",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2594,6 +2617,59 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsBoardSubscribeRpc = Rpc.make(WS_METHODS.boardSubscribe, {
+  payload: BoardSubscribeInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBoardUpsertColumnRpc = Rpc.make(WS_METHODS.boardUpsertColumn, {
+  payload: BoardColumnUpsertInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardDeleteColumnRpc = Rpc.make(WS_METHODS.boardDeleteColumn, {
+  payload: BoardColumnDeleteInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardReorderColumnsRpc = Rpc.make(WS_METHODS.boardReorderColumns, {
+  payload: BoardColumnsReorderInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardAddCardRpc = Rpc.make(WS_METHODS.boardAddCard, {
+  payload: BoardCardAddInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardRemoveCardRpc = Rpc.make(WS_METHODS.boardRemoveCard, {
+  payload: BoardCardRemoveInput,
+  success: Board,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardMoveCardRpc = Rpc.make(WS_METHODS.boardMoveCard, {
+  payload: BoardCardMoveInput,
+  success: BoardCardMoveResult,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardUndoMoveRpc = Rpc.make(WS_METHODS.boardUndoMove, {
+  payload: BoardCardUndoInput,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardRetryCardRpc = Rpc.make(WS_METHODS.boardRetryCard, {
+  payload: BoardCardRetryInput,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2786,6 +2862,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsBoardSubscribeRpc,
+  WsBoardUpsertColumnRpc,
+  WsBoardDeleteColumnRpc,
+  WsBoardReorderColumnsRpc,
+  WsBoardAddCardRpc,
+  WsBoardRemoveCardRpc,
+  WsBoardMoveCardRpc,
+  WsBoardUndoMoveRpc,
+  WsBoardRetryCardRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
