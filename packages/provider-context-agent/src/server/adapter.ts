@@ -42,6 +42,7 @@ import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
+  contextAgentForkFromTurn,
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
   contextAgentSteersWithPrompt,
@@ -223,6 +224,8 @@ export function makeContextAgentAcpAdapterFlavor(
     wakeOnDetachedRequest: true,
     // A message sent while a turn runs goes into the engine's running run.
     steersWithPrompt: contextAgentSteersWithPrompt,
+    // A thread forks at a turn into a new engine conversation with the messages through it.
+    forkFromTurn: contextAgentForkFromTurn,
     // The bridge says when a run it relays outside a prompt begins and ends, so the
     // continuation turn that shows the run ends with it.
     registerExtensions: (context) =>

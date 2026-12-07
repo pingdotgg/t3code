@@ -4,6 +4,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
+  contextAgentForkFromTurn,
   contextAgentModeForPolicy,
   contextAgentReportedGoal,
   contextAgentSteersWithPrompt,
@@ -84,6 +85,52 @@ describe("context-agent prompt steering", () => {
     // An older bridge refuses a prompt sent while one runs.
     assert.isFalse(contextAgentSteersWithPrompt(initialize(undefined)));
     assert.isFalse(contextAgentSteersWithPrompt(initialize({ "context-agent": {} })));
+  });
+});
+
+describe("context-agent fork from a turn", () => {
+  const initialize = (forkMeta: Record<string, unknown> | undefined) =>
+    ({
+      protocolVersion: 1,
+      agentCapabilities:
+        forkMeta === undefined ? {} : { sessionCapabilities: { fork: { _meta: forkMeta } } },
+    }) as EffectAcpSchema.InitializeResponse;
+  const sessionInfo = (
+    meta: NonNullable<EffectAcpSchema.SessionNotification["_meta"]>,
+  ): EffectAcpSchema.SessionNotification => ({
+    sessionId: "session-1",
+    update: { sessionUpdate: "session_info_update" as const, _meta: meta },
+  });
+
+  it("forks at a turn only when the bridge says it does", () => {
+    assert.isTrue(
+      contextAgentForkFromTurn.supported(initialize({ "context-agent": { forksFromTurn: true } })),
+    );
+    // An older bridge has no session/fork.
+    assert.isFalse(contextAgentForkFromTurn.supported(initialize(undefined)));
+    assert.isFalse(contextAgentForkFromTurn.supported(initialize({ "context-agent": {} })));
+  });
+
+  it("keeps the message id the bridge names for a prompt and forks through it", () => {
+    assert.equal(
+      contextAgentForkFromTurn.nativeTurnId(
+        sessionInfo({ "context-agent": { userMessageId: "message-1" } }),
+      ),
+      "message-1",
+    );
+    // A goal report is no message.
+    assert.isUndefined(
+      contextAgentForkFromTurn.nativeTurnId(sessionInfo({ "context-agent": { goal: null } })),
+    );
+    assert.isUndefined(
+      contextAgentForkFromTurn.nativeTurnId({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
+    );
+    assert.deepEqual(contextAgentForkFromTurn.forkMeta("message-1"), {
+      "context-agent": { throughMessageId: "message-1" },
+    });
   });
 });
 

@@ -140,6 +140,39 @@ export const contextAgentSteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ): boolean => Option.isSome(decodeBridgeSteering(initializeResult.agentCapabilities?._meta));
 
+const BridgeForksFromTurn = Schema.Struct({
+  "context-agent": Schema.Struct({ forksFromTurn: Schema.Literal(true) }),
+});
+const decodeBridgeForksFromTurn = Schema.decodeUnknownOption(BridgeForksFromTurn);
+const BridgeUserMessage = Schema.Struct({
+  "context-agent": Schema.Struct({ userMessageId: Schema.String }),
+});
+const decodeBridgeUserMessage = Schema.decodeUnknownOption(BridgeUserMessage);
+
+/**
+ * The bridge names each prompt's stored message on a session info update
+ * (`_meta["context-agent"].userMessageId`); `session/fork` through that id copies the conversation
+ * through the run that answered it. Advertised under `sessionCapabilities.fork._meta`.
+ */
+export const contextAgentForkFromTurn = {
+  supported: (initializeResult: EffectAcpSchema.InitializeResponse): boolean =>
+    Option.isSome(
+      decodeBridgeForksFromTurn(
+        initializeResult.agentCapabilities?.sessionCapabilities?.fork?._meta,
+      ),
+    ),
+  nativeTurnId: (notification: EffectAcpSchema.SessionNotification): string | undefined =>
+    notification.update.sessionUpdate === "session_info_update"
+      ? Option.getOrUndefined(
+          Option.map(
+            decodeBridgeUserMessage(notification.update._meta),
+            (named) => named["context-agent"].userMessageId,
+          ),
+        )
+      : undefined,
+  forkMeta: (messageId: string) => ({ "context-agent": { throughMessageId: messageId } }),
+};
+
 /**
  * The bridge's report that a run the engine started by itself, which it relays outside a prompt,
  * began (`running`) or ended (`idle`). Such a run shows as a continuation turn that no prompt
