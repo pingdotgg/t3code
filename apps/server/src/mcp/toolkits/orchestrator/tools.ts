@@ -7,6 +7,8 @@ import {
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpEnvironmentUnlinkInput,
   OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpThreadFreshHandoffInput,
+  OrchestratorMcpThreadFreshHandoffResult,
   OrchestratorMcpThreadHandoffInput,
   OrchestratorMcpThreadHandoffResult,
   OrchestratorMcpCreateThreadsInput,
@@ -41,15 +43,20 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as Digest from "effect/crypto/Digest";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
@@ -325,7 +332,7 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
 
 const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   description:
-    "Move THIS thread with its code and edits. Call this even if the destination is unlinked or unknown: the move card handles linking. Stop at a safe point when the user is leaving. `environmentId` suggests a machine. Call this instead of asking in chat, then end your turn. Put remaining work in `continuationPrompt`.",
+    "Move THIS thread with its code and edits. Call this even if the destination is unlinked or unknown: the move card handles linking. Stop at a safe point when the user is leaving. `environmentId` suggests a machine. Call this instead of asking in chat, then end your turn. Put remaining work in `continuationPrompt`. For a fresh thread from a handoff file, use `t3_thread_fresh_handoff`.",
   parameters: OrchestratorMcpThreadHandoffInput,
   success: OrchestratorMcpThreadHandoffResult,
   failure: OrchestratorMcpFailure,
@@ -336,6 +343,28 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
+
+const ThreadFreshHandoffTool = Tool.make("t3_thread_fresh_handoff", {
+  description:
+    "Start a fresh thread from a handoff file you wrote, with none of this conversation, here or on a linked machine; the threads are linked as handed off from/to. Use when the user asks to hand off, start fresh, or continue in a new thread. To move THIS thread with its transcript, use t3_thread_handoff instead.",
+  parameters: OrchestratorMcpThreadFreshHandoffInput,
+  success: OrchestratorMcpThreadFreshHandoffResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    ...dependencies,
+    ThreadLaunchService.ThreadLaunchService,
+    ProjectService.ProjectService,
+    PeerForwarding.PeerForwarding,
+    PeerLinks.PeerLinks,
+    FileSystem.FileSystem,
+    Path.Path,
+    Digest.Digest,
+  ],
+})
+  .annotate(Tool.Title, "Hand off to a fresh thread")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true);
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
@@ -401,4 +430,5 @@ export const OrchestratorToolkit = Toolkit.make(
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,
   ThreadHandoffTool,
+  ThreadFreshHandoffTool,
 );

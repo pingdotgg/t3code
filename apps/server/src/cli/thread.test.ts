@@ -322,6 +322,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
         ["start", ".", "hi"],
         ["send", threadId, "hi"],
         ["show", threadId],
+        ["handoff", "--file", "handoff.md", "--thread", threadId],
       ]) {
         const errorCount = (yield* TestConsole.errorLines).length;
         const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
@@ -617,6 +618,108 @@ it.effect("start sends each --option as a typed model option", () =>
       ],
     });
   }),
+);
+
+it.effect("handoff hands off $T3CODE_THREAD_ID or --thread and prints the new thread's id", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" })
+      .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+    const cwd = path.join(root, "work");
+    const baseDir = path.join(root, "state");
+    yield* fs.makeDirectory(cwd);
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const started = {
+      threadId: "thread-fresh",
+      environmentId: "environment-laptop",
+      link: "[Fresh](t3-thread://v2/environment-laptop/thread-fresh)",
+      title: "Fresh",
+      message: "Started the fresh thread.",
+    };
+    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    using session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          return tool === "t3_thread_fresh_handoff"
+            ? Effect.succeed({ structuredContent: started })
+            : Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+    const handoff = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "handoff",
+        ...args,
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.provideService(HostProcess.Environment, env),
+      );
+
+    yield* handoff(["--file", "notes/handoff.md"], { T3CODE_THREAD_ID: " thread-src " });
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_fresh_handoff",
+      args: { threadId: "thread-src", file: path.join(cwd, "notes", "handoff.md") },
+    });
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "thread-fresh");
+
+    yield* handoff(
+      [
+        "--file",
+        path.join(root, "elsewhere.md"),
+        "--thread",
+        "thread-named",
+        "--environment",
+        "environment-laptop",
+        "--title",
+        "Fresh",
+        "--json",
+      ],
+      { T3CODE_THREAD_ID: "thread-src" },
+    );
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_fresh_handoff",
+      args: {
+        threadId: "thread-named",
+        file: path.join(root, "elsewhere.md"),
+        title: "Fresh",
+        targetEnvironmentId: "environment-laptop",
+      },
+    });
+    assert.deepStrictEqual(JSON.parse(String((yield* TestConsole.logLines).at(-1))), started);
+
+    const sessions = session.mock.calls.length;
+    for (const env of [{}, { T3CODE_THREAD_ID: "  " }]) {
+      const error = yield* handoff(["--file", "handoff.md"], env).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "ThreadUsageError");
+      assert.strictEqual(
+        error.message,
+        "Pass --thread: T3CODE_THREAD_ID is not set, so there is no thread to hand off.",
+      );
+      assert.strictEqual(Runtime.getErrorExitCode(error), 1);
+    }
+    assert.strictEqual(session.mock.calls.length, sessions);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
 );
 
 it.effect("start rejects usage errors before reaching the server", () =>

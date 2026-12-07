@@ -6333,6 +6333,52 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
+  it.effect("names the threads a thread was handed off from and to when read", () =>
+    Effect.gen(function* () {
+      const handedOffFrom = {
+        environmentId: EnvironmentId.make("environment:laptop"),
+        threadId: ThreadId.make("thread:wrote-the-file"),
+        title: "Wrote the file",
+        file: "/home/me/.t3/handoffs/2026-12-07-auth.md",
+      };
+      const handedOffTo = {
+        environmentId: client.environmentId,
+        threadId: ThreadId.make("thread:continued"),
+        title: "Continued",
+      };
+      const middle = {
+        ...liveThreadShell(ThreadId.make("thread:middle")),
+        handedOffFrom,
+        handedOffTo,
+      };
+      const plain = liveThreadShell(ThreadId.make("thread:plain"));
+      const sent = yield* Ref.make(0);
+      for (const [shell, expected] of [
+        [middle, { handedOffFrom, handedOffTo }],
+        [plain, {}],
+      ] as const) {
+        const read = yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* mcp.readThread(client, { threadId: shell.id });
+        }).pipe(
+          Effect.provide(
+            service([shell], sent, {
+              getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+              getRunCount: () => Effect.succeed(0),
+              getTimelinePage: () =>
+                Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+            }),
+          ),
+        );
+        assert.deepStrictEqual(
+          { handedOffFrom: read.thread.handedOffFrom, handedOffTo: read.thread.handedOffTo },
+          { handedOffFrom: undefined, handedOffTo: undefined, ...expected },
+        );
+        assert.equal("handedOffFrom" in read.thread, "handedOffFrom" in expected);
+      }
+    }),
+  );
+
   it.effect("refuses waiting without orchestration capability before reading the target", () =>
     Effect.gen(function* () {
       const sent = yield* Ref.make(0);
@@ -6426,7 +6472,20 @@ describe("OrchestratorMcpService thread list", () => {
   });
   const shells = [
     shell("thread:a-snoozed", "project:a", true),
-    shell("thread:a-awake", "project:a", false),
+    {
+      ...shell("thread:a-awake", "project:a", false),
+      handedOffFrom: {
+        environmentId: EnvironmentId.make("environment:laptop"),
+        threadId: ThreadId.make("thread:wrote-the-file"),
+        title: "Wrote the file",
+        file: "/tmp/handoffs/2026-12-07-auth.md",
+      },
+      handedOffTo: {
+        environmentId: EnvironmentId.make("environment:thread-list"),
+        threadId: ThreadId.make("thread:continued"),
+        title: "Continued",
+      },
+    },
     shell("thread:b-snoozed", "project:b", true, true, true),
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
@@ -6602,6 +6661,29 @@ describe("OrchestratorMcpService thread list", () => {
         [["thread:a-snoozed"], 3, 1],
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("names the threads a listed thread was handed off from and to", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:a") });
+      const links = Object.fromEntries(
+        listed.threads.map((thread) => [
+          thread.threadId,
+          [
+            thread.handedOffFrom?.threadId,
+            thread.handedOffFrom?.file,
+            thread.handedOffTo?.threadId,
+          ],
+        ]),
+      );
+      assert.deepStrictEqual(links["thread:a-awake"], [
+        "thread:wrote-the-file",
+        "/tmp/handoffs/2026-12-07-auth.md",
+        "thread:continued",
+      ]);
+      assert.deepStrictEqual(links["thread:a-snoozed"], [undefined, undefined, undefined]);
     }).pipe(Effect.provide(service)),
   );
 
