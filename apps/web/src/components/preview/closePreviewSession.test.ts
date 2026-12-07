@@ -115,7 +115,7 @@ describe("closePreviewSession", () => {
       useRightPanelStore.getState().closeSurfaces(threadRef, ["browser:tab-1"]);
       const closing = closePreviewSession({
         closePreview: () =>
-          new Promise((resolve) => {
+          new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
             finishClose = () => resolve(AsyncResult.success(undefined));
           }),
         snapshot: serverTab("tab-1"),
