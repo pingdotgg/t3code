@@ -23,8 +23,8 @@ import { DevicePhoneViewport } from "./DevicePhoneViewport";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import type { DeviceAxElement } from "./deviceHubApi";
 import { androidFoldViewAtom, deviceAxElementsAtom, NOOP_ATOM } from "./deviceHubAtoms";
+import { deviceScreenKey } from "./deviceStreamScreen";
 import {
-  deviceScreenKey,
   deviceStreamSessionAtom,
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,

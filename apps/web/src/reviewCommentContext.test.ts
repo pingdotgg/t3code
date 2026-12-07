@@ -38,6 +38,20 @@ describe("review comment context parsing", () => {
       `\`\`\`\`ts\n${contents}\n\`\`\`\``,
     );
   });
+  it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
+    const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
+    for (const lineBreak of ["\r", "\r\n"]) {
+      const comment = buildFileReviewComment({
+        id: "comment-cr",
+        filePath: "src/server.ts",
+        startLine: 2,
+        endLine: 3,
+        text: "Check these",
+        contents: `${lines.join(lineBreak)}${lineBreak}`,
+      });
+      expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
+    }
+  });
   it("formats mixed diff-side selections with the mobile review-comment contract", () => {
     const [fileDiff] = parsePatchFiles(
       [
