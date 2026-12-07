@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a one-shot repo codemod; synchronous Node APIs keep it small.
 // Renames T3 Code to L3 Code across tracked files: contents first, then paths with `git mv`.
-// Usage: node scripts/rebrand/l3-codemod.ts [--check | --rekey-i18n [--base <rev>]] [--root <dir>]
+// Usage: node scripts/rebrand/l3-codemod.ts [--check | --rekey-i18n [--base <rev>]] [--allow-domains] [--root <dir>]
 //   --check       change nothing; exit 1 if a run would change anything.
+//   --allow-domains  still leave T3 domains unchanged, but list them as warnings instead of
+//                 failing; for pristine upstream trees, where the sync stack removes them.
 //   --rekey-i18n  after `gt generate`, carry each locale's translation from the old English
 //                 hash (catalogs at --base, default HEAD) to the hash of the renamed English.
-// Exits 1 if a T3 domain appears on a line that allowlist.txt does not cover.
+// Exits 1 if a T3 domain appears on a line that allowlist.txt does not cover, unless --allow-domains.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -333,9 +335,10 @@ const main = () => {
     .filter((move) => move.from !== move.to);
 
   if (domainErrors.length > 0) {
-    console.error("T3 domains outside allowlist.txt:");
+    const allowDomains = args.includes("--allow-domains");
+    console.error(`T3 domains outside allowlist.txt${allowDomains ? " (left unchanged)" : ""}:`);
     for (const line of domainErrors) console.error(`  ${line.slice(0, 240)}`);
-    process.exit(1);
+    if (!allowDomains) process.exit(1);
   }
   console.log(
     `${writes.length} files, ${changedLines} lines rewritten; ${moves.length} paths moved.`,
