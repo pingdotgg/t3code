@@ -382,40 +382,45 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
     start = field.text.indexOf(token[0]!, start + 1)
   ) {
     if (!field.wordStarts[start]) continue;
-    const runs: SearchRange[] = [];
-    let at = start;
-    let rest = token;
-    while (rest.length > 0 && at < field.text.length) {
-      const end = wordEnd(field, at);
-      if (rest.length <= end - at && field.text.startsWith(rest, at)) {
-        runs.push({ start: at, end: at + rest.length });
-        rest = "";
-      } else if (rest.startsWith(field.text.slice(at, end))) {
-        runs.push({ start: at, end });
-        rest = rest.slice(end - at);
-        at = end;
-        const next = field.text[at + 1] ?? "";
-        if (field.text[at] === "'" && ALPHANUMERIC.test(next) && rest.startsWith(next)) {
-          at++;
-        } else {
-          while (at < field.text.length && !field.wordStarts[at]) at++;
-        }
-      } else {
-        break;
-      }
-    }
-    const last = runs.at(-1);
-    if (rest.length > 0 || last === undefined || runs.length < 2) continue;
-    if (
-      last.end === wordEnd(field, last.start) ||
-      last.end - last.start >= 3 ||
-      start === field.wordStarts.indexOf(1) ||
-      runs.slice(0, -1).every((run) => run.end - run.start >= 3)
-    ) {
-      return { score: JOINED_WORDS, start, end: last.end, letters: runs };
-    }
+    const match = joinRuns(field, start, start, token, []);
+    if (match) return match;
   }
   return null;
+}
+
+function joinRuns(
+  field: SearchField,
+  start: number,
+  at: number,
+  rest: string,
+  runs: SearchRange[],
+): TokenMatch | null {
+  const end = wordEnd(field, at);
+  if (rest.length <= end - at && field.text.startsWith(rest, at)) {
+    const last = { start: at, end: at + rest.length };
+    const letters = [...runs, last];
+    if (
+      letters.length >= 2 &&
+      (last.end === wordEnd(field, last.start) ||
+        last.end - last.start >= 3 ||
+        start === field.wordStarts.indexOf(1) ||
+        runs.every((run) => run.end - run.start >= 3))
+    ) {
+      return { score: JOINED_WORDS, start, end: last.end, letters };
+    }
+    return null;
+  }
+  if (!rest.startsWith(field.text.slice(at, end))) return null;
+  const remaining = rest.slice(end - at);
+  const withRun = [...runs, { start: at, end }];
+  // "dont" goes on after the apostrophe in "Don't"; "vscodesettings" skips to the next word in "VS Code's settings".
+  if (field.text[end] === "'" && field.text[end + 1] === remaining[0]) {
+    const match = joinRuns(field, start, end + 1, remaining, withRun);
+    if (match) return match;
+  }
+  let next = end;
+  while (next < field.text.length && !field.wordStarts[next]) next++;
+  return next < field.text.length ? joinRuns(field, start, next, remaining, withRun) : null;
 }
 
 interface WeightedSearchField {
