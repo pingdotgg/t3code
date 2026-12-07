@@ -1,7 +1,7 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { useGT, useLocale, plural, part } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
-import type { MouseEvent } from "react";
+import { Link2OffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { useState, type MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -23,6 +23,8 @@ import {
   PullRequestActorAvatar,
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -32,17 +34,21 @@ function LinkedIssueRow({
   compact,
   mountScope,
   onOpen,
+  onUnlink,
 }: {
   link: ThreadIssueLink;
   threadRef: ScopedThreadRef;
   compact: boolean;
   mountScope: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen: (() => void) | undefined;
+  onUnlink: ((link: ThreadIssueLink) => void) | undefined;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const configs = useServerConfigs();
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPoint, setMenuPoint] = useState<DOMRect | null>(null);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
@@ -174,15 +180,57 @@ function LinkedIssueRow({
       </div>
     </div>
   ) : (
-    <a
-      {...anchorProps}
-      className={cn(
-        PULL_REQUEST_ROW_CLASS,
-        "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-      )}
+    <div
+      className={cn(PULL_REQUEST_ROW_CLASS, "px-2 hover:bg-accent/60")}
+      onContextMenu={
+        onUnlink === undefined
+          ? undefined
+          : (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setMenuPoint(new DOMRect(event.clientX, event.clientY));
+              setMenuOpen(true);
+            }
+      }
     >
-      {lines}
-    </a>
+      <a
+        {...anchorProps}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {lines}
+      </a>
+      {onUnlink === undefined ? null : (
+        <Menu
+          open={menuOpen}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (!open) setMenuPoint(null);
+          }}
+        >
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Actions for ${{ title: link.displayKey }}`}
+              >
+                <MoreHorizontalIcon aria-hidden />
+              </Button>
+            }
+          />
+          <MenuPopup
+            anchor={menuPoint === null ? undefined : { getBoundingClientRect: () => menuPoint }}
+            align={menuPoint === null ? "end" : "start"}
+            sideOffset={menuPoint === null ? 4 : 0}
+          >
+            <MenuItem onClick={() => onUnlink(link)}>
+              <Link2OffIcon aria-hidden />
+              {gt`Unlink from thread`}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      )}
+    </div>
   );
 }
 
@@ -192,12 +240,14 @@ export function ThreadDetailsIssueRows({
   compact = true,
   mountScope = "thread-details",
   onOpen,
+  onUnlink,
 }: {
   links: ReadonlyArray<ThreadIssueLink>;
   threadRef: ScopedThreadRef;
   compact?: boolean;
   mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen?: () => void;
+  onUnlink?: ((link: ThreadIssueLink) => void) | undefined;
 }) {
   const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
@@ -208,6 +258,7 @@ export function ThreadDetailsIssueRows({
       compact={compact}
       mountScope={mountScope}
       onOpen={onOpen}
+      onUnlink={onUnlink}
     />
   );
   const [first, ...rest] = links;

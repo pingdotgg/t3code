@@ -1,11 +1,13 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import type {
-  PullRequestRef,
-  EnvironmentId,
-  PullRequestSummary,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
+import {
+  AuthOrchestrationOperateScope,
+  type PullRequestRef,
+  type EnvironmentId,
+  type PullRequestSummary,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   sourceControlClients,
@@ -49,6 +51,7 @@ import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useEnvironmentScope } from "~/state/session";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -656,6 +659,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
+  const unlinkIssue = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
+  const canUnlinkIssue = useEnvironmentScope(
+    threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const references = new Map(
@@ -722,6 +730,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         repository: link.repository,
         number: link.number,
       },
+    });
+  };
+  const handleUnlinkIssue = ({ tracker, host, scope, key }: ThreadIssueLink) => {
+    void unlinkIssue({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, tracker, host, scope, key },
     });
   };
   const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
@@ -816,6 +830,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                     threadRef={threadRef}
                     compact={false}
                     mountScope="linked-items"
+                    onUnlink={canUnlinkIssue ? handleUnlinkIssue : undefined}
                   />
                 </section>
                 {lines.length > 0 ? (
