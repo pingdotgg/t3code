@@ -32,6 +32,7 @@ import {
 } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openPullRequestOf } from "./kanbanBoard.logic";
+import { KanbanCardRefine } from "./KanbanCardRefine";
 import { StartThreadButton } from "./KanbanStartThread";
 import { type KanbanManualCard, useKanbanCardForThread } from "./kanbanStore";
 
@@ -139,6 +140,7 @@ export function CardDetailsDialog(props: {
               ))}
             </div>
           ) : null}
+          {manual ? <KanbanCardRefine card={manual} /> : null}
         </DialogPanel>
         <DialogFooter>
           {manual && thread === null ? <StartThreadButton card={manual} size="default" /> : null}

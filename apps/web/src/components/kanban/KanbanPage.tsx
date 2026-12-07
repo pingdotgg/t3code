@@ -2,7 +2,7 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { ArchiveIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
 
@@ -136,7 +136,13 @@ export function KanbanPage() {
         <KanbanHistoryControls />
         <Button size="sm" variant="ghost" onClick={() => setShowArchived((value) => !value)}>
           <ArchiveIcon />
-          {showArchived ? <T>Hide archived</T> : <T>Archived ({board.archived.length})</T>}
+          {showArchived ? (
+            <T>Hide archived</T>
+          ) : (
+            <T>
+              Archived (<Var>{board.archived.length}</Var>)
+            </T>
+          )}
         </Button>
         <Button
           size="sm"
