@@ -34,16 +34,16 @@ export default function UserMessageReviewCommentCard({
   return (
     <div className="space-y-2 rounded-card border border-transparent surface-card p-3">
       <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
+        <div className="text-label text-foreground">
           {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
         </div>
-        <div className="text-2xs text-muted-foreground">
+        <div className="text-caption text-muted-foreground">
           <span className="block">{reviewCommentRangeText(comment.rangeLabel, m)}</span>
           <span className="block">{reviewCommentSectionText(comment.sectionTitle, m)}</span>
         </div>
       </div>
       {comment.text.length > 0 && (
-        <div className="wrap-break-word text-sm">
+        <div className="wrap-break-word text-body">
           <ChatMarkdown
             text={comment.text}
             cwd={ctx.markdownCwd}
@@ -81,7 +81,7 @@ export default function UserMessageReviewCommentCard({
         </DiffWorkerPoolProvider>
       )}
       {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-row surface-card p-2 text-xs">
+        <pre className="overflow-x-auto rounded-row surface-card p-2 text-meta">
           {renderablePatch.text}
         </pre>
       )}
