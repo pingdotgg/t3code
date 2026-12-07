@@ -1,5 +1,9 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import { applyManagedClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import {
+  applyManagedClientSettings,
+  DEFAULT_CLIENT_SETTINGS,
+  resolveUiShell,
+} from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -565,7 +569,7 @@ function ThreadDetailBody(
     persistedKeys:
       storedToolCallVisibility === undefined ? new Set<string>() : new Set(["toolCallVisibility"]),
     policy: managedPolicy,
-    shell: managedPolicy?.ui?.shell ?? "plana",
+    shell: resolveUiShell(managedPolicy?.ui),
   }).toolCallVisibility;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);

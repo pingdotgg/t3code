@@ -3,8 +3,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { PLANA_DEFAULT_HIDDEN_SURFACES, resolveUiSurfaces } from "./uiSurfaces.logic";
 
 describe("resolveUiSurfaces", () => {
-  it("hides developer/git/model surfaces by default in the Plana shell without a ui policy", () => {
+  it("renders the default T3 Code shell with every surface when no policy is set", () => {
     const ui = resolveUiSurfaces(undefined);
+    expect(ui.shell).toBe("default");
+    for (const surface of PLANA_DEFAULT_HIDDEN_SURFACES) {
+      expect(ui.visible(surface)).toBe(true);
+    }
+  });
+
+  it("hides developer/git/model surfaces by default when a policy picks the Plana shell", () => {
+    const ui = resolveUiSurfaces({ shell: "plana" });
     expect(ui.shell).toBe("plana");
     for (const surface of PLANA_DEFAULT_HIDDEN_SURFACES) {
       expect(ui.visible(surface)).toBe(false);

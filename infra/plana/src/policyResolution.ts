@@ -6,6 +6,7 @@ import {
   PLANA_DEFAULT_HIDDEN_SURFACES,
   applyManagedClientSettings,
   effectiveHiddenSurfaces,
+  resolveUiShell,
   validateManagedClientSettings,
   validateManagedServerSettings,
   type ClientSettings,
@@ -123,7 +124,7 @@ export function resolveEffectiveUserConfig(input: {
   readonly userSettings: ClientSettingsPatch | null;
 }): EffectiveUserConfig {
   const ui = input.orgPolicy?.ui;
-  const shell: UiShell = ui?.shell ?? "plana";
+  const shell = resolveUiShell(ui);
   const hiddenSurfaces: ReadonlyArray<UiSurface> = effectiveHiddenSurfaces(ui);
 
   const userEntries = input.userSettings ?? {};

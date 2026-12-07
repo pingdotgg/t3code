@@ -2,6 +2,7 @@ import {
   effectiveHiddenSurfaces,
   isSettingsSectionVisible,
   PLANA_DEFAULT_HIDDEN_SURFACES,
+  resolveUiShell,
   type KeybindingCommand,
   type ManagedPolicyUi,
   type ResolvedKeybindingsConfig,
@@ -18,10 +19,9 @@ export interface UiSurfaces {
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
-  const shell = ui?.shell ?? "plana";
+  const shell = resolveUiShell(ui);
   const hidden = effectiveHiddenSurfaces(ui);
   return {
-    // This fork ships Plana; a policy can still choose the default T3 Code shell.
     shell,
     visible: (surface) => !hidden.includes(surface),
     settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),

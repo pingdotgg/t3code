@@ -4,6 +4,7 @@ import {
   ManagedPolicyDocument,
   RuntimeMode,
   UiSurface,
+  resolveUiShell,
   validateManagedClientSettings,
   type ClientSettings,
   type ClientSettingsPatch,
@@ -157,7 +158,8 @@ export function policyThemeFromCustomTheme(
 export function createInitialPolicyDraft(
   activePolicy: ManagedPolicySummary | undefined,
 ): PolicyAdminDraft {
-  const shell = activePolicy?.ui?.shell ?? "plana";
+  // A brand-new policy starts as Plana's; an existing one keeps what it says.
+  const shell = activePolicy === undefined ? "plana" : resolveUiShell(activePolicy.ui);
   return {
     organization: activePolicy?.organization ?? "Plana",
     supportUrl: activePolicy?.supportUrl ?? "",
@@ -296,7 +298,7 @@ export function resolvePreviewRows(input: {
 }
 
 export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAdminDraft {
-  const shell = document.ui?.shell ?? "plana";
+  const shell = resolveUiShell(document.ui);
   return {
     baseDocument: document,
     organization: document.organization,

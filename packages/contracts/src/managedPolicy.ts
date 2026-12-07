@@ -169,10 +169,14 @@ export const PLANA_DEFAULT_HIDDEN_SURFACES: ReadonlyArray<UiSurface> = [
   "workspaceDetails",
 ];
 
+/** Without a policy choosing a shell, clients render the default T3 Code shell. */
+export function resolveUiShell(ui: ManagedPolicyUi | undefined): UiShell {
+  return ui?.shell ?? "default";
+}
+
 export function effectiveHiddenSurfaces(ui: ManagedPolicyUi | undefined): ReadonlyArray<UiSurface> {
-  const shell = ui?.shell ?? "plana";
   if (ui?.hidden !== undefined) return ui.hidden;
-  return shell === "plana" ? PLANA_DEFAULT_HIDDEN_SURFACES : [];
+  return resolveUiShell(ui) === "plana" ? PLANA_DEFAULT_HIDDEN_SURFACES : [];
 }
 export const BraintrustTracingAgent = Schema.Literals(["claude", "codex"]);
 export type BraintrustTracingAgent = typeof BraintrustTracingAgent.Type;
