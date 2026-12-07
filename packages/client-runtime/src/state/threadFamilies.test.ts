@@ -78,6 +78,16 @@ describe("createThreadFamilyAtoms", () => {
       ["kept", "kept"],
       ["old", "old"],
     ]);
+    // A family read mounted later at sequence 6 holds a newer copy of "old".
+    const newer = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
+      { snapshotSequence: 6, threads: [row("old", "newer copy")] },
+    ]);
+    const releaseNewer = families.mountRows(registry, TARGET.environmentId, "family:newer", newer);
+    expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
+      ["kept", "kept"],
+      ["old", "newer copy"],
+    ]);
+    releaseNewer();
     release();
     expect(merged()?.map(({ id }) => id)).toEqual(["kept"]);
     registry.dispose();

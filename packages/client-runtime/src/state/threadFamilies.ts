@@ -55,16 +55,16 @@ function threadFamilyRowsMissingFromShell(input: {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }): ReadonlyArray<OrchestrationV2ThreadShell> {
   const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
-  const missing: OrchestrationV2ThreadShell[] = [];
+  const missing = new Map<ThreadId, { sequence: number; thread: OrchestrationV2ThreadShell }>();
   for (const family of input.families) {
     for (const thread of family.threads) {
       if (present.has(thread.id)) continue;
       if ((input.removedAt.get(thread.id) ?? -1) > family.snapshotSequence) continue;
-      present.add(thread.id);
-      missing.push(thread);
+      if ((missing.get(thread.id)?.sequence ?? -1) >= family.snapshotSequence) continue;
+      missing.set(thread.id, { sequence: family.snapshotSequence, thread });
     }
   }
-  return missing;
+  return Array.from(missing.values(), ({ thread }) => thread);
 }
 
 /**
