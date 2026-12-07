@@ -128,8 +128,9 @@ export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | nu
     ?.toLowerCase();
   if (launcherKeys?.includes(shortcutKey(press))) return false;
   // A key named by a control's shortcut belongs to that control.
-  const named = press.key.toUpperCase();
-  for (let at = focused; !press.shift && at !== null; at = at.parentElement) {
+  const base = press.key === " " ? "Space" : press.key.toUpperCase();
+  const named = press.shift ? `Shift+${base}` : base;
+  for (let at = focused; at !== null; at = at.parentElement) {
     if (at.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(named)) return false;
   }
   return true;

@@ -646,6 +646,7 @@ export const DelimitedTablePreview = Html.component({
           .attr("aria-rowcount", meta === null ? undefined : String(meta.count))
           .attr("aria-colcount", meta === null ? undefined : String(columns))
           .attr("tabindex", "0")
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class("min-h-0 flex-1 overflow-auto bg-background text-xs outline-none contain-strict")
           .onMount(
             MountDelimitedTable({

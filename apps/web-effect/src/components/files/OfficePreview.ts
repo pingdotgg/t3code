@@ -784,6 +784,7 @@ export const OfficePreviewNoDeps = Html.component({
           : h.div
               .key(`sheet:${model.page}`)
               .attr("tabindex", "0")
+              .attr("aria-keyshortcuts", "Space Shift+Space")
               .class("min-h-0 flex-1 overflow-auto bg-background")
               .children(
                 h.table
