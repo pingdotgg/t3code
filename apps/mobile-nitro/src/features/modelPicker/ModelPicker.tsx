@@ -116,7 +116,11 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
  * applies it and closing discards it, as in apps/mobile. Runtime and the applied model's own
  * options still apply at once.
  */
-const pendingAtom = Atom.make<ModelSelection | null>(null).pipe(Atom.keepAlive);
+const pendingAtom = Atom.make<{
+  readonly selection: ModelSelection;
+  /** The applied model's key when it was picked; another client changing it voids the pick. */
+  readonly over: string | null;
+} | null>(null).pipe(Atom.keepAlive);
 /**
  * The folded iPhone Duo's sheet has its search field in the bar, under the title. The sheet keeps
  * the bar it opened with, so this is read as it opens, not followed through a fold.
@@ -645,13 +649,14 @@ function ModelPickerContent() {
   const options = draftTarget ? draftOptions : threadPicks.options;
   const appliedSelection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const applied = draftTarget ? draftCurrent : threadPicks.current;
-  const pendingSelection = useAtomValue(pendingAtom);
+  const staged = useAtomValue(pendingAtom);
   const picked =
-    pendingSelection === null ? null : findModelOption(config, options, pendingSelection);
-  // A pick another client has since applied is no longer pending: its options apply at once.
+    staged !== null && staged.over === (applied?.key ?? null)
+      ? findModelOption(config, options, staged.selection)
+      : null;
   const pending = picked && picked.key !== applied?.key ? picked : null;
   // The sheet shows the picked model and its options until they are applied or discarded.
-  const selection = pending ? pendingSelection : appliedSelection;
+  const selection = pending && staged ? staged.selection : appliedSelection;
   const current = pending ?? applied;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
@@ -731,7 +736,12 @@ function ModelPickerContent() {
       selectModel: (option) => {
         if (target === null || option.key === current?.key) return;
         // Back to the applied model drops the pick; another model starts from its own defaults.
-        appAtomRegistry.set(pendingAtom, option.key === applied?.key ? null : option.selection);
+        appAtomRegistry.set(
+          pendingAtom,
+          option.key === applied?.key
+            ? null
+            : { selection: option.selection, over: applied?.key ?? null },
+        );
       },
       confirm: () => {
         if (target === null || pending === null || selection === null) return;
@@ -770,7 +780,10 @@ function ModelPickerContent() {
         if (target === null || !selection) return;
         const nextSelection = withOption(selection, id, value);
         if (pending) {
-          appAtomRegistry.set(pendingAtom, nextSelection);
+          appAtomRegistry.set(pendingAtom, {
+            selection: nextSelection,
+            over: applied?.key ?? null,
+          });
           return;
         }
         if (isDraftTarget(target)) {
