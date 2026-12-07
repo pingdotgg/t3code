@@ -528,6 +528,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   FailedPinProject: { message: Schema.String },
   PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
   HighlightedPickerRow: { value: Schema.NullOr(Schema.String) },
+  /** An arrow key in the project search moved the highlight to `key`. */
+  MovedProjectHighlight: { key: Schema.String },
   CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   PressedCreateRef: { name: Schema.String },
   SucceededCreateRef: { cwd: Schema.String, name: Schema.String },
@@ -779,6 +781,11 @@ class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPi
 
 /** The project picker's trigger; "or start without a project" moves focus to it. */
 const ProjectTriggerRef = Html.ref("NewThreadProjectTrigger", "button");
+const ProjectRowRef = Html.ref("NewThreadProjectRow", "div");
+const AddProjectRowRef = Html.ref("NewThreadAddProjectRow", "button");
+/** The project picker's Add project row, which the highlight reaches after the projects. */
+const ADD_PROJECT_ROW = "add-project";
+const projectRowId = (key: string) => `new-thread-project-${encodeURIComponent(key)}`;
 
 export class RememberWorktreeChoice extends Command.Service<RememberWorktreeChoice>()(
   "t3/NewThreadRememberWorktreeChoice",
@@ -2376,6 +2383,15 @@ export const NewThreadViewNoDeps = Html.component({
         pinHighlight: null,
       }),
     HighlightedPickerRow: ($, { value }) => $.evolve({ pinHighlight: value }),
+    // Focus stays in the search field (`aria-activedescendant`), so the row is scrolled to.
+    MovedProjectHighlight: ($, { key }) =>
+      $.evolve({ pinHighlight: key }).run(
+        key === ADD_PROJECT_ROW
+          ? HtmlCommand.scrollIntoView(AddProjectRowRef, () => Component.noop, { block: "nearest" })
+          : HtmlCommand.scrollIntoView(ProjectRowRef.at(key), () => Component.noop, {
+              block: "nearest",
+            }),
+      ),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
     // A branch picked by hand keeps the draft on this machine (apps/web's "manual").
     PickedBranch: ($, { branch }) => {
@@ -2655,7 +2671,7 @@ export const NewThreadViewNoDeps = Html.component({
             previousWorktree: seed,
             envMode: (mode) => (mode === "previous" && seed === null ? "local" : mode),
           }),
-    UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query }),
+    UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query, pinHighlight: null }),
     PressedAddProject: ($) =>
       $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
     PressedNewThreadInProject: ($, { project }) =>
@@ -3040,6 +3056,40 @@ export const NewThreadViewNoDeps = Html.component({
       new Set(rows.flatMap((row) => row.members.map((member) => member.environmentId))).size > 1;
     const projectQuery = model.projectQuery.trim();
     const rowMatches = orderedRows.filter((row) => comboboxContains(row.label, projectQuery));
+    // apps/web's autoHighlight: the first row is highlighted until the arrows or the pointer move it.
+    const pickerKeys = [
+      ...rowMatches.map((row) => row.key),
+      ...(projectQuery.length === 0 ? [ADD_PROJECT_ROW] : []),
+    ];
+    const highlightedKey =
+      model.pinHighlight !== null && pickerKeys.includes(model.pinHighlight)
+        ? model.pinHighlight
+        : (pickerKeys[0] ?? null);
+    const highlightedRow = rowMatches.find((row) => row.key === highlightedKey);
+    const projectSearchKey = (press: Html.KeyPayload) => {
+      // apps/web: the thread pin shortcut pins the highlighted project.
+      if (highlightedRow !== undefined && isPinShortcut(press, keybindings)) {
+        return NewThreadMessage.PressedPinProject({
+          project: projectRefOf(highlightedRow.target),
+          members: highlightedRow.members.map(projectRefOf),
+          pinned: !highlightedRow.pinned,
+        });
+      }
+      if (press.key === "ArrowDown" || press.key === "ArrowUp") {
+        if (pickerKeys.length === 0) return undefined;
+        const at = highlightedKey === null ? -1 : pickerKeys.indexOf(highlightedKey);
+        const step = press.key === "ArrowDown" ? 1 : -1;
+        const next = pickerKeys[(at + step + pickerKeys.length) % pickerKeys.length];
+        return next === undefined
+          ? undefined
+          : NewThreadMessage.MovedProjectHighlight({ key: next });
+      }
+      if (press.key !== "Enter" || press.composing) return undefined;
+      if (highlightedKey === ADD_PROJECT_ROW) return NewThreadMessage.PressedAddProject();
+      return highlightedRow === undefined
+        ? undefined
+        : NewThreadMessage.SelectedProject({ project: projectRefOf(highlightedRow.target) });
+    };
     const avatar = (target: ProjectItem) =>
       ProjectAvatar(h, {
         title: target.title,
@@ -3196,9 +3246,16 @@ export const NewThreadViewNoDeps = Html.component({
                   onUpdate: (query) => NewThreadMessage.UpdatedProjectQuery({ query }),
                 })
                   .attr("type", "search")
+                  .attr("role", "combobox")
+                  .attr("aria-expanded", "true")
+                  .attr(
+                    "aria-activedescendant",
+                    highlightedKey === null ? undefined : projectRowId(highlightedKey),
+                  )
                   .attr("aria-label", m(msg("Search projects")))
                   .attr("placeholder", m(msg("Search projects...")))
-                  .attr("autofocus", ""),
+                  .attr("autofocus", "")
+                  .on("keydown", projectSearchKey, { preventDefault: true }),
               ),
               h.div
                 .attr("role", "listbox")
@@ -3217,13 +3274,19 @@ export const NewThreadViewNoDeps = Html.component({
                               member.environmentId === project.environmentId &&
                               member.id === project.id,
                           );
+                        const highlighted = row.key === highlightedKey;
                         return (
                           h.div
                             .key(row.key)
+                            .ref(ProjectRowRef.at(row.key))
                             .attr("role", "none")
+                            .attr("data-highlighted", highlighted ? "" : undefined)
                             .class(
                               "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
-                              selected ? "bg-accent" : "",
+                              highlighted ? "bg-accent" : "",
+                            )
+                            .on("pointerenter", () =>
+                              NewThreadMessage.HighlightedPickerRow({ value: row.key }),
                             )
                             // The focused row is the highlighted one: the thread pin shortcut pins it.
                             .on(
@@ -3249,6 +3312,7 @@ export const NewThreadViewNoDeps = Html.component({
                                   project: projectRefOf(row.target),
                                 }),
                               })
+                                .attr("id", projectRowId(row.key))
                                 .attr("role", "option")
                                 .attr("aria-selected", selected ? "true" : "false")
                                 .attr("aria-label", row.label)
@@ -3272,8 +3336,14 @@ export const NewThreadViewNoDeps = Html.component({
                       onPress: NewThreadMessage.PressedAddProject(),
                     })
                       .key("add-project")
+                      .ref(AddProjectRowRef)
+                      .attr("id", projectRowId(ADD_PROJECT_ROW))
                       .attr("role", "option")
-                      .class("w-full")
+                      .attr("data-highlighted", highlightedKey === ADD_PROJECT_ROW ? "" : undefined)
+                      .class("w-full", highlightedKey === ADD_PROJECT_ROW ? "bg-accent" : "")
+                      .on("pointerenter", () =>
+                        NewThreadMessage.HighlightedPickerRow({ value: ADD_PROJECT_ROW }),
+                      )
                       .children(
                         LucideIcon(h, FolderPlus, { size: 14 }),
                         h.span.children(m(msg("Add project"))),

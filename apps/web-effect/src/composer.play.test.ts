@@ -773,6 +773,47 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
   );
 });
 
+it.effect(
+  "the new-thread project picker highlights with the arrow keys and picks on Enter, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const project = (id: string, title: string) => ({
+        id: ProjectId.make(id),
+        environmentId: memoryEnvironmentId,
+        title,
+        workspaceRoot: `/workspace/${title}`,
+        defaultProvider: ProviderInstanceId.make("devReplay"),
+        defaultModel: "showcase",
+      });
+      const play = yield* HtmlPlay.make(HostedNewThreadView, {
+        projects: [project("proj-1", "codething-mvp"), project("proj-2", "docs-site")],
+        modelOptions,
+        primaryEnvironmentId: memoryEnvironmentId,
+      });
+      const highlighted = (name: string) =>
+        Locator.inside(Locator.attr("data-highlighted"), HtmlLocator.role("option", { name }));
+      yield* play.click(Locator.attr("data-draft-project-trigger"));
+      const search = HtmlLocator.label("Search projects");
+      yield* play.expect(highlighted("codething-mvp")).toExist();
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(highlighted("docs-site")).toExist();
+      yield* play.expect(highlighted("codething-mvp")).toBeAbsent();
+      yield* play.keydown(search, "ArrowUp");
+      yield* play.keydown(search, "ArrowUp");
+      yield* play
+        .expect(Locator.inside(Locator.attr("data-highlighted"), Locator.text("Add project")))
+        .toExist();
+      yield* play.keydown(search, "ArrowUp");
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(search).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("heading", { name: /docs-site/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith({ url: "/new" }, ComposerApiFixtures.makeMemory({})),
+      ),
+    ),
+);
+
 it.effect("a file dropped anywhere on a new thread's canvas attaches to its composer", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedNewThreadView, {
