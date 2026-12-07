@@ -37,6 +37,11 @@ export function parseGrepOutput(
   let file: string | undefined;
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
+  const nonBlankLines = lines.filter((line) => line.trim().length > 0);
+  // Single-file ripgrep omits the filename and prints only `N:text` lines.
+  if (nonBlankLines.length > 0 && nonBlankLines.every((line) => RIPGREP_NUMBERED_LINE.test(line))) {
+    file = root;
+  }
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (!trimmed) {

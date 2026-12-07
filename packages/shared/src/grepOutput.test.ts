@@ -82,6 +82,13 @@ describe("parseGrepOutput", () => {
       { fileName: "a.ts", line: 2, preview: "second" },
       { fileName: "2026:notes.md", line: 3, preview: "third" },
     ]);
+    expect(parseGrepOutput("12:const foo = 1;\n13:foo();", "src/a.ts")).toEqual([
+      { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
+      { fileName: "src/a.ts", line: 13, preview: "foo();" },
+    ]);
+    expect(parseGrepOutput("\n12:const foo = 1;\n", "src/a.ts")).toEqual([
+      { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {
