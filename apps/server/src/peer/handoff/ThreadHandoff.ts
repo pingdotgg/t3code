@@ -428,8 +428,11 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      const packed =
-        cwd === undefined
+      // A retry confirming an import resends the bundle it named, so a checkout removed since
+      // cannot keep the move from confirming.
+      const bundle =
+        handoff.sentBundle ??
+        (cwd === undefined
           ? undefined
           : yield* git
               .pack({
@@ -443,9 +446,17 @@ const make = Effect.gen(function* () {
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
-              );
-      const attachmentId =
-        packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
+                Effect.flatMap((packed) =>
+                  upload(scope, handoff.environmentId, packed).pipe(
+                    Effect.map((attachmentId) => ({
+                      attachmentId,
+                      branch: packed.branch,
+                      tip: packed.tip,
+                      snapshot: packed.snapshot,
+                    })),
+                  ),
+                ),
+              ));
       const importThere = forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_import,
@@ -464,19 +475,10 @@ const make = Effect.gen(function* () {
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
-            (packed === undefined
+            (bundle === undefined
               ? "This thread was moved here with its conversation. Continue where it left off."
               : DEFAULT_CONTINUATION),
-          ...(packed === undefined || attachmentId === undefined
-            ? {}
-            : {
-                bundle: {
-                  attachmentId,
-                  branch: packed.branch,
-                  tip: packed.tip,
-                  snapshot: packed.snapshot,
-                },
-              }),
+          ...(bundle === undefined ? {} : { bundle }),
         },
       );
       // Persist the fence before sending an import whose reply may be lost.
@@ -484,7 +486,11 @@ const make = Effect.gen(function* () {
         yield* setHandoff(
           threadId,
           "departing",
-          { ...handoff, confirmingImport: true },
+          {
+            ...handoff,
+            confirmingImport: true,
+            ...(bundle === undefined ? {} : { sentBundle: bundle }),
+          },
           "confirming-import",
         ).pipe(
           Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
