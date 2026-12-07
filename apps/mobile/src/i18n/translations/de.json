@@ -13941,5 +13941,7 @@
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "6981a79a41fb2188": "Speichern",
-  "58ca2fa0558f5710": "Fertig"
+  "58ca2fa0558f5710": "Fertig",
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
 }

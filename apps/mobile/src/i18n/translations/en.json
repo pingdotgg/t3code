@@ -13688,5 +13688,7 @@
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "92482884b20a2264": "Cancel thread settings",
   "6981a79a41fb2188": "Save",
-  "58ca2fa0558f5710": "Done"
+  "58ca2fa0558f5710": "Done",
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment."
 }
