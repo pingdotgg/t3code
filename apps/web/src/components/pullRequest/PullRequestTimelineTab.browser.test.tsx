@@ -243,7 +243,8 @@ it("comes back at the scroll position it left when remounted, as after a thread 
       <PullRequestTimelineTab
         scrollerRef={scrollerRef}
         detail={detail}
-        environmentId={EnvironmentId.make("environment")}
+        // Its own environment: positions persist per pull request for the session.
+        environmentId={EnvironmentId.make("remount-environment")}
         reference={detail}
         order="oldest"
         onOpenCommit={() => {}}

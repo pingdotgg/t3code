@@ -224,7 +224,13 @@ const detail: PullRequestDetailView = {
   },
 };
 
+// The tab remembers folds and scroll per pull request for the session; each test starts fresh.
+let environmentId = EnvironmentId.make("environment-0");
+let setupCount = 0;
+
 function setup({ paged }: { paged: boolean }) {
+  setupCount += 1;
+  environmentId = EnvironmentId.make(`environment-${setupCount}`);
   window.localStorage.removeItem("t3code.diffHideTestFiles");
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
@@ -247,7 +253,7 @@ const tab = (
 ) => (
   <PullRequestCodeTab
     scrollerRef={() => {}}
-    environmentId={EnvironmentId.make("environment")}
+    environmentId={environmentId}
     reference={detail}
     detail={{
       ...detail,
@@ -318,11 +324,12 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
 
+  // A remount, as after a thread switch, keeps the folds the reader left.
   await screen.rerender(<div />);
   await screen.rerender(tab(1));
   await expect
-    .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
-    .toHaveAttribute("aria-expanded", "false");
+    .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
 });
 
 function pagedContainer() {
@@ -375,7 +382,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -441,7 +448,7 @@ it("keeps an unsent reply to a review conversation when a background refresh cha
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -512,7 +519,7 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -554,4 +561,20 @@ it("keeps an expanded file expanded when remounted, as after a thread switch", a
   await expect
     .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
+});
+
+it("comes back at the diff scroll position it left when remounted", async () => {
+  setup({ paged: true });
+  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  {
+    await using screen = await render(tab(0), { container: pagedContainer() });
+    await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+    surface().scrollTop = 600;
+    surface().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+  }
+
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
 });
