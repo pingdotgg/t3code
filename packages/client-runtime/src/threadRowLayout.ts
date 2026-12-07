@@ -78,8 +78,9 @@ type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>
 // The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
 // it. Running subagents is new; it only shows while a thread runs some.
 const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
+  // NoeHarness: one project and few agents, so their names and logos only take room.
+  top: ["title", "time"],
+  middle: [],
   // NoeHarness: the branch and worktree show on every card, so review worktrees are easy to tell apart.
   bottom: [
     "environment:compact",
@@ -90,9 +91,8 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
     "subagents",
     "pullRequest",
     "issues",
-    "agents",
   ],
-  hidden: [],
+  hidden: ["projectIcon", "projectName", "agents"],
 };
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));

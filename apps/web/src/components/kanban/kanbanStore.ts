@@ -25,6 +25,8 @@ export interface KanbanManualCard {
   readonly createdAt: string;
   /** The thread started from this card, as a scoped thread key, once there is one. */
   readonly threadKey: string | null;
+  readonly trelloUrl: string | null;
+  readonly mergeRequestUrl: string | null;
 }
 
 export interface KanbanCardOverride {
@@ -44,7 +46,30 @@ export interface KanbanCardContent {
   readonly title: string;
   readonly notes: string;
   readonly images: ReadonlyArray<KanbanCardImage>;
+  readonly trelloUrl: string | null;
+  readonly mergeRequestUrl: string | null;
 }
+
+/** The trimmed link when it is an http(s) URL, null when empty, undefined when invalid. */
+export function parseKanbanCardUrl(input: string): string | null | undefined {
+  const trimmed = input.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const decodeCardUrl = (value: unknown): string | null =>
+  typeof value === "string" ? (parseKanbanCardUrl(value) ?? null) : null;
+
+/** A project's key in `baseBranchByProject`. */
+export const kanbanProjectKey = (project: {
+  readonly environmentId: string;
+  readonly id: string;
+}): string => `${project.environmentId}:${project.id}`;
 
 /** The coordinator's No project thread; `draftId` until its first message is sent. */
 export interface KanbanCoordinatorRef {
@@ -58,7 +83,11 @@ interface KanbanStoreState {
   readonly coordinator: KanbanCoordinatorRef | null;
   setCoordinator: (coordinator: KanbanCoordinatorRef | null) => void;
   readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
-  addCard: (input: KanbanCardContent) => string;
+  /** Per project, the branch a thread started from a card bases its worktree on. */
+  readonly baseBranchByProject: Readonly<Record<string, string>>;
+  setProjectBaseBranch: (projectKey: string, branch: string | null) => void;
+  /** Adds a card to Backlog, or to `column` as if it were dragged there. */
+  addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
   linkThread: (id: string, threadKey: string) => void;
   deleteCard: (id: string) => void;
@@ -124,6 +153,8 @@ function decodeManualCard(value: unknown): KanbanManualCard | null {
       : [],
     createdAt: card.createdAt,
     threadKey: card.threadKey,
+    trelloUrl: decodeCardUrl(card.trelloUrl),
+    mergeRequestUrl: decodeCardUrl(card.mergeRequestUrl),
   };
 }
 
@@ -140,6 +171,15 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+function decodeBaseBranches(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).flatMap(([key, branch]) =>
+      typeof branch === "string" && branch.trim().length > 0 ? [[key, branch.trim()]] : [],
+    ),
+  );
 }
 
 function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
@@ -164,26 +204,44 @@ export const useKanbanStore = create<KanbanStoreState>()(
       cards: [],
       overrides: {},
       coordinator: null,
+      baseBranchByProject: {},
       setCoordinator: (coordinator) => set({ coordinator }),
-      addCard: ({ title, notes, images }) => {
+      setProjectBaseBranch: (projectKey, branch) =>
+        set((state) => {
+          const { [projectKey]: _removed, ...rest } = state.baseBranchByProject;
+          return {
+            baseBranchByProject: branch === null ? rest : { ...rest, [projectKey]: branch },
+          };
+        }),
+      addCard: (content, column) => {
         const id = randomUUID();
+        const createdAt = new Date().toISOString();
         set((state) => ({
-          cards: [
-            ...state.cards,
-            { id, title, notes, images, createdAt: new Date().toISOString(), threadKey: null },
-          ],
+          cards: [...state.cards, { id, ...content, createdAt, threadKey: null }],
+          overrides:
+            column === undefined || column === "backlog"
+              ? state.overrides
+              : withOverride(state.overrides, manualCardKey(id), () => ({
+                  column,
+                  placedAt: createdAt,
+                })),
         }));
         return id;
       },
-      updateCard: (id, { title, notes, images }) =>
+      updateCard: (id, content) =>
         set((state) => ({
-          cards: state.cards.map((card) =>
-            card.id === id ? { ...card, title, notes, images } : card,
-          ),
+          cards: state.cards.map((card) => (card.id === id ? { ...card, ...content } : card)),
         })),
       linkThread: (id, threadKey) =>
         set((state) => ({
-          cards: state.cards.map((card) => (card.id === id ? { ...card, threadKey } : card)),
+          // A reused empty draft keeps its thread id, so an earlier card may still point at it.
+          cards: state.cards.map((card) =>
+            card.id === id
+              ? { ...card, threadKey }
+              : card.threadKey === threadKey
+                ? { ...card, threadKey: null }
+                : card,
+          ),
           // The card now follows its thread, so a hand-placed column would hide that.
           overrides: withOverride(
             state.overrides,
@@ -236,6 +294,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           cards: decodeManualCards(value.cards) ?? [],
           overrides: decodeOverrides(value.overrides),
           coordinator: decodeCoordinator(value.coordinator),
+          baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
         };
       },
       merge: (persisted, current) => {
@@ -245,9 +304,29 @@ export const useKanbanStore = create<KanbanStoreState>()(
           cards: decodeManualCards(value.cards) ?? current.cards,
           overrides: decodeOverrides(value.overrides),
           coordinator: decodeCoordinator(value.coordinator),
+          baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
         };
       },
-      partialize: ({ cards, overrides, coordinator }) => ({ cards, overrides, coordinator }),
+      partialize: ({ cards, overrides, coordinator, baseBranchByProject }) => ({
+        cards,
+        overrides,
+        coordinator,
+        baseBranchByProject,
+      }),
     },
   ),
 );
+
+/** The card a thread was started from, if any. */
+export function useKanbanCardForThread(threadKey: string | null): KanbanManualCard | null {
+  return useKanbanStore((state) =>
+    threadKey === null ? null : (state.cards.find((card) => card.threadKey === threadKey) ?? null),
+  );
+}
+
+/** The title of the card a thread was started from, read when its draft is sent. */
+export function kanbanCardTitleForThread(threadKey: string): string | null {
+  return (
+    useKanbanStore.getState().cards.find((card) => card.threadKey === threadKey)?.title ?? null
+  );
+}

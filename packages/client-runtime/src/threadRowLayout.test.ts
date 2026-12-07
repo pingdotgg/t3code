@@ -22,6 +22,12 @@ describe("default thread row layout", () => {
     const bottom = ids(resolveSidebarRowLayout({}).bottom) ?? [];
     expect(bottom.indexOf("servers")).toBe(bottom.indexOf("branch") + 1);
   });
+
+  it("hides the project and the agent, with the title on the top line", () => {
+    const layout = resolveSidebarRowLayout({});
+    expect(ids(layout.hidden)).toEqual(["projectIcon", "projectName", "agents"]);
+    expect(ids(layout.top)).toEqual(["title", "time"]);
+  });
 });
 
 describe("stored thread row layouts", () => {

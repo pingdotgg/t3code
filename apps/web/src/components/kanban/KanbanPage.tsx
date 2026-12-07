@@ -1,53 +1,20 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import {
-  ArchiveIcon,
-  BotIcon,
-  ArchiveRestoreIcon,
-  EyeIcon,
-  EyeOffIcon,
-  GitBranchIcon,
-  ImageIcon,
-  MessageSquareIcon,
-  PencilIcon,
-  PlayIcon,
-  PlusIcon,
-  XIcon,
-} from "lucide-react";
+import { ArchiveIcon, BotIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { isElectron } from "../../env";
 import { readLocalApi } from "../../localApi";
-import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "../../lib/utils";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
-import { threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
-import { ThreadServerChips } from "../ThreadServerChips";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
@@ -60,16 +27,21 @@ import {
   type KanbanBoardCard,
   type KanbanColumnId,
 } from "./kanbanBoard.logic";
-import { CoordinatorPane, useCoordinatorLauncher } from "./KanbanCoordinator";
 import {
-  compressKanbanImage,
-  imageFilesOf,
-  kanbanImagesToComposerAttachments,
-} from "./kanbanImages";
+  CardDetailsDialog,
+  CardLinks,
+  projectTitleOf,
+  ThreadFacts,
+  WatchButton,
+} from "./KanbanCardDetails";
+import { CoordinatorPane, useCoordinatorLauncher } from "./KanbanCoordinator";
+import { compressKanbanImage, imageFilesOf } from "./kanbanImages";
+import { StartThreadButton } from "./KanbanStartThread";
 import {
   type KanbanCardImage,
   type KanbanCardKey,
   type KanbanManualCard,
+  parseKanbanCardUrl,
   useKanbanStore,
 } from "./kanbanStore";
 
@@ -79,6 +51,16 @@ const threadKeyOf = (thread: EnvironmentThreadShell) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 const DRAG_MIME = "application/x-noeharness-card";
+
+/** One accent per column: a top rule, a dot by the name and a faint tint behind the cards. */
+const COLUMN_ACCENTS: Record<KanbanColumnId, { readonly column: string; readonly dot: string }> = {
+  backlog: { column: "border-t-zinc-400 bg-zinc-500/5", dot: "bg-zinc-400" },
+  in_progress: { column: "border-t-sky-500 bg-sky-500/5", dot: "bg-sky-500" },
+  your_turn: { column: "border-t-amber-500 bg-amber-500/5", dot: "bg-amber-500" },
+  need_review: { column: "border-t-violet-500 bg-violet-500/5", dot: "bg-violet-500" },
+  waiting: { column: "border-t-rose-400 bg-rose-400/5", dot: "bg-rose-400" },
+  done: { column: "border-t-emerald-500 bg-emerald-500/5", dot: "bg-emerald-500" },
+};
 
 function useColumnLabels(): Record<KanbanColumnId, string> {
   const gt = useGT();
@@ -116,7 +98,7 @@ export function KanbanPage() {
   const labels = useColumnLabels();
   const [dropTarget, setDropTarget] = useState<KanbanColumnId | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [composing, setComposing] = useState(false);
+  const [composingIn, setComposingIn] = useState<KanbanColumnId | null>(null);
 
   const onDrop = (column: KanbanColumnId) => (event: DragEvent) => {
     event.preventDefault();
@@ -156,7 +138,13 @@ export function KanbanPage() {
           <BotIcon />
           <T>Coordinator</T>
         </Button>
-        <Button size="sm" onClick={() => setComposing(true)}>
+        <Button
+          size="sm"
+          onClick={() => {
+            setShowArchived(false);
+            setComposingIn("backlog");
+          }}
+        >
           <PlusIcon />
           <T>New card</T>
         </Button>
@@ -180,17 +168,30 @@ export function KanbanPage() {
                 }
                 onDrop={onDrop(column)}
                 className={cn(
-                  "flex min-h-0 w-72 shrink-0 flex-col rounded-lg border bg-muted/30",
+                  "flex min-h-0 w-72 shrink-0 flex-col rounded-lg border border-t-2",
+                  COLUMN_ACCENTS[column].column,
                   dropTarget === column && "border-primary bg-primary/5",
                 )}
               >
-                <header className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground">
-                  <span className="flex-1">{labels[column]}</span>
+                <header className="flex items-center gap-2 py-1.5 ps-3 pe-1.5 text-xs font-medium text-muted-foreground">
+                  <span
+                    aria-hidden
+                    className={cn("size-2 shrink-0 rounded-full", COLUMN_ACCENTS[column].dot)}
+                  />
+                  <span className="flex-1 text-foreground">{labels[column]}</span>
                   <span>{board.columns[column].length}</span>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Add a card to ${{ column: labels[column] }}`}
+                    onClick={() => setComposingIn(column)}
+                  >
+                    <PlusIcon />
+                  </Button>
                 </header>
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]">
-                  {column === "backlog" && composing ? (
-                    <CardEditor onDone={() => setComposing(false)} />
+                  {composingIn === column ? (
+                    <CardEditor column={column} onDone={() => setComposingIn(null)} />
                   ) : null}
                   {board.columns[column].map((card) => (
                     <KanbanCard key={card.key} card={card} />
@@ -211,7 +212,11 @@ export function KanbanPage() {
   );
 }
 
-function CardEditor(props: { readonly card?: KanbanManualCard; readonly onDone: () => void }) {
+function CardEditor(props: {
+  readonly card?: KanbanManualCard;
+  readonly column?: KanbanColumnId;
+  readonly onDone: () => void;
+}) {
   const gt = useGT();
   const addCard = useKanbanStore((state) => state.addCard);
   const updateCard = useKanbanStore((state) => state.updateCard);
@@ -219,11 +224,26 @@ function CardEditor(props: { readonly card?: KanbanManualCard; readonly onDone: 
   const [notes, setNotes] = useState(props.card?.notes ?? "");
   const [images, setImages] = useState<ReadonlyArray<KanbanCardImage>>(props.card?.images ?? []);
   const [pendingImages, setPendingImages] = useState(0);
+  const [trelloUrl, setTrelloUrl] = useState(props.card?.trelloUrl ?? "");
+  const [mergeRequestUrl, setMergeRequestUrl] = useState(props.card?.mergeRequestUrl ?? "");
+  const parsedTrelloUrl = parseKanbanCardUrl(trelloUrl);
+  const parsedMergeRequestUrl = parseKanbanCardUrl(mergeRequestUrl);
+  const canSave =
+    title.trim().length > 0 &&
+    pendingImages === 0 &&
+    parsedTrelloUrl !== undefined &&
+    parsedMergeRequestUrl !== undefined;
   const save = () => {
-    const trimmed = title.trim();
-    if (trimmed.length === 0) return;
-    if (props.card) updateCard(props.card.id, { title: trimmed, notes, images });
-    else addCard({ title: trimmed, notes, images });
+    if (!canSave || parsedTrelloUrl === undefined || parsedMergeRequestUrl === undefined) return;
+    const content = {
+      title: title.trim(),
+      notes,
+      images,
+      trelloUrl: parsedTrelloUrl,
+      mergeRequestUrl: parsedMergeRequestUrl,
+    };
+    if (props.card) updateCard(props.card.id, content);
+    else addCard(content, props.column);
     props.onDone();
   };
   const attach = (files: ReadonlyArray<File>) => {
@@ -273,6 +293,18 @@ function CardEditor(props: { readonly card?: KanbanManualCard; readonly onDone: 
           attach(files);
         }}
       />
+      <UrlInput
+        value={trelloUrl}
+        invalid={parsedTrelloUrl === undefined}
+        placeholder={gt`Trello card link (optional)`}
+        onChange={setTrelloUrl}
+      />
+      <UrlInput
+        value={mergeRequestUrl}
+        invalid={parsedMergeRequestUrl === undefined}
+        placeholder={gt`Merge request link (optional)`}
+        onChange={setMergeRequestUrl}
+      />
       {images.length > 0 || pendingImages > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {images.map((image) => (
@@ -305,11 +337,36 @@ function CardEditor(props: { readonly card?: KanbanManualCard; readonly onDone: 
         <Button type="button" size="xs" variant="ghost" onClick={props.onDone}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" size="xs" disabled={title.trim().length === 0 || pendingImages > 0}>
+        <Button type="submit" size="xs" disabled={!canSave}>
           <T>Save</T>
         </Button>
       </div>
     </form>
+  );
+}
+
+function UrlInput(props: {
+  readonly value: string;
+  readonly invalid: boolean;
+  readonly placeholder: string;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <Input
+        type="url"
+        size="sm"
+        value={props.value}
+        placeholder={props.placeholder}
+        aria-invalid={props.invalid || undefined}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+      {props.invalid ? (
+        <span className="text-xs text-destructive-foreground">
+          <T>Use a link that starts with http:// or https://</T>
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -332,13 +389,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
   const manual = card.manual;
   const title = manual?.title ?? thread?.title ?? "";
   const task = splitKanbanTaskTitle(title);
-  const project =
-    thread === null
-      ? null
-      : (projects.find(
-          (candidate) =>
-            candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
-        ) ?? null);
+  const projectTitle = projectTitleOf(projects, thread);
   const openThread =
     thread === null
       ? null
@@ -428,9 +479,8 @@ function KanbanCard(props: { readonly card: BoardCard }) {
             ) : null}
           </div>
         ) : null}
-        {thread !== null ? (
-          <ThreadFacts thread={thread} projectTitle={project?.title ?? null} />
-        ) : null}
+        {thread !== null ? <ThreadFacts thread={thread} projectTitle={projectTitle} /> : null}
+        {manual ? <CardLinks card={manual} thread={thread} /> : null}
         {manual && manual.threadKey !== null && thread === null ? (
           <p className="text-xs text-muted-foreground">
             <T>Draft started, send it to follow the thread here.</T>
@@ -450,265 +500,16 @@ function KanbanCard(props: { readonly card: BoardCard }) {
       </article>
       {detailsOpen ? (
         <CardDetailsDialog
-          card={card}
+          manual={manual}
+          thread={thread}
           title={title}
-          projectTitle={project?.title ?? null}
+          projectTitle={projectTitle}
           onOpenThread={openThread}
           onEdit={edit}
           onClose={() => setDetailsOpen(false)}
         />
       ) : null}
     </>
-  );
-}
-
-function CardDetailsDialog(props: {
-  readonly card: BoardCard;
-  readonly title: string;
-  readonly projectTitle: string | null;
-  readonly onOpenThread: (() => void) | null;
-  readonly onEdit: (() => void) | null;
-  readonly onClose: () => void;
-}) {
-  const { card, onOpenThread, onEdit, onClose } = props;
-  const manual = card.manual;
-  const thread = card.thread;
-  const notes = manual?.notes.trim() ?? "";
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogPopup className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{props.title}</DialogTitle>
-        </DialogHeader>
-        <DialogPanel>
-          {thread !== null ? (
-            <ThreadFacts thread={thread} projectTitle={props.projectTitle} />
-          ) : null}
-          {notes.length > 0 ? (
-            <p className="text-sm wrap-anywhere whitespace-pre-wrap">{notes}</p>
-          ) : thread === null ? (
-            <p className="text-sm text-muted-foreground">
-              <T>No description.</T>
-            </p>
-          ) : null}
-          {manual && manual.images.length > 0 ? (
-            <div className="grid grid-cols-2 gap-2">
-              {manual.images.map((image) => (
-                <a
-                  key={image.id}
-                  href={image.dataUrl}
-                  download={image.name}
-                  className="overflow-hidden rounded-md border"
-                >
-                  <img src={image.dataUrl} alt={image.name} className="w-full object-contain" />
-                </a>
-              ))}
-            </div>
-          ) : null}
-        </DialogPanel>
-        <DialogFooter>
-          {manual && thread === null ? <StartThreadButton card={manual} /> : null}
-          {onEdit !== null ? (
-            <Button
-              variant="outline"
-              onClick={() => {
-                onClose();
-                onEdit();
-              }}
-            >
-              <PencilIcon />
-              <T>Edit</T>
-            </Button>
-          ) : null}
-          {onOpenThread !== null ? (
-            <Button
-              onClick={() => {
-                onClose();
-                onOpenThread();
-              }}
-            >
-              <MessageSquareIcon />
-              <T>Open thread</T>
-            </Button>
-          ) : null}
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
-  );
-}
-
-function ThreadFacts(props: {
-  readonly thread: EnvironmentThreadShell;
-  readonly projectTitle: string | null;
-}) {
-  const { thread } = props;
-  const navigate = useNavigate();
-  const servers = useThreadDiscoveredPorts({
-    environmentId: thread.environmentId,
-    threadId: thread.id,
-  });
-  const status = resolveThreadListRowStatus(thread);
-  const pr = openPullRequestOf(thread.pullRequests) ?? thread.pullRequests[0] ?? null;
-  return (
-    <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      {props.projectTitle !== null ? <span className="truncate">{props.projectTitle}</span> : null}
-      {thread.branch ? (
-        <span className="flex min-w-0 items-center gap-1">
-          <GitBranchIcon className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{thread.branch}</span>
-        </span>
-      ) : null}
-      <span className="flex flex-wrap items-center gap-1.5">
-        <StatusLabel status={status} />
-        {pr !== null ? (
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => event.stopPropagation()}
-            className="rounded-sm border px-1 hover:text-foreground"
-          >
-            !{pr.number}
-            {pr.snapshot ? ` · ${pr.snapshot.state}` : ""}
-          </a>
-        ) : null}
-        <ThreadServerChips
-          threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-          servers={servers}
-          onOpened={(threadRef) =>
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(threadRef),
-            })
-          }
-        />
-      </span>
-    </div>
-  );
-}
-
-function StatusLabel(props: { readonly status: ReturnType<typeof resolveThreadListRowStatus> }) {
-  switch (props.status) {
-    case "approval":
-      return <T>Needs approval</T>;
-    case "input":
-    case "request":
-      return <T>Waiting for your answer</T>;
-    case "working":
-    case "preparing":
-      return <T>Working</T>;
-    case "failed":
-      return <T>Failed</T>;
-    case "limited":
-      return <T>Usage limit</T>;
-    default:
-      return null;
-  }
-}
-
-function StartThreadButton(props: { readonly card: KanbanManualCard }) {
-  const gt = useGT();
-  const projects = useProjects();
-  const threads = useVisibleThreadShells();
-  const handleNewThread = useNewThreadHandler();
-  const linkThread = useKanbanStore((state) => state.linkThread);
-  const candidates = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
-    threads,
-    "updated_at",
-  );
-  const [projectKey, setProjectKey] = useState<string | null>(null);
-  const selected =
-    candidates.find((project) => `${project.environmentId}:${project.id}` === projectKey) ??
-    candidates[0] ??
-    null;
-  if (selected === null) return null;
-
-  const start = () => {
-    const prompt = [props.card.title, props.card.notes.trim()].filter(Boolean).join("\n\n");
-    void handleNewThread(scopeProjectRef(selected.environmentId, selected.id), { prompt }).then(
-      (opened) => {
-        if (opened === null) return;
-        if (props.card.images.length > 0) {
-          useComposerDraftStore
-            .getState()
-            .addImages(opened.draftId, kanbanImagesToComposerAttachments(props.card.images));
-        }
-        linkThread(
-          props.card.id,
-          scopedThreadKey(scopeThreadRef(selected.environmentId, opened.threadId)),
-        );
-      },
-    );
-  };
-
-  return (
-    <span className="flex min-w-0 items-center gap-1">
-      {candidates.length > 1 ? (
-        <select
-          aria-label={gt`Project`}
-          value={`${selected.environmentId}:${selected.id}`}
-          onChange={(event) => setProjectKey(event.target.value)}
-          className="h-6 max-w-28 truncate rounded-sm border bg-background px-1 text-xs"
-        >
-          {candidates.map((project) => (
-            <option
-              key={`${project.environmentId}:${project.id}`}
-              value={`${project.environmentId}:${project.id}`}
-            >
-              {project.title}
-            </option>
-          ))}
-        </select>
-      ) : null}
-      <Button size="xs" variant="ghost" onClick={start}>
-        <PlayIcon />
-        <T>Start thread</T>
-      </Button>
-    </span>
-  );
-}
-
-/** Starts or stops the existing merge request watch, which wakes the thread on new feedback. */
-function WatchButton(props: { readonly thread: EnvironmentThreadShell }) {
-  const gt = useGT();
-  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const link = openPullRequestOf(props.thread.pullRequests);
-  if (link === null) return null;
-  const watching = link.watch !== undefined;
-  const toggle = () =>
-    void watch({
-      environmentId: props.thread.environmentId,
-      input: {
-        threadId: props.thread.id,
-        host: link.host,
-        repository: link.repository,
-        number: link.number,
-        watching: !watching,
-        ...(watching
-          ? {}
-          : { until: "merged" as const, expectedEndedWatch: link.endedWatch?.startedAt ?? null }),
-      },
-    });
-  return (
-    <Button
-      size="xs"
-      variant={watching ? "ghost" : "ghost-muted"}
-      aria-label={
-        watching
-          ? gt`Stop watching the merge request`
-          : gt`Watch the merge request for new feedback`
-      }
-      onClick={toggle}
-    >
-      {watching ? <EyeIcon /> : <EyeOffIcon />}
-      {watching ? <T>Watching</T> : <T>Watch</T>}
-    </Button>
   );
 }
 
