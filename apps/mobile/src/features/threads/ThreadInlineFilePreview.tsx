@@ -1,5 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -32,6 +33,7 @@ type PreviewProps = {
 function FileCardHeader(props: PreviewProps) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Pressable
       accessibilityRole="button"
@@ -49,7 +51,7 @@ function FileCardHeader(props: PreviewProps) {
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.sizeBytes !== undefined
-            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages) }}`
+            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`
             : gt`Audio`}
         </Text>
       </View>
