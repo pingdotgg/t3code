@@ -23,7 +23,7 @@ import type {
 // apps/web's lib/imageCompression.ts, without its thumbnails and stash budgets.
 
 /** Bound source decoding: enormous ImageBitmaps can OOM the tab before resizing. */
-const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
+export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;

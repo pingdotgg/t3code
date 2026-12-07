@@ -36,6 +36,7 @@ import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
+import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
   attachmentContextId,
@@ -1065,6 +1066,27 @@ describe("Composer attachments", () => {
     mimeType: "image/png",
     sizeBytes: 4,
   };
+
+  it("in full access, a file the server cannot take goes in as its local path (#49745)", () => {
+    const bitmap = () => new File(["log"], "scan.log", { type: "text/plain" });
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const full = started({ runtimeMode: "full-access" }).loaded("catalog", noFiles);
+    full.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    const [resolve] = pendingNamed(full, "t3/ComposerResolveLocalFilePaths");
+    assert.deepNestedInclude(resolve?.command.args, { "files[0].name": "scan.log" });
+    assert.isNull(full.current.model.uploadError);
+    full.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedDrop({ files: [], mentions: ["@/Users/me/scan.log"], errors: [] }),
+    );
+    settle(full);
+    assert.strictEqual(full.current.model.draft, "@/Users/me/scan.log ");
+
+    const asked = started({ runtimeMode: "approval-required" }).loaded("catalog", noFiles);
+    asked.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    assert.lengthOf(pendingNamed(asked, "t3/ComposerResolveLocalFilePaths"), 0);
+    assert.match(asked.current.model.uploadError ?? "", /does not support file attachments/);
+  });
 
   it("an empty image is refused without a broken tile", () => {
     const s = started();

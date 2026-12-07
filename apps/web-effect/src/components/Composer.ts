@@ -92,6 +92,7 @@ import {
   MakeLocalPreview,
   PickComposerFolder,
   PlayUploadedVideo,
+  ResolveLocalFilePaths,
   ShowUploadedDraftImages,
   ImportDroppedThread,
   ImportPastedAttachment,
@@ -113,7 +114,11 @@ import {
 } from "../lib/keybindings.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { asText, localeOf, messagesFor, storedMessages } from "../i18n/messages.ts";
-import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
+import {
+  isHeicImageFile,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
+  prepareImageForAttachment,
+} from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -4297,6 +4302,29 @@ const admitFile = (
 };
 
 /**
+ * apps/web canFallbackLocalFileToPath: in full access the agent can read a file the server cannot
+ * take, so its path goes in instead. Whether the server reads this disk is the command's check.
+ */
+const localPathFallback = ($: ComposerStep) => {
+  const catalogProvider = findCatalogProvider(viewOf($).catalog, $.props.provider);
+  return (
+    effectiveRuntimeMode($.model, $.props) === "full-access" &&
+    compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes).includes("full-access") &&
+    $.props.runtimeModeDenials?.["full-access"] === undefined
+  );
+};
+
+/** Why the server cannot take `source`, when the path fallback can stand in for it. */
+const unstageableError = (source: File, fileLimit: number | null, m: Messages) => {
+  if (source.size <= 0) return null;
+  const admitted = admitFile(source, fileLimit, m);
+  if ("error" in admitted) return admitted.error;
+  return admitted.type === "image" && source.size > MAX_COMPRESSIBLE_SOURCE_BYTES
+    ? m(msg`'${{ name: source.name }}' is too large to attach, even after compression.`)
+    : null;
+};
+
+/**
  * apps/web's attachment intake: each file is checked before anything reads it (the per-message
  * limit, image types, the server's file limit), then gets its tile at once and uploads.
  */
@@ -4321,8 +4349,15 @@ const intake = (
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
+  const fallback = options.annotation === undefined && localPathFallback($);
+  const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const [index, source] of files.entries()) {
     const kind = classifyComposerAttachmentFile(source);
+    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    if (unstageable !== null) {
+      byPath.push({ file: source, error: unstageable });
+      continue;
+    }
     const marker =
       kind === "file"
         ? markers.find(
@@ -4419,6 +4454,15 @@ const intake = (
             }),
           ]),
       ...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })),
+      ...(byPath.length === 0
+        ? []
+        : [
+            ResolveLocalFilePaths.make({
+              environmentId: $.props.environmentId,
+              files: byPath.map((entry) => entry.file),
+              errors: byPath.map((entry) => entry.error),
+            }),
+          ]),
       ...accepted.flatMap((entry) =>
         entry.type === "image" && entry.annotation === null && entry.dataUrl === null
           ? [ReadDraftImage.make({ id: entry.id, file: entry.file })]
@@ -8882,6 +8926,7 @@ export const Composer = ComposerNoDeps.pipe(
       ResolveComposerDrop.layer,
       CheckFolderPicking.layer,
       PickComposerFolder.layer,
+      ResolveLocalFilePaths.layer,
       PlayUploadedVideo.layer,
       ShowUploadedDraftImages.layer,
       ResolveDroppedThreads.layer,

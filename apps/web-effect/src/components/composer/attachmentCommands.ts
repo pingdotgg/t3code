@@ -218,6 +218,64 @@ export class PickComposerFolder extends Command.Service<PickComposerFolder>()(
   );
 }
 
+/**
+ * apps/web's local path fallback: in full access, a file too large (or of a kind the server cannot
+ * take) goes into the prompt as its path on this computer, when the server reads this disk.
+ */
+export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths>()(
+  "t3/ComposerResolveLocalFilePaths",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      files: Schema.Array(Schema.instanceOf(File)),
+      errors: Schema.Array(Schema.String),
+    },
+    success: ComposerMessage,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Effect.serviceOption(Environments.Environments);
+      return ({ environmentId, files, errors }) =>
+        Effect.gen(function* () {
+          const bridge = desktopBridge;
+          const failed = ComposerMessage.ResolvedDrop({
+            files: [],
+            mentions: [],
+            errors: errors.slice(-1),
+          });
+          if (bridge === undefined || Option.isNone(environments)) return failed;
+          const target = yield* folderDropTarget(environments.value, environmentId);
+          if (target === "remote") return failed;
+          const resolved = yield* Effect.forEach(files, (file) => {
+            const path = bridge.getPathForFile(file);
+            if (typeof path !== "string" || path.length === 0) return Effect.succeed(null);
+            return target === "local"
+              ? Effect.succeed(path)
+              : Effect.tryPromise({
+                  try: () => bridge.toLocalBackendPath(target.wslBackendId, path),
+                  catch: () => null,
+                }).pipe(
+                  Effect.map((converted) =>
+                    typeof converted === "string" && converted.length > 0 ? converted : null,
+                  ),
+                  Effect.orElseSucceed(() => null),
+                );
+          });
+          const lastFailed = errors.filter((_, index) => resolved[index] === null).at(-1);
+          return ComposerMessage.ResolvedDrop({
+            files: [],
+            mentions: resolved.flatMap((path) =>
+              path === null ? [] : [serializeComposerFileLink(path)],
+            ),
+            errors: lastFailed === undefined ? [] : [lastFailed],
+          });
+        });
+    }),
+  );
+}
+
 /** apps/web's threadContextAttachment: another machine's thread as a JSONL transcript file. */
 export function threadContextAttachment(
   environmentId: EnvironmentId,
