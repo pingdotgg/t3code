@@ -379,6 +379,7 @@ export function SandboxesPage({
       m(
         msg`Remove sandbox "${{ sandbox: sandbox.name }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
       ),
+      { variant: "destructive" },
     );
     if (!confirmed) return;
 

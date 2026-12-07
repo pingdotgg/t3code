@@ -128,6 +128,20 @@ export function rankSandboxesForProject(input: {
   });
 }
 
+export function resolveSandboxTargetExplicitBranch(
+  target: DraftSandboxTarget,
+  currentBranch?: string | null | undefined,
+): string | null {
+  const explicit = target.branch?.trim();
+  if (explicit && explicit.length > 0) {
+    return explicit;
+  }
+  if (target.useCurrentBranch && currentBranch && currentBranch.trim().length > 0) {
+    return currentBranch.trim();
+  }
+  return null;
+}
+
 export interface SandboxTriggerSummary {
   readonly mode: DraftSandboxTarget["mode"];
   readonly label: string;
@@ -232,6 +246,7 @@ export function resolveRunTargetTriggerSummary(
     } | null;
     readonly autoEnvironmentLabel?: string | undefined;
     readonly activeSandboxFromEnvironment?: SandboxEntry | null | undefined;
+    readonly activeSandboxEnvironmentFallback?: { readonly label: string } | null | undefined;
   },
   resolve: MessageResolver = m,
 ): RunTargetTriggerSummary {
@@ -242,6 +257,7 @@ export function resolveRunTargetTriggerSummary(
     activeEnvironment,
     autoEnvironmentLabel,
     activeSandboxFromEnvironment,
+    activeSandboxEnvironmentFallback,
   } = input;
 
   if (target.mode === "new") {
@@ -295,6 +311,17 @@ export function resolveRunTargetTriggerSummary(
       label: activeSandboxFromEnvironment.name,
       machine: "server",
       isAwake: activeSandboxFromEnvironment.status === "awake",
+      hasStatusDot: true,
+      isHighlighted: true,
+    };
+  }
+
+  if (activeSandboxEnvironmentFallback) {
+    return {
+      kind: "sandbox-existing",
+      label: activeSandboxEnvironmentFallback.label,
+      machine: "server",
+      isAwake: true,
       hasStatusDot: true,
       isHighlighted: true,
     };

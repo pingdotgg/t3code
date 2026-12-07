@@ -411,6 +411,7 @@ const DraftSandboxTargetSchema = Schema.Struct({
   profile: Schema.optionalKey(Schema.String),
   sandboxName: Schema.optionalKey(Schema.String),
   repoUrl: Schema.optionalKey(Schema.String),
+  branch: Schema.optionalKey(Schema.String),
   useCurrentBranch: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -419,6 +420,7 @@ export interface DraftSandboxTarget {
   readonly profile?: string;
   readonly sandboxName?: string;
   readonly repoUrl?: string;
+  readonly branch?: string;
   readonly useCurrentBranch?: boolean;
 }
 
@@ -1857,6 +1859,7 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
       ? { sandboxName: raw.sandboxName }
       : {}),
     ...(typeof raw.repoUrl === "string" && raw.repoUrl.length > 0 ? { repoUrl: raw.repoUrl } : {}),
+    ...(typeof raw.branch === "string" && raw.branch.length > 0 ? { branch: raw.branch } : {}),
     ...(typeof raw.useCurrentBranch === "boolean"
       ? { useCurrentBranch: raw.useCurrentBranch }
       : {}),
@@ -1866,6 +1869,7 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
     normalized.profile === undefined &&
     normalized.sandboxName === undefined &&
     normalized.repoUrl === undefined &&
+    normalized.branch === undefined &&
     normalized.useCurrentBranch === undefined
   ) {
     return undefined;
@@ -1884,6 +1888,7 @@ function sandboxTargetsEqual(
     left.profile === right.profile &&
     left.sandboxName === right.sandboxName &&
     left.repoUrl === right.repoUrl &&
+    left.branch === right.branch &&
     left.useCurrentBranch === right.useCurrentBranch
   );
 }

@@ -1,5 +1,5 @@
 import { msg, T, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import {
   completeConfirmDialogClose,
@@ -7,6 +7,7 @@ import {
   respondToConfirmDialog,
   subscribeConfirmDialogHost,
 } from "../confirmDialog";
+import { closeOpenPopups } from "./ui/open-popups";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -63,6 +64,13 @@ export function ConfirmDialogHost() {
     readConfirmDialogState,
     readConfirmDialogState,
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popovers and menus sit at z-[130] above z-50 dialogs, so dismiss them before showing a confirmation
+  useEffect(() => {
+    if (state.status === "confirming") {
+      closeOpenPopups();
+    }
+  }, [state.status]);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;

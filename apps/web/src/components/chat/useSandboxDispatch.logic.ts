@@ -3,11 +3,13 @@ import type {
   ProviderDriverKind,
   ServerProvider,
   ServerProviderModel,
+  VcsRef,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { formatOutgoingPrompt } from "../ChatView.logic";
 import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
 
@@ -271,5 +273,49 @@ export function resolveSandboxModelSelection(
     error: resolve(
       msg`No enabled AI provider was found in this sandbox. Enable [claude] or [codex] in ~/.config/sbx/config.toml or enable a provider in sandbox settings.`,
     ),
+  };
+}
+
+/**
+ * Normalizes a requested branch into the bare branch name expected by `sbx up --branch`.
+ */
+export function normalizeSandboxCloneBranch(branch: string | null | undefined): string | null {
+  const trimmed = branch?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const stripped = trimmed
+    .replace(/^refs\/heads\//, "")
+    .replace(/^refs\/remotes\/origin\//, "")
+    .replace(/^origin\//, "");
+  return stripped.length > 0 ? stripped : null;
+}
+
+/**
+ * Resolves the base ref and `startFromOrigin` flag when launching a worktree thread inside a
+ * sandbox. Missing branches in a single-branch sandbox clone enable `startFromOrigin` so the
+ * server fetches the requested ref from origin before creating the worktree.
+ */
+export function resolveSandboxWorktreePlan(input: {
+  readonly requestedBranch: string | null | undefined;
+  readonly startFromOrigin: boolean;
+  readonly sandboxRefs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "current">>;
+  readonly sandboxCurrentBranch: string | null | undefined;
+  readonly requestedBranchExistsInSandbox: boolean;
+}): {
+  readonly baseBranch: string;
+  readonly startFromOrigin: boolean;
+} {
+  const requested = input.requestedBranch?.trim();
+  if (requested && requested.length > 0) {
+    return {
+      baseBranch: requested,
+      startFromOrigin: input.startFromOrigin || !input.requestedBranchExistsInSandbox,
+    };
+  }
+  return {
+    baseBranch:
+      resolveDefaultWorktreeBaseBranch(input.sandboxRefs) ?? input.sandboxCurrentBranch ?? "HEAD",
+    startFromOrigin: input.startFromOrigin,
   };
 }

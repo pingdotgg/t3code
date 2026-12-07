@@ -1,8 +1,9 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
+  runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -29,6 +30,7 @@ import {
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
   type DraftSandboxTarget,
+  type DraftThreadEnvMode,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { m } from "../../i18n/messages";
@@ -39,6 +41,8 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { buildMessageContext } from "../../lib/composerContextRecords";
+import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
+import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { resolveSharedThreadContextsForEnvironment } from "../../lib/sharedThreadContextBridge";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -59,8 +63,10 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { environmentShell } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { vcsEnvironment } from "../../state/vcs";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { boundAttachmentIds, withMessageContext } from "../ChatView.logic";
+import { resolveSandboxTargetExplicitBranch } from "../BranchToolbarSandboxSelector.logic";
 import { toastManager } from "../ui/toast";
 import { prepareTurnAttachments } from "./chatViewSend";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -69,7 +75,9 @@ import { IDLE_SANDBOX_DISPATCH_STATE, type SandboxDispatchState } from "./Sandbo
 import {
   areSandboxProvidersSettled,
   findSandboxProviderNeedingSignIn,
+  normalizeSandboxCloneBranch,
   resolveSandboxModelSelection,
+  resolveSandboxWorktreePlan,
 } from "./useSandboxDispatch.logic";
 import { waitForEnvironmentProviderSignIn } from "./waitForProviderSignIn";
 
@@ -92,7 +100,149 @@ export interface SandboxComposerSendPayload {
   readonly selectedProviderDriverKind: ProviderDriverKind;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly envMode: DraftThreadEnvMode;
+  readonly startFromOrigin: boolean;
+  readonly sandboxBranch: string | null;
   readonly composerClearOnSuccess: () => void;
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    throw new SandboxCancelledError({});
+  }
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new SandboxCancelledError({}));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+async function prepareSandboxWorktreeBootstrap(input: {
+  readonly prepared: PreparedSandboxWorkspace;
+  readonly requestedBranch: string | null;
+  readonly startFromOrigin: boolean;
+  readonly signal: AbortSignal;
+}): Promise<{
+  readonly baseBranch: string;
+  readonly startFromOrigin: boolean;
+}> {
+  const { prepared, requestedBranch, startFromOrigin, signal } = input;
+  const cwd = prepared.project.workspaceRoot;
+  const trimmedBranch = requestedBranch?.trim() || null;
+
+  const [refsResult, statusResult, requestedRefsResult] = await Promise.all([
+    raceWithAbort(
+      runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.readRefs,
+        { environmentId: prepared.environmentId, input: { cwd, limit: 2 } },
+        { label: vcsEnvironment.readRefs.label, reportFailure: false },
+      ),
+      signal,
+    ),
+    raceWithAbort(
+      runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.refreshLocalStatusForPicker,
+        { environmentId: prepared.environmentId, input: { cwd } },
+        { label: vcsEnvironment.refreshLocalStatusForPicker.label, reportFailure: false },
+      ),
+      signal,
+    ),
+    trimmedBranch
+      ? raceWithAbort(
+          runAtomCommand(
+            appAtomRegistry,
+            vcsEnvironment.readRefs,
+            {
+              environmentId: prepared.environmentId,
+              input: {
+                cwd,
+                query: trimmedBranch.slice(0, 256),
+                includeMatchingRemoteRefs: true,
+                refresh: true,
+              },
+            },
+            { label: vcsEnvironment.readRefs.label, reportFailure: false },
+          ),
+          signal,
+        )
+      : Promise.resolve(null),
+  ]);
+
+  const sandboxRefs = refsResult._tag === "Success" ? refsResult.value.refs : [];
+  const sandboxCurrentBranch =
+    statusResult._tag === "Success" ? (statusResult.value.refName ?? null) : null;
+  const requestedBranchExistsInSandbox =
+    trimmedBranch !== null &&
+    requestedRefsResult !== null &&
+    requestedRefsResult._tag === "Success" &&
+    requestedRefsResult.value.refs.some((ref) => ref.name === trimmedBranch);
+
+  return resolveSandboxWorktreePlan({
+    requestedBranch: trimmedBranch,
+    startFromOrigin,
+    sandboxRefs,
+    sandboxCurrentBranch,
+    requestedBranchExistsInSandbox,
+  });
+}
+
+async function switchSandboxBranchIfNeeded(input: {
+  readonly prepared: PreparedSandboxWorkspace;
+  readonly requestedBranch: string;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const { prepared, requestedBranch, signal } = input;
+  const cwd = prepared.project.workspaceRoot;
+  const trimmed = requestedBranch.trim();
+  if (trimmed.length === 0) return;
+
+  const normalized = normalizeSandboxCloneBranch(trimmed);
+  const statusResult = await raceWithAbort(
+    runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.refreshLocalStatusForPicker,
+      { environmentId: prepared.environmentId, input: { cwd } },
+      { label: vcsEnvironment.refreshLocalStatusForPicker.label, reportFailure: false },
+    ),
+    signal,
+  );
+  const currentSandboxBranch =
+    statusResult._tag === "Success" ? (statusResult.value.refName ?? null) : null;
+  if (
+    currentSandboxBranch &&
+    (currentSandboxBranch === trimmed ||
+      (normalized !== null && currentSandboxBranch === normalized))
+  ) {
+    return;
+  }
+
+  const switchResult = await raceWithAbort(
+    runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.switchRef,
+      {
+        environmentId: prepared.environmentId,
+        input: { cwd, refName: trimmed },
+      },
+      { label: vcsEnvironment.switchRef.label, reportFailure: false },
+    ),
+    signal,
+  );
+  if (switchResult._tag === "Failure") {
+    throw new Error(
+      thrownErrorMessage(squashAtomCommandFailure(switchResult), m) ??
+        m(msg`Could not switch branch to ${{ branch: trimmed }} inside sandbox.`),
+    );
+  }
 }
 
 function appendSandboxLogLine(
@@ -246,6 +396,12 @@ async function ensureAndPrepareSandbox(input: {
     : (resolvedProjectSettings?.sandboxImageCommands ?? [])
         .map((cmd) => cmd.trim())
         .filter((cmd) => cmd.length > 0);
+  const cloneBranch =
+    sandboxTarget.mode === "new"
+      ? normalizeSandboxCloneBranch(
+          resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch),
+        )
+      : null;
   const ensureEvent = await streamSandboxEnsure({
     environmentId,
     rpcInput: {
@@ -255,9 +411,7 @@ async function ensureAndPrepareSandbox(input: {
       ...(sandboxTarget.mode === "new" && (sandboxTarget.repoUrl ?? repoUrl)
         ? { repo: sandboxTarget.repoUrl ?? repoUrl }
         : {}),
-      ...(sandboxTarget.mode === "new" && sandboxTarget.useCurrentBranch && currentBranch
-        ? { branch: currentBranch }
-        : {}),
+      ...(cloneBranch ? { branch: cloneBranch } : {}),
       ...(sandboxTarget.mode === "new" && configuredBaseImage
         ? { baseImage: configuredBaseImage }
         : {}),
@@ -308,6 +462,7 @@ async function ensureAndPrepareSandbox(input: {
 async function dispatchPreparedPromptToSandbox(input: {
   readonly prepared: PreparedSandboxWorkspace;
   readonly draftTarget: ComposerThreadTarget;
+  readonly currentBranch: string | null;
   readonly payload: SandboxComposerSendPayload;
   readonly controller: AbortController;
   readonly setState: Dispatch<SetStateAction<SandboxDispatchState>>;
@@ -324,6 +479,7 @@ async function dispatchPreparedPromptToSandbox(input: {
   const {
     prepared,
     draftTarget,
+    currentBranch,
     payload,
     controller,
     setState,
@@ -505,6 +661,47 @@ async function dispatchPreparedPromptToSandbox(input: {
     boundAttachmentIds(uploadedAttachments, payload.attachments),
     resolvedThreadContexts,
   );
+  const explicitSandboxBranch =
+    payload.sandboxBranch ??
+    resolveSandboxTargetExplicitBranch(payload.sandboxTarget, currentBranch);
+
+  let createThreadBranch: string | null = null;
+  let prepareWorktree:
+    | {
+        readonly projectCwd: string;
+        readonly baseBranch: string;
+        readonly startFromOrigin?: boolean;
+      }
+    | undefined;
+
+  if (payload.envMode === "worktree") {
+    setState((previous) => ({
+      ...previous,
+      phase: "dispatching",
+      stageLabel: m(msg`Preparing worktree in ${{ sandbox: prepared.sandboxName }}…`),
+      sandboxName: prepared.sandboxName,
+      hasQueuedPrompt: true,
+      error: null,
+    }));
+    const worktreePlan = await prepareSandboxWorktreeBootstrap({
+      prepared,
+      requestedBranch: explicitSandboxBranch,
+      startFromOrigin: payload.startFromOrigin,
+      signal: controller.signal,
+    });
+    createThreadBranch = worktreePlan.baseBranch;
+    prepareWorktree = {
+      projectCwd: prepared.project.workspaceRoot,
+      baseBranch: worktreePlan.baseBranch,
+      ...(worktreePlan.startFromOrigin ? { startFromOrigin: true } : {}),
+    };
+  } else if (payload.sandboxTarget.mode === "existing" && explicitSandboxBranch) {
+    await switchSandboxBranchIfNeeded({
+      prepared,
+      requestedBranch: explicitSandboxBranch,
+      signal: controller.signal,
+    });
+  }
 
   const startResult = await startThreadTurn({
     environmentId: prepared.environmentId,
@@ -531,10 +728,16 @@ async function dispatchPreparedPromptToSandbox(input: {
           modelSelection: resolvedModel.selection,
           runtimeMode: payload.runtimeMode,
           interactionMode: payload.interactionMode,
-          branch: null,
+          branch: createThreadBranch,
           worktreePath: null,
           createdAt,
         },
+        ...(prepareWorktree
+          ? {
+              prepareWorktree,
+              runSetupScript: true,
+            }
+          : {}),
       },
       createdAt,
     },
@@ -679,6 +882,7 @@ async function executePromptDispatchToSandbox(input: {
     return await dispatchPreparedPromptToSandbox({
       prepared,
       draftTarget,
+      currentBranch,
       payload,
       controller,
       setState,
@@ -804,25 +1008,79 @@ async function executeLaunchSandboxNow(input: {
       throw new SandboxCancelledError({});
     }
     preparedByNameRef.current.set(prepared.sandboxName, prepared);
-    setDraftSandboxTarget(draftTarget, {
-      mode: "existing",
-      sandboxName: prepared.sandboxName,
-      ...(sandboxTarget.profile ? { profile: sandboxTarget.profile } : {}),
-    });
 
     const queued = queuedPayloadRef.current;
     queuedPayloadRef.current = null;
     if (queued !== null) {
+      setDraftSandboxTarget(draftTarget, {
+        mode: "existing",
+        sandboxName: prepared.sandboxName,
+        ...(sandboxTarget.profile ? { profile: sandboxTarget.profile } : {}),
+      });
       launchInFlightRef.current = false;
       return await dispatchPreparedPromptToSandbox({
         prepared,
         draftTarget,
+        currentBranch,
         payload: queued,
         controller,
         setState,
         setDraftSandboxTarget,
         startThreadTurn,
         navigate,
+      });
+    }
+
+    const store = useComposerDraftStore.getState();
+    const resolvedDraftId =
+      typeof draftTarget === "string" ? draftTarget : store.getDraftIdByRef(draftTarget);
+    const currentDraft = resolvedDraftId ? store.getDraftSession(resolvedDraftId) : null;
+    if (resolvedDraftId && currentDraft && !currentDraft.promotedTo) {
+      const projectRef = scopeProjectRef(prepared.environmentId, prepared.project.id);
+      const workspace: { envMode?: DraftThreadEnvMode; startFromOrigin?: boolean } =
+        await retargetDraftWorkspace(
+          {
+            ...(currentDraft.workspaceExplicit !== undefined
+              ? { workspaceExplicit: currentDraft.workspaceExplicit }
+              : {}),
+            worktreePath: null,
+          },
+          projectRef,
+          controller.signal,
+        ).catch((error) => {
+          if (controller.signal.aborted || isSandboxCancelledError(error)) {
+            throw new SandboxCancelledError({});
+          }
+          return {};
+        });
+      if (controller.signal.aborted) {
+        throw new SandboxCancelledError({});
+      }
+      const nextEnvMode = workspace.envMode ?? currentDraft.envMode ?? "local";
+      const explicitBranch = resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch);
+      if (sandboxTarget.mode === "existing" && nextEnvMode === "local" && explicitBranch) {
+        await switchSandboxBranchIfNeeded({
+          prepared,
+          requestedBranch: explicitBranch,
+          signal: controller.signal,
+        });
+      }
+      const nextBranch = nextEnvMode === "worktree" ? explicitBranch : null;
+      store.setDraftThreadContext(resolvedDraftId, {
+        projectRef,
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+        sandboxTarget: null,
+        branch: nextBranch,
+        worktreePath: null,
+        ...workspace,
+      });
+      seedDraftModelSelection(resolvedDraftId, projectRef);
+    } else {
+      setDraftSandboxTarget(draftTarget, {
+        mode: "existing",
+        sandboxName: prepared.sandboxName,
+        ...(sandboxTarget.profile ? { profile: sandboxTarget.profile } : {}),
       });
     }
 

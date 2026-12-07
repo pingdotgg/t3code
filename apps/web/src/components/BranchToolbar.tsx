@@ -11,7 +11,7 @@ import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, SandboxStatusInput, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
@@ -34,6 +34,8 @@ import {
 import { BranchToolbarRunTargetSelector } from "./BranchToolbarRunTargetSelector";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useEnvironmentQueryData } from "../state/query";
+import { sandboxEnvironment } from "../state/sandbox";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
@@ -88,6 +90,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
+const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
@@ -127,6 +130,7 @@ interface BranchToolbarProps {
   sandboxTarget?: DraftSandboxTarget | undefined;
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
+  sandboxHostProjectId?: ProjectId | undefined;
   sandboxProjectCwd?: string | null | undefined;
   onLaunchSandboxNow?: (() => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
@@ -683,6 +687,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   sandboxTarget,
   onSandboxTargetChange,
   sandboxHostEnvironmentId,
+  sandboxHostProjectId,
   sandboxProjectCwd,
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
@@ -698,13 +703,14 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
-  const activeWorktreePath = forceNewWorktree ? null : worktreePath;
-  const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
-  const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
   const showSandboxSelector = !isServerThread && onSandboxTargetChange !== undefined;
   const sandboxActive = showSandboxSelector && (sandboxTarget?.mode ?? "local") !== "local";
+  const activeWorktreePath = forceNewWorktree || sandboxActive ? null : worktreePath;
+  const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+  const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  const canUsePreviousWorktree =
+    !isServerThread && !envModeLocked && !forceNewWorktree && !sandboxActive;
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
   const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
   const previousWorktreeSeed = canUsePreviousWorktree
@@ -761,22 +767,52 @@ export const BranchToolbar = memo(function BranchToolbar({
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const effectiveSandboxHostEnvironmentId = sandboxHostEnvironmentId ?? environmentId;
+  const effectiveSandboxProjectCwd =
+    sandboxProjectCwd !== undefined ? sandboxProjectCwd : (activeProject?.workspaceRoot ?? null);
+  const sandboxStatusData = useEnvironmentQueryData(
+    sandboxActive && sandboxTarget?.mode === "existing"
+      ? sandboxEnvironment.status({
+          environmentId: effectiveSandboxHostEnvironmentId,
+          input: effectiveSandboxProjectCwd
+            ? { projectCwd: effectiveSandboxProjectCwd }
+            : EMPTY_SANDBOX_STATUS_INPUT,
+        })
+      : null,
+  );
+  const existingSandboxBranch =
+    sandboxActive && sandboxTarget?.mode === "existing" && sandboxTarget.sandboxName
+      ? (sandboxStatusData?.sandboxes.find((entry) => entry.name === sandboxTarget.sandboxName)
+          ?.branch ?? null)
+      : null;
 
   if (!activeProject) return null;
 
-  const effectiveSandboxHostEnvironmentId = sandboxHostEnvironmentId ?? environmentId;
-  const effectiveSandboxProjectCwd =
-    sandboxProjectCwd !== undefined ? sandboxProjectCwd : activeProject.workspaceRoot;
+  const handleSandboxBranchChange = (nextBranch: string) => {
+    if (!sandboxTarget || !onSandboxTargetChange) return;
+    const { useCurrentBranch: _legacy, ...rest } = sandboxTarget;
+    onSandboxTargetChange({
+      ...rest,
+      branch: nextBranch,
+    });
+  };
+  const sandboxBranchSelectorProps =
+    sandboxActive && sandboxTarget
+      ? {
+          sandboxTarget,
+          sandboxDefaultBranch: existingSandboxBranch,
+          sandboxCurrentBranch: currentBranch,
+          onSandboxBranchChange: handleSandboxBranchChange,
+        }
+      : {};
 
   const startsNewWorktree =
-    showGitControls &&
-    effectiveEnvMode === "worktree" &&
-    activeWorktreePath === null &&
-    !sandboxActive;
+    showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
     !envModeLocked &&
+    !sandboxActive &&
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
   if (layout === "panel") {
@@ -789,6 +825,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 displayMode="panel"
                 environmentId={environmentId}
                 sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+                {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
                 projectId={activeProject.id}
                 availableEnvironments={availableEnvironments ?? []}
                 autoEnvironmentLabel={autoEnvironmentLabel}
@@ -816,7 +853,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                   autoEnvironmentLabel={undefined}
                   onAutoEnvironment={undefined}
                   envLocked={envLocked}
-                  envModeLocked={envModeLocked || sandboxActive}
+                  envModeLocked={envModeLocked}
                   environmentId={environmentId}
                   availableEnvironments={availableEnvironments}
                   showEnvironmentPicker={false}
@@ -842,7 +879,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               autoEnvironmentLabel={autoEnvironmentLabel}
               onAutoEnvironment={onAutoEnvironment}
               envLocked={envLocked}
-              envModeLocked={envModeLocked || sandboxActive}
+              envModeLocked={envModeLocked}
               environmentId={environmentId}
               availableEnvironments={availableEnvironments}
               showEnvironmentPicker={showEnvironmentPicker}
@@ -873,6 +910,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
             startFromOrigin={startFromOrigin}
             onStartFromOriginChange={onStartFromOriginChange}
+            {...sandboxBranchSelectorProps}
             {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
             {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
           />
@@ -892,6 +930,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           <BranchToolbarRunTargetSelector
             environmentId={environmentId}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+            {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
             projectId={activeProject.id}
             availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}
@@ -919,7 +958,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               />
               <BranchToolbarEnvModeSelector
                 forceNewWorktree={forceNewWorktree}
-                envLocked={envModeLocked || sandboxActive}
+                envLocked={envModeLocked}
                 effectiveEnvMode={effectiveEnvMode}
                 activeWorktreePath={activeWorktreePath}
                 onEnvModeChange={onEnvModeChange}
@@ -940,7 +979,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={envLocked}
-                envModeLocked={envModeLocked || sandboxActive}
+                envModeLocked={envModeLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
                 showEnvironmentPicker={showEnvironmentPicker}
@@ -990,7 +1029,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               {showGitControls ? (
                 <BranchToolbarEnvModeSelector
                   forceNewWorktree={forceNewWorktree}
-                  envLocked={envModeLocked || sandboxActive}
+                  envLocked={envModeLocked}
                   effectiveEnvMode={effectiveEnvMode}
                   activeWorktreePath={activeWorktreePath}
                   onEnvModeChange={onEnvModeChange}
@@ -1038,6 +1077,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
           startFromOrigin={startFromOrigin}
           onStartFromOriginChange={onStartFromOriginChange}
+          {...sandboxBranchSelectorProps}
           {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
           {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
         />

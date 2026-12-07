@@ -1114,6 +1114,9 @@ export function useComposerSend(input: ComposerSendInput) {
         selectedProviderDriverKind: ctxSelectedProvider,
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
+        envMode: sendEnvMode,
+        startFromOrigin,
+        sandboxBranch: sandboxTarget?.branch?.trim() || null,
         composerClearOnSuccess: () => {
           clearComposerDraftContent(composerDraftTarget);
           if (currentRouteThreadKeyRef.current === routeThreadKey) {

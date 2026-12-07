@@ -234,8 +234,22 @@ export function resolveBranchToolbarValue(input: {
   activeThreadBranch: string | null;
   /** `null` when the checkout has a detached HEAD, `undefined` until its status is known. */
   currentGitBranch: string | null | undefined;
+  isSandboxTarget?: boolean | undefined;
+  sandboxBranch?: string | null | undefined;
+  defaultGitBranch?: string | null | undefined;
 }): string | null {
-  const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
+  const {
+    envMode,
+    activeWorktreePath,
+    activeThreadBranch,
+    currentGitBranch,
+    isSandboxTarget,
+    sandboxBranch,
+    defaultGitBranch,
+  } = input;
+  if (isSandboxTarget) {
+    return sandboxBranch ?? defaultGitBranch ?? currentGitBranch ?? null;
+  }
   if (envMode === "worktree" && !activeWorktreePath) {
     return activeThreadBranch ?? currentGitBranch ?? null;
   }

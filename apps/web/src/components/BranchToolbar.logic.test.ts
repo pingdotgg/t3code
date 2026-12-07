@@ -92,6 +92,44 @@ describe("resolveBranchToolbarValue", () => {
       }),
     ).toBe(expected);
   });
+
+  it("prefers explicit sandboxBranch or defaultGitBranch over local checkout branch when targeting a sandbox", () => {
+    expect(
+      resolveBranchToolbarValue({
+        envMode: "local",
+        activeWorktreePath: null,
+        activeThreadBranch: "feat/local-checkout",
+        currentGitBranch: "feat/local-checkout",
+        isSandboxTarget: true,
+        sandboxBranch: "feat/sandbox",
+        defaultGitBranch: "main",
+      }),
+    ).toBe("feat/sandbox");
+
+    expect(
+      resolveBranchToolbarValue({
+        envMode: "worktree",
+        activeWorktreePath: null,
+        activeThreadBranch: "feat/local-checkout",
+        currentGitBranch: "feat/local-checkout",
+        isSandboxTarget: true,
+        sandboxBranch: null,
+        defaultGitBranch: "main",
+      }),
+    ).toBe("main");
+
+    expect(
+      resolveBranchToolbarValue({
+        envMode: "local",
+        activeWorktreePath: null,
+        activeThreadBranch: "feat/local-checkout",
+        currentGitBranch: "feat/local-checkout",
+        isSandboxTarget: true,
+        sandboxBranch: null,
+        defaultGitBranch: null,
+      }),
+    ).toBe("feat/local-checkout");
+  });
 });
 
 describe("resolveDefaultWorktreeBaseBranch", () => {

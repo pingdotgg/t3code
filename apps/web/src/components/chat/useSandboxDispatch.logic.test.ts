@@ -11,7 +11,9 @@ import {
   areSandboxProvidersSettled,
   findSandboxProviderNeedingSignIn,
   hasPendingSandboxProviderProbe,
+  normalizeSandboxCloneBranch,
   resolveSandboxModelSelection,
+  resolveSandboxWorktreePlan,
 } from "./useSandboxDispatch.logic";
 
 const claudeDriver = ProviderDriverKind.make("claudeAgent");
@@ -356,5 +358,84 @@ describe("useSandboxDispatch.logic", () => {
         preferredDriver: antigravityDriver,
       }),
     ).toBeNull();
+  });
+
+  it("normalizes sandbox clone branches by stripping refs/heads and origin prefixes", () => {
+    expect(normalizeSandboxCloneBranch("feat/ui")).toBe("feat/ui");
+    expect(normalizeSandboxCloneBranch("origin/feat/ui")).toBe("feat/ui");
+    expect(normalizeSandboxCloneBranch("refs/remotes/origin/feat/ui")).toBe("feat/ui");
+    expect(normalizeSandboxCloneBranch("refs/heads/main")).toBe("main");
+    expect(normalizeSandboxCloneBranch("   ")).toBeNull();
+    expect(normalizeSandboxCloneBranch(null)).toBeNull();
+  });
+
+  it("plans sandbox worktrees and fetches from origin when requested branch is missing locally", () => {
+    expect(
+      resolveSandboxWorktreePlan({
+        requestedBranch: "feat/remote-only",
+        startFromOrigin: false,
+        sandboxRefs: [{ name: "main", isDefault: true, current: true }],
+        sandboxCurrentBranch: "main",
+        requestedBranchExistsInSandbox: false,
+      }),
+    ).toEqual({
+      baseBranch: "feat/remote-only",
+      startFromOrigin: true,
+    });
+
+    expect(
+      resolveSandboxWorktreePlan({
+        requestedBranch: "main",
+        startFromOrigin: false,
+        sandboxRefs: [{ name: "main", isDefault: true, current: true }],
+        sandboxCurrentBranch: "main",
+        requestedBranchExistsInSandbox: true,
+      }),
+    ).toEqual({
+      baseBranch: "main",
+      startFromOrigin: false,
+    });
+
+    expect(
+      resolveSandboxWorktreePlan({
+        requestedBranch: null,
+        startFromOrigin: false,
+        sandboxRefs: [
+          { name: "feat/wip", isDefault: false, current: true },
+          { name: "main", isDefault: true, current: false },
+        ],
+        sandboxCurrentBranch: "feat/wip",
+        requestedBranchExistsInSandbox: false,
+      }),
+    ).toEqual({
+      baseBranch: "main",
+      startFromOrigin: false,
+    });
+
+    expect(
+      resolveSandboxWorktreePlan({
+        requestedBranch: null,
+        startFromOrigin: true,
+        sandboxRefs: [],
+        sandboxCurrentBranch: "feat/wip",
+        requestedBranchExistsInSandbox: false,
+      }),
+    ).toEqual({
+      baseBranch: "feat/wip",
+      startFromOrigin: true,
+    });
+
+    expect(
+      resolveSandboxWorktreePlan({
+        requestedBranch: null,
+        startFromOrigin: false,
+        sandboxRefs: [],
+        sandboxCurrentBranch: null,
+        requestedBranchExistsInSandbox: false,
+      }),
+    ).toEqual({
+      baseBranch: "HEAD",
+      startFromOrigin: false,
+    });
   });
 });

@@ -2551,7 +2551,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const activeWorktreePath = activeThread?.worktreePath ?? null;
   const derivedEnvMode: DraftThreadEnvMode = resolveEffectiveEnvMode({
-    activeWorktreePath,
+    activeWorktreePath: sandboxTargetActive ? null : activeWorktreePath,
     hasServerThread: isServerThread,
     draftThreadEnvMode: isLocalDraftThread ? draftThread?.envMode : undefined,
     preparingWorktree: isPreparingWorktree,
@@ -2595,6 +2595,7 @@ export default function ChatView(props: ChatViewProps) {
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
       : (activeThread?.branch ?? null);
+  const localCheckoutBranch = gitStatusQuery.data?.refName ?? activeThreadBranch;
   const startFromOrigin = isLocalDraftThread
     ? (draftThread?.startFromOrigin ?? false)
     : canOverrideServerThreadEnvMode
@@ -2989,7 +2990,7 @@ export default function ChatView(props: ChatViewProps) {
     projectCwd: sandboxProjectCwd,
     sourceProject: sandboxSourceProject,
     draftTarget: composerDraftTarget,
-    currentBranch: activeThreadBranch,
+    currentBranch: localCheckoutBranch,
     repoUrl: activeProjectRepoUrl,
   });
   const sandboxSetupBanner = sandboxSetupBannerItem(
@@ -4546,6 +4547,7 @@ export default function ChatView(props: ChatViewProps) {
                                         onSandboxTargetChange: (nextTarget) =>
                                           setDraftSandboxTarget(composerDraftTarget, nextTarget),
                                         sandboxHostEnvironmentId,
+                                        sandboxHostProjectId: sandboxHostProjectRef?.projectId,
                                         sandboxProjectCwd,
                                         ...(sandboxTarget && sandboxTarget.mode !== "local"
                                           ? {
@@ -4573,7 +4575,7 @@ export default function ChatView(props: ChatViewProps) {
                                         ...(activeProjectRepoUrl
                                           ? { repoUrl: activeProjectRepoUrl }
                                           : {}),
-                                        currentBranch: activeThreadBranch,
+                                        currentBranch: localCheckoutBranch,
                                         sandboxDisabled: envLocked || sandboxDispatch.busy,
                                       }
                                     : {})}

@@ -34,6 +34,7 @@ import {
 import { memo, useState } from "react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
+import { isConfirmDialogActive } from "../confirmDialog";
 import { environmentCatalog } from "../connection/catalog";
 import type { AddProjectTarget } from "../hooks/useAddProjectTargets";
 import { m } from "../i18n/messages";
@@ -44,7 +45,8 @@ import {
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
 } from "../state/sandbox";
-import { isSandboxCatalogEntry } from "../state/sandbox.logic";
+import { extractSandboxNameFromCatalogEntry, isSandboxCatalogEntry } from "../state/sandbox.logic";
+import { readEnvironment } from "../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -56,6 +58,7 @@ import {
   repoMatchesSandbox,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
+  resolveSandboxTargetExplicitBranch,
   validateDraftSandboxName,
 } from "./BranchToolbarSandboxSelector.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -79,6 +82,7 @@ type RunTargetPanelView = "targets" | "new";
 export interface BranchToolbarRunTargetSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly sandboxHostEnvironmentId: EnvironmentId;
+  readonly sandboxHostProjectId?: ProjectId | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly availableEnvironments: readonly EnvironmentOption[];
   readonly autoEnvironmentLabel?: string | undefined;
@@ -102,6 +106,7 @@ export interface BranchToolbarRunTargetSelectorProps {
 export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTargetSelector({
   environmentId,
   sandboxHostEnvironmentId,
+  sandboxHostProjectId,
   projectId,
   availableEnvironments,
   autoEnvironmentLabel,
@@ -160,10 +165,13 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
 
-  const hostServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const hostServerConfig = useAtomValue(
+    serverEnvironment.configValueAtom(sandboxHostEnvironmentId),
+  );
+  const effectiveSettingsProjectId = sandboxHostProjectId ?? projectId;
   const resolvedProjectSettings = hostServerConfig
-    ? projectId
-      ? resolveProjectSettings(hostServerConfig.settings, projectId).settings
+    ? effectiveSettingsProjectId
+      ? resolveProjectSettings(hostServerConfig.settings, effectiveSettingsProjectId).settings
       : hostServerConfig.settings
     : null;
   const configuredBaseImage = resolvedProjectSettings?.sandboxBaseImage?.trim() || null;
@@ -213,6 +221,21 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       ? (sandboxes.find((entry) => connectedEnvBySandboxName.get(entry.name) === environmentId) ??
         null)
       : null;
+  const activeSandboxCatalogEntry =
+    target.mode === "local" && !autoEnvironmentLabel && activeSandboxFromEnvironment === null
+      ? (catalogEntries.get(environmentId) ?? null)
+      : null;
+  const activeSandboxEnvironmentFallback =
+    activeSandboxCatalogEntry && isSandboxCatalogEntry(activeSandboxCatalogEntry)
+      ? {
+          label:
+            activeEnvironment?.label ??
+            extractSandboxNameFromCatalogEntry(activeSandboxCatalogEntry) ??
+            activeSandboxCatalogEntry.target.label ??
+            environmentId,
+        }
+      : null;
+  const explicitCloneBranch = resolveSandboxTargetExplicitBranch(target, currentBranch);
 
   const triggerSummary = resolveRunTargetTriggerSummary(
     {
@@ -222,6 +245,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       activeEnvironment,
       autoEnvironmentLabel,
       activeSandboxFromEnvironment,
+      activeSandboxEnvironmentFallback,
     },
     messages,
   );
@@ -232,7 +256,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
       setPanelView(target.mode === "new" ? "new" : "targets");
-    } else {
+    } else if (!isConfirmDialogActive()) {
       onComposerFocusRequest?.();
     }
     setOpen(nextOpen);
@@ -251,6 +275,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           : repoUrl
             ? { repoUrl }
             : {}),
+        ...(target.branch !== undefined && target.branch.trim().length > 0
+          ? { branch: target.branch }
+          : {}),
         ...(target.useCurrentBranch !== undefined
           ? { useCurrentBranch: target.useCurrentBranch }
           : {}),
@@ -288,6 +315,25 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       connectedEnvId !== null &&
       connectedEnvId === environmentId
     ) {
+      setOpen(false);
+      onComposerFocusRequest?.();
+      return;
+    }
+    const canSwitchDirectly =
+      connectedEnvId !== null &&
+      sandbox.status === "awake" &&
+      onEnvironmentChange !== undefined &&
+      availableEnvironments.some(
+        (env) => env.environmentId === connectedEnvId && env.projectId !== null,
+      ) &&
+      readEnvironment(connectedEnvId)?.connection.phase === "connected";
+    if (canSwitchDirectly) {
+      if (target.mode !== "local") {
+        onChange({ mode: "local" });
+      }
+      if (connectedEnvId !== environmentId || Boolean(autoEnvironmentLabel)) {
+        onEnvironmentChange(connectedEnvId);
+      }
       setOpen(false);
       onComposerFocusRequest?.();
       return;
@@ -330,6 +376,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   };
 
   const handleSleepSandbox = async (sandbox: SandboxEntry) => {
+    const connectedEnvId = connectedEnvBySandboxName.get(sandbox.name) ?? null;
     setMutatingSandbox(sandbox.name);
     const result = await sleepSandbox({
       environmentId: sandboxHostEnvironmentId,
@@ -347,14 +394,20 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );
+      return;
+    }
+    if (connectedEnvId !== null && connectedEnvId === environmentId) {
+      onEnvironmentChange?.(sandboxHostEnvironmentId);
     }
   };
 
   const handleRemoveSandbox = async (sandbox: SandboxEntry) => {
+    setOpen(false);
     const confirmed = await readLocalApi()?.dialogs.confirm(
       m(
         msg`Remove sandbox "${{ sandbox: sandbox.name }}"? Unpushed workspace changes inside the sandbox may be lost.`,
       ),
+      { variant: "destructive" },
     );
     if (!confirmed) return;
 
@@ -961,12 +1014,17 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               {currentBranch ? (
                 <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
                   <Checkbox
-                    checked={Boolean(target.useCurrentBranch)}
+                    checked={Boolean(currentBranch && explicitCloneBranch === currentBranch)}
                     onCheckedChange={(checked) => {
+                      const {
+                        branch: _prevBranch,
+                        useCurrentBranch: _prevUseCurrent,
+                        ...rest
+                      } = target;
                       onChange({
-                        ...target,
+                        ...rest,
                         mode: "new",
-                        useCurrentBranch: Boolean(checked),
+                        ...(checked ? { branch: currentBranch } : {}),
                       });
                     }}
                   />

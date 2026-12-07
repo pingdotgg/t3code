@@ -6,6 +6,7 @@ import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialo
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { Button } from "./button";
+import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 import {
   Dialog,
   DialogAction,
@@ -104,5 +105,40 @@ describe("dialog initial focus", () => {
     });
 
     await expect.element(page.getByRole("dialog")).toHaveFocus();
+  });
+
+  it("closes an open popover and focuses Cancel when confirming from inside a popover", async () => {
+    resetConfirmDialogForTests();
+    let confirmation: Promise<boolean> | undefined;
+    await using _screen = await render(
+      <>
+        <ConfirmDialogHost />
+        <Popover defaultOpen>
+          <PopoverTrigger render={<Button />}>Targets</PopoverTrigger>
+          <PopoverPopup>
+            <Button
+              onClick={() => {
+                confirmation = requestConfirmDialog("Remove sandbox?", {
+                  variant: "destructive",
+                });
+              }}
+            >
+              Remove sandbox
+            </Button>
+          </PopoverPopup>
+        </Popover>
+      </>,
+    );
+
+    const removeButton = page.getByRole("button", { name: "Remove sandbox" });
+    await expect.element(removeButton).toBeVisible();
+    await removeButton.click();
+
+    await expect.element(removeButton).not.toBeInTheDocument();
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
+
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(confirmation).resolves.toBe(false);
   });
 });

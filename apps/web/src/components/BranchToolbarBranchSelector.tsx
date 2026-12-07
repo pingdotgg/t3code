@@ -30,7 +30,12 @@ import {
   type Ref,
 } from "react";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type DraftId,
+  type DraftSandboxTarget,
+} from "../composerDraftStore";
+import { resolveSandboxTargetExplicitBranch } from "./BranchToolbarSandboxSelector.logic";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
@@ -99,6 +104,10 @@ interface BranchToolbarBranchSelectorProps {
   onActiveThreadBranchOverrideChange?: (refName: string | null) => void;
   startFromOrigin: boolean;
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
+  sandboxTarget?: DraftSandboxTarget | undefined;
+  sandboxDefaultBranch?: string | null | undefined;
+  sandboxCurrentBranch?: string | null | undefined;
+  onSandboxBranchChange?: ((branch: string) => void) | undefined;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
 }
@@ -128,6 +137,10 @@ export function BranchToolbarBranchSelector({
   onActiveThreadBranchOverrideChange,
   startFromOrigin,
   onStartFromOriginChange,
+  sandboxTarget,
+  sandboxDefaultBranch,
+  sandboxCurrentBranch = null,
+  onSandboxBranchChange,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
 }: BranchToolbarBranchSelectorProps) {
@@ -176,14 +189,20 @@ export function BranchToolbarBranchSelector({
     activeThreadBranchOverride !== undefined
       ? activeThreadBranchOverride
       : (serverThread?.branch ?? draftThread?.branch ?? null);
-  const activeWorktreePath = forceNewWorktree
-    ? null
-    : serverThread
-      ? serverThread.worktreePath
-      : (draftThread?.worktreePath ?? null);
+  const hasServerThread = serverThread !== null;
+  const isSelectingSandboxBranch =
+    !hasServerThread &&
+    !envLocked &&
+    (sandboxTarget?.mode ?? "local") !== "local" &&
+    onSandboxBranchChange !== undefined;
+  const activeWorktreePath =
+    forceNewWorktree || isSelectingSandboxBranch
+      ? null
+      : serverThread
+        ? serverThread.worktreePath
+        : (draftThread?.worktreePath ?? null);
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const branchCwd = activeWorktreePath ?? activeProjectCwd;
-  const hasServerThread = serverThread !== null;
   const canUpdateThreadBranch = !hasServerThread || canOperateThread;
   const canChangeThreadBranch = canWriteSourceControl && canUpdateThreadBranch;
   const effectiveEnvMode =
@@ -297,6 +316,7 @@ export function BranchToolbarBranchSelector({
   const isSelectingWorktreeBase =
     effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
   const isWorktreeChangeBlockedForRef = (refName: VcsRef) =>
+    !isSelectingSandboxBranch &&
     activeProjectCwd !== null &&
     isWorktreeChangeBlocked({
       runtime: serverSession,
@@ -311,11 +331,17 @@ export function BranchToolbarBranchSelector({
           }).nextWorktreePath,
     });
   const checkoutPullRequestItemValue =
-    canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
+    !isSelectingSandboxBranch &&
+    canChangeThreadBranch &&
+    prReference &&
+    onCheckoutPullRequestRequest
       ? `__checkout_pull_request__:${prReference}`
       : null;
   const canCreateBranch =
-    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
+    !isSelectingSandboxBranch &&
+    canChangeThreadBranch &&
+    !isSelectingWorktreeBase &&
+    trimmedBranchQuery.length > 0;
   const newRefName = sanitizeNewRefName(trimmedBranchQuery);
   const hasExactBranchMatch = branchByName.has(newRefName);
   const createBranchItemValue = canCreateBranch
@@ -345,6 +371,16 @@ export function BranchToolbarBranchSelector({
   const currentGitBranch = branchStatusQuery.data?.isRepo
     ? branchStatusQuery.data.refName
     : refs.find((refName) => refName.current)?.name;
+  const worktreeBaseBranchCandidate = isInitialBranchesLoadPending
+    ? null
+    : resolveDefaultWorktreeBaseBranch(refs);
+  const sandboxExplicitBranch =
+    isSelectingSandboxBranch && sandboxTarget
+      ? resolveSandboxTargetExplicitBranch(
+          sandboxTarget,
+          sandboxCurrentBranch ?? currentGitBranch ?? null,
+        )
+      : null;
   const sourceControlPresentation = getSourceControlPresentation(
     branchStatusQuery.data?.sourceControlProvider,
   );
@@ -354,6 +390,9 @@ export function BranchToolbarBranchSelector({
     activeWorktreePath,
     activeThreadBranch,
     currentGitBranch,
+    isSandboxTarget: isSelectingSandboxBranch,
+    sandboxBranch: sandboxExplicitBranch ?? sandboxDefaultBranch ?? null,
+    defaultGitBranch: worktreeBaseBranchCandidate,
   });
   const [branchHold, setBranchHold] = useState<BranchHold | null>(null);
   const branchHoldCurrent =
@@ -502,6 +541,17 @@ export function BranchToolbarBranchSelector({
   };
 
   const selectBranch = async (listedRef: VcsRef) => {
+    if (isSelectingSandboxBranch && sandboxTarget) {
+      if (!branchCwd || !activeProjectCwd) return;
+      const nextBranch =
+        sandboxTarget.mode === "new" && listedRef.isRemote
+          ? deriveLocalBranchNameFromRemoteRef(listedRef.name, listedRef.remoteName)
+          : listedRef.name;
+      onSandboxBranchChange?.(nextBranch);
+      handleOpenChange(false);
+      onComposerFocusRequest?.();
+      return;
+    }
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
     const isCurrentPick = beginBranchPick();
 
@@ -669,10 +719,6 @@ export function BranchToolbarBranchSelector({
     });
   };
 
-  const worktreeBaseBranchCandidate = isInitialBranchesLoadPending
-    ? null
-    : resolveDefaultWorktreeBaseBranch(refs);
-
   const projectCloneDone = useProjectClone(activeProjectRef)?.phase === "done";
   const refreshStaleRefs = useEffectEvent(() => {
     if (branchCwd === null) return;
@@ -710,6 +756,7 @@ export function BranchToolbarBranchSelector({
   useEffect(() => {
     if (
       threadStarted ||
+      isSelectingSandboxBranch ||
       effectiveEnvMode !== "worktree" ||
       activeWorktreePath ||
       activeThreadBranch ||
@@ -722,6 +769,7 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     activeWorktreePath,
     effectiveEnvMode,
+    isSelectingSandboxBranch,
     setThreadBranch,
     threadStarted,
     worktreeBaseBranchCandidate,
@@ -764,7 +812,7 @@ export function BranchToolbarBranchSelector({
   );
 
   const branchPrBranch = resolveBranchToolbarPrBranch({
-    activeThreadBranch,
+    activeThreadBranch: isSelectingSandboxBranch ? null : activeThreadBranch,
     resolvedActiveBranch,
   });
   const branchPr = resolveDisplayedThreadPr({
@@ -859,17 +907,18 @@ export function BranchToolbarBranchSelector({
         index={index}
         value={itemValue}
         disabled={
-          !canUpdateThreadBranch ||
-          (!canWriteSourceControl &&
-            !isSelectingWorktreeBase &&
-            (!activeProjectCwd ||
-              !resolveBranchSelectionTarget({
-                activeProjectCwd,
-                activeProjectCheckoutRoot,
-                activeWorktreePath,
-                refName,
-              }).reuseExistingWorktree)) ||
-          isWorktreeChangeBlockedForRef(refName)
+          !isSelectingSandboxBranch &&
+          (!canUpdateThreadBranch ||
+            (!canWriteSourceControl &&
+              !isSelectingWorktreeBase &&
+              (!activeProjectCwd ||
+                !resolveBranchSelectionTarget({
+                  activeProjectCwd,
+                  activeProjectCheckoutRoot,
+                  activeWorktreePath,
+                  refName,
+                }).reuseExistingWorktree)) ||
+            isWorktreeChangeBlockedForRef(refName))
         }
         onClick={() => selectPickerItem(itemValue)}
         onContextMenu={(event) => handleBranchContextMenu(event, itemValue)}

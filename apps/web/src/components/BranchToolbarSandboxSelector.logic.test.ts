@@ -8,6 +8,7 @@ import {
   repoMatchesSandbox,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
+  resolveSandboxTargetExplicitBranch,
   summarizeSandboxTarget,
   validateDraftSandboxName,
 } from "./BranchToolbarSandboxSelector.logic";
@@ -341,5 +342,39 @@ describe("BranchToolbarSandboxSelector.logic", () => {
       hasStatusDot: false,
       isHighlighted: true,
     });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "local" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "fresh-box", machine: "server" },
+        activeSandboxFromEnvironment: null,
+        activeSandboxEnvironmentFallback: { label: "fresh-box" },
+      }),
+    ).toEqual({
+      kind: "sandbox-existing",
+      label: "fresh-box",
+      machine: "server",
+      isAwake: true,
+      hasStatusDot: true,
+      isHighlighted: true,
+    });
+  });
+
+  it("resolves explicit sandbox branches from target.branch or legacy useCurrentBranch", () => {
+    expect(
+      resolveSandboxTargetExplicitBranch({ mode: "new", branch: "feat/custom" }, "feat/local"),
+    ).toBe("feat/custom");
+    expect(
+      resolveSandboxTargetExplicitBranch(
+        { mode: "new", branch: "   ", useCurrentBranch: true },
+        "feat/local",
+      ),
+    ).toBe("feat/local");
+    expect(
+      resolveSandboxTargetExplicitBranch({ mode: "new", useCurrentBranch: true }, "feat/local"),
+    ).toBe("feat/local");
+    expect(resolveSandboxTargetExplicitBranch({ mode: "new" }, "feat/local")).toBeNull();
   });
 });
