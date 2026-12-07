@@ -1,0 +1,120 @@
+# Handover: Copilot fork, 2026-12-07
+
+Read [FORK.md](FORK.md) first. It explains the fork, the branches and the recurring jobs. This file
+holds only what is in flight: the state at handover, the open work, and what the owner has decided.
+Delete an item when it is done, and delete the file when nothing is left. Like `FORK.md`, it is
+fork-only: never include it in a pull request to another repository.
+
+## State
+
+| Thing                                  | State                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| `feat/github-copilot-provider-stable`  | `6dd28744c4` on `v0.1.14`, the latest stable. Built and tested on Windows.  |
+| `feat/github-copilot-provider-nightly` | `5b1a02d133` on `v0.1.15-nightly.20261207.5851`. Latest nightly is `.5864`. |
+| sensslen's branch                      | `b5737d1352`. We carry it squashed at `23c2970fbd`, so it is newer.         |
+| `@microsoft/copilot-sdk`               | Pinned 2.0.8 (Copilot 1.0.121). 2.0.9 (Copilot 1.0.122) is out.             |
+
+Refresh these with `node scripts/fork-check.ts status`.
+
+The stable branch has five commits the nightly branch lacks, oldest first:
+
+| Commit       | What it does                                                                                    |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `cae111d8d8` | Context option (Default / Long) for models with a long-context tier.                            |
+| `a90a33186b` | "Load MCP tools on demand" setting, on by default, and a context error that says how to fix it. |
+| `0e0da64478` | Windows builds ship Copilot's runtime; an empty Binary path uses it.                            |
+| `37287c10dd` | Windows payload file limit raised to 260 for the runtime's 123 files.                           |
+| `6dd28744c4` | The on-demand setting shows as a switch (it rendered as an empty text box).                     |
+
+### Tested on Windows at `37287c10dd`
+
+The owner built `T3-Code-0.1.14-x64.exe`, installed it and ran one Copilot thread on Opus:
+
+- Settings showed version 1.0.121 with Binary path empty, signed in with the existing
+  `copilot login`, no incompatibility error.
+- The build had 229 files, one `copilot-runtime.exe`, and 123 files under
+  `resources\node_modules\@microsoft`.
+- A reply streamed, `git status` ran without a prompt, `Remove-Item` asked for approval, and the
+  thread got a title.
+- Context usage was 78k. It was 311k before on-demand loading.
+
+Not yet seen by the owner:
+
+- The switch from `6dd28744c4`. It needs a rebuild.
+- A run on the Default context. The test thread showed a 952k window, which is the Long tier. No
+  code picks Long by itself, so the likely cause is the owner's earlier choice of Long for Opus,
+  which T3 Code remembers per model. 78k fits the Default window too.
+
+## Open work
+
+Nothing here is started. Items 1 to 3 are best done as one rebuild of each working branch, following
+"Moving to a newer release, or picking up new sensslen commits" in `FORK.md`. Rebuilds rewrite the
+branch: ask the owner before force-pushing.
+
+1. **Pick up sensslen's new work.** Their branch gained `fae66d8613`, "rate and update the Copilot
+   CLI like other providers" (their pull request 3), and a merge of upstream `main`. It touches
+   `status.ts`, `copilotSdkClient.ts`, `driver.ts` and `settings.ts` in `packages/provider-copilot`,
+   the same files our commits change, so expect conflicts.
+   - sensslen tried shipping the SDK's runtime, then downloading it, and dropped both because of
+     the installer size and the 80-file Windows limit. Their final design runs the user's CLI,
+     refuses versions that speak the wrong protocol, and offers an update in Settings.
+   - Ours ships the runtime in Windows builds (`0e0da64478`). The owner chose to keep ours and
+     merge sensslen's work later. Keep `0e0da64478` on top unless the owner says otherwise, and
+     keep sensslen's version rating for the case where Binary path is set.
+   - sensslen's branch now has the 2.0.8 pin and the read-only shell approval with its
+     `managedApprovalRequired` guard. Our three oldest commits (`f9d6c25d28`, `b02e4049a3`,
+     `a93a197178` on stable) did the same, so most or all of each should drop out. Cherry-pick
+     each and keep only what still differs.
+2. **Bump the SDK to 2.0.9** ("Bumping the SDK" in `FORK.md`). Two things to check in the typings:
+   - VS Code, on a 2.0.9 preview, reads the context sizes from `tokenPrices.contextMax` and
+     `longContext.contextMax`. We read `maxPromptTokens` in `copilotContextTiers`
+     (`copilotSdkEvents.ts`). If the field was renamed, the Context labels lose their sizes.
+   - The Windows build installs `@microsoft/copilot-sdk-win32-<arch>` at the pinned version when it
+     stages the server sidecar. A new release may have more than 123 files; the limit is 260.
+3. **Bring the nightly branch level.** Move it to the latest nightly and put the five stable-only
+   commits on it. `FORK.md` on stable is the newer text; take it over nightly's and then remove the
+   line "The three entries above are on the stable branch only so far."
+4. **Fix the stable provider commit message.** `34178749a7` still says it sits on nightly
+   `v0.1.15-nightly.20261207.5851`. Reword it during the next rebuild of stable. A force-push only
+   to reword it was refused once in a cloud session, so do it as part of a rebuild the owner has
+   approved.
+5. **Update "Pull request to sensslen" in `FORK.md`.** It still describes pull request 2 as the way
+   our fixes go back. sensslen merged their own pull request 3 instead. The state of pull request 2
+   could not be read from a cloud session (see below); ask the owner or check from Windows, then
+   rewrite the section.
+
+### Declined or parked
+
+- **Bare title sessions.** Thread titles come from the provider chosen under Settings > Text
+  generation, which is not necessarily Copilot. Stripping MCP servers and instructions from
+  Copilot's title session only matters if the owner sets that to a Copilot model. Not built.
+- **Other VS Code behaviours** (always deferring MCP tools, a built-in tool allow-list, defaulting
+  to the long context): reviewed and skipped. No problem seen that they would fix.
+
+## What the owner has decided
+
+- Keep our runtime shipping over sensslen's approach for now; merge sensslen's work later.
+- On-demand MCP tool loading stays on by default.
+- No pull request to any repository unless asked. Work lands by pushing to the working branches.
+- Explanations brief and to the point.
+
+## Working in a cloud session
+
+- `vp` is not on `PATH`. Prefix commands with `PATH="$PWD/node_modules/.bin:$PATH"`, which
+  `scripts/fork-check.ts verify` and the desktop build tests also need.
+- The container has Node 22 and no Playwright Chromium 1248, so
+  `Orchestrator.control-reads.test.ts` and the browser tests fail there on a bare release tag too.
+- The GitHub API for `sensslen/t3code` is blocked, so `fork-check.ts status` prints "state
+  unavailable" for the pull request. Anonymous git works: `git ls-remote` and
+  `git fetch https://github.com/sensslen/t3code refs/pull/<n>/head`.
+- There is no Windows machine and no Copilot sign-in. To exercise the shipped runtime on Linux:
+  install `@microsoft/copilot-sdk@<pin>` with npm in a scratch folder, link its
+  `@microsoft/copilot-sdk-linux-x64` into the repository's `node_modules/@microsoft`, and run
+  `checkGitHubCopilotProviderStatus` with default settings from `packages/provider-copilot`. It
+  should report the SDK's Copilot version and "not signed in". Remove the link afterwards.
+
+## Windows check for the next build
+
+Step 5 of "Verifying an update" in `FORK.md` lists the checks. Before building, back up
+`~/.t3/userdata` by copying it, and set `$env:T3CODE_DESKTOP_VERSION` to the release version, or
+the build reports the previous one. Installing replaces the official app.

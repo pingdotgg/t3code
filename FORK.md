@@ -2,9 +2,11 @@
 
 Read this before working in this checkout. It explains what this branch is, how it differs from
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
-the two working branches below. Never include it, the pointers to it in `AGENTS.md` and
-`CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-copilot-gaps.txt` and the `fork-check.ts`
-entry in `knip.jsonc` in a pull request to another repository.
+the two working branches below. Never include it, `HANDOVER.md`, the pointers to it in `AGENTS.md`
+and `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-copilot-gaps.txt` and the
+`fork-check.ts` entry in `knip.jsonc` in a pull request to another repository.
+
+Work in flight, if any, is in [HANDOVER.md](HANDOVER.md).
 
 ## What this is
 
