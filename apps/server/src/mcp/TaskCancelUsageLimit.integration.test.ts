@@ -196,14 +196,21 @@ const makeLayer = (
 };
 
 // A delegated child that fails on a usage limit is armed to continue at the reset.
-// Once its parent cancels the task, nothing is waiting for that continuation.
+// Once its parent cancels the task, nothing is waiting for that continuation. A parent limited
+// too resumes after its child, and its resume names the task the child continues as.
 it.effect.each([
-  { cancel: "after its limit", cancelStatus: "failed", resumed: false },
-  { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
-  { cancel: "never", cancelStatus: null, resumed: true },
+  { cancel: "after its limit", cancelStatus: "failed", resumed: false, parent: "running" },
+  {
+    cancel: "as its limit lands",
+    cancelStatus: "cancel_requested",
+    resumed: false,
+    parent: "running",
+  },
+  { cancel: "never", cancelStatus: null, resumed: true, parent: "running" },
+  { cancel: "never", cancelStatus: null, resumed: true, parent: "limited" },
 ] as const)(
-  "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
-  ({ cancel, cancelStatus, resumed }) =>
+  "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed (parent $parent)",
+  ({ cancel, cancelStatus, resumed, parent }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
       // Set while the provider's usage-limit result is already on its way.
@@ -221,7 +228,10 @@ it.effect.each([
           Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
           worker.drain(),
         );
-        const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
+        // A limited parent's id sorts before its child's, as the store lists them.
+        const parentThreadId = ThreadId.make(
+          parent === "limited" ? "thread:0-limit-parent" : "thread:task-cancel-limit-parent",
+        );
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
@@ -308,6 +318,14 @@ it.effect.each([
         });
 
         const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+        const limitFailure = {
+          class: "usage_limit",
+          message: "Claude usage limit reached.",
+          code: null,
+          retryable: null,
+          resetAt,
+        } as const;
         const childFailed = yield* watch(
           (event) =>
             event.type === "run.updated" &&
@@ -329,13 +347,7 @@ it.effect.each([
               runOrdinal: child.turn.runOrdinal,
               failureItemOrdinal: 1,
               status: "failed",
-              failure: {
-                class: "usage_limit",
-                message: "Claude usage limit reached.",
-                code: null,
-                retryable: null,
-                resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
-              },
+              failure: limitFailure,
               threadDisposition: "reusable",
             },
           ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
@@ -351,6 +363,43 @@ it.effect.each([
         }
         yield* Fiber.join(childFailed);
         yield* worker.drain();
+        const failParentTurn = Effect.gen(function* () {
+          const running = (yield* orchestrator.getThreadProjection(
+            parentThreadId,
+          )).providerTurns.find((providerTurn) => providerTurn.status === "running")!;
+          const started = turns.find((entry) => entry.turn.attemptId === running.runAttemptId)!;
+          const parentFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === started.turn.runId &&
+              event.payload.status === "failed",
+          );
+          yield* Queue.offerAll(started.events, [
+            {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...running, status: "failed", completedAt: now },
+            },
+            {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: running.providerThreadId,
+              providerTurnId: running.id,
+              runOrdinal: started.turn.runOrdinal,
+              failureItemOrdinal: 1,
+              status: "failed",
+              failure: limitFailure,
+              threadDisposition: "reusable",
+            },
+          ]);
+          yield* Fiber.join(parentFailed);
+          yield* worker.drain();
+        });
+        if (parent === "limited") {
+          // The parent hits the same limit.
+          yield* failParentTurn;
+          assert.equal((yield* orchestrator.getThreadShell(parentThreadId))?.status, "failed");
+        }
 
         // The sweep runs every few seconds, so it arms the child before a parent reacts.
         yield* sweep;
@@ -364,6 +413,15 @@ it.effect.each([
           childAfter.messages.flatMap((message) => (message.role === "user" ? [message.text] : [])),
           resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
         );
+        if (parent === "limited") {
+          const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+          const resume = parentAfter.messages.findLast((message) => message.role === "user")?.text;
+          const taskId = /\(task (\S+)\)$/m.exec(resume ?? "")?.[1];
+          assert.isDefined(taskId, resume);
+          const status = yield* service.taskStatus(scope, NodeId.make(taskId!));
+          assert.equal(status.childThreadId, childThreadId);
+          assert.equal(status.status, "running");
+        }
       }).pipe(Effect.provide(layerTest));
     }),
 );
