@@ -187,6 +187,10 @@ const PublishRepositoryDialog = Component.lazy("PublishRepositoryDialog", () =>
 // apps/web's preferred editor key, shared with Settings and the file preview.
 
 const lastEditor = storedJson("t3code:last-editor", EditorId);
+const lastInvokedScripts = storedJson(
+  "t3code:last-invoked-script-by-project",
+  Schema.Record(Schema.String, Schema.String),
+);
 const OpenMenu = Schema.NullOr(Schema.Literals(["editor", "scripts", "branch", "git", "lineage"]));
 const GitMenuAction = Schema.Literals(["commit", "push", "create_pr"]);
 const QuickAction = Schema.Literals([
@@ -634,6 +638,8 @@ const ThreadDetailsCardModel = Schema.Struct({
   editor: Schema.NullOr(EditorId),
   /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
   remoteHintSeen: Schema.Boolean,
+  /** apps/web's lastInvokedScriptByProjectId: the script each project ran last leads the row. */
+  lastInvokedScripts: Schema.Record(Schema.String, Schema.String),
   pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
@@ -750,8 +756,12 @@ const shownOf = (model: Model, queries: CardQueries): Shown => ({
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
 });
 
-/** apps/web `primaryProjectScript`: the first script that runs neither on worktree creation nor on settle. */
-const primaryScript = (scripts: ReadonlyArray<ProjectScript>) =>
+/**
+ * apps/web ProjectScriptsControl's primary script: the one the project ran last, else
+ * `primaryProjectScript`, the first that runs neither on worktree creation nor on settle.
+ */
+const primaryScript = (scripts: ReadonlyArray<ProjectScript>, preferredId?: string) =>
+  (preferredId === undefined ? undefined : scripts.find((script) => script.id === preferredId)) ??
   scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle) ??
   scripts.find((script) => !script.runOnSettle) ??
   null;
@@ -865,6 +875,7 @@ export const ThreadDetailsCard = Html.component({
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
         remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
+        lastInvokedScripts: lastInvokedScripts.readOr({}),
         pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
@@ -949,10 +960,15 @@ export const ThreadDetailsCard = Html.component({
         const script = projectScripts(shownOf($.model, $.queries), $.props).find(
           (entry) => entry.id === id,
         );
-        const step = $.evolve({ menu: null });
-        return script === undefined
-          ? step
-          : step.emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
+        if (script === undefined) return $.evolve({ menu: null });
+        const projectId = valueOf($.queries.relations)?.projectId ?? $.props.projectId;
+        const remembered =
+          projectId === undefined
+            ? $.model.lastInvokedScripts
+            : { ...$.model.lastInvokedScripts, [projectId]: script.id };
+        return $.evolve({ menu: null, lastInvokedScripts: remembered })
+          .run(lastInvokedScripts.save(remembered))
+          .emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
       },
       PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
       ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
@@ -1304,7 +1320,10 @@ export const ThreadDetailsCard = Html.component({
             environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
         ],
         openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
-        scripts: [visible.scripts && scriptsRow(h, m, model, scripts)],
+        scripts: [
+          visible.scripts &&
+            scriptsRow(h, m, model, scripts, model.relations?.projectId ?? props.projectId),
+        ],
         branch: [
           isRepo &&
             visible.branch &&
@@ -2015,8 +2034,17 @@ function editorRow(h: H, m: M, model: Shown) {
 }
 
 /** apps/web ProjectScriptsControl in the panel: run the primary script, the rest in its menu. */
-function scriptsRow(h: H, m: M, model: Shown, scripts: ReadonlyArray<ProjectScript>) {
-  const primary = primaryScript(scripts);
+function scriptsRow(
+  h: H,
+  m: M,
+  model: Shown,
+  scripts: ReadonlyArray<ProjectScript>,
+  projectId: ProjectId | undefined,
+) {
+  const primary = primaryScript(
+    scripts,
+    projectId === undefined ? undefined : model.lastInvokedScripts[projectId],
+  );
   if (primary === null && scripts.length === 0) {
     const label = m(msg("Add project script"));
     return Tooltip.Trigger(h, {
