@@ -65,9 +65,21 @@ function env(name: string): string {
  * URL, or null when gh cannot read it.
  */
 export function upstreamState(url: string): string | null {
-  const match = /\/(issues|pull)\/(\d+)$/.exec(url);
+  const match = /\/(issues|pull|discussions)\/(\d+)$/.exec(url);
   if (!match) return null;
   try {
+    if (match[1] === "discussions") {
+      const discussion = JSON.parse(
+        NodeChildProcess.execFileSync(
+          "gh",
+          ["api", `repos/${UPSTREAM_REPO}/discussions/${match[2]}`],
+          { encoding: "utf8" },
+        ),
+      ) as { state: string; state_reason?: string | null };
+      return discussion.state_reason
+        ? `${discussion.state} (${discussion.state_reason})`
+        : discussion.state;
+    }
     if (match[1] === "pull") {
       const pr = JSON.parse(
         NodeChildProcess.execFileSync(
