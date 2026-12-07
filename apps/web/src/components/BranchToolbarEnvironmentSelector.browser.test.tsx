@@ -28,13 +28,16 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
   } as never;
 });
 
-vi.mock(
-  import("~/connection/catalog"),
-  () =>
-    ({
-      environmentCatalog: { setPinned: {} },
-    }) as never,
-);
+vi.mock(import("~/connection/catalog"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      setPinned: {},
+    },
+  } as never;
+});
 
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => async (input: { environmentId: EnvironmentId; pinned: boolean }) => {
@@ -100,7 +103,7 @@ function SelectorHarness({
 
   return (
     <RunContextSelector
-      displayMode="toolbar"
+      displayMode="panel"
       workspaceRoot="/repo"
       forceNewWorktree={false}
       offersWorkspaceModes={false}
