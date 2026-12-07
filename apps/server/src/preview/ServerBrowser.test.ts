@@ -2522,6 +2522,26 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("the agent can inspect its tab while a human drives it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+
+      const inspection = yield* broker
+        .invoke<PreviewAutomationSnapshot>({ scope, tabId, operation: "snapshot", input: {} })
+        .pipe(
+          Effect.match({
+            onSuccess: (snapshot) => snapshot.accessibilityTree,
+            onFailure: (error) => error.message,
+          }),
+        );
+      expect(inspection).toContain('button "delete"');
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("reports a pending dialog without evaluating the page and resolves it explicitly", () =>
   Effect.scoped(
     Effect.gen(function* () {
