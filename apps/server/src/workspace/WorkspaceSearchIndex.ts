@@ -297,13 +297,14 @@ const hasNonAsciiCapital = (query: string) =>
   Array.from(query).some((letter) => letter > "\x7f" && letter.toLowerCase() !== letter);
 
 // ASCII letters fold as in plain search; any other capital finds itself or its lowercase form.
+// `Σ` also finds the final `ς`, which lowering the whole query used to produce at a word's end.
 function foldAsciiAndCapitals(query: string): string {
   return Array.from(query, (letter) => {
     if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
     const lower = letter.toLowerCase();
-    return lower === letter
-      ? escapeRegExp(letter)
-      : `(?:${escapeRegExp(letter)}|${escapeRegExp(lower)})`;
+    if (lower === letter) return escapeRegExp(letter);
+    const forms = letter === "Σ" ? [letter, lower, "ς"] : [letter, lower];
+    return `(?:${forms.map(escapeRegExp).join("|")})`;
   }).join("");
 }
 
