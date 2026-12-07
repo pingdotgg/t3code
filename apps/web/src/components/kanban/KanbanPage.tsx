@@ -36,6 +36,8 @@ import {
 } from "./KanbanCardDetails";
 import { CoordinatorPane, useCoordinatorLauncher } from "./KanbanCoordinator";
 import { compressKanbanImage, imageFilesOf } from "./kanbanImages";
+import { KanbanReviewCard } from "./KanbanReviewCard";
+import { type KanbanReviewEntry, useKanbanReviewRequests } from "./kanbanReviewRequests";
 import { StartThreadButton } from "./KanbanStartThread";
 import {
   type KanbanCardImage,
@@ -45,7 +47,7 @@ import {
   useKanbanStore,
 } from "./kanbanStore";
 
-type BoardCard = KanbanBoardCard<EnvironmentThreadShell>;
+type BoardCard = KanbanBoardCard<EnvironmentThreadShell, KanbanReviewEntry>;
 
 const threadKeyOf = (thread: EnvironmentThreadShell) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -58,6 +60,7 @@ const COLUMN_ACCENTS: Record<KanbanColumnId, { readonly column: string; readonly
   in_progress: { column: "border-t-sky-500 bg-sky-500/5", dot: "bg-sky-500" },
   your_turn: { column: "border-t-amber-500 bg-amber-500/5", dot: "bg-amber-500" },
   need_review: { column: "border-t-violet-500 bg-violet-500/5", dot: "bg-violet-500" },
+  to_review: { column: "border-t-cyan-500 bg-cyan-500/5", dot: "bg-cyan-500" },
   waiting: { column: "border-t-rose-400 bg-rose-400/5", dot: "bg-rose-400" },
   done: { column: "border-t-emerald-500 bg-emerald-500/5", dot: "bg-emerald-500" },
 };
@@ -68,7 +71,8 @@ function useColumnLabels(): Record<KanbanColumnId, string> {
     backlog: gt({ context: "kanban column" })`Backlog`,
     in_progress: gt({ context: "kanban column" })`In progress`,
     your_turn: gt({ context: "kanban column, the user must act" })`Your turn`,
-    need_review: gt({ context: "kanban column" })`Need review`,
+    need_review: gt({ context: "kanban column, the user's own merge requests" })`Need review`,
+    to_review: gt({ context: "kanban column, colleagues' merge requests to review" })`To review`,
     waiting: gt({ context: "kanban column, waiting on someone else" })`Waiting`,
     done: gt({ context: "kanban column" })`Done`,
   };
@@ -85,6 +89,7 @@ export function KanbanPage() {
   const moveCard = useKanbanStore((state) => state.moveCard);
   const coordinator = useCoordinatorLauncher();
   const [coordinatorOpen, setCoordinatorOpen] = useState(false);
+  const reviews = useKanbanReviewRequests();
   const board = buildKanbanBoard({
     threads,
     threadKeyOf,
@@ -94,6 +99,9 @@ export function KanbanPage() {
     hiddenThreadKeys: new Set(
       coordinator.hiddenThreadKey === null ? [] : [coordinator.hiddenThreadKey],
     ),
+    isColleaguePullRequest: (thread, link) =>
+      reviews.isColleaguePullRequest(thread.environmentId, link),
+    reviewRequests: reviews.requests,
   });
   const labels = useColumnLabels();
   const [dropTarget, setDropTarget] = useState<KanbanColumnId | null>(null);
@@ -104,7 +112,7 @@ export function KanbanPage() {
     event.preventDefault();
     setDropTarget(null);
     const key = event.dataTransfer.getData(DRAG_MIME);
-    if (key.startsWith("card:") || key.startsWith("thread:"))
+    if (key.startsWith("card:") || key.startsWith("thread:") || key.startsWith("review:"))
       moveCard(key as KanbanCardKey, column);
   };
 
@@ -193,9 +201,21 @@ export function KanbanPage() {
                   {composingIn === column ? (
                     <CardEditor column={column} onDone={() => setComposingIn(null)} />
                   ) : null}
-                  {board.columns[column].map((card) => (
-                    <KanbanCard key={card.key} card={card} />
-                  ))}
+                  {board.columns[column].map((card) =>
+                    card.review !== null ? (
+                      <KanbanReviewCard
+                        key={card.key}
+                        cardKey={card.key}
+                        entry={card.review}
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData(DRAG_MIME, card.key);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                      />
+                    ) : (
+                      <KanbanCard key={card.key} card={card} />
+                    ),
+                  )}
                 </div>
               </section>
             ))}
@@ -528,7 +548,7 @@ function ArchivedList(props: { readonly cards: ReadonlyArray<BoardCard> }) {
       {props.cards.map((card) => (
         <li key={card.key} className="flex items-center gap-2 rounded-md border px-2 py-1 text-sm">
           <span className="min-w-0 flex-1 truncate">
-            {card.manual?.title ?? card.thread?.title ?? ""}
+            {card.manual?.title ?? card.thread?.title ?? card.review?.title ?? ""}
           </span>
           <Button
             size="xs"

@@ -1,0 +1,61 @@
+import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import { useEffect } from "react";
+
+import { useProjects } from "../../state/entities";
+import { usePullRequestHostList } from "../../state/pullRequests";
+import type { EnvironmentPullRequestEntry } from "../pullRequest/pullRequestList.logic";
+
+/** Review requests reload this often while the board is open. */
+const REFRESH_INTERVAL_MS = 5 * 60_000;
+
+const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
+export type KanbanReviewEntry = EnvironmentPullRequestEntry;
+
+/**
+ * Open requests the connected source control accounts (gh, glab, ...) were asked to review, and
+ * a test for whether a thread's request belongs to someone else.
+ */
+export function useKanbanReviewRequests(): {
+  readonly requests: ReadonlyArray<KanbanReviewEntry>;
+  readonly isColleaguePullRequest: (environmentId: string, link: ThreadPullRequestLink) => boolean;
+} {
+  const projects = useProjects();
+  const environmentIds = [
+    ...new Set(
+      projects
+        .filter((project) => project.archivedAt == null && !project.isScratch)
+        .map((project) => project.environmentId),
+    ),
+  ];
+  const list = usePullRequestHostList(
+    environmentIds.map((environmentId) => ({
+      environmentId,
+      input: { state: "open" as const, involvement: "reviewing" as const, limit: 50 },
+    })),
+  );
+  const refresh = list.refresh;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the source control host, an external system, every few minutes
+  useEffect(() => {
+    const timer = window.setInterval(() => refresh(), REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const viewers = list.data?.viewers ?? {};
+  const viewerOf = (environmentId: string, host: string): string | null =>
+    viewers[`${environmentId} ${host}`] ?? viewers[host] ?? null;
+  const requests = (list.data?.entries ?? []).filter((entry) => {
+    const viewer = viewerOf(entry.environmentId, entry.host);
+    const author = entry.author?.login ?? null;
+    if (viewer !== null && author !== null && sameLogin(viewer, author)) return false;
+    return entry.viewerReviewRequested || (viewer !== null && author !== null);
+  });
+  return {
+    requests,
+    isColleaguePullRequest: (environmentId, link) => {
+      const viewer = viewerOf(environmentId, link.host);
+      const author = link.snapshot?.author?.login ?? null;
+      return viewer !== null && author !== null && !sameLogin(viewer, author);
+    },
+  };
+}

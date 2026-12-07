@@ -36,8 +36,11 @@ export interface KanbanCardOverride {
   readonly archivedAt?: string;
 }
 
-/** `card:<id>` for a manual card, `thread:<scoped thread key>` for a thread's own card. */
-export type KanbanCardKey = `card:${string}` | `thread:${string}`;
+/**
+ * `card:<id>` for a manual card, `thread:<scoped thread key>` for a thread's own card and
+ * `review:<url>` for a review request.
+ */
+export type KanbanCardKey = `card:${string}` | `thread:${string}` | `review:${string}`;
 
 export const manualCardKey = (id: string): KanbanCardKey => `card:${id}`;
 export const threadCardKey = (threadKey: string): KanbanCardKey => `thread:${threadKey}`;

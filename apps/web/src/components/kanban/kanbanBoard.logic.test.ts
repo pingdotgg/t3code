@@ -148,6 +148,29 @@ describe("buildKanbanBoard", () => {
     expect(board.columns.your_turn.map((entry) => entry.key)).toEqual(["card:c1"]);
     expect(board.columns.in_progress).toEqual([]);
   });
+
+  it("sends colleagues' requests to review, once, apart from your own", () => {
+    const withPr = thread({ pullRequests: [openPr] } as unknown as Partial<Thread>);
+    const otherUrl = "https://gitlab.infomaniak.ch/team/app/-/merge_requests/40";
+    const layout = (isColleague: boolean) =>
+      buildKanbanBoard({
+        threads: [withPr],
+        threadKeyOf: (entry) => entry.key,
+        cards: [],
+        overrides: {},
+        now: NOW,
+        isColleaguePullRequest: () => isColleague,
+        reviewRequests: [
+          { url: openPr.url, updatedAt: NOW },
+          { url: otherUrl, updatedAt: NOW },
+        ],
+      });
+    expect(layout(false).columns.need_review.map((entry) => entry.key)).toEqual(["thread:env:t1"]);
+    expect(layout(true).columns.to_review.map((entry) => entry.key)).toEqual([
+      `review:${otherUrl}`,
+      "thread:env:t1",
+    ]);
+  });
 });
 
 describe("coordinator tasks", () => {
