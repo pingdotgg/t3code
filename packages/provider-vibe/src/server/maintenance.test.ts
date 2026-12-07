@@ -101,6 +101,7 @@ describe("uv receipt parsing", () => {
   it.each([
     ["git install", receipt('{ name = "mistral-vibe", git = "https://example.test/vibe.git" }')],
     ["resolver settings", `${receipt()}\n[tool.options]\nexclude-newer = "2026-01-01"`],
+    ["malformed receipt", '[tool]\nrequirements = [{ name = "mistral-vibe" }'],
   ])("rejects %s", (_, value) => {
     expect(isUnconstrainedVibeUvReceipt(value)).toBe(false);
   });
@@ -110,6 +111,7 @@ describe("fetchLatestVibeVersionFromPypi", () => {
   it.effect.each([
     { status: 200, version: "3.1.0", yanked: false, expected: "3.1.0" },
     { status: 200, version: "3.1.0", yanked: true, expected: null },
+    { status: 200, version: "3.1.0rc1", yanked: false, expected: null },
     { status: 503, version: "3.1.0", yanked: false, expected: null },
   ])("reads public PyPI release metadata ($status, $version, yanked: $yanked)", (test) =>
     Effect.gen(function* () {
@@ -165,6 +167,12 @@ const uvAnswers = (toolDir: string) => (_command: string, args: ReadonlyArray<st
   return { stdout: `${toolDir}\n` };
 };
 
+function uvConfigHome() {
+  const home = makeTempDir("vibe-uv-config");
+  NodeFS.mkdirSync(NodePath.join(home, "uv"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(home, "uv", "uv.toml"), "");
+  return home;
+}
 const PYPI_STUB = Effect.succeed("9.9.9" as string | null);
 const canManageUvOnHost = HostProcess.Platform.defaultValue() !== "win32";
 
@@ -223,6 +231,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
     it.effect.each([
       { name: "pinned", receipt: receipt(pinnedRequirement), env: {} },
       { name: "a custom index", receipt: receipt(), env: { UV_INDEX_URL: "https://example.test" } },
+      {
+        name: "a user-level uv.toml",
+        receipt: receipt(),
+        env: { XDG_CONFIG_HOME: uvConfigHome() },
+      },
     ])(
       "keeps uv installs with $name on manual updates on Unix",
       (input) =>
@@ -242,6 +255,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
           expect(capabilities.lookupLatestVersion).toBeUndefined();
         }),
       { skip: !canManageUvOnHost },
+    );
+
+    it.effect("keeps Windows manual without probing uv", () =>
+      Effect.gen(function* () {
+        const fixture = uvFixture(makeTempDir("vibe-uv-win"), receipt());
+        const capabilities = yield* makeVibeMaintenanceResolver(PYPI_STUB)
+          .resolve({
+            binaryPath: fixture.toolEnvBinary,
+            resolvedCommandPath: fixture.toolEnvBinary,
+            realCommandPath: fixture.toolEnvBinary,
+            env: { PATH: fixture.uvBinDir },
+            platform: "win32",
+          })
+          .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(capabilities.update).toBeNull();
+      }),
     );
 
     it.effect("hands a Homebrew keg to `brew upgrade mistral-vibe`", () =>
@@ -288,6 +317,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
         expect(capabilities.update?.args).toEqual(["upgrade", VIBE_PYPI_PACKAGE_NAME]);
         expect(capabilities.update?.command).toBe(`brew upgrade ${VIBE_PYPI_PACKAGE_NAME}`);
         expect(yield* requireLookup(capabilities)).toBe("3.1.0");
+      }),
+    );
+
+    it.effect("keeps a Homebrew keg of another package manual", () =>
+      Effect.gen(function* () {
+        const tempDir = makeTempDir("vibe-brew-other");
+        const kegBinary = NodePath.join(
+          tempDir,
+          "Cellar",
+          "other-tool",
+          "1.0",
+          "bin",
+          "vibe-app-server",
+        );
+        writeExecutable(kegBinary);
+        const capabilities = yield* makeVibeMaintenanceResolver(PYPI_STUB)
+          .resolve({
+            binaryPath: kegBinary,
+            resolvedCommandPath: kegBinary,
+            realCommandPath: kegBinary,
+            env: { PATH: "", HOME: tempDir },
+            platform: "darwin",
+          })
+          .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(capabilities.update).toBeNull();
+        expect(capabilities.installPath).toBe(kegBinary);
       }),
     );
 
