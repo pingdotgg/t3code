@@ -12,6 +12,7 @@ interface CachedTestTask {
     | {
         input: Array<string | { auto: true }>;
         output: Array<string>;
+        untrackedEnv: Array<string>;
       };
 }
 
@@ -163,6 +164,8 @@ export function cachedTestTasks(
                 "!**/node_modules/.vitest-cache/**",
               ],
               output: [],
+              // Vite+ withholds GITHUB_* from cached tasks; Vitest needs it for CI annotations.
+              untrackedEnv: ["GITHUB_ACTIONS"],
             }
           : false,
       };
