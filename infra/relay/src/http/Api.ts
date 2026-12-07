@@ -1468,6 +1468,8 @@ export const layerServerApi = HttpApiBuilder.group(
           AgentActivityPublishRateLimited: (_error, traceId) =>
             new RelayAgentActivityPublishRateLimitedError({
               code: "agent_activity_publish_rate_limited",
+              retryAfterSeconds:
+                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
               traceId,
             }),
           EnvironmentPublishSignatureExpired: (_error, traceId) =>

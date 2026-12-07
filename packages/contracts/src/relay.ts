@@ -11,6 +11,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   DpopFailureReason,
   EnvironmentId,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -611,6 +612,7 @@ export class RelayAgentActivityPublishRateLimitedError extends Schema.TaggedErro
   "RelayAgentActivityPublishRateLimitedError",
   {
     code: Schema.Literal("agent_activity_publish_rate_limited"),
+    retryAfterSeconds: PositiveInt,
     traceId: TrimmedNonEmptyString,
   },
   { httpApiStatus: 429 },
