@@ -28,7 +28,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
+import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
@@ -1116,7 +1116,7 @@ it.live.each([
   ),
 );
 
-const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
+const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean, withTeardown = false) =>
   runCleanupTest(
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
@@ -1144,6 +1144,23 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
         const commit = (yield* command(folder, ["rev-parse", "HEAD"])).stdout.trim();
         yield* command(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},other`]);
       }
+      if (withTeardown) {
+        yield* fs.writeFileString(
+          `${repo}/t3.json`,
+          JSON.stringify({
+            worktreeLayout: {
+              create: [
+                'git worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH" main',
+                'git -C nested worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/nested" main',
+                "mkdir -p dist && touch dist/task-cache",
+              ].join(" && "),
+              remove:
+                'if test -f "$T3_WORKTREE_PROJECT_PATH/nested/tracked.txt"; then rm -f dist/task-cache; fi',
+            },
+          }),
+        );
+        yield* command(repo, ["add", "t3.json"]);
+      }
       yield* command(repo, ["commit", "-m", "record nested gitlink"]);
       yield* command(repo, ["push", "origin", "main"]);
       const context = yield* Layer.build(
@@ -1153,6 +1170,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
           thread: null,
         }).pipe(Layer.provide(NodeCrypto.layer)),
       );
+      if (withTeardown) yield* Effect.provideContext(approveLayoutCommands, context);
       const taskFolders = Context.get(context, TaskFolders.TaskFolders);
       const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
       const { taskFolder } = yield* taskFolders.create({
@@ -1164,6 +1182,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
       });
       const root = taskFolder.root;
       const projectCheckout = taskFolder.projectPath;
+      if (withTeardown) expect(yield* fs.exists(`${repo}/dist/task-cache`)).toBe(true);
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
@@ -1199,6 +1218,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
 
       const report = yield* service.runNow;
 
+      if (withTeardown) expect(yield* fs.exists(`${repo}/dist/task-cache`)).toBe(false);
       if (unregisteredGitlinkFiles) {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "kept",
@@ -1221,6 +1241,10 @@ it.live(
 it.live(
   "keeps a merged task folder whose checkout has files inside another repository's gitlink",
   () => mergedTaskFolderWithGitlink(true),
+);
+
+it.live("runs the approved layout teardown before removing a merged nested checkout", () =>
+  mergedTaskFolderWithGitlink(false, true),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
