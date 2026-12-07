@@ -66,7 +66,14 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
-      for (const [, double, single, bare] of args.matchAll(SHELL_WORD)) {
+      let end = -1;
+      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
+        SHELL_WORD,
+      )) {
+        // The tail of a word such as `"Fix for "19` is not a whole word.
+        const continues = index === end;
+        end = index + fragment.length;
+        if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
