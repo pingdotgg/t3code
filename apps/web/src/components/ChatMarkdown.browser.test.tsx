@@ -545,6 +545,22 @@ describe("ChatMarkdown details", () => {
   });
 });
 
+describe("ChatMarkdown raw HTML pre", () => {
+  it("shows no blank first line after an opening <pre>", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text={"<pre>\n$ npm install\n</pre>"} />,
+    );
+    const pre = screen.container.querySelector("pre");
+    expect(pre?.textContent).toBe("$ npm install\n");
+    expect(pre?.getBoundingClientRect().height).toBeLessThan(
+      parseFloat(getComputedStyle(pre!).lineHeight) * 1.5 +
+        parseFloat(getComputedStyle(pre!).paddingTop) +
+        parseFloat(getComputedStyle(pre!).paddingBottom),
+    );
+  });
+});
+
 describe("ChatMarkdown streaming", () => {
   it("runs only a complete single-line shell block after a click", async () => {
     setup();
