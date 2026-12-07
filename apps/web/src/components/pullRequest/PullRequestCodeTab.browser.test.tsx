@@ -586,8 +586,9 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   const { tab } = setup({ paged: true });
   const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
   {
-    await using screen = await render(tab(0), { container: pagedContainer() });
-    await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+    const container = pagedContainer();
+    await using screen = await render(tab(0), { container });
+    await expectFileHeaderShown(screen, container, "early-0.ts");
     surface().scrollTop = 600;
     surface().dispatchEvent(new Event("scroll"));
     await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
