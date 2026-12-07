@@ -5642,6 +5642,200 @@ describe("watchAntigravityPromptOutcome", () => {
         "definite",
         "freezeResolvedBeforeDispatch must pin an inserted maybeRejected target even when chain.baseIndex > 0",
       );
+
+      // Repeated prompts: when earlier maybeRejected entries (A, B) can exhaust all observed rows,
+      // later required entries (C, D) with the same text must stay tail-unmatched (never complete
+      // early, never freeze onto B's row, and never drop outstanding-prior counts to zero).
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const repeatBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const repeatEntryA = {
+        needle: "repeat-continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const repeatEntryB = {
+        needle: "repeat-shorter",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const repeatEntryC = {
+        needle: "repeat-continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const repeatEntryD = {
+        needle: "repeat-shorter",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const repeatChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [repeatEntryA, repeatEntryB, repeatEntryC, repeatEntryD],
+      };
+      const repeatDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        repeatBase,
+        {
+          priorPromptCount: 3,
+          promptCountBaseline: repeatBase,
+          promptSequence: { chain: repeatChain, targetIndex: 3 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("repeat-continue")],
+        [USER_INPUT, 3, Buffer.from("repeat-shorter")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* repeatDCheck.ownUserInputIndex!(),
+        "D must remain unresolved while A and B can exhaust the two observed rows",
+      );
+      assert.isUndefined(
+        yield* repeatDCheck(
+          { stopReason: "end_turn" },
+          { requireUserInputBeforeComplete: true, reportProgress: true },
+        ),
+        "D must not complete from B's earlier reply while C and D may still be delayed",
+      );
+      // Freezing D and counting outstanding priors for a later prompt E must preserve the ambiguity.
+      const repeatEntryE = {
+        needle: "repeat-next-e",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      repeatChain.entries.push(repeatEntryE);
+      const repeatECheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        repeatBase,
+        {
+          priorPromptCount: 4,
+          promptCountBaseline: repeatBase,
+          promptSequence: { chain: repeatChain, targetIndex: 4 },
+          freezeBaselines: [repeatDCheck],
+        },
+      );
+      assert.isAbove(
+        repeatECheck.outstandingPriorPromptCount ?? 0,
+        0,
+        "outstanding prior prompt count for E must not drop to zero while C and D may still be delayed",
+      );
+      // Once C's row (+ C's 502) and D's actual row (+ D's reply) arrive, D resolves to its own
+      // later row and completes cleanly without inheriting C's 502.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("repeat-continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("repeat-shorter")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const repeatDActualIdx = yield* repeatDCheck.ownUserInputIndex!();
+      assert.isDefined(repeatDActualIdx);
+      assert.equal(
+        yield* repeatDCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "D must resolve to its actual later row (not prematurely pinned to B's row) and ignore C's 502",
+      );
+
+      // First fallback read that compacts through target B's successor D must still use A (not D)
+      // as B's predecessor floor, matching subsequent reads.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const firstReadSuccBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const firstReadSuccEntryA = {
+        needle: "first-read-succ-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const firstReadSuccEntryB = {
+        needle: "first-read-succ-b",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const firstReadSuccEntryD = {
+        needle: "first-read-succ-d",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const firstReadSuccEntryF = {
+        needle: "first-read-succ-f",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const firstReadSuccChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          firstReadSuccEntryA,
+          firstReadSuccEntryB,
+          firstReadSuccEntryD,
+          firstReadSuccEntryF,
+        ],
+      };
+      const firstReadSuccACheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        firstReadSuccBase,
+        {
+          promptCountBaseline: firstReadSuccBase,
+          promptSequence: { chain: firstReadSuccChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("first-read-succ-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("first-read-succ-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const firstReadResult = yield* firstReadSuccACheck(
+        { stopReason: "end_turn" },
+        {
+          boundErrorToOwnUserInput: true,
+          userInputOffsetDelta: 1,
+          targetSequenceEntry: firstReadSuccEntryB,
+        },
+      );
+      assert.equal(firstReadSuccChain.baseIndex, 3);
+      assert.equal(
+        failureOf(firstReadResult)?.failure.code,
+        "502 Bad Gateway",
+        "first fallback read compacting through successor D must exclude through predecessor A, not D",
+      );
+      const secondReadResult = yield* firstReadSuccACheck(
+        { stopReason: "end_turn" },
+        {
+          boundErrorToOwnUserInput: true,
+          userInputOffsetDelta: 1,
+          targetSequenceEntry: firstReadSuccEntryB,
+        },
+      );
+      assert.equal(
+        failureOf(secondReadResult)?.failure.code,
+        "502 Bad Gateway",
+        "second fallback read must match the first read",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

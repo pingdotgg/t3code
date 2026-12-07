@@ -675,6 +675,19 @@ const buildSequenceBackwardDp = (
   return bwd;
 };
 
+const buildSequenceTailExhausted = (
+  fwd: ReadonlyArray<Uint8Array>,
+  effectiveM: number,
+): Uint8Array => {
+  const tailExhausted = new Uint8Array(fwd.length);
+  let seen = 0;
+  for (let i = 0; i < fwd.length; i += 1) {
+    if (fwd[i]![effectiveM] === 1) seen = 1;
+    tailExhausted[i] = seen;
+  }
+  return tailExhausted;
+};
+
 const alignedPredecessorFloorFromDp = (
   effectiveM: number,
   fwd: ReadonlyArray<Uint8Array>,
@@ -706,6 +719,7 @@ const compactAlignedSequenceChain = (
   const limit = Math.min(maxPrefixLength, chain.entries.length - 1);
   if (limit <= 0 || effectiveM === 0) return false;
   const priorChainAnchor = chain.baseIndex > 0 ? chain.anchorStartIndex : undefined;
+  const tailExhausted = buildSequenceTailExhausted(fwd, effectiveM);
   const summaries: Array<{
     readonly resolvedRowIndex?: number;
     readonly confirmedAbsent?: boolean;
@@ -721,7 +735,7 @@ const compactAlignedSequenceChain = (
     const entry = chain.entries[i]!;
     if (!entry.settled && !entry.confirmedAbsent) break;
     const dpIndex = i + leadingWildcardCount;
-    let canBeUnmatched = fwd[dpIndex]![effectiveM] === 1;
+    let canBeUnmatched = tailExhausted[dpIndex] === 1;
     if (!canBeUnmatched && canSkipSequenceEntry(entry)) {
       for (let j = 0; j < effectiveM; j += 1) {
         if (fwd[dpIndex]![j] === 1 && bwd[dpIndex + 1]![j] === 1) {
@@ -742,7 +756,7 @@ const compactAlignedSequenceChain = (
       summaries.push({ resolvedRowIndex: rows[minJ]!.idx });
       compactPrefixLength = i + 1;
       compactAnchorRowIndex = rows[minJ]!.idx;
-    } else if (minJ === -1 && fwd[dpIndex]![effectiveM] === 0) {
+    } else if (minJ === -1 && tailExhausted[dpIndex] === 0) {
       summaries.push({ confirmedAbsent: true });
     } else {
       // Ambiguous settled entries before a later uniquely aligned anchor freeze their exact bounds
@@ -929,6 +943,7 @@ const alignPromptSequenceTarget = (
       readonly canMatch: ReadonlyArray<Uint8Array>;
       readonly fwd: ReadonlyArray<Uint8Array>;
       readonly bwd: ReadonlyArray<Uint8Array>;
+      readonly tailExhausted: Uint8Array;
     }
   | { readonly matched: false } => {
   const n = seq.length;
@@ -971,7 +986,8 @@ const alignPromptSequenceTarget = (
   if (bwd[0]![0] === 0) {
     return { matched: false };
   }
-  const canBeTailUnmatched = fwd[targetIndex]![effectiveM] === 1;
+  const tailExhausted = buildSequenceTailExhausted(fwd, effectiveM);
+  const canBeTailUnmatched = tailExhausted[targetIndex] === 1;
   let canBeMidSkipped = false;
   if (canSkipSequenceEntry(seq[targetIndex]!)) {
     for (let j = 0; j < effectiveM; j += 1) {
@@ -1005,6 +1021,7 @@ const alignPromptSequenceTarget = (
     canMatch,
     fwd,
     bwd,
+    tailExhausted,
   };
 };
 
@@ -1102,7 +1119,10 @@ const isEntryProvenAbsentInAlignment = (
   ) {
     return false;
   }
-  for (let j = evalAligned.minTrailingPrefixM; j <= evalAligned.effectiveM; j += 1) {
+  if (evalAligned.tailExhausted[evalIndex] === 1) {
+    return false;
+  }
+  for (let j = evalAligned.minTrailingPrefixM; j < evalAligned.effectiveM; j += 1) {
     if (evalAligned.fwd[evalIndex]![j] === 1) {
       return false;
     }
@@ -1412,6 +1432,7 @@ const resolvePromptSequenceUserInputIndex = (
     const basePredecessorFloor = isStrictlyAfterSelf
       ? alignedPredecessorFloor(baseAligned, rows, effectiveTarget)
       : undefined;
+    const priorCompactedAnchorFloor = currentCompactedAnchorFloor();
     if (
       chain.frozenAtReanchor !== true &&
       rows.length < rowLimit &&
@@ -1436,7 +1457,7 @@ const resolvePromptSequenceUserInputIndex = (
           ? maxDefined(
               filterUpper(basePredecessorFloor),
               filterUpper(currentPinnedSelfFloorIdx()),
-              currentCompactedAnchorFloor(),
+              priorCompactedAnchorFloor,
             )
           : undefined),
     };
@@ -1568,6 +1589,7 @@ const resolvePromptSequenceUserInputIndex = (
       viablePredecessorFloor = undefined;
     }
   }
+  const priorCompactedAnchorFloor = currentCompactedAnchorFloor();
   if (
     viable.length === 1 &&
     completionIndex !== undefined &&
@@ -1601,7 +1623,7 @@ const resolvePromptSequenceUserInputIndex = (
       ? maxDefined(
           filterUpper(viablePredecessorFloor),
           filterUpper(currentPinnedSelfFloorIdx()),
-          currentCompactedAnchorFloor(),
+          priorCompactedAnchorFloor,
         )
       : undefined);
   return {
@@ -1832,7 +1854,7 @@ const resolveSingleUpperBound = (
           }
           if (firstNonAbsentLater === undefined) {
             if (minJ === -1) {
-              if (evalAligned.fwd[k]![evalAligned.effectiveM] === 0) continue;
+              if (evalAligned.tailExhausted[k] === 0) continue;
               firstNonAbsentLater = {
                 minJ: -1,
                 canBeUnmatched: true,
@@ -1840,7 +1862,7 @@ const resolveSingleUpperBound = (
                 chainDelta: k - evalTargetIndex,
               };
             } else {
-              let kCanBeUnmatched = evalAligned.fwd[k]![evalAligned.effectiveM] === 1;
+              let kCanBeUnmatched = evalAligned.tailExhausted[k] === 1;
               if (!kCanBeUnmatched && canSkipSequenceEntry(evalSeq[k]!)) {
                 for (let j = 0; j < evalAligned.effectiveM; j += 1) {
                   if (evalAligned.fwd[k]![j] === 1 && evalAligned.bwd[k + 1]![j] === 1) {
@@ -1863,7 +1885,7 @@ const resolveSingleUpperBound = (
           entry.settled &&
           canSkipSequenceEntry(entry) &&
           evalAligned.errorExclusionIndex === undefined &&
-          evalAligned.fwd[evalTargetIndex]![evalAligned.effectiveM] === 0
+          evalAligned.tailExhausted[evalTargetIndex] === 0
         ) {
           if (firstNonAbsentLater === undefined) {
             return {
@@ -1909,7 +1931,7 @@ const resolveSingleUpperBound = (
             matchedSuccessorChainDelta: undefined,
           };
         }
-        if (evalAligned.fwd[evalTargetIndex]![evalAligned.effectiveM] === 0) {
+        if (evalAligned.tailExhausted[evalTargetIndex] === 0) {
           return {
             resolution: { _tag: "ambiguous", earliestCandidateIndex: undefined },
             matchedSuccessorOffset: undefined,
@@ -3230,7 +3252,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                     const only = viablePrior[0]!;
                     const dpLast = lastActiveIndex + only.w;
                     const lastEntryMatched =
-                      only.aligned.fwd[dpLast + 1]![m] === 1 && only.aligned.fwd[dpLast]![m] === 0;
+                      only.aligned.fwd[dpLast + 1]![m] === 1 &&
+                      only.aligned.tailExhausted[dpLast] === 0;
                     if (lastEntryMatched) {
                       if (
                         chain.frozenAtReanchor !== true &&
@@ -3305,8 +3328,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                     activePrefix.length,
                   );
                 }
+                const tailExhausted = buildSequenceTailExhausted(fwd, m);
                 const allExplained = fwd[lastActiveIndex + 1]![m] === 1;
-                const prefixExplained = fwd[lastActiveIndex]![m] === 1;
+                const prefixExplained = tailExhausted[lastActiveIndex] === 1;
                 let hasUnsettledSkippable = false;
                 if (allExplained && !prefixExplained) {
                   for (let i = 0; i <= lastActiveIndex; i += 1) {
@@ -3399,7 +3423,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                     if (
                       lastActivePrior >= 0 &&
                       only.aligned.fwd[dpLast + 1]![priorRows.length] === 1 &&
-                      only.aligned.fwd[dpLast]![priorRows.length] === 0
+                      only.aligned.tailExhausted[dpLast] === 0
                     ) {
                       if (
                         chain.frozenAtReanchor !== true &&

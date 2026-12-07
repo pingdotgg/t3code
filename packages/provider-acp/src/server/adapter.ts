@@ -3104,6 +3104,7 @@ interface ActiveAcpTurn {
   readonly wireRejectedDirectSteers: Array<{
     readonly messageId: MessageId;
     readonly sequence: number;
+    busyRetryPending: boolean;
     emitted: boolean;
   }>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
@@ -6607,7 +6608,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               [];
             for (const rejected of context.wireRejectedDirectSteers.splice(0)) {
               if (rejected.emitted) continue;
-              if (context.promptSequence !== rejected.sequence || settledStatus === "completed") {
+              if (
+                context.promptSequence !== rejected.sequence ||
+                settledStatus === "completed" ||
+                (rejected.busyRetryPending &&
+                  (settledStatus === "interrupted" || settledStatus === "cancelled"))
+              ) {
                 rejected.emitted = true;
                 drained = true;
                 yield* emitSteerStatus(context, rejected.messageId, "pending");
@@ -18735,7 +18741,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
           let directRejectRecord: ActiveAcpTurn["wireRejectedDirectSteers"][number] | undefined =
             undefined;
-          const ensureDirectRejectRecorded = Effect.fnUntraced(function* () {
+          const ensureDirectRejectRecorded = Effect.fnUntraced(function* (
+            busyRetryPending = false,
+          ) {
             if (settle.steerTrack === undefined || settle.steerTrack.trackedSteer !== undefined) {
               return;
             }
@@ -18745,8 +18753,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               directRejectRecord = {
                 messageId: settle.steerTrack.messageId,
                 sequence,
+                busyRetryPending,
                 emitted: false,
               };
+            } else if (busyRetryPending) {
+              directRejectRecord.busyRetryPending = true;
             }
             if (!context.wireRejectedDirectSteers.includes(directRejectRecord)) {
               context.wireRejectedDirectSteers.push(directRejectRecord);
@@ -18765,7 +18776,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               return;
             }
-            yield* ensureDirectRejectRecorded();
+            yield* ensureDirectRejectRecorded(true);
           });
           const clearBusyRetryPending = () => {
             if (settle.steerTrack === undefined) return;
@@ -18809,10 +18820,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               trackedSteer.attemptDispatched = null;
               const pendingIdx = context.pendingPromptSteers.indexOf(trackedSteer);
               if (pendingIdx !== -1) context.pendingPromptSteers.splice(pendingIdx, 1);
-              const rejectedIdx = context.wireRejectedDeferredSteers.indexOf(trackedSteer);
-              if (rejectedIdx !== -1) context.wireRejectedDeferredSteers.splice(rejectedIdx, 1);
-              if (!context.finalized && (yield* Deferred.isDone(trackedSteer.dispatched))) {
-                yield* emitPendingSteer(context, trackedSteer);
+              if (!context.finalized) {
+                const rejectedIdx = context.wireRejectedDeferredSteers.indexOf(trackedSteer);
+                if (rejectedIdx !== -1) context.wireRejectedDeferredSteers.splice(rejectedIdx, 1);
+                if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+                  yield* emitPendingSteer(context, trackedSteer);
+                }
+              } else if (
+                !context.terminalPublished &&
+                !context.wireRejectedDeferredSteers.includes(trackedSteer)
+              ) {
+                context.wireRejectedDeferredSteers.push(trackedSteer);
               }
               return;
             }
