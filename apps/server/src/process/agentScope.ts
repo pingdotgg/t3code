@@ -99,6 +99,8 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+const MANAGER_RETRY_INTERVAL = "100 millis";
+const MANAGER_RETRY_ATTEMPTS = 30;
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -189,12 +191,38 @@ export const make = Effect.gen(function* () {
           "--",
           "true",
         ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
+      // A re-executing user manager (a NixOS or home-manager switch) refuses calls for a
+      // moment but keeps its runtime directory, which hosts without a manager lack.
+      const managerDir = path.join(runtimeDir, "systemd");
+      const untilManagerAnswers = Effect.fn("agentScope.untilManagerAnswers")(function* <A>(
+        attempt: Effect.Effect<A | undefined>,
+      ) {
+        for (let tries = 1; ; tries++) {
+          const answer = yield* attempt;
+          if (answer !== undefined || tries >= MANAGER_RETRY_ATTEMPTS) return answer;
+          if (!(yield* fileSystem.exists(managerDir).pipe(Effect.orElseSucceed(() => false)))) {
+            return undefined;
+          }
+          yield* Effect.sleep(MANAGER_RETRY_INTERVAL);
+        }
+      });
       // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-      const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-      if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+      const oomPolicyOptions = [...SCOPE_OPTIONS, "--property=OOMPolicy=stop"];
+      const supportsOomPolicy = yield* untilManagerAnswers(
+        Effect.gen(function* () {
+          if (yield* probe(oomPolicyOptions)) return true;
+          return (yield* probe(SCOPE_OPTIONS)) ? false : undefined;
+        }),
+      );
+      if (supportsOomPolicy === undefined) {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
+      const managerReady = untilManagerAnswers(
+        probe(supportsOomPolicy ? oomPolicyOptions : SCOPE_OPTIONS).pipe(
+          Effect.map((answered) => answered || undefined),
+        ),
+      );
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -260,6 +288,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
+        managerReady,
       };
     }),
   );
@@ -493,6 +522,8 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      // A launch during a manager re-exec would fail before the agent starts.
+      yield* scope.managerReady;
       yield* scope.applyMemoryLimits;
       const unit = `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
       // A continuing shared scope cannot attribute a tool's OOM to one thread.

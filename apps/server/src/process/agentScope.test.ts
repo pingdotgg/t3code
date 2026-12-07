@@ -41,6 +41,7 @@ const withFakeSystemd = <A, E>(
     readonly failingVerbs: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    readonly restartManager: (refusedRuns: number) => void;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -74,7 +75,7 @@ const withFakeSystemd = <A, E>(
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
-    let refusedRuns = 0;
+    let refusalsLeft = managerRestartingFor;
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -89,8 +90,8 @@ const withFakeSystemd = <A, E>(
       run: ({ args }) =>
         Effect.sync(() => {
           calls.push(args);
-          if (args[1] === "--scope" && refusedRuns < managerRestartingFor) {
-            refusedRuns++;
+          if (args[1] === "--scope" && refusalsLeft > 0) {
+            refusalsLeft--;
             return {
               ...output("", 1),
               stderr:
@@ -136,7 +137,11 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         exists: (path) =>
-          noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
+          path === "/run/user/1/systemd"
+            ? Effect.succeed(true)
+            : noBinSh && path === "/bin/sh"
+              ? Effect.succeed(false)
+              : fileSystem.exists(path),
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
@@ -147,7 +152,18 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot }).pipe(
+    const restartManager = (refusedRuns: number) => {
+      refusalsLeft = refusedRuns;
+    };
+    return yield* body({
+      scope,
+      units,
+      calls,
+      failingVerbs,
+      stateDir,
+      cgroupRoot,
+      restartManager,
+    }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -216,7 +232,7 @@ const launchCodex = (
   );
 
 describe("AgentScope service", () => {
-  it.effect("keeps agent scopes when the user manager is re-executing at startup", () =>
+  it.live("keeps agent scopes when the user manager is re-executing at startup", () =>
     withFakeSystemd(
       ({ scope }) =>
         Effect.gen(function* () {
@@ -229,6 +245,18 @@ describe("AgentScope service", () => {
           expect(unitOf(launch)).not.toBe("");
         }),
       { managerRestartingFor: 2 },
+    ),
+  );
+
+  it.live("waits for a re-executing user manager before launching an agent", () =>
+    withFakeSystemd(({ scope, calls, restartManager }) =>
+      Effect.gen(function* () {
+        restartManager(3);
+        const before = calls.length;
+        const launch = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        expect(unitOf(launch)).not.toBe("");
+        expect(calls.slice(before).filter(([, flag]) => flag === "--scope")).toHaveLength(4);
+      }),
     ),
   );
 
