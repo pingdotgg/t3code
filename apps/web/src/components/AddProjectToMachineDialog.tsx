@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
+  type EnvironmentId,
   type ProjectIgnoredFile,
   type ScopedProjectRef,
   resolveEnvironmentMachineKind,
@@ -22,12 +23,7 @@ import {
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { T, useGT, Var, plural, part } from "gt-react";
-
-import {
-  closeAddProjectToMachine,
-  useAddProjectToMachineRequest,
-  type AddProjectToMachineRequest,
-} from "./addProjectToMachineStore";
+import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
@@ -42,7 +38,7 @@ import {
 import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
-import { useProject } from "../state/entities";
+import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
@@ -66,7 +62,44 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 
-export function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
+interface AddProjectToMachineRequest {
+  readonly projectRef: ScopedProjectRef;
+  readonly targetEnvironmentId: EnvironmentId | null;
+  readonly onReady?: (target: ScopedProjectRef) => void;
+}
+
+const useRequest = create<{ request: AddProjectToMachineRequest | null; session: number }>(() => ({
+  request: null,
+  session: 0,
+}));
+
+let endRequestWithProject: (() => void) | null = null;
+
+/** Opens the dialog that clones a project onto another connected machine. */
+export function openAddProjectToMachine(request: AddProjectToMachineRequest) {
+  if (readProject(request.projectRef) === null) return;
+  endRequestWithProject?.();
+  // The request ends when its project goes away, so a project that comes back
+  // later cannot reopen a dialog nobody asked for.
+  endRequestWithProject = subscribeProject(request.projectRef, (project) => {
+    if (project === null) close();
+  });
+  useRequest.setState((state) => ({ request, session: state.session + 1 }));
+}
+
+function close() {
+  endRequestWithProject?.();
+  endRequestWithProject = null;
+  useRequest.setState({ request: null });
+}
+
+export function AddProjectToMachineDialogHost() {
+  const request = useRequest((state) => state.request);
+  const session = useRequest((state) => state.session);
+  return request ? <AddProjectToMachineDialog key={session} request={request} /> : null;
+}
+
+function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
   const gt = useGT();
   const id = useId();
   const project = useProject(request.projectRef);
@@ -222,9 +255,9 @@ export function AddProjectToMachineDialog({ request }: { request: AddProjectToMa
         },
         request.onReady ? { waitUntilReady: true } : undefined,
       );
-      if (useAddProjectToMachineRequest.getState().request === request) {
+      if (useRequest.getState().request === request) {
         const targetRef = scopeProjectRef(target.environmentId, projectId);
-        closeAddProjectToMachine();
+        close();
         if (request.onReady) request.onReady(targetRef);
         else {
           silenceProjectCloneToasts(targetRef);
@@ -242,7 +275,7 @@ export function AddProjectToMachineDialog({ request }: { request: AddProjectToMa
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) closeAddProjectToMachine();
+        if (!open) close();
       }}
     >
       <DialogPopup className="sm:max-w-xl">
@@ -479,7 +512,7 @@ export function AddProjectToMachineDialog({ request }: { request: AddProjectToMa
             {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={closeAddProjectToMachine}>
+            <Button type="button" variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={unavailable || submitting}>

@@ -99,8 +99,10 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
 vi.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
-import { openAddProjectToMachine } from "./addProjectToMachineStore";
-import { AddProjectToMachineDialogHost } from "./LazyRootDialogs";
+import {
+  AddProjectToMachineDialogHost,
+  openAddProjectToMachine,
+} from "./AddProjectToMachineDialog";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));

@@ -9,7 +9,7 @@ import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
-import { CommandPalette } from "./CommandPaletteHost";
+import { CommandPalette } from "./CommandPalette";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,

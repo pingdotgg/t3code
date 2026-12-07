@@ -1,10 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { threadHandoffDialogThreadAtom } from "~/state/threadHandoff";
-
-import { useAddProjectToMachineRequest } from "./addProjectToMachineStore";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
@@ -14,16 +10,6 @@ const LazyCustomSnoozeDialog = lazy(() =>
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
     default: module.UseInAnotherAppDialog,
-  })),
-);
-const LazyAddProjectToMachineDialog = lazy(() =>
-  import("./AddProjectToMachineDialog").then((module) => ({
-    default: module.AddProjectToMachineDialog,
-  })),
-);
-const LazyThreadHandoffDialog = lazy(() =>
-  import("./chat/ThreadHandoffDialog").then((module) => ({
-    default: module.ThreadHandoffDialog,
   })),
 );
 
@@ -46,31 +32,6 @@ export function UseInAnotherAppDialogHost() {
   return (
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
-    </Suspense>
-  );
-}
-
-export function AddProjectToMachineDialogHost() {
-  const request = useAddProjectToMachineRequest((state) => state.request);
-  const session = useAddProjectToMachineRequest((state) => state.session);
-  if (!request) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazyAddProjectToMachineDialog key={session} request={request} />
-    </Suspense>
-  );
-}
-
-export function ThreadHandoffDialogHost() {
-  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
-  if (threadRef === null) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazyThreadHandoffDialog
-        key={`${threadRef.environmentId}:${threadRef.threadId}`}
-        threadRef={threadRef}
-        onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
-      />
     </Suspense>
   );
 }
