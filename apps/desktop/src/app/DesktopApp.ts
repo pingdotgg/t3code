@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -465,8 +466,13 @@ const scopedProgram = Effect.scoped(
         [
           stopAllPoolInstances(),
           sshEnvironment.closeAllTunnels.pipe(
-            Effect.timeout(SSH_TUNNEL_CLOSE_TIMEOUT),
-            Effect.ignoreCause,
+            Effect.forkDetach,
+            Effect.flatMap((closing) =>
+              Fiber.join(closing).pipe(
+                Effect.timeout(SSH_TUNNEL_CLOSE_TIMEOUT),
+                Effect.ignoreCause,
+              ),
+            ),
           ),
         ],
         { concurrency: "unbounded" },
