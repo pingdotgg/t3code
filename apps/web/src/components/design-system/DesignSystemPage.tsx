@@ -2,7 +2,6 @@
 import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts";
 import {
   ArchiveIcon,
-  ArrowRightLeftIcon,
   ArrowUpIcon,
   BellIcon,
   BotIcon,
@@ -2130,10 +2129,11 @@ function WorkLogSection() {
             />
             <TimelineSystemDivider label="New session" icon={EraserIcon} />
             <TimelineSystemDivider
-              label="Context handoff"
-              detail="Claude → Codex"
-              icon={ArrowRightLeftIcon}
+              label="Context compaction failed"
+              detail="Provider session timed out"
+              icon={CircleAlertIcon}
               tone="danger"
+              wrapDetail
             />
             <TimelineSystemDivider label="Compacting context" icon={Minimize2Icon} active />
             <TimelineSystemDivider

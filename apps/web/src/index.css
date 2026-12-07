@@ -1816,6 +1816,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
+   The tokens carry the theme because a highlight selector cannot take the dark variant. */
+::highlight(t3-read-aloud-block) {
+  background-color: var(--read-aloud-block);
+}
+
+::highlight(t3-read-aloud-word) {
+  background-color: var(--read-aloud-word);
+}
+
+/* Formulas take the read-aloud tint whole; a text highlight through their SVG hides glyphs. */
+[data-read-aloud="block"] {
+  background-color: var(--read-aloud-block);
+}
+[data-read-aloud="word"] {
+  background-color: var(--read-aloud-word);
+}
+
+/* The word a click reads from while a reply is read aloud. */
+::highlight(t3-read-aloud-hover) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--read-aloud-word);
+}
+
 /* The modal scrim: flat black, no blur. */
 @utility dialog-backdrop {
   background: var(--scrim);
@@ -2827,6 +2852,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --ring: #8aa4ff;
     --info: #8aa4ff;
     --info-foreground: #002dcc;
+    /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
+    --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
+    --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
     --success: #3fb950;
     --success-foreground: #349842;
     --warning: #d29922;
@@ -3017,6 +3045,8 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --border: #ffffff14;
     --input: #ffffff19;
     --info-foreground: #8aa4ff;
+    --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
+    --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: #3fb950;
     --warning-foreground: #d29922;

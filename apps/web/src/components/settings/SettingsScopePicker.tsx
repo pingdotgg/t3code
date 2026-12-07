@@ -2,7 +2,9 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { T, useGT, plural, part } from "gt-react";
 import { CheckIcon, FolderIcon, LayersIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
+
+import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 
 import { cn, normalizeSearchText } from "~/lib/utils";
 import { readLocalApi } from "../../localApi";
@@ -300,22 +302,30 @@ function ScopePopover({
                   onSelect={() => choose(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
                 />
               )}
-              {visibleEnvironments.map(({ environment, label, secondary }) => (
-                <ScopeRow
-                  key={environment.environmentId}
-                  icon={
-                    <EnvironmentMachineIcon
-                      aria-hidden
-                      kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-                      className="size-3.5"
-                    />
-                  }
-                  label={label}
-                  secondary={secondary}
-                  meta={environment.connection.phase === "connected" ? undefined : gt`Offline`}
-                  selected={environmentValue === environment.environmentId}
-                  onSelect={() => choose(selectEnvironmentAxis(value, environment.environmentId))}
-                />
+              {visibleEnvironments.map(({ environment, label, secondary }, index) => (
+                <Fragment key={environment.environmentId}>
+                  {isPinnedSectionBoundary(
+                    visibleEnvironments,
+                    index,
+                    (candidate) => candidate.environment.pinned,
+                  ) ? (
+                    <div aria-hidden className="my-1 h-px bg-divider" />
+                  ) : null}
+                  <ScopeRow
+                    icon={
+                      <EnvironmentMachineIcon
+                        aria-hidden
+                        kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                        className="size-3.5"
+                      />
+                    }
+                    label={label}
+                    secondary={secondary}
+                    meta={environment.connection.phase === "connected" ? undefined : gt`Offline`}
+                    selected={environmentValue === environment.environmentId}
+                    onSelect={() => choose(selectEnvironmentAxis(value, environment.environmentId))}
+                  />
+                </Fragment>
               ))}
             </ScopeColumn>
             {checkouts.length > 0 ? (

@@ -36,7 +36,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -70,7 +70,10 @@ const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
  * apps/mobile's useLinkedThreadReach: this app's own connections, and the links `environmentId`
  * holds, read only while a task runs somewhere this app is not connected to.
  */
-function useLinkedThreadReach(environmentId: EnvironmentId, subagents: ReadonlyArray<Subagent>) {
+export function useLinkedThreadReach(
+  environmentId: EnvironmentId,
+  subagents: ReadonlyArray<Pick<Subagent, "childThreadId" | "remoteChild">>,
+) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const ownConnection = (id: EnvironmentId) => {
     const own = presentations.get(id);
@@ -287,7 +290,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const guestShare = useThreadGuestShare(threadRef);
   const browserEnabled = useServerBrowserEnabled(environmentId);
   const browserCount = useThreadServerBrowserTabCount({ ...threadRef, enabled: browserEnabled });
-  const deviceCount = useThreadDevicePreviewCount(environmentId, threadId);
+  const deviceEnabled = useDeviceSupportEnabled(environmentId);
+  const deviceCount = useThreadDevicePreviewCount({ ...threadRef, enabled: deviceEnabled });
   const hasPreviews = browserCount > 0 || deviceCount > 0;
   const subagents = turn?.subagents ?? [];
   const unlistedRequests = childRequests.filter(

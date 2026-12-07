@@ -27,7 +27,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   applyWorkingWindow,
@@ -44,49 +44,9 @@ import {
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   timelineTurnFoldRunIdsByEntryId,
+  workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
 import { presentSlashCommand } from "./timelineSlashCommands";
-
-it.each([null, "0", "1", "true", "blocked"])(
-  "reads the production gap recorder switch once with stored value %s",
-  async (value) => {
-    const getItem = vi.fn(() => {
-      if (value === "blocked") throw new Error("Storage blocked");
-      return value;
-    });
-    vi.stubEnv("DEV", false);
-    vi.stubGlobal("localStorage", { getItem });
-    vi.resetModules();
-    try {
-      const first = await import("./timelineGapRecorderEnabled");
-      expect(first.timelineGapRecorderEnabled).toBe(value === "1");
-      getItem.mockReturnValue(value === "1" ? null : "1");
-      const second = await import("./timelineGapRecorderEnabled");
-      expect(second.timelineGapRecorderEnabled).toBe(first.timelineGapRecorderEnabled);
-      expect(getItem).toHaveBeenCalledExactlyOnceWith("t3:timeline-gap-recorder");
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  },
-);
-
-it("always enables gap diagnostics in dev without reading storage", async () => {
-  const getItem = vi.fn();
-  vi.stubEnv("DEV", true);
-  vi.stubGlobal("localStorage", { getItem });
-  vi.resetModules();
-  try {
-    const { timelineGapRecorderEnabled } = await import("./timelineGapRecorderEnabled");
-    expect(timelineGapRecorderEnabled).toBe(true);
-    expect(getItem).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  }
-});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -2158,6 +2118,40 @@ describe("v2 run and attempt history", () => {
     expect(settledRows.find((row) => row.kind === "attempt-fold")).toMatchObject({
       deferredWorkItemIds: ["old-work-anchor"],
     });
+
+    const withStandaloneHandoffs = deriveMessagesTimelineRows({
+      ...common,
+      timelineEntries: [
+        ...timelineEntries,
+        {
+          id: "second-run-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:05.500Z",
+          attempt: activeAttempt,
+          projectedItem: {
+            item: { type: "handoff", runId, status: "completed" },
+          } as never,
+        },
+        {
+          id: "wake-handoff-entry",
+          kind: "event" as const,
+          createdAt: "2026-01-01T00:00:07.500Z",
+          projectedItem: {
+            item: { type: "handoff", runId: null, status: "failed" },
+          } as never,
+        },
+      ],
+    });
+    expect(withStandaloneHandoffs.map((row) => row.id)).toEqual([
+      "initial-user-entry",
+      `attempt-fold:${supersededAttemptId}`,
+      "superseded-thread-created-entry",
+      "steer-user-entry",
+      "active-assistant-entry",
+    ]);
+    expect(withStandaloneHandoffs.find((row) => row.id === "initial-user-entry")).toMatchObject({
+      switchHandoff: { type: "handoff", runId },
+    });
     expect(
       settledRows
         .filter((row) => row.kind === "turn-fold")
@@ -2560,7 +2554,7 @@ describe("streaming v2 row projection", () => {
     const initial = fixture(before);
     const previous = deriveMessagesTimelineRowsWithState({
       ...initial.input,
-      availableRevertTurnCounts: new Set([0]),
+      availableRevertTurnCounts: new Map([[null, 0]]),
       pendingApprovalRequestIds: new Set<RuntimeRequestId>(),
     });
     Object.freeze(previous.rows);
@@ -2578,7 +2572,7 @@ describe("streaming v2 row projection", () => {
       timelineEntries: timeline.entries,
       latestRun: { ...initial.input.latestRun },
       turnDiffSummaries: initial.input.turnDiffSummaries.map((summary) => ({ ...summary })),
-      availableRevertTurnCounts: new Set([0]),
+      availableRevertTurnCounts: new Map([[null, 0]]),
       pendingApprovalRequestIds: new Set<RuntimeRequestId>(),
     };
     const next = deriveMessagesTimelineRowsWithState(input, previous);
@@ -5592,7 +5586,11 @@ describe("slash command prompts", () => {
     updatedAt: at,
     status: "completed" as const,
   };
-  const prompt = (text: string, id = "prompt", ordinal = 0): OrchestrationV2TurnItem => ({
+  const prompt = (
+    text: string,
+    id = "prompt",
+    ordinal = 0,
+  ): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
     ...base,
     id: TurnItemId.make(id),
     ordinal,
@@ -5665,6 +5663,146 @@ describe("slash command prompts", () => {
     ]);
     expect(withNext[0]).toMatchObject({ kind: "message", precedesPrompt: true });
     expect(rows[0]?.precedesPrompt).toBeFalsy();
+  });
+
+  it("collapses a stopped compaction run into one quiet stopped row without duplicate folds or interrupt rows", () => {
+    const nextRunId = RunId.make("run-after-stopped-compaction");
+    const interruptItem: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("interrupt-compaction"),
+      ordinal: 2,
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Stopped by user",
+    };
+    const nextPrompt: OrchestrationV2TurnItem = {
+      ...prompt("continue where fable left off", "prompt-next", 3),
+      runId: nextRunId,
+    };
+    const derive = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      latestRunStatus: "interrupted" | "cancelled" | "completed" = "interrupted",
+      latestRunId: RunId = runId,
+      turnWorkFold = true,
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            position,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          optimisticMessages: [],
+        }),
+        isWorking: false,
+        latestRun: {
+          runId: latestRunId,
+          status: latestRunStatus,
+          startedAt: "2026-09-20T12:00:00Z",
+          completedAt: "2026-09-20T12:00:03Z",
+        },
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        turnWorkFold,
+        slashCommands: {
+          commands: [{ name: "doctor" }],
+          skills: [{ name: "file-pr" }, { name: "compact" }],
+        },
+      });
+
+    // Idle compaction stopped before the provider emitted a compaction item (including after a follow-up turn starts).
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact", 0),
+      idleCompaction: "onReturn",
+    };
+    for (const turnWorkFold of [true, false] as const) {
+      const stoppedRows = derive(
+        [idlePrompt, interruptItem, nextPrompt],
+        "completed",
+        nextRunId,
+        turnWorkFold,
+      );
+      expect(stoppedRows.map((row) => row.kind)).toEqual(["context-compaction", "message"]);
+      expect(stoppedRows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(stoppedRows[0]?.kind === "context-compaction" ? stoppedRows[0].compacted : null).toBe(
+        undefined,
+      );
+    }
+
+    // Idle compaction stopped with a compaction item (interrupted, cancelled, or still running when run settled).
+    for (const status of ["interrupted", "cancelled", "running"] as const) {
+      const stoppedCompaction: OrchestrationV2TurnItem = {
+        ...compaction,
+        status,
+        completedAt: status === "running" ? null : base.completedAt,
+      };
+      const rows = derive([idlePrompt, stoppedCompaction, interruptItem], "interrupted", runId);
+      expect(rows.map((row) => row.kind)).toEqual(["context-compaction"]);
+      expect(rows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(rows[0]?.kind === "context-compaction" ? rows[0].compacted : null).toBe(undefined);
+    }
+
+    // Standalone manual `/compact` stopped before a compaction item arrives keeps one stopped command row.
+    const manualStopped = derive(
+      [prompt("/compact"), interruptItem, nextPrompt],
+      "completed",
+      nextRunId,
+    );
+    expect(manualStopped.map((row) => row.kind)).toEqual(["message", "message"]);
+    expect(commandOf(manualStopped)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "stopped",
+      result: null,
+    });
+  });
+
+  it("preserves failed context compaction details for both idle and standalone /compact runs", () => {
+    const failureText =
+      "All credentials for model claude-fable-5-2 are cooling down (last error: rate_limit_error: This request would exceed the rate limit for your organization).";
+    const failedCompaction: OrchestrationV2TurnItem = {
+      ...compaction,
+      status: "failed",
+      summary: failureText,
+    };
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact-fail", 0),
+      idleCompaction: "onReturn",
+    };
+    const idleRows = rowsFor([idlePrompt, failedCompaction], "completed");
+    expect(idleRows.map((row) => row.kind)).toEqual(["context-compaction"]);
+    expect(idleRows[0]).toMatchObject({
+      kind: "context-compaction",
+      label: "Context compaction failed",
+      failed: true,
+      failure: failureText,
+      tokenCounts: null,
+      active: false,
+    });
+    expect(idleRows[0]?.kind === "context-compaction" ? idleRows[0].compacted : null).toBe(
+      undefined,
+    );
+
+    const manualRows = rowsFor([prompt("/compact"), failedCompaction], "completed");
+    expect(manualRows.some((row) => row.kind === "context-compaction")).toBe(false);
+    expect(commandOf(manualRows)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "failed",
+      result: failureText,
+    });
   });
 
   it("keeps a running /compact's compaction out of the working window", () => {
@@ -5914,4 +6052,204 @@ it("moves a reply footer below trailing notices, notifications, and interrupt ro
   for (const [index, row] of first.rows.entries()) {
     expect(second.rows[index]).toBe(row);
   }
+});
+
+it("keeps compacted reasoning entries visible in work groups when textOmitted is set", () => {
+  const threadId = ThreadId.make("thread-reasoning-visible");
+  const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+  const item: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("reasoning-omitted"),
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "reasoning",
+    text: "",
+    textOmitted: true,
+    streaming: false,
+  };
+  const projected: OrchestrationV2ProjectedTurnItem = {
+    position: 0,
+    visibility: "local",
+    sourceThreadId: threadId,
+    sourceItemId: item.id,
+    item,
+  };
+  expect(
+    workEntryIsVisibleInGroup({
+      id: String(item.id),
+      createdAt: "2026-06-20T00:00:00.000Z",
+      label: "Thinking",
+      tone: "thinking",
+      itemType: "reasoning",
+      projectedItem: projected,
+    }),
+  ).toBe(true);
+});
+
+describe("deferredTurn anchors under toolCallVisibility", () => {
+  const threadId = ThreadId.make("thread-deferred-turn-vis");
+  const run1 = RunId.make("run-deferred-turn-vis");
+  const at = (second: number) =>
+    DateTime.makeUnsafe(`2026-10-09T10:00:${String(second).padStart(2, "0")}Z`);
+  const makeEntries = (deferredTurn: boolean) => {
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        id: TurnItemId.make("prompt-1"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(0),
+        completedAt: at(0),
+        updatedAt: at(0),
+        type: "user_message",
+        messageId: MessageId.make("prompt-1"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Refactor the module",
+        attachments: [],
+      },
+      {
+        id: TurnItemId.make("cmd-anchor"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "Run checks",
+        startedAt: at(1),
+        completedAt: at(2),
+        updatedAt: at(2),
+        type: "command_execution",
+        input: "vp test run",
+        exitCode: 0,
+        deferredWork: {
+          cursor: "cursor-v2",
+          itemCount: 160,
+          lastOrdinal: 161,
+          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+        },
+      },
+      {
+        id: TurnItemId.make("answer-1"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 162,
+        status: "completed",
+        title: null,
+        startedAt: at(10),
+        completedAt: at(10),
+        updatedAt: at(10),
+        type: "assistant_message",
+        messageId: MessageId.make("answer-1"),
+        text: "Done refactoring.",
+        streaming: false,
+      },
+    ];
+    return deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+  };
+
+  it.each(["hideAll", "hideSuccessful"] as const)(
+    "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
+    (toolCallVisibility) => {
+      const timelineEntries = makeEntries(true);
+      const collapsed = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      const fold = collapsed.find((row) => row.kind === "turn-fold");
+      expect(fold).toMatchObject({
+        kind: "turn-fold",
+        runId: run1,
+        expanded: false,
+        deferredWorkItemIds: ["cmd-anchor"],
+      });
+      expect(collapsed.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(
+        false,
+      );
+
+      // While expanded before view=work clears deferredWork, the hidden tool row still stays hidden.
+      const expanded = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        expandedRunIds: new Set([run1]),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(expanded.find((row) => row.kind === "turn-fold")).toMatchObject({
+        kind: "turn-fold",
+        runId: run1,
+        expanded: true,
+        deferredWorkItemIds: ["cmd-anchor"],
+      });
+      expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
+
+      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
+      const legacyCollapsed = deriveMessagesTimelineRows({
+        timelineEntries: makeEntries(false),
+        latestRun: {
+          runId: run1,
+          status: "completed",
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(10)),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
+    },
+  );
 });

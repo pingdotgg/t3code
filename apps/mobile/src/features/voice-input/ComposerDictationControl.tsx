@@ -28,6 +28,8 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { ComposerSendPillSlot } from "../../components/ComposerToolbar";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -257,11 +259,13 @@ function VoiceActionButton({
   readonly variant?: "plain" | "primary";
 }) {
   const { scale } = useAndroidControlSizing();
+  const { primaryFill } = useAppearancePreferences().surfaceTokens;
   const variant = props.variant ?? "plain";
+  const accentFill = variant === "primary" && !props.disabled ? primaryFill : undefined;
   const large = props.size === "large";
   const circleSize = Math.round((large ? 44 : 30) * scale);
   const iconSize = Math.round(
-    (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
+    (variant === "primary" ? (large ? 20 : 16) : large ? 22 : 18) * scale,
   );
 
   return (
@@ -278,7 +282,7 @@ function VoiceActionButton({
       onPress={props.disabled ? undefined : props.onPress}
       style={{
         opacity: props.disabled ? 0.4 : 1,
-        // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
+        // Keeps the primary circle concentric with the large composer corner.
         // An undefined width would still override the class's 44px width.
         ...(variant === "primary" && large ? { width: 62 } : null),
       }}
@@ -288,13 +292,24 @@ function VoiceActionButton({
           "items-center justify-center",
           variant === "primary" ? "rounded-full bg-primary" : "size-[44px]",
         )}
-        style={variant === "primary" ? { width: circleSize, height: circleSize } : undefined}
+        style={
+          variant === "primary"
+            ? { width: circleSize, height: circleSize, backgroundColor: accentFill }
+            : undefined
+        }
       >
         <SymbolView
           name={props.icon}
           size={iconSize}
           weight={variant === "primary" ? "semibold" : "regular"}
-          tintColorClassName={variant === "primary" ? "accent-primary-foreground" : "accent-icon"}
+          tintColor={accentFill ? "#ffffff" : undefined}
+          tintColorClassName={
+            accentFill
+              ? undefined
+              : variant === "primary"
+                ? "accent-primary-foreground"
+                : "accent-icon-muted"
+          }
           type="monochrome"
         />
       </View>
@@ -455,6 +470,7 @@ export function ComposerDictationStartAction({
 }: {
   readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
+  readonly inPill?: boolean;
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
@@ -464,21 +480,34 @@ export function ComposerDictationStartAction({
   const gt = useGT();
   if (!props.isAvailable) return null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
+  const accessibilityLabel = openSettings ? gt`Open microphone settings` : gt`Start dictation`;
+  const onPress = openSettings
+    ? () => {
+        props.onCancel();
+        void Linking.openSettings().catch(() => {});
+      }
+    : props.onStart;
+  if (props.inPill) {
+    return (
+      <ComposerSendPillSlot
+        ref={ref}
+        size={props.size}
+        accessibilityLabel={accessibilityLabel}
+        disabled={props.disabled}
+        kind="mic"
+        icon="mic"
+        onPress={onPress}
+      />
+    );
+  }
   return (
     <VoiceActionButton
       ref={ref}
       size={props.size}
-      accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
+      accessibilityLabel={accessibilityLabel}
       disabled={props.disabled}
       icon="mic"
-      onPress={
-        openSettings
-          ? () => {
-              props.onCancel();
-              void Linking.openSettings().catch(() => {});
-            }
-          : props.onStart
-      }
+      onPress={onPress}
     />
   );
 }
