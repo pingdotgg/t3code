@@ -43,6 +43,12 @@ export const currentStage = (task: LanGroupTask): LanGroupJobStage | null =>
 
 export const isArchived = (task: LanGroupTask) => task.archivedAt != null;
 
+/** The current round failed or its AI's owner declined it: a person retries or removes it. */
+export const endedUndone = (task: LanGroupTask) => {
+  const stage = currentStage(task);
+  return stage === "failed" || stage === "declined";
+};
+
 /**
  * Whether a person may still change or delete a task: before it starts (in to-do, and its AI
  * has not taken the current round), or after its AI failed. Null when neither.
@@ -55,6 +61,19 @@ export function changeableState(
   if (isAiWork(task) && currentStage(task) === "failed") return "failed";
   return accepted ? null : "not-started";
 }
+
+/**
+ * What a task's progress says as its next round is offered: the branch and pull request of the
+ * last round stay to start from, but nobody has taken the new round yet.
+ */
+export const nextRoundProgress = (
+  progress: LanGroupTaskProgress | null,
+  round: number,
+  now: string,
+): LanGroupTaskProgress | null =>
+  progress === null
+    ? null
+    : { ...progress, round, stage: "offered", accepted: false, updatedAt: now };
 
 /** Tasks on the board that wait on this one or review it. */
 export const dependentsOf = (task: LanGroupTask, tasks: ReadonlyArray<LanGroupTask>) =>

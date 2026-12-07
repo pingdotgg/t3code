@@ -57,16 +57,15 @@ import {
   namedFilesNote,
   providerAnswers,
   requestContent,
-  retryPrompt,
 } from "./jobThreads.ts";
 import {
   clip,
   jobPrompt,
   type JobProgressReport,
   jobRunOf,
+  nextRoundPrompt,
   progressFromThread,
   reportOf,
-  returnPrompt,
   sameReport,
 } from "./logic.ts";
 import type { ChosenModel } from "./modelChoice.ts";
@@ -427,20 +426,21 @@ export const makeExecutor = Effect.gen(function* () {
     return !hosted || job.ai.memberId === (yield* bus.ownerMemberId(job.groupId));
   });
 
-  /** The live thread an earlier round of the task ran in, to continue there. */
+  /** The live thread an earlier round of the task ran in, to continue there, and that round. */
   const earlierThread = Effect.fn("LanGroupJobs.earlierThread")(function* (job: LanGroupJob) {
-    const rows = yield* sql<{ readonly thread_id: string }>`
-      SELECT thread_id FROM lan_group_ai_jobs
+    const rows = yield* sql<JobRow>`
+      SELECT * FROM lan_group_ai_jobs
       WHERE group_id = ${job.groupId} AND task_id = ${job.taskId} AND round < ${job.round}
         AND thread_id IS NOT NULL
       ORDER BY round DESC LIMIT 1
     `;
-    const threadId = rows[0]?.thread_id;
-    if (threadId === undefined) return null;
+    const row = rows[0];
+    if (row === undefined || row.thread_id === null) return null;
     const shell = yield* threads
-      .getThreadShell(ThreadId.make(threadId))
+      .getThreadShell(ThreadId.make(row.thread_id))
       .pipe(Effect.orElseSucceed(() => null));
-    return shell !== null && shell.deletedAt === null && shell.archivedAt === null ? shell : null;
+    if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) return null;
+    return { shell, job: yield* decodeJob(row) };
   });
 
   /** Files a job's new thread under a sidebar folder named after the group, made once. */
@@ -494,20 +494,21 @@ export const makeExecutor = Effect.gen(function* () {
     const started = yield* Effect.gen(function* () {
       const earlier = yield* earlierThread(job);
       // A thread of another project would work in the wrong code: the next round starts afresh.
-      if (earlier !== null && earlier.projectId === projectId) {
-        const sent = yield* files(earlier.id);
+      if (earlier !== null && earlier.shell.projectId === projectId) {
+        const { shell } = earlier;
+        const sent = yield* files(shell.id);
         yield* threads.sendToThread({
-          projectId: earlier.projectId,
+          projectId: shell.projectId,
           commandId,
-          threadId: earlier.id,
+          threadId: shell.id,
           messageId,
-          text: `${job.roundKind === "retry" ? retryPrompt(job) : returnPrompt(job)}${namedFilesNote(sent.named)}`,
+          text: `${nextRoundPrompt(job, earlier.job.task)}${namedFilesNote(sent.named)}`,
           attachments: sent.images,
           mode: "queue",
           createdBy: "system",
           creationSource: "server",
         });
-        return { threadId: earlier.id, launched: false };
+        return { threadId: shell.id, launched: false };
       }
       const plan = yield* threadDefaults.forProject(
         projectId,

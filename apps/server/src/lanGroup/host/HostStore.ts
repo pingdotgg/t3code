@@ -19,6 +19,7 @@ import {
   type LanGroupMessage,
   LanGroupMessageCard,
   LanGroupMessageId,
+  type LanGroupTaskId,
   type LanGroupCommandResult,
   LanGroupCommandResult as LanGroupCommandResultSchema,
   ModelSelection,
@@ -334,10 +335,10 @@ export class LanGroupHostStore extends Context.Service<
       memberId: LanGroupMemberId,
       attachmentIds: ReadonlyArray<LanGroupAttachmentId>,
     ) => Effect.Effect<ReadonlyArray<LanGroupAttachment>, LanGroupError>;
-    /** Ties staged chat files to the message that carries them. */
+    /** Ties staged chat files to the message, or the task a person made, that carries them. */
     readonly bindAttachments: (
       groupId: LanGroupId,
-      messageId: LanGroupMessageId,
+      carrierId: LanGroupMessageId | LanGroupTaskId,
       attachmentIds: ReadonlyArray<LanGroupAttachmentId>,
     ) => Effect.Effect<void, LanGroupError>;
     readonly findRequest: (
@@ -1079,7 +1080,7 @@ const make = Effect.gen(function* () {
               row.created_at < cutoff
             ) {
               return yield* invalid(
-                "A file in this message is no longer waiting to be sent. Attach it again.",
+                "A file is not one you attached here and have not sent yet. Attach it again.",
               );
             }
             return toAttachment(row);
@@ -1088,10 +1089,10 @@ const make = Effect.gen(function* () {
       },
     ),
     bindAttachments: Effect.fn("LanGroupHostStore.bindAttachments")(
-      function* (groupId, messageId, attachmentIds) {
+      function* (groupId, carrierId, attachmentIds) {
         for (const attachmentId of attachmentIds) {
           yield* sql`
-            UPDATE lan_group_attachments SET message_id = ${messageId}
+            UPDATE lan_group_attachments SET message_id = ${carrierId}
             WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
               AND message_id IS NULL
           `.pipe(storeFailure("save the message's files"));

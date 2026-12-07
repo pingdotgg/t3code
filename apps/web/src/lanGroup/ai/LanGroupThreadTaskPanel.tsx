@@ -1,28 +1,22 @@
-import {
-  LAN_GROUP_RETURN_REASON_MAX_LENGTH,
-  type LanGroupAiRequest,
-  type LanGroupCommand,
-  type LanGroupId,
-  type LanGroupJob,
-  type LanGroupMemberId,
-  type LanGroupSnapshot,
-  type LanGroupTask,
-  type LanGroupTaskId,
-  type ScopedThreadRef,
+import type {
+  LanGroupAiRequest,
+  LanGroupId,
+  LanGroupJob,
+  LanGroupMemberId,
+  LanGroupSnapshot,
+  LanGroupTask,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CheckIcon, RotateCcwIcon, Undo2Icon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { Button } from "../../components/ui/button";
-import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { sendLanGroupCommand, useLanGroupView, usePersonalAiState } from "../client/hooks";
-import { canReturnReview, indexTasks } from "../board/lanGroupBoard.logic";
+import { useLanGroupView, usePersonalAiState } from "../client/hooks";
+import { LanGroupTaskActions } from "../board/LanGroupTaskActions";
 import { AssigneeLabel, ChecksMark, PullRequestLink, StageChip } from "../board/LanGroupTaskMarks";
 import { memberName } from "./cards.logic";
-import { canRetry, jobOfThread, myReviewOf } from "./jobRequests.logic";
+import { jobOfThread } from "./jobRequests.logic";
 
 /**
  * The board tab of a thread's right panel. When the thread works on a LAN group task on this
@@ -193,7 +187,12 @@ function TaskBody({
           )}
         </Section>
       </div>
-      <TaskActions groupId={groupId} task={task} snapshot={snapshot} />
+      <LanGroupTaskActions
+        groupId={groupId}
+        task={task}
+        snapshot={snapshot}
+        className="border-t border-border px-3 py-2.5"
+      />
     </div>
   );
 }
@@ -204,128 +203,5 @@ function Section({ title, children }: { readonly title: string; readonly childre
       <h3 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h3>
       {children}
     </section>
-  );
-}
-
-/** Pass or send back my review of this task, or try a failed round again, where I may. */
-function TaskActions({
-  groupId,
-  task,
-  snapshot,
-}: {
-  readonly groupId: LanGroupId;
-  readonly task: LanGroupTask;
-  readonly snapshot: LanGroupSnapshot;
-}) {
-  const gt = useGT();
-  const [returning, setReturning] = useState(false);
-  const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const review = myReviewOf(task, snapshot);
-  const retry = canRetry(task, snapshot);
-  if (review === null && !retry) return null;
-
-  const send = async (command: LanGroupCommand) => {
-    setSaving(true);
-    setFailure(null);
-    try {
-      await sendLanGroupCommand(groupId, command);
-      setReturning(false);
-      setReason("");
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const sendBack = (reviewId: LanGroupTaskId) => {
-    const text = reason.trim();
-    if (text.length > 0) void send({ type: "review.return", taskId: reviewId, reason: text });
-  };
-
-  return (
-    <footer className="flex flex-col gap-2 border-t border-border px-3 py-2.5">
-      {review !== null && !returning ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="xs"
-            disabled={saving}
-            onClick={() => void send({ type: "review.pass", taskId: review.id })}
-          >
-            <CheckIcon />
-            {gt("Pass", { $context: "accept the work in a review" })}
-          </Button>
-          {canReturnReview(review, indexTasks(snapshot.tasks)) ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={saving}
-              onClick={() => setReturning(true)}
-            >
-              <Undo2Icon />
-              {gt("Send back with a reason…")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {review !== null && returning ? (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            sendBack(review.id);
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {gt("Why it goes back to the AI")}
-            <Textarea
-              autoFocus
-              required
-              rows={2}
-              maxLength={LAN_GROUP_RETURN_REASON_MAX_LENGTH}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder={gt("Say which acceptance criterion it misses")}
-            />
-          </label>
-          <div className="flex items-center gap-1.5">
-            <Button type="submit" size="xs" disabled={saving || reason.trim().length === 0}>
-              <Undo2Icon />
-              {gt("Send back", { $context: "return reviewed work to the AI that did it" })}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => setReturning(false)}
-            >
-              {gt("Cancel")}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      {retry ? (
-        <div>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={saving}
-            onClick={() =>
-              void send({ type: "task.retry", taskId: task.id, expectedRound: task.round })
-            }
-          >
-            <RotateCcwIcon />
-            {gt("Try again", { $context: "start a failed AI task's round again" })}
-          </Button>
-        </div>
-      ) : null}
-      {failure !== null ? (
-        <p role="alert" className="text-xs text-destructive-foreground">
-          {failure}
-        </p>
-      ) : null}
-    </footer>
   );
 }

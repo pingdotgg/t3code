@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import type {
   LanGroupAttachmentId,
   LanGroupId,
+  LanGroupJob,
+  LanGroupJobId,
   LanGroupMember,
   LanGroupMemberId,
   LanGroupMessage,
@@ -13,6 +15,8 @@ import type {
 
 import {
   chatPrompt,
+  jobPrompt,
+  nextRoundPrompt,
   normalizeDraft,
   parseChatAnswer,
   progressFromThread,
@@ -386,4 +390,72 @@ it("marks files in the chat and says whether the request's images reach the mode
   );
   assert.include(prompt, "The request's images (报错.png) come with this prompt");
   assert.include(promptFor({ message, images: "missing" }), "could not be passed to you");
+});
+
+const JOB: LanGroupJob = {
+  id: "task-tests#0" as LanGroupJobId,
+  groupId: "group-1" as LanGroupId,
+  groupName: "导出改造小组",
+  taskId: "task-tests" as LanGroupTaskId,
+  round: 0,
+  ai: { type: "member-ai", memberId: LISI },
+  requestedBy: { memberId: OWNER, name: "张三" },
+  task: {
+    title: "补导出测试",
+    details: "空数据、中文表头",
+    acceptanceCriteria: ["测试都通过"],
+    requirement: null,
+  },
+  returnReason: null,
+  baseBranch: null,
+  roundKind: "first",
+  offeredAt: "2026-12-04T01:00:00.000Z",
+};
+
+it("says by round kind why a round started, and never calls a retry sent back", () => {
+  assert.notInclude(jobPrompt(JOB), "round");
+  const returned = {
+    ...JOB,
+    round: 1,
+    roundKind: "returned" as const,
+    returnReason: "金额两位小数",
+  };
+  assert.include(jobPrompt(returned), "A reviewer sent the last round back: 金额两位小数");
+  const retried = { ...JOB, round: 1, roundKind: "retry" as const };
+  assert.include(
+    jobPrompt(retried),
+    "张三 asked to try again because the last round did not finish",
+  );
+  assert.notInclude(jobPrompt(retried), "sent");
+  // A retry of a round a review sent back still tells the AI what the review asked for.
+  const retriedAfterReturn = { ...returned, round: 2, roundKind: "retry" as const };
+  assert.include(jobPrompt(retriedAfterReturn), "try again");
+  assert.include(jobPrompt(retriedAfterReturn), "Before that, a reviewer had sent the work back");
+
+  const sentBack = nextRoundPrompt(returned, JOB.task);
+  assert.include(sentBack, 'The reviewer sent "补导出测试" (round 2) back:');
+  assert.include(sentBack, "金额两位小数");
+  assert.notInclude(sentBack, "It now reads");
+  const again = nextRoundPrompt(retried, JOB.task);
+  assert.include(again, '张三 asked to retry "补导出测试" (round 2)');
+  assert.notInclude(again, "sent");
+  assert.notInclude(again, "It now reads");
+});
+
+it("restates the task in the next round's message when it changed since the last one", () => {
+  const edited = {
+    ...JOB,
+    round: 1,
+    roundKind: "retry" as const,
+    task: {
+      ...JOB.task,
+      details: "空数据、中文表头、金额",
+      acceptanceCriteria: ["三组测试都通过"],
+    },
+  };
+  const prompt = nextRoundPrompt(edited, JOB.task);
+  assert.include(prompt, "The task was changed since the last round. It now reads:");
+  assert.include(prompt, "Task: 补导出测试");
+  assert.include(prompt, "空数据、中文表头、金额");
+  assert.include(prompt, "- 三组测试都通过");
 });

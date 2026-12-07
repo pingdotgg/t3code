@@ -225,11 +225,29 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     // A change to the task withdrew this job; what its machine sent meanwhile counts no more.
     if (row.decision === "withdrawn") return {} satisfies LanGroupCommandResult;
     const at = yield* now;
+    const task = yield* board.getTask(caller.groupId, LanGroupTaskId.make(row.task_id));
+    const previous = task.progress?.round === row.round ? task.progress : null;
     if (command.type === "job.decide") {
       yield* sql`
             UPDATE lan_group_job_offers SET decision = ${command.decision}, updated_at = ${at}
             WHERE job_id = ${row.job_id}
           `;
+      // The board shows a round taken before it starts, e.g. while its AI waits for a project.
+      if (command.decision === "accept" && previous?.accepted !== true) {
+        yield* board.applyProgress(caller.groupId, task.id, {
+          round: row.round,
+          stage: "offered",
+          prUrl: null,
+          prTitle: null,
+          checks: "none",
+          branch: null,
+          summary: null,
+          screenshots: [],
+          ...previous,
+          accepted: true,
+          updatedAt: at,
+        });
+      }
       return {} satisfies LanGroupCommandResult;
     }
     const report = command.report;
@@ -238,8 +256,6 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     if (report.seq !== undefined && row.report_seq !== null && report.seq <= row.report_seq) {
       return {} satisfies LanGroupCommandResult;
     }
-    const task = yield* board.getTask(caller.groupId, LanGroupTaskId.make(row.task_id));
-    const previous = task.progress?.round === row.round ? task.progress : null;
     // A report names what changed; the rest stays as last reported for this round.
     const progress: LanGroupTaskProgress = {
       round: row.round,
@@ -250,6 +266,7 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
       branch: report.branch === undefined ? (previous?.branch ?? null) : report.branch,
       summary: report.summary === undefined ? (previous?.summary ?? null) : report.summary,
       screenshots: previous?.screenshots ?? [],
+      ...(previous?.accepted === undefined ? {} : { accepted: previous.accepted }),
       updatedAt: at,
     };
     yield* board.applyProgress(caller.groupId, task.id, progress);

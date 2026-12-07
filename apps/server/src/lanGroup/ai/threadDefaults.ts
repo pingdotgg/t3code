@@ -64,6 +64,16 @@ export const layer = Layer.effect(
           code: "not-found",
         });
       }
+      // The AI pushes its branch for review and for whoever goes next: a plain folder, or one
+      // with no remote, would fail later with a message nobody can act on.
+      const cwd = project.value.workspaceRoot;
+      const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.option);
+      if (Option.isNone(remote)) {
+        return yield* new LanGroupError({
+          message: `The project "${project.value.title}" is not a git repository with a remote to push to, so the AI could not start. Pick a project that is a git repository with a remote, in this group's AI settings or in Settings → Personal AI.`,
+          code: "invalid",
+        });
+      }
       const current = yield* settings.getSettings.pipe(
         Effect.mapError(failed("Could not read settings")),
       );
@@ -92,13 +102,11 @@ export const layer = Layer.effect(
         });
       }
       // A branch from another member's machine is on the remote; the default branch starts fresh.
-      const cwd = project.value.workspaceRoot;
       const baseRef =
         baseBranch ??
-        (yield* git.resolvePrimaryRemoteName(cwd).pipe(
-          Effect.flatMap((remote) => git.resolveDefaultBranchName(cwd, remote)),
-          Effect.orElseSucceed(() => null),
-        ));
+        (yield* git
+          .resolveDefaultBranchName(cwd, remote.value)
+          .pipe(Effect.orElseSucceed(() => null)));
       return {
         modelSelection: withSupportedOptions(modelSelection, available),
         runtimeMode: defaults.defaultRuntimeMode,

@@ -26,21 +26,45 @@ const DRAFT_TASKS_MAX = 8;
 /** About how much chat history the group AI reads; older messages are left out. */
 const HISTORY_MAX_CHARS = 200_000;
 
-/** The first message of the thread that does a job. */
-export function jobPrompt(job: LanGroupJob): string {
-  const { task } = job;
+// Jobs from before round kinds were kept: every later round was a review sending it back.
+const roundKindOf = (job: LanGroupJob) => job.roundKind ?? (job.round === 0 ? "first" : "returned");
+
+function taskLines(task: LanGroupJob["task"]): Array<string> {
   return [
-    `You are taking a task from the LAN group "${job.groupName}". ${job.requestedBy.name} asked for it.`,
-    "",
     `Task: ${task.title}`,
     ...(task.requirement === null ? [] : [`Part of: ${task.requirement}`]),
     ...(task.details.trim() === "" ? [] : ["", task.details.trim()]),
     ...(task.acceptanceCriteria.length === 0
       ? []
       : ["", "Done when:", ...task.acceptanceCriteria.map((criterion) => `- ${criterion}`)]),
-    ...(job.returnReason === null
-      ? []
-      : ["", `A reviewer sent the last round back: ${job.returnReason}`]),
+  ];
+}
+
+/** Why this round started; a retry follows a round that did not finish, not a review. */
+function roundLines(job: LanGroupJob): Array<string> {
+  switch (roundKindOf(job)) {
+    case "first":
+      return [];
+    case "returned":
+      return ["", `A reviewer sent the last round back: ${job.returnReason ?? ""}`];
+    case "retry":
+      return [
+        "",
+        `This is round ${job.round + 1}: ${job.requestedBy.name} asked to try again because the last round did not finish.`,
+        ...(job.returnReason === null
+          ? []
+          : [`Before that, a reviewer had sent the work back: ${job.returnReason}`]),
+      ];
+  }
+}
+
+/** The first message of the thread that does a job. */
+export function jobPrompt(job: LanGroupJob): string {
+  return [
+    `You are taking a task from the LAN group "${job.groupName}". ${job.requestedBy.name} asked for it.`,
+    "",
+    ...taskLines(job.task),
+    ...roundLines(job),
     ...(job.baseBranch === null
       ? []
       : [
@@ -54,14 +78,41 @@ export function jobPrompt(job: LanGroupJob): string {
   ].join("\n");
 }
 
-/** What a returned task's thread is told when the next round starts in it. */
-export function returnPrompt(job: LanGroupJob): string {
+const sameTask = (a: LanGroupJob["task"], b: LanGroupJob["task"]) =>
+  a.title === b.title &&
+  a.details === b.details &&
+  a.acceptanceCriteria.length === b.acceptanceCriteria.length &&
+  a.acceptanceCriteria.every((line, index) => line === b.acceptanceCriteria[index]);
+
+/**
+ * What the thread of an earlier round is told when the next round starts in it: why (a review's
+ * reason, a retry, or a new offer), and the task as it reads now when it changed since `before`.
+ */
+export function nextRoundPrompt(job: LanGroupJob, before: LanGroupJob["task"]): string {
+  const title = `"${job.task.title}" (round ${job.round + 1})`;
+  const why = {
+    returned: [`The reviewer sent ${title} back:`, "", job.returnReason ?? ""],
+    retry: [
+      `${job.requestedBy.name} asked to retry ${title}. The last round stopped before it was done.`,
+    ],
+    first: [`${job.requestedBy.name} handed you ${title} again.`],
+  }[roundKindOf(job)];
+  const finish =
+    roundKindOf(job) === "returned"
+      ? "Fix it on the same branch, commit, push and update the pull request."
+      : "Continue from where it stopped. When the work is done, commit, push and open or update the pull request.";
   return [
-    `The reviewer sent "${job.task.title}" back (round ${job.round + 1}):`,
+    ...why,
+    ...(sameTask(job.task, before)
+      ? []
+      : [
+          "",
+          "The task was changed since the last round. It now reads:",
+          "",
+          ...taskLines(job.task),
+        ]),
     "",
-    job.returnReason ?? "",
-    "",
-    "Fix it on the same branch, commit, push and update the pull request. Then end your turn with a short summary of what changed.",
+    `${finish} Then end your turn with a short summary of what changed.`,
   ].join("\n");
 }
 

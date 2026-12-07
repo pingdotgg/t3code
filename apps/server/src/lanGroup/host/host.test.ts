@@ -1335,6 +1335,68 @@ it.live("chat files stay with their uploader until one message carries them", ()
   ),
 );
 
+it.live("a new task takes only its maker's unsent chat files, and then carries them", () => {
+  const made: Array<LanGroupCommand> = [];
+  // The board makes the task; the host checks and binds its files around that.
+  const board = Layer.mock(LanGroupBoard)({
+    snapshot: () => Effect.succeed({ tasks: [], drafts: [] }),
+    readyAiTasks: () => Effect.succeed([]),
+    handleCommand: (_caller, command) =>
+      Effect.sync(() => {
+        made.push(command);
+        return { taskIds: [LanGroupTaskId.make(`task-${made.length}`)] };
+      }),
+  });
+  return withNodes(
+    ({ host, member, groupId, invite }) =>
+      Effect.gen(function* () {
+        yield* joinMember(member, invite);
+        const items = yield* collect(member.client.subscribe({ groupId }));
+        yield* waitFor(
+          items,
+          "connected",
+          (item) => item.type === "connection" && item.state === "connected",
+        );
+        const owner = yield* host.bus.ownerMemberId(groupId);
+        const newTask = (attachmentIds: ReadonlyArray<LanGroupAttachmentId>) => ({
+          type: "task.create" as const,
+          title: "Check the sheet",
+          details: "",
+          acceptanceCriteria: [],
+          assignee: { type: "member" as const, memberId: owner },
+          waitsOn: [],
+          attachmentIds,
+        });
+        const uploaded = yield* send(
+          member,
+          groupId,
+          chatFile("sheet.png", "image/png", pngBase64()),
+        );
+        const sheet = LanGroupAttachmentId.make(uploaded.attachmentId!);
+
+        // Someone else's file, or the same file twice, is refused, and no task is made.
+        const theirs = yield* send(host, groupId, newTask([sheet])).pipe(Effect.flip);
+        expect([theirs.code, theirs.message]).toEqual([
+          "invalid",
+          "A file is not one you attached here and have not sent yet. Attach it again.",
+        ]);
+        const twice = yield* send(member, groupId, newTask([sheet, sheet])).pipe(Effect.flip);
+        expect(twice.code).toBe("invalid");
+        expect(made).toEqual([]);
+
+        const created = yield* send(member, groupId, newTask([sheet]));
+        expect(created.taskIds).toEqual(["task-1"]);
+        // Bound to the task like a message's files: everyone reads it, and it goes nowhere else.
+        const read = yield* host.uplink.fetchAttachment(groupId, sheet);
+        expect(read.attachment.name).toBe("sheet.png");
+        const again = yield* send(member, groupId, newTask([sheet])).pipe(Effect.flip);
+        expect(again.code).toBe("invalid");
+        expect(made).toHaveLength(1);
+      }),
+    { host: { board } },
+  );
+});
+
 it.live("chat uploads keep to the size limits, and files left unsent go after a day", () =>
   withNodes(({ host, groupId }) =>
     Effect.gen(function* () {

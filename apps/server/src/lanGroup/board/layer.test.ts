@@ -9,6 +9,7 @@ import {
   LanGroupId,
   type LanGroupMember,
   LanGroupMemberId,
+  type LanGroupMessage,
   type LanGroupMessageId,
   type LanGroupTask,
   type LanGroupTaskChange,
@@ -67,6 +68,17 @@ const fakeBus = Layer.mock(LanGroupBus)({
       member(XIAOWANG, "member"),
       { ...member(ZHAO, "member"), ai: null },
     ]),
+  // The owner's message that carried the sheet.
+  getMessage: (_groupId, messageId) =>
+    Effect.succeed(
+      messageId === "msg-plan"
+        ? ({
+            id: messageId,
+            author: { type: "member", memberId: OWNER },
+            attachments: [SHEET],
+          } as unknown as LanGroupMessage)
+        : null,
+    ),
   readAttachment: (_groupId, attachmentId) =>
     attachmentId === SHEET.id
       ? Effect.succeed({ attachment: SHEET, data: new Uint8Array(12) })
@@ -795,6 +807,53 @@ it.layer(layer)("LanGroupBoard", (it) => {
     }),
   );
 
+  it.effect("retries or removes a declined round, by the same people as a failed one", () =>
+    Effect.gen(function* () {
+      const { board, groupId } = yield* confirmedPlan("declined");
+      const side = (title: string) =>
+        board.createTask(groupId, {
+          title,
+          details: "",
+          acceptanceCriteria: [],
+          assignee: { type: "member-ai", memberId: LISI },
+          requestedBy: XIAOWANG,
+          sourceMessageId: null,
+        });
+      const again = yield* side("Try a faster writer");
+      yield* board.applyProgress(groupId, again.id, progress(0, "declined"));
+      assert.deepStrictEqual(readyTitles(yield* board.readyAiTasks(groupId)), []);
+      const stranger = yield* Effect.flip(
+        board.handleCommand(caller(groupId, ZHAO), {
+          type: "task.retry",
+          taskId: again.id,
+          expectedRound: 0,
+        }),
+      );
+      assert.strictEqual(stranger.code, "forbidden");
+      // The person who asked offers it again; the AI's owner is asked under the usual rules.
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.retry",
+        taskId: again.id,
+        expectedRound: 0,
+      });
+      const retried = yield* board.getTask(groupId, again.id);
+      assert.deepStrictEqual([retried.round, retried.roundKind], [1, "retry"]);
+      assert.include(readyTitles(yield* board.readyAiTasks(groupId)), "Try a faster writer");
+
+      const gone = yield* side("Try a smaller sheet");
+      yield* board.applyProgress(groupId, gone.id, progress(0, "declined"));
+      const notRequester = yield* Effect.flip(
+        board.handleCommand(caller(groupId, LISI), { type: "task.remove", taskId: gone.id }),
+      );
+      assert.strictEqual(notRequester.code, "forbidden");
+      yield* board.handleCommand(caller(groupId, XIAOWANG), {
+        type: "task.remove",
+        taskId: gone.id,
+      });
+      assert.isNotNull((yield* board.getTask(groupId, gone.id)).archivedAt);
+    }),
+  );
+
   it.effect("removes a failed task nothing waits on, and never counts it as done", () =>
     Effect.gen(function* () {
       const { board, groupId, idOf } = yield* confirmedPlan("remove");
@@ -1191,6 +1250,21 @@ it.layer(layer)("LanGroupBoard", (it) => {
       assert.isTrue(together.every((task) => task.waitsOn.length === 0));
 
       const before = (yield* board.snapshot(groupId)).tasks.length;
+      // Only files its sender sent with that very message go with it.
+      for (const source of [
+        { requestedBy: XIAOWANG, sourceMessageId },
+        { requestedBy: OWNER, sourceMessageId: "msg-other" as LanGroupMessageId },
+      ]) {
+        const notTheirs = yield* Effect.flip(
+          board.createWorkPlan(groupId, {
+            plan: { mode: "parallel", steps: steps.slice(0, 1) },
+            ...source,
+            attachments: [SHEET],
+          }),
+        );
+        assert.strictEqual(notTheirs.code, "invalid");
+        assert.include(notTheirs.message, "files its sender sent with the message");
+      }
       const refused = yield* Effect.flip(
         board.createWorkPlan(groupId, {
           plan: {

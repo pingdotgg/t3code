@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  GitCommandError,
   LanGroupError,
   lanGroupJobId,
   ProjectId,
@@ -1499,7 +1500,11 @@ const CODEX = provider("codex", [
   },
 ]);
 
-const launchDefaults = (providers: ReadonlyArray<never>, chosen: ChosenModel | null) =>
+const launchDefaults = (
+  providers: ReadonlyArray<never>,
+  chosen: ChosenModel | null,
+  hasRemote = true,
+) =>
   Effect.gen(function* () {
     const defaults = yield* LanGroupAiThreadDefaults;
     return yield* defaults.forProject(PROJECT, null, chosen);
@@ -1510,14 +1515,28 @@ const launchDefaults = (providers: ReadonlyArray<never>, chosen: ChosenModel | n
           Layer.mergeAll(
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
-                Effect.succeedSome({ id: PROJECT, workspaceRoot: "C:/work/export" } as never),
+                Effect.succeedSome({
+                  id: PROJECT,
+                  title: "Export",
+                  workspaceRoot: "C:/work/export",
+                } as never),
             }),
             ServerSettings.ServerSettingsService.layerTest({}),
             Layer.mock(ProviderRegistry.ProviderRegistry)({
               getProviders: Effect.succeed(providers),
             }),
             Layer.mock(GitVcsDriver.GitVcsDriver)({
-              resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+              resolvePrimaryRemoteName: (cwd) =>
+                hasRemote
+                  ? Effect.succeed("origin")
+                  : Effect.fail(
+                      new GitCommandError({
+                        operation: "GitVcsDriver.resolvePrimaryRemoteName",
+                        command: "git remote",
+                        cwd,
+                        detail: "Failed to resolve the VCS driver for this Git command.",
+                      }),
+                    ),
               resolveDefaultBranchName: () => Effect.succeed("main"),
             }),
           ),
@@ -1559,6 +1578,14 @@ it.effect(
       const none = yield* launchDefaults([], null).pipe(Effect.flip);
       assert.include(none.message, "No AI provider");
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("names the project and the fix when it is not a git repository with a remote", () =>
+  Effect.gen(function* () {
+    const error = yield* launchDefaults([CODEX], null, false).pipe(Effect.flip);
+    assert.include(error.message, 'The project "Export" is not a git repository with a remote');
+    assert.include(error.message, "Settings → Personal AI");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const ORIGIN = {

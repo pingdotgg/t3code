@@ -272,6 +272,12 @@ describe("group board view", () => {
     const alone = indexTasks([failed]);
     expect(canRemove(failed, ZHANGSAN, ZHANGSAN, alone)).toBe(true);
     expect(canRemove(failed, LISI, ZHANGSAN, alone)).toBe(false);
+    // A declined round too, for the same people.
+    const declined = { ...failed, progress: { ...failedRound(0), stage: "declined" as const } };
+    expect(canRetry(declined, LISI, ZHANGSAN)).toBe(true);
+    expect(canRetry(declined, XIAOWANG, ZHANGSAN)).toBe(false);
+    expect(canRemove(declined, ZHANGSAN, ZHANGSAN, indexTasks([declined]))).toBe(true);
+    expect(canRemove(declined, LISI, ZHANGSAN, indexTasks([declined]))).toBe(false);
   });
 
   it("lets the requester or the owner change a task until it starts, and says what waits on it", () => {
@@ -284,6 +290,18 @@ describe("group board view", () => {
     // At work, or off the board: no more changes. Failed: all but who it is for.
     expect(taskChangeAccess(board02[2]!, ZHANGSAN, ZHANGSAN)).toBeNull();
     expect(taskChangeAccess(failed, ZHANGSAN, ZHANGSAN)).toBe("content");
+    // Its AI took the round but has not started (no project yet, say): no more changes either.
+    const offered = { ...failedRound(0), stage: "offered" as const, summary: null };
+    const taken = { ...failed, progress: { ...offered, accepted: true } };
+    expect(taskChangeAccess(taken, ZHANGSAN, ZHANGSAN)).toBeNull();
+    expect(taskChangeAccess({ ...taken, round: 1 }, ZHANGSAN, ZHANGSAN)).toBe("any");
+    expect(
+      taskChangeAccess(
+        { ...failed, progress: { ...offered, accepted: false } },
+        ZHANGSAN,
+        ZHANGSAN,
+      ),
+    ).toBe("any");
     expect(
       taskChangeAccess({ ...review, archivedAt: "2026-12-04T03:00:00.000Z" }, ZHANGSAN, ZHANGSAN),
     ).toBeNull();

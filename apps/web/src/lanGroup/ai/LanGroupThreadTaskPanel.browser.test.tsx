@@ -71,7 +71,7 @@ const failed = groupTask({
   },
 });
 
-it("shows the thread's group task live and lets its requester try a failed round again", async () => {
+it("shows the thread's group task live and lets its requester retry a failed round", async () => {
   using test = withClient(groupSnapshot({ tasks: [failed] }));
   await using screen = await render(
     <LanGroupBoardPanelTabs
@@ -85,7 +85,7 @@ it("shows the thread's group task live and lets its requester try a failed round
   await expect.element(screen.getByText("Asked by 张三")).toBeVisible();
   await expect.element(screen.getByText("三组测试都通过")).toBeVisible();
   await expect.element(screen.getByText("#43 · 补导出测试")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
   expect(test.commands).toEqual([{ type: "task.retry", taskId: "task-tests", expectedRound: 0 }]);
 
   await userEvent.click(screen.getByRole("tab", { name: "Board" }));
@@ -117,7 +117,9 @@ it("offers my review of the task in place, and nothing to someone who may not ac
   expect(test.commands).toEqual([
     { type: "review.return", taskId: "task-review", reason: "金额要保留两位小数" },
   ]);
-  await expect.element(screen.getByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Retry", exact: true }))
+    .not.toBeInTheDocument();
 });
 
 it("leaves the board alone in threads that do no group task", async () => {

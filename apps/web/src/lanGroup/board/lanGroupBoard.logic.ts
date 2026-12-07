@@ -191,19 +191,31 @@ export const isMyAi = (task: LanGroupTask, me: LanGroupMemberId, ownerId: LanGro
     ? me === ownerId
     : task.assignee.type === "member-ai" && task.assignee.memberId === me;
 
-/** A failed AI round can be tried again by its AI's owner, its requester or the group owner. */
+/** The current round failed or its AI's owner declined it; a person retries or removes it. */
+const endedUndone = (task: LanGroupTask) => {
+  const stage = currentStage(task);
+  return stage === "failed" || stage === "declined";
+};
+
+/**
+ * A failed or declined AI round can be offered again by its AI's owner, its requester or the
+ * group owner.
+ */
 export function canRetry(task: LanGroupTask, me: LanGroupMemberId, ownerId: LanGroupMemberId) {
   return (
     isAiWork(task) &&
     !isRemoved(task) &&
-    currentStage(task) === "failed" &&
+    endedUndone(task) &&
     (me === ownerId ||
       me === task.requestedBy ||
       (task.assignee.type === "member-ai" && task.assignee.memberId === me))
   );
 }
 
-/** A failed task nothing waits on can come off the board: its requester or the group owner. */
+/**
+ * A failed or declined task nothing waits on can come off the board: its requester or the group
+ * owner.
+ */
 export function canRemove(
   task: LanGroupTask,
   me: LanGroupMemberId,
@@ -213,7 +225,7 @@ export function canRemove(
   return (
     isAiWork(task) &&
     !isRemoved(task) &&
-    currentStage(task) === "failed" &&
+    endedUndone(task) &&
     (me === ownerId || me === task.requestedBy) &&
     ![...byId.values()].some(
       (other) =>
@@ -224,7 +236,8 @@ export function canRemove(
 
 /**
  * What I may change on a task as its requester or the group owner: anything before it starts,
- * all but who it is for after its AI failed. The host also counts a round its AI took as started.
+ * all but who it is for after its AI failed. A round its AI took counts as started, like the host
+ * counts it.
  */
 export function taskChangeAccess(
   task: LanGroupTask,
@@ -233,7 +246,8 @@ export function taskChangeAccess(
 ): "any" | "content" | null {
   if (isRemoved(task) || task.column !== "todo") return null;
   if (me !== ownerId && me !== task.requestedBy) return null;
-  return isAiWork(task) && currentStage(task) === "failed" ? "content" : "any";
+  if (isAiWork(task) && currentStage(task) === "failed") return "content";
+  return task.progress?.round === task.round && task.progress.accepted === true ? null : "any";
 }
 
 /** The titles of the tasks on the board that wait on this one or review it. */

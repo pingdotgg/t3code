@@ -45,11 +45,13 @@ import {
   delegationPlace,
   dependentsOf,
   draftProblem,
+  endedUndone,
   isAiWork,
   isArchived,
   isPersonWork,
   isUnderReview,
   mergeLateProgress,
+  nextRoundProgress,
   readyAiTasks,
   settleReviews,
   waitsFor,
@@ -556,10 +558,7 @@ const make = Effect.gen(function* () {
             round: task.round + 1,
             roundKind: "returned",
             returnReason: reason,
-            progress:
-              task.progress === null
-                ? null
-                : { ...task.progress, round: task.round + 1, stage: "offered", updatedAt: now },
+            progress: nextRoundProgress(task.progress, task.round + 1, now),
             completedAt: null,
             updatedAt: now,
           })),
@@ -646,8 +645,11 @@ const make = Effect.gen(function* () {
           return yield* boardError("conflict", "The task was taken off the board.");
         }
         // Two people retrying at once, or a retry after the round moved on: only one goes.
-        if (task.round !== command.expectedRound || currentStage(task) !== "failed") {
-          return yield* boardError("conflict", "This round did not fail, or was already retried.");
+        if (task.round !== command.expectedRound || !endedUndone(task)) {
+          return yield* boardError(
+            "conflict",
+            "This round did not fail and was not declined, or was already retried.",
+          );
         }
         yield* setRoundRequester(task.id, caller.memberId);
         const round = task.round + 1;
@@ -658,10 +660,7 @@ const make = Effect.gen(function* () {
               column: "todo" as const,
               round,
               roundKind: "retry" as const,
-              progress:
-                task.progress === null
-                  ? null
-                  : { ...task.progress, round, stage: "offered" as const, updatedAt: now },
+              progress: nextRoundProgress(task.progress, round, now),
               completedAt: null,
               updatedAt: now,
             },
@@ -686,8 +685,11 @@ const make = Effect.gen(function* () {
         }
         // Removing again sends the removal out again, in case delivering it failed.
         if (isArchived(task)) return { tasks: [task] };
-        if (!isAiWork(task) || currentStage(task) !== "failed") {
-          return yield* boardError("conflict", "Only a task whose AI failed can be removed.");
+        if (!isAiWork(task) || !endedUndone(task)) {
+          return yield* boardError(
+            "conflict",
+            "Only a task whose AI failed or declined it can be removed.",
+          );
         }
         const dependent = tasks.find(
           (other) =>
@@ -783,10 +785,7 @@ const make = Effect.gen(function* () {
             {
               ...edited,
               round,
-              progress:
-                reoffer && task.progress !== null
-                  ? { ...task.progress, round, stage: "offered" as const, updatedAt: now }
-                  : task.progress,
+              progress: reoffer ? nextRoundProgress(task.progress, round, now) : task.progress,
               updatedAt: now,
             },
           ],
@@ -943,6 +942,20 @@ const make = Effect.gen(function* () {
     changeTask,
 
     createWorkPlan: Effect.fn("LanGroupBoard.createWorkPlan")(function* (groupId, input) {
+      if (input.attachments.length > 0) {
+        // Only what its sender sent with the message the plan came with.
+        const message = yield* bus.getMessage(groupId, input.sourceMessageId);
+        const sent =
+          message?.author.type === "member" && message.author.memberId === input.requestedBy
+            ? (message.attachments ?? [])
+            : [];
+        if (input.attachments.some((file) => !sent.some((entry) => entry.id === file.id))) {
+          return yield* boardError(
+            "invalid",
+            "A work plan only takes the files its sender sent with the message it came with.",
+          );
+        }
+      }
       const members = yield* bus.listMembers(groupId);
       const steps: Array<LanGroupWorkStep & { readonly id: LanGroupTaskId }> = [];
       for (const step of input.plan.steps) {

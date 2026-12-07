@@ -4,11 +4,8 @@ import type {
   LanGroupJobRequest,
   LanGroupMemberId,
   LanGroupSnapshot,
-  LanGroupTask,
   ThreadId,
 } from "@t3tools/contracts";
-
-import { indexTasks, myTaskAction } from "../board/lanGroupBoard.logic";
 
 /** The request a `job-request` card shows. */
 export function requestOfCard(
@@ -53,37 +50,3 @@ export const jobOfThread = (
   requests: ReadonlyArray<LanGroupAiRequest>,
   threadId: ThreadId,
 ): LanGroupAiRequest | null => requests.find((request) => request.threadId === threadId) ?? null;
-
-/** The member whose machine runs a task's AI: the owner's for the group AI. */
-const aiOwnerOf = (task: LanGroupTask, snapshot: LanGroupSnapshot) =>
-  task.assignee.type === "group-ai"
-    ? snapshot.group.ownerMemberId
-    : task.assignee.type === "member-ai"
-      ? task.assignee.memberId
-      : null;
-
-/** A failed round can be tried again by its AI's owner, its requester or the group owner. */
-export function canRetry(task: LanGroupTask, snapshot: LanGroupSnapshot): boolean {
-  const { me } = snapshot;
-  return (
-    task.progress?.stage === "failed" &&
-    task.progress.round === task.round &&
-    task.archivedAt == null &&
-    (me === aiOwnerOf(task, snapshot) ||
-      me === task.requestedBy ||
-      me === snapshot.group.ownerMemberId)
-  );
-}
-
-/** The review of this task that waits for me now, if any. */
-export function myReviewOf(task: LanGroupTask, snapshot: LanGroupSnapshot): LanGroupTask | null {
-  const byId = indexTasks(snapshot.tasks);
-  return (
-    snapshot.tasks.find(
-      (entry) =>
-        entry.kind === "review" &&
-        entry.reviews.includes(task.id) &&
-        myTaskAction(entry, snapshot.me, byId) === "review",
-    ) ?? null
-  );
-}

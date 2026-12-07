@@ -325,12 +325,23 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
       case "read.mark":
         yield* store.markRead(groupId, memberId, command.seq);
         return { result: {} };
+      case "task.create": {
+        const attachmentIds = command.attachmentIds ?? [];
+        if (new Set(attachmentIds).size !== attachmentIds.length) {
+          return yield* invalid("The same file is attached twice.");
+        }
+        // Like a message: only the caller's own files waiting to be sent, then bound to the task.
+        yield* store.stagedAttachments(groupId, memberId, attachmentIds);
+        const result = yield* board.handleCommand({ groupId, memberId, isOwner }, command);
+        const taskId = result.taskIds?.[0];
+        if (taskId !== undefined) yield* store.bindAttachments(groupId, taskId, attachmentIds);
+        return { result };
+      }
       case "draft.confirm":
       case "draft.discard":
       case "task.complete":
       case "review.pass":
       case "review.return":
-      case "task.create":
       case "task.assignToMyAi":
       case "task.retry":
       case "task.remove":

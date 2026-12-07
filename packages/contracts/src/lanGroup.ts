@@ -239,6 +239,8 @@ export const LanGroupTaskProgress = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   summary: Schema.NullOr(Schema.String),
   screenshots: Schema.Array(LanGroupAttachment),
+  /** The AI's machine took this round, though it may not have started (no project yet, say). */
+  accepted: Schema.optional(Schema.Boolean),
   updatedAt: IsoDateTime,
 });
 export type LanGroupTaskProgress = typeof LanGroupTaskProgress.Type;
@@ -626,13 +628,16 @@ export const LanGroupCommand = Schema.Union([
     taskId: LanGroupTaskId,
     aiModel: Schema.NullOr(ModelSelection),
   }),
-  /** A failed AI task's current round, again: its AI's owner, its requester or the group owner. */
+  /**
+   * An AI task's current round that failed or was declined, offered again: its AI's owner, its
+   * requester or the group owner.
+   */
   Schema.Struct({
     type: Schema.Literal("task.retry"),
     taskId: LanGroupTaskId,
     expectedRound: NonNegativeInt,
   }),
-  /** A failed task nothing waits on, off the board: its requester or the group owner. */
+  /** A failed or declined task nothing waits on, off the board: its requester or the group owner. */
   Schema.Struct({ type: Schema.Literal("task.remove"), taskId: LanGroupTaskId }),
   /**
    * Its requester or the group owner changes a task that has not started or that failed; who it

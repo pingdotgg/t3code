@@ -40,15 +40,6 @@ export function namedFilesNote(named: ReadonlyArray<LanGroupAttachment>): string
   ].join("\n");
 }
 
-/** What a failed task's thread is told when someone retries it there. */
-export function retryPrompt(job: LanGroupJob): string {
-  return [
-    `${job.requestedBy.name} asked to retry "${job.task.title}" (round ${job.round + 1}). The last round stopped before it was done.`,
-    "",
-    "Continue from where it stopped. When the work is done, commit, push and open or update the pull request. Then end your turn with a short summary of what changed.",
-  ].join("\n");
-}
-
 /** A reply to the task's progress card, as a user message in the job's thread. */
 export function groupMessageText(
   message: LanGroupJobMessage,
