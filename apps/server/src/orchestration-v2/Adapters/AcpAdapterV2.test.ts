@@ -8540,7 +8540,7 @@ describe("AcpAdapterV2", () => {
       const first = (yield* takeUntil(isTerminal)).at(-1)!;
       assert.equal(first.type === "turn.terminal" ? first.status : null, "completed");
       assert.deepEqual(runtimeInput?.clientCapabilities?._meta, {
-        "context-agent": { answersPermissionOutsidePrompt: true },
+        "context-agent": { answersPermissionOutsidePrompt: true, ownMcpServers: ["t3-code"] },
       });
       if (sessionUpdate === undefined || requestPermission === undefined || !reportWork) {
         return yield* Effect.die("context-agent runtime must register its handlers");

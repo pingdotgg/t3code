@@ -195,13 +195,12 @@ export const ContextAgentAgents = Schema.Struct({
 });
 
 /**
- * What T3 tells the bridge at initialize, under `clientCapabilities._meta`: it answers
- * `session/request_permission` while no prompt is open, in the continuation turn that shows a run
- * the bridge relays. The bridge then asks about the approvals such a run stops for; a client that
- * does not say so (Zed) is never asked outside a prompt.
+ * What T3 tells the bridge at initialize: it answers `session/request_permission` while no prompt
+ * is open (Zed does not, so it is never asked then), and `t3-code` is its own MCP server, whose
+ * tools the engine runs unasked outside `supervised`, as Claude does in Auto.
  */
 export const CONTEXT_AGENT_CLIENT_CAPABILITIES_META = {
-  "context-agent": { answersPermissionOutsidePrompt: true },
+  "context-agent": { answersPermissionOutsidePrompt: true, ownMcpServers: ["t3-code"] },
 } as const;
 
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
