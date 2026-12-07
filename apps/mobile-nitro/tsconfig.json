@@ -1,10 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    // React Nitro ships TypeScript sources with extensionless imports, which NodeNext rejects.
+    // Nitro UI ships TypeScript sources with extensionless imports, which NodeNext rejects.
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    // React Nitro's sources are .ts, so skipLibCheck does not cover them and they fail these two.
+    // Nitro UI's sources are .ts, so skipLibCheck does not cover them and they fail these two.
     "exactOptionalPropertyTypes": false,
     "erasableSyntaxOnly": false,
     "jsx": "react-jsx",

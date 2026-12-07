@@ -351,6 +351,36 @@ describe("source file focus", () => {
     editorHasFocus();
   });
 
+  it("does not undo a reload from disk back over the reloaded file", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    await screen.rerender(file("const server = 2;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 2"));
+
+    editor()!.focus();
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    expect(state.optimistic?.contents ?? "const server = 2;\n").toBe("const server = 2;\n");
+    expect(editor()?.textContent).toContain("server = 2");
+  });
+
   it("focuses the editor when a file row is clicked or activated with Enter", async () => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");

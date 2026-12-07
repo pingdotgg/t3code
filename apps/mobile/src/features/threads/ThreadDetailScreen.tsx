@@ -247,6 +247,7 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -1631,90 +1632,94 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <LiveAccentColorContext value={liveAccentColor}>
-                  <ThreadFeed
-                    toolCallVisibility={toolCallVisibility}
-                    environmentId={props.environmentId}
-                    threadId={props.selectedThread.id}
-                    detailRef={props.selectedThreadDetailRef}
-                    workspaceRoot={props.threadCwd}
-                    feed={props.selectedThreadFeed}
-                    pendingHandoff={props.pendingHandoff}
-                    statusLines={statusLines}
-                    footer={
-                      props.missingWorkspace ? (
-                        <MissingWorkspaceCard
-                          thread={props.selectedThread}
-                          workspace={props.missingWorkspace}
-                        />
-                      ) : null
-                    }
-                    worktreeSetup={props.worktreeSetup}
-                    preparingWorktree={
-                      props.creationState?.kind === "preparing" &&
-                      props.creationState.preparingWorktree &&
-                      !props.worktreeSetup
-                    }
-                    queuedMessages={props.queuedMessages}
-                    dispatchingMessageId={props.dispatchingMessageId}
-                    // A native subagent has no composer to edit a pending message in;
-                    // Cancel on the edit banner would discard it.
-                    onEditPendingMessage={
-                      isProviderSubagent || pendingMessageEditBlocked
-                        ? null
-                        : handleEditPendingMessage
-                    }
-                    contentPresentation={props.contentPresentation}
-                    threadTitle={props.selectedThread.title}
-                    latestRun={props.activityRun}
-                    activityPauseLabel={
-                      props.connectionStateLabel === "connected"
-                        ? null
-                        : props.connectionStateLabel === "reconnecting" ||
-                            props.connectionStateLabel === "connecting"
-                          ? gt`Reconnecting…`
-                          : gt`Offline`
-                    }
-                    activeWorkStartedAt={props.activeWorkStartedAt}
-                    runlessWorkActive={props.runlessWorkActive ?? false}
-                    activePlanStep={props.activePlanStep ?? null}
-                    listRef={listRef}
-                    freeze={freeze}
-                    anchorMessageId={anchorMessageId}
-                    jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                    onInteractiveTap={() => {
-                      feedInteractiveTapRef.current = true;
-                    }}
-                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                    keyboardOffset={composerKeyboardOffset}
-                    sendingWithKeyboard={sendingWithKeyboard}
-                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                    contentBottomInset={
-                      questionInFlow
-                        ? 0
-                        : estimatedOverlayHeight +
-                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                    }
-                    contentMaxWidth={contentMaxWidth}
-                    historyControls={props.historyControls}
-                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                    layoutVariant={layoutVariant}
-                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                    onIsAtEndChange={setIsAtEnd}
-                    skills={selectedProviderSkills}
-                    onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
-                    onAttachPreviewFile={
-                      props.canOperateThread &&
-                      !isProviderSubagent &&
-                      !composerSlotHidden &&
-                      !props.isSavingQueuedEdit &&
-                      props.composerDraftKey !== null
-                        ? props.onAttachPreviewFile
-                        : undefined
-                    }
-                    onUseArtifactTemplate={handleUseArtifactTemplate}
-                  />
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    <ThreadFeed
+                      toolCallVisibility={toolCallVisibility}
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      detailRef={props.selectedThreadDetailRef}
+                      workspaceRoot={props.threadCwd}
+                      feed={props.selectedThreadFeed}
+                      pendingHandoff={props.pendingHandoff}
+                      statusLines={statusLines}
+                      footer={
+                        props.missingWorkspace ? (
+                          <MissingWorkspaceCard
+                            thread={props.selectedThread}
+                            workspace={props.missingWorkspace}
+                          />
+                        ) : null
+                      }
+                      worktreeSetup={props.worktreeSetup}
+                      preparingWorktree={
+                        props.creationState?.kind === "preparing" &&
+                        props.creationState.preparingWorktree &&
+                        !props.worktreeSetup
+                      }
+                      queuedMessages={props.queuedMessages}
+                      dispatchingMessageId={props.dispatchingMessageId}
+                      // A native subagent has no composer to edit a pending message in;
+                      // Cancel on the edit banner would discard it.
+                      onEditPendingMessage={
+                        isProviderSubagent || pendingMessageEditBlocked
+                          ? null
+                          : handleEditPendingMessage
+                      }
+                      contentPresentation={props.contentPresentation}
+                      threadTitle={props.selectedThread.title}
+                      latestRun={props.activityRun}
+                      activityPauseLabel={
+                        props.connectionStateLabel === "connected"
+                          ? null
+                          : props.connectionStateLabel === "reconnecting" ||
+                              props.connectionStateLabel === "connecting"
+                            ? gt`Reconnecting…`
+                            : gt`Offline`
+                      }
+                      activeWorkStartedAt={props.activeWorkStartedAt}
+                      runlessWorkActive={props.runlessWorkActive ?? false}
+                      activePlanStep={props.activePlanStep ?? null}
+                      listRef={listRef}
+                      freeze={freeze}
+                      anchorMessageId={anchorMessageId}
+                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                      onInteractiveTap={() => {
+                        feedInteractiveTapRef.current = true;
+                      }}
+                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                      keyboardOffset={composerKeyboardOffset}
+                      sendingWithKeyboard={sendingWithKeyboard}
+                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                      contentBottomInset={
+                        questionInFlow
+                          ? 0
+                          : estimatedOverlayHeight +
+                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                      }
+                      contentMaxWidth={contentMaxWidth}
+                      historyControls={props.historyControls}
+                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                      layoutVariant={layoutVariant}
+                      usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                      onIsAtEndChange={setIsAtEnd}
+                      skills={selectedProviderSkills}
+                      onCiteAssistantText={
+                        canCiteAssistantText ? handleCiteAssistantText : undefined
+                      }
+                      onAttachPreviewFile={
+                        props.canOperateThread &&
+                        !isProviderSubagent &&
+                        !composerSlotHidden &&
+                        !props.isSavingQueuedEdit &&
+                        props.composerDraftKey !== null
+                          ? props.onAttachPreviewFile
+                          : undefined
+                      }
+                      onUseArtifactTemplate={handleUseArtifactTemplate}
+                    />
+                  </McpServerIconsProvider>
                 </LiveAccentColorContext>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>

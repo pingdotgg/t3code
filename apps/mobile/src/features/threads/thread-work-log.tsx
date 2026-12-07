@@ -131,6 +131,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -930,6 +931,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
@@ -1189,7 +1191,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
-  const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
+  const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
   const streamedText = streamsOutput ? (streamedCommandOutput.data?.output.text ?? "") : null;
   const copyableText = () => {

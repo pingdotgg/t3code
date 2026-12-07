@@ -4,7 +4,6 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -152,6 +151,7 @@ import {
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
+  pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowedPullRequestMergeMethods,
@@ -442,11 +442,8 @@ export function PullRequestDetailPanel({
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
-  const unavailableHostUrl = projectChangeRequestUrl(
-    repositoryIdentity,
-    reference.repository,
-    reference.number,
-  );
+  const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
+  const unavailableHostUrl = referenceHost.url;
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
@@ -644,7 +641,7 @@ export function PullRequestDetailPanel({
   const turnRefresh = usePullRequestTurnRefresh(environmentId);
   const handoffSummary = detail ?? sharedSummary;
   const terminology = sourceControlClients.get(
-    handoffSummary?.provider ?? listEntry?.provider ?? repositoryIdentity?.provider,
+    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
   ).changeRequest;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
@@ -2195,7 +2192,7 @@ export function PullRequestDetailPanel({
 
       <SourceControlAppAccessNotice
         environmentId={environmentId}
-        provider={detail?.provider ?? repositoryIdentity?.provider}
+        provider={detail?.provider ?? referenceHost.provider}
         host={reference.host}
         repository={reference.repository}
         className="border-b border-border/60"
@@ -2251,7 +2248,7 @@ export function PullRequestDetailPanel({
                     url: unavailableHostUrl,
                     threadRef,
                     openLabel: openOnHostLabel(
-                      sourceControlClients.get(repositoryIdentity?.provider),
+                      sourceControlClients.get(referenceHost.provider),
                       resolve,
                     ),
                   },

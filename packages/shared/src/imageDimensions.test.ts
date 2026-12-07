@@ -30,6 +30,15 @@ describe("readImageDimensions", () => {
     expect(readImageDimensions(png)).toEqual({ width: 1600, height: 900 });
   });
 
+  it("swaps the axes for a PNG whose eXIf orientation rotates it 90 degrees", () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAAGmVYSWZJSSoACAAAAAEAEgEDAAEAAAAGAAAAAAAAALdIESkAAAALSURBVHicY2CAAgAACQAB+1K4qQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    expect(readImageDimensions(png)).toEqual({ width: 3, height: 2 });
+    expect(readImageDimensions(png.subarray(0, 70))).toEqual({ width: 2, height: 3 });
+  });
+
   it("reads a GIF logical screen", () => {
     expect(readImageDimensions(bytes("GIF89a", u16le(320), u16le(240)))).toEqual({
       width: 320,

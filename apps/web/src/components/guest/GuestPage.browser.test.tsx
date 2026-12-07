@@ -334,6 +334,37 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
   });
 
+  it("keeps the same text retyped while the send is pending", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const post = Promise.withResolvers<Response>();
+    using fetchSpy = vi
+      .spyOn(window, "fetch")
+      .mockImplementation((url) =>
+        url === `/api/guest/messages?share=${SHARE_ID}`
+          ? post.promise
+          : Promise.resolve(new Response(null, { status: 204 })),
+      );
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+
+    const composer = screen.getByRole("textbox");
+    await userEvent.fill(composer, "Same text");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await vi.waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `/api/guest/messages?share=${SHARE_ID}`,
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    await userEvent.clear(composer);
+    await userEvent.fill(composer, "Same text");
+
+    await act(() => post.resolve(new Response(null, { status: 204 })));
+    await expect.element(composer).toHaveValue("Same text");
+  });
+
   it("does not send when Shift is released while Enter is held, but a fresh Enter does", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using fetchSpy = vi

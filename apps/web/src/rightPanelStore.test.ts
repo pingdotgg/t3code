@@ -10,6 +10,7 @@ import {
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
+  withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelVisibility,
@@ -615,6 +616,55 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel.surfaces.map((surface) => surface.id)).toEqual(["thread:child", "diff"]);
     expect(panel.activeSurfaceId).toBe("thread:child");
+  });
+
+  // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
+  it("takes a host-less pull request's host from its URL", () => {
+    const sourcePullRequest = {
+      projectId: "project-a",
+      repository: "pingdotgg/t3code",
+      number: 49038,
+      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+    };
+    const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
+    expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
+      ...sourcePullRequest,
+      host: "source.tanstack.com",
+    });
+    expect(withPullRequestUrlHost({ ...sourcePullRequest, host: "github.com" }).host).toBe(
+      "github.com",
+    );
+
+    const hostless = { ...sourcePullRequest, id: pullRequestSurfaceId(sourcePullRequest) };
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: hostless.id,
+          surfaces: [{ ...hostless, kind: "pull-request" }],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    expect(panel.surfaces).toEqual([hosted]);
+    expect(panel.activeSurfaceId).toBe(hosted.id);
+
+    // Saved beside the hosted tab of the same PR, the two become one, keeping the active tab.
+    const both = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: hostless.id,
+          surfaces: [
+            { ...hosted, detailTab: "summary" },
+            { ...hostless, kind: "pull-request", detailTab: "code" },
+          ],
+        },
+      },
+    });
+    const merged = selectThreadRightPanelState(both.byThreadKey, refA);
+    expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
+    expect(merged.activeSurfaceId).toBe(hosted.id);
   });
 
   it("keeps side chat tabs saved before they became thread surfaces", () => {

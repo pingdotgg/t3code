@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { parseXml } from "./documentPreviewXml";
-import { ttmlCaptions } from "./epubMedia";
+import { mediaFragment, ttmlCaptions } from "./epubMedia";
 
 const ttml = "http://www.w3.org/ns/ttml";
 const dfxp = "http://www.w3.org/2006/04/ttaf1";
@@ -113,4 +113,11 @@ it.each([
     </tt>
   `);
   expect(ttmlCaptions(captions)).toBe(`WEBVTT\n\n${timing}\nDoor closes\n`);
+});
+
+it.each([
+  ["a later valid time", "clip.wav#t=1&t=2", "#t=2"],
+  ["a valid time before an invalid one", "clip.wav#t=2&t=bad", "#t=2"],
+])("media fragments use the last valid temporal value: %s", (_, href, fragment) => {
+  expect(mediaFragment(href)).toBe(fragment);
 });

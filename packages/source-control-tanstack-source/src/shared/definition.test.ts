@@ -41,7 +41,26 @@ describe("TanStack Source definition", () => {
     expect(definition.checkoutCommandArgument("gh pr checkout 7")).toBeNull();
   });
 
-  it.each(["tanstack/router", "@tanstack/router", "%40tanstack/router"])(
+  it("files a private pull request's companion link under the public repository", () => {
+    expect(
+      parsePullRequestUrl("https://source.tanstack.com/@acme/web.private/pull/42"),
+    ).toMatchObject({
+      host: "source.tanstack.com",
+      repository: "acme/web",
+      number: 42,
+      repositoryUrl: "https://source.tanstack.com/@acme/web",
+    });
+    expect(
+      definition.changeRequestUrl({
+        host: "source.tanstack.com",
+        repository: "acme/web.private",
+        number: 42,
+        webUrl: "https://source.tanstack.com/@acme/web.private",
+      }),
+    ).toBe("https://source.tanstack.com/@acme/web/pull/42");
+  });
+
+  it.each(["tanstack/router", "@tanstack/router", "%40tanstack/router", "tanstack/router.private"])(
     "keys %s as the API's owner/name",
     (repository) => {
       expect(definition.canonicalRepositoryKey?.(`source.tanstack.com/${repository}`)).toBe(
