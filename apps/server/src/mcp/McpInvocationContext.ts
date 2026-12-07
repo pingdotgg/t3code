@@ -17,6 +17,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
+import { LAN_GROUP_JOB_THREAD_PREFIX } from "../lanGroup/ai/jobThreads.ts";
+
 const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
@@ -211,6 +213,15 @@ export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread !== undefined;
+};
+
+/** `hiddenFromOutsideClients`, and listed only in threads started for a LAN group task. */
+export const hiddenOutsideLanGroupJobThreads = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope === undefined || scope.thread?.threadId.startsWith(LAN_GROUP_JOB_THREAD_PREFIX) === true
+  );
 };
 
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */

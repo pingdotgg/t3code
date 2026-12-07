@@ -41,6 +41,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ThreadFolders from "../threadFolders/ThreadFolderService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { LanGroupPort, LanGroupPortOptions } from "./host/GroupPort.ts";
 import { LanGroupHostStore } from "./host/HostStore.ts";
@@ -218,7 +219,13 @@ const layerOutside = (machine: Machine) => {
                   },
                 ];
           });
-          return { thread: machine.shells.get(threadId), runs, messages } as never;
+          return {
+            thread: machine.shells.get(threadId),
+            runs,
+            messages,
+            runtimeRequests: [],
+            turnItems: [],
+          } as never;
         }),
       sendToThread: (input) =>
         Effect.sync(() => {
@@ -236,6 +243,10 @@ const layerOutside = (machine: Machine) => {
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       streamDomainEvents: Stream.fromPubSub(machine.domainEvents),
+    }),
+    Layer.mock(ThreadFolders.ThreadFolderService)({
+      list: () => Effect.succeed({ folders: [] }),
+      mutate: () => Effect.succeed({ folders: [] }),
     }),
   );
 };

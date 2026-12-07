@@ -100,6 +100,8 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as LanGroupHandlers from "./toolkits/lanGroup/handlers.ts";
+import { LanGroupToolkit } from "./toolkits/lanGroup/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1671,6 +1673,9 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+/** Outside layerTools: only threads working on a LAN group task list it. */
+const layerLanGroupToolkit = toolkitRegistration(LanGroupToolkit, LanGroupHandlers.layer);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerLanGroupToolkit),
 );
