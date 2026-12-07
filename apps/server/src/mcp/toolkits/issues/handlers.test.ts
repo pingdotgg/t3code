@@ -406,17 +406,34 @@ describe("issue toolkit handlers", () => {
     }),
   );
 
-  it.effect("links by key through the thread's project and reads the URL from the tracker", () =>
+  it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", { key: "7" });
-      expect(result.url).toBe(detail.url);
-      expect((yield* Ref.get(harness.links))[0]?.url).toBe(detail.url);
-      // Named by key and never read: the identity has no URL rather than an empty one, so it can
-      // be handed to another issue tool as it is.
-      const unlinked = yield* harness.call("unlink_issue", { key: "7" });
-      expect(unlinked).toMatchObject({ key: "7", wasLinked: false });
-      expect(unlinked).not.toHaveProperty("url");
+      const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          detail: () => Effect.succeed(lent),
+          linkMetadata: () => Effect.succeed(lent),
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: ProjectId.make("other"),
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "acme/api",
+              key: url.split("/").at(-1)!,
+              writable: false,
+            }),
+        }),
+      );
+      const url = "https://github.com/acme/api/issues/5";
+      expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
+      for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
+        expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "link",
+        });
+      }
+      expect(yield* Ref.get(harness.links)).toEqual([]);
     }),
   );
 

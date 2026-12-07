@@ -1,6 +1,6 @@
 import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
 import { SearchIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as React from "react";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
@@ -56,8 +56,19 @@ function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.V
   );
 }
 
+const POPUP =
+  '[data-open]:is([data-slot="menu-popup"],[data-slot="select-popup"],[data-slot="popover-popup"],[data-slot="combobox-popup"])';
+const canFocus = (el: HTMLElement | null): el is HTMLElement =>
+  !!(el && el !== document.body && !el.closest(":disabled,[inert]")) &&
+  el.checkVisibility({ visibilityProperty: true });
 // Rendered inside the portal, so it mounts each time the palette opens.
-function CloseOpenPopups(): null {
+function CloseOpenPopups({ triggerRef }: { triggerRef: React.RefObject<HTMLElement | null> }) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
+  useLayoutEffect(() => {
+    const byId = (el: Element) => document.getElementById(el.getAttribute("aria-controls") ?? "");
+    const open = [...document.querySelectorAll<HTMLElement>("[data-popup-open][aria-controls]")];
+    triggerRef.current = open.find((el) => !el.closest(POPUP) && byId(el)?.closest(POPUP)) ?? null;
+  }, [triggerRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
   return null;
@@ -66,20 +77,49 @@ function CloseOpenPopups(): null {
 function CommandDialogPopup({
   className,
   children,
+  finalFocus,
   onBackdropPointerDown,
   ...props
 }: CommandDialogPrimitive.Popup.Props & {
   onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  // A popup open under the palette had focus, and that element is hidden once the popup closes,
+  // so fall back to the popup's trigger.
+  const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
+    const next = typeof finalFocus === "function" ? finalFocus(closeType) : (finalFocus ?? true);
+    if (next === false || next === undefined) return false;
+    // A function makes the return explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; keep that check for the default.
+    const active = document.activeElement;
+    if (
+      next === true &&
+      typeof finalFocus !== "function" &&
+      active &&
+      active !== document.body &&
+      !popupRef.current?.contains(active)
+    )
+      return false;
+    const target = next === true || next === null ? null : "current" in next ? next.current : next;
+    if (canFocus(target)) return target;
+    const trigger = triggerRef.current;
+    return canFocus(trigger) ? trigger : (target ?? true);
+  };
   return (
     <CommandDialogPortal>
-      <CloseOpenPopups />
+      <CloseOpenPopups triggerRef={triggerRef} />
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
           // The first tabbable can be an input addon, such as a submenu's Back button.
-          initialFocus={() => popupRef.current?.querySelector("input") ?? true}
+          // Skip disabled inputs and Autocomplete's hidden sync input so Base UI focuses the popup.
+          initialFocus={() =>
+            popupRef.current?.querySelector<HTMLInputElement>(
+              'input:not(:disabled):not([aria-hidden="true"])',
+            ) ?? true
+          }
+          finalFocus={resolveFinalFocus}
           ref={popupRef}
           className={cn(
             DIALOG_POPUP_CLASS,
@@ -204,7 +244,7 @@ function CommandItem({
   return (
     <AutocompleteItem
       className={cn(
-        "py-1.5 data-selected:bg-foreground/[0.06] data-highlighted:bg-foreground/[0.09] data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-foreground/[0.09] [&[data-highlighted][data-selected]]:text-foreground",
+        "rounded-lg py-1.5 data-selected:bg-(--contrast-command-selected) data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-(--contrast-command-highlight) [&[data-highlighted][data-selected]]:text-foreground",
         active !== undefined &&
           "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
         active && "bg-accent! text-accent-foreground!",
