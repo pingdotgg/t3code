@@ -13,11 +13,17 @@ import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { LanGroupBoardTab } from "../board/LanGroupBoardTab";
+import { LanGroupTodoBar } from "../board/LanGroupTodoBar";
 import type { LanGroupViewState } from "../client/reduce";
 import { LanGroupChat } from "./LanGroupChat";
 import { LanGroupMembersPanel } from "./LanGroupMembersPanel";
 import { LanGroupSettingsTab } from "./LanGroupSettingsTab";
-import { clearMessageFocus, readMessageFocus, subscribeMessageFocus } from "./mentionAlerts";
+import {
+  clearMessageFocus,
+  holdViewedGroup,
+  readMessageFocus,
+  subscribeMessageFocus,
+} from "./mentionAlerts";
 import { memberName } from "./names";
 
 type LanGroupTab = "chat" | "board" | "settings";
@@ -112,6 +118,8 @@ export function LanGroupView({
   useEffect(() => {
     if (groupName !== null) document.title = groupName;
   }, [groupName]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the message alerts this group is on screen, whichever tab
+  useEffect(() => holdViewedGroup(groupId), [groupId]);
 
   if (view.removed) {
     return (
@@ -198,6 +206,7 @@ export function LanGroupView({
           </Alert>
         </div>
       ) : null}
+      <LanGroupTodoBar groupId={groupId} snapshot={snapshot} onOpenTask={openTask} />
       {tab === "chat" ? (
         <div className="flex min-h-0 flex-1">
           <LanGroupChat
@@ -207,7 +216,7 @@ export function LanGroupView({
             focus={focus}
             onOpenTask={openTask}
           />
-          <LanGroupMembersPanel snapshot={snapshot} />
+          <LanGroupMembersPanel snapshot={snapshot} onOpenTask={openTask} />
         </div>
       ) : tab === "board" ? (
         <div className="flex min-h-0 flex-1 flex-col">

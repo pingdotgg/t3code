@@ -21,8 +21,9 @@ import { sendLanGroupCommand } from "../client/hooks";
 import { mentionsMember, type LanGroupViewState } from "../client/reduce";
 import { readSeqToMark } from "./chatRead";
 import { LanGroupComposer } from "./LanGroupComposer";
-import { holdViewedChat } from "./mentionAlerts";
-import { mentionCandidates, mentionKey, messageSegments, type MentionCandidate } from "./mentions";
+import { LanGroupMessageFiles } from "./LanGroupFiles";
+import { LanGroupMarkdown } from "./LanGroupMarkdown";
+import { mentionCandidates, mentionKey, type MentionCandidate } from "./mentions";
 import { actorName } from "./names";
 
 const NEAR_BOTTOM_PX = 80;
@@ -49,33 +50,6 @@ function ActorGlyph({ actor }: { readonly actor: LanGroupActor }) {
     <BotIcon aria-hidden className="size-3.5 text-primary" />
   ) : (
     <UserRoundIcon aria-hidden className="size-3.5" />
-  );
-}
-
-function MessageText({
-  message,
-  me,
-  candidates,
-}: {
-  readonly message: LanGroupMessage;
-  readonly me: LanGroupSnapshot["me"];
-  readonly candidates: ReadonlyArray<MentionCandidate>;
-}) {
-  const myKey = mentionKey({ type: "member", memberId: me });
-  return messageSegments(message.text, message.mentions, candidates).map((segment) =>
-    segment.type === "text" ? (
-      <span key={segment.start}>{segment.text}</span>
-    ) : (
-      <span
-        key={segment.start}
-        className={cn(
-          "rounded-sm px-0.5 font-medium text-primary",
-          segment.keys.includes(myKey) && "bg-primary/10",
-        )}
-      >
-        {segment.text}
-      </span>
-    ),
   );
 }
 
@@ -168,10 +142,10 @@ function ChatMessage({
           </Button>
         </span>
       </div>
-      {message.text !== "" ? (
+      {message.text !== "" || quote !== null ? (
         <div
           className={cn(
-            "flex max-w-[80%] min-w-0 flex-col rounded-2xl bg-message px-3.5 py-2 text-sm leading-relaxed text-message-foreground whitespace-pre-wrap [overflow-wrap:anywhere]",
+            "flex max-w-[80%] min-w-0 flex-col rounded-2xl bg-message px-3.5 py-2 text-sm leading-relaxed text-message-foreground [overflow-wrap:anywhere]",
             mentionsMe && "rounded-s-md border-s-3 border-warning bg-warning-surface",
           )}
         >
@@ -180,10 +154,18 @@ function ChatMessage({
               {quote}
             </span>
           ) : null}
-          <span>
-            <MessageText message={message} me={snapshot.me} candidates={candidates} />
-          </span>
+          {message.text !== "" ? (
+            <LanGroupMarkdown
+              text={message.text}
+              mentions={message.mentions}
+              candidates={candidates}
+              myKey={mentionKey({ type: "member", memberId: snapshot.me })}
+            />
+          ) : null}
         </div>
+      ) : null}
+      {message.attachments !== undefined && message.attachments.length > 0 ? (
+        <LanGroupMessageFiles groupId={groupId} attachments={message.attachments} />
       ) : null}
       {card !== null ? <div className="w-full max-w-xl">{card}</div> : null}
     </article>
@@ -231,9 +213,6 @@ export function LanGroupChat({
   const latestId = messages.at(-1)?.id ?? null;
   const lastIsMine = messages.at(-1) !== undefined && isMine(messages.at(-1)!, snapshot);
   const nowMs = Date.parse(`${nowMinute}Z`);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the @ alerts which chat is on screen while this one is mounted
-  useEffect(() => holdViewedChat(groupId), [groupId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches whether the end of the scrolling list is on screen
   useEffect(() => {
@@ -346,6 +325,7 @@ export function LanGroupChat({
       </div>
       <div className="chat-content-lane shrink-0 px-4 pb-4">
         <LanGroupComposer
+          key={groupId}
           groupId={groupId}
           candidates={candidates.filter(
             (candidate) => candidate.key !== mentionKey({ type: "member", memberId: snapshot.me }),

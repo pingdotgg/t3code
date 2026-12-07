@@ -71,8 +71,29 @@ export function applyLanGroupStreamItem(
       return { ...state, snapshot: { ...next, readSeq: Math.max(next.readSeq, event.readSeq) } };
     case "you.removed":
       return { ...state, snapshot: next, removed: true };
+    case "job-request.upserted": {
+      const requests = next.jobRequests ?? [];
+      const sameRequest = (request: (typeof requests)[number]) =>
+        request.jobId === event.request.jobId && request.requestId === event.request.requestId;
+      return {
+        ...state,
+        snapshot: {
+          ...next,
+          jobRequests: requests.some(sameRequest)
+            ? requests.map((request) => (sameRequest(request) ? event.request : request))
+            : [...requests, event.request],
+        },
+      };
+    }
+    case "task-change.upserted":
+      return {
+        ...state,
+        snapshot: { ...next, taskChanges: upsertBy(next.taskChanges ?? [], event.proposal) },
+      };
     case "job.offered":
     case "job.withdrawn":
+    case "job.answered":
+    case "job.message":
     case "resync.required":
       // Jobs are for the machine running the AI; a resync is the client's to handle.
       return { ...state, snapshot: next };

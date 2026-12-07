@@ -1,4 +1,5 @@
 import { LanGroupError, type ProjectId } from "@t3tools/contracts";
+import { resolveAutomaticModelSelection } from "@t3tools/shared/providerDefaults";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -12,19 +13,25 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import { type ChosenModel, chosenModelProblem, withSupportedOptions } from "./modelChoice.ts";
 
 type LanGroupJobLaunchDefaults = Pick<
   ThreadLaunch.ThreadLaunchInput,
   "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
 >;
 
-/** How a new thread starts in a project, the way the project starts new threads, in a worktree. */
+/**
+ * How a new thread starts in a project, the way the project starts new threads, in a worktree.
+ * The model is the one chosen for the job when there is one, else the project's default for new
+ * threads (with its usage fallback), else the one the composer would pick by itself.
+ */
 export class LanGroupAiThreadDefaults extends Context.Service<
   LanGroupAiThreadDefaults,
   {
     readonly forProject: (
       projectId: ProjectId,
       baseBranch: string | null,
+      chosen: ChosenModel | null,
     ) => Effect.Effect<LanGroupJobLaunchDefaults, LanGroupError>;
   }
 >()("t3/lanGroup/ai/threadDefaults/LanGroupAiThreadDefaults") {}
@@ -46,6 +53,7 @@ export const layer = Layer.effect(
     const forProject = Effect.fn("LanGroupAiThreadDefaults.forProject")(function* (
       projectId: ProjectId,
       baseBranch: string | null,
+      chosen: ChosenModel | null,
     ) {
       const project = yield* projects
         .getById(projectId)
@@ -56,34 +64,51 @@ export const layer = Layer.effect(
           code: "not-found",
         });
       }
+      // The AI pushes its branch for review and for whoever goes next: a plain folder, or one
+      // with no remote, would fail later with a message nobody can act on.
+      const cwd = project.value.workspaceRoot;
+      const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.option);
+      if (Option.isNone(remote)) {
+        return yield* new LanGroupError({
+          message: `The project "${project.value.title}" is not a git repository with a remote to push to, so the AI could not start. Pick a project that is a git repository with a remote, in this group's AI settings or in Settings → Personal AI.`,
+          code: "invalid",
+        });
+      }
       const current = yield* settings.getSettings.pipe(
         Effect.mapError(failed("Could not read settings")),
       );
       const defaults = resolveProjectSettings(current, projectId, project.value).settings;
-      const modelSelection = resolveNewThreadModelSelection({
-        defaultSelection: defaults.defaultModelSelection,
-        fallbackSelection: defaults.fallbackModelSelection,
-        providers: yield* providers.getProviders,
-        settings: defaults,
-        projectId,
-        now: DateTime.toEpochMillis(yield* DateTime.now),
-      }).selection;
+      const available = yield* providers.getProviders;
+      let modelSelection = chosen?.selection ?? null;
+      if (chosen !== null) {
+        const problem = chosenModelProblem(chosen, available, defaults, projectId);
+        if (problem !== null)
+          return yield* new LanGroupError({ message: problem, code: "invalid" });
+      } else {
+        modelSelection =
+          resolveNewThreadModelSelection({
+            defaultSelection: defaults.defaultModelSelection,
+            fallbackSelection: defaults.fallbackModelSelection,
+            providers: available,
+            settings: defaults,
+            projectId,
+            now: DateTime.toEpochMillis(yield* DateTime.now),
+          }).selection ?? resolveAutomaticModelSelection(available, defaults, projectId);
+      }
       if (modelSelection === null) {
         return yield* new LanGroupError({
-          message: "The project has no default model for new threads.",
+          message: "No AI provider on this machine is ready to start the task.",
           code: "invalid",
         });
       }
       // A branch from another member's machine is on the remote; the default branch starts fresh.
-      const cwd = project.value.workspaceRoot;
       const baseRef =
         baseBranch ??
-        (yield* git.resolvePrimaryRemoteName(cwd).pipe(
-          Effect.flatMap((remote) => git.resolveDefaultBranchName(cwd, remote)),
-          Effect.orElseSucceed(() => null),
-        ));
+        (yield* git
+          .resolveDefaultBranchName(cwd, remote.value)
+          .pipe(Effect.orElseSucceed(() => null)));
       return {
-        modelSelection,
+        modelSelection: withSupportedOptions(modelSelection, available),
         runtimeMode: defaults.defaultRuntimeMode,
         interactionMode: "default",
         workspaceStrategy:

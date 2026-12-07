@@ -1,15 +1,24 @@
 import type { BoardColumn } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { FolderGit2Icon, SquareKanbanIcon } from "lucide-react";
+import { FolderGit2Icon, PlusIcon, SquareKanbanIcon } from "lucide-react";
+import { useState } from "react";
 
 import { BOARD_COLUMN_ORDER } from "../../components/board/board.logic";
+import { Button } from "../../components/ui/button";
 import {
   BOARD_COLUMN_DOT,
   useBoardColumnLabels,
 } from "../../components/board/useBoardColumnLabels";
 import { cn } from "../../lib/utils";
 import type { LanGroupBoardTabProps } from "../slots";
-import { indexTasks, sharedRequirement, taskNumbers, tasksByColumn } from "./lanGroupBoard.logic";
+import {
+  indexTasks,
+  isRemoved,
+  sharedRequirement,
+  taskNumbers,
+  tasksByColumn,
+} from "./lanGroupBoard.logic";
+import { LanGroupNewTaskDialog } from "./LanGroupNewTaskDialog";
 import { LanGroupTaskCard } from "./LanGroupTaskCard";
 import { LanGroupTaskDetail } from "./LanGroupTaskDetail";
 
@@ -25,13 +34,16 @@ export function LanGroupBoardTab({
 }: LanGroupBoardTabProps) {
   const gt = useGT();
   const columnLabels = useBoardColumnLabels();
+  const [creating, setCreating] = useState(false);
   const snapshot = view.snapshot;
   if (snapshot === null) {
     return <p className="p-4 text-xs text-muted-foreground">{gt("Loading the group board…")}</p>;
   }
-  const { tasks, members, me } = snapshot;
-  const byId = indexTasks(tasks);
-  const numbers = taskNumbers(tasks);
+  const { members, me } = snapshot;
+  // A removed task leaves the board; numbers stay as they were when it was on it.
+  const tasks = snapshot.tasks.filter((task) => !isRemoved(task));
+  const byId = indexTasks(snapshot.tasks);
+  const numbers = taskNumbers(snapshot.tasks);
   const columns = tasksByColumn(tasks);
   const requirement = sharedRequirement(tasks);
   const projectLabel = snapshot.group.groupAi.projectLabel;
@@ -68,6 +80,10 @@ export function LanGroupBoardTab({
           <span className="text-xs text-muted-foreground tabular-nums">
             {gt("{done} / {total} done", { done: columns.done.length, total: tasks.length })}
           </span>
+          <Button size="xs" variant="outline" onClick={() => setCreating(true)}>
+            <PlusIcon />
+            {gt("New task", { $context: "button, adds a task to the group board" })}
+          </Button>
         </div>
       </header>
 
@@ -118,10 +134,18 @@ export function LanGroupBoardTab({
             groupId={groupId}
             task={selected}
             context={{ byId, numbers, members, me }}
-            messages={snapshot.messages}
+            snapshot={snapshot}
             onSelectTask={onSelectTask}
           />
         </div>
+      ) : null}
+      {creating ? (
+        <LanGroupNewTaskDialog
+          groupId={groupId}
+          snapshot={snapshot}
+          onClose={() => setCreating(false)}
+          onCreated={onSelectTask}
+        />
       ) : null}
     </div>
   );

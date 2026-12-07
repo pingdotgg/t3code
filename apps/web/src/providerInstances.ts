@@ -17,6 +17,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveAutomaticModelSelection } from "@t3tools/shared/providerDefaults";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -279,18 +280,11 @@ export function resolveDefaultProviderModelSelection(
   return model ? { instanceId, model } : null;
 }
 
+/** Matches resolveComposerProviderSelection: the first driver group wins before any other. */
 export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
-  // Matches resolveComposerProviderSelection: the first driver group wins before any other.
-  const entry =
-    resolveSelectableProviderInstanceEntry(
-      entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
-      undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
-  return entry && model ? { instanceId: entry.instanceId, model } : null;
+  return resolveAutomaticModelSelection(providers, settings, projectId);
 }

@@ -3,16 +3,28 @@ import type {
   LanGroupId,
   LanGroupMember,
   LanGroupMemberId,
+  LanGroupPersonalAiGroupSettings,
+  LanGroupPersonalAiSettings,
   LanGroupSnapshot,
   ProjectId,
 } from "@t3tools/contracts";
-import { BotIcon, CheckIcon, CopyIcon, LinkIcon, LogOutIcon, UsersIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import {
+  BellIcon,
+  BotIcon,
+  CheckIcon,
+  CopyIcon,
+  LinkIcon,
+  LogOutIcon,
+  UserRoundCogIcon,
+  UsersIcon,
+} from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
+import { Switch } from "../../components/ui/switch";
 import {
   Select,
   SelectItem,
@@ -26,12 +38,26 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { sendLanGroupCommand } from "../client/hooks";
+import {
+  AiModelChoice,
+  EffectiveNote,
+  modelSelectionLabel,
+  useLocalAiModels,
+} from "../ai/AiModelChoice";
+import {
+  createSettingsSaver,
+  effectiveAiModel,
+  effectiveAiProject,
+  groupAiSettings,
+  withGroupAiSettings,
+} from "../ai/personalAi.logic";
+import { getLanGroupClient, sendLanGroupCommand, usePersonalAiState } from "../client/hooks";
 import { toastLanGroupFailure } from "./feedback";
 import { useGroupAis } from "./LanGroupMembersPanel";
 import type { LanGroupSurface } from "./LanGroupView";
 import { MemberMark, PresenceLabel } from "./memberBits";
-import { memberName } from "./names";
+import { useMentionsOnly } from "./mentionsOnly";
+import { memberAiName, memberName } from "./names";
 
 const sameMembers = (a: ReadonlyArray<LanGroupMemberId>, b: ReadonlyArray<LanGroupMemberId>) =>
   a.length === b.length && a.every((id) => b.includes(id));
@@ -46,7 +72,7 @@ function Section({
   readonly children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-2.5">
+    <section aria-label={title} className="flex flex-col gap-2.5">
       <h2 className="flex items-center gap-2 px-4 text-base font-semibold [&_svg]:size-4 [&_svg]:text-muted-foreground">
         {icon}
         {title}
@@ -77,6 +103,77 @@ function Row({
         ) : null}
       </div>
       {control ? <div className="flex min-w-0 shrink-0 items-center gap-2">{control}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * A member list on the group. Ticks show at once and reach the host one at a time, in the order
+ * ticked, each building on the one before, so the host ends on the last list.
+ */
+function useMemberListUpdate(
+  groupId: LanGroupId,
+  confirmed: ReadonlyArray<LanGroupMemberId>,
+  command: (
+    next: ReadonlyArray<LanGroupMemberId>,
+  ) => Extract<LanGroupCommand, { type: "group.update" }>,
+) {
+  const gt = useGT();
+  const [pending, setPending] = useState<ReadonlyArray<LanGroupMemberId> | null>(null);
+  const sendQueue = useRef<Promise<unknown>>(Promise.resolve());
+  if (pending !== null && sameMembers(pending, confirmed)) setPending(null);
+  const current = pending ?? confirmed;
+  const toggle = (memberId: LanGroupMemberId, checked: boolean) => {
+    const next = checked
+      ? [...current.filter((id) => id !== memberId), memberId]
+      : current.filter((id) => id !== memberId);
+    setPending(next);
+    sendQueue.current = sendQueue.current.then(() =>
+      sendLanGroupCommand(groupId, command(next)).catch((error: unknown) => {
+        setPending(null);
+        toastLanGroupFailure(gt("Could not change the group settings"), error);
+      }),
+    );
+  };
+  return [current, toggle] as const;
+}
+
+/** Members other than `except` who joined from T3 Code, so they can have an AI that hands out work. */
+function desktopMembers(snapshot: LanGroupSnapshot, except: LanGroupMemberId) {
+  return snapshot.members.filter(
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- how the member joined, not an RPC client
+    (member) => member.id !== except && member.client === "desktop",
+  );
+}
+
+function MemberChecks({
+  members,
+  checked,
+  label,
+  empty,
+  onToggle,
+}: {
+  readonly members: ReadonlyArray<LanGroupMember>;
+  readonly checked: ReadonlyArray<LanGroupMemberId>;
+  readonly label: (member: LanGroupMember) => string;
+  readonly empty: ReactNode;
+  readonly onToggle: (memberId: LanGroupMemberId, checked: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-2 px-4 pb-3">
+      {members.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{empty}</p>
+      ) : (
+        members.map((member) => (
+          <label key={member.id} className="flex cursor-pointer items-center gap-2 text-sm">
+            <Checkbox
+              checked={checked.includes(member.id)}
+              onCheckedChange={(next) => onToggle(member.id, next)}
+            />
+            {label(member)}
+          </label>
+        ))
+      )}
     </div>
   );
 }
@@ -266,32 +363,16 @@ function GroupAiRows({
   const isOwner = snapshot.me === snapshot.group.ownerMemberId;
   const ownerName = memberName(snapshot.members, snapshot.group.ownerMemberId);
   const { projectLabel } = snapshot.group.groupAi;
-  // Ticks not yet back from the host, so a quick second tick builds on the first.
-  const [pending, setPending] = useState<ReadonlyArray<LanGroupMemberId> | null>(null);
-  const sendQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const confirmed = snapshot.group.groupAi.directCommanders;
-  if (pending !== null && sameMembers(pending, confirmed)) setPending(null);
-  const directCommanders = pending ?? confirmed;
+  const [directCommanders, toggle] = useMemberListUpdate(
+    groupId,
+    snapshot.group.groupAi.directCommanders,
+    (next) => ({ type: "group.update", directCommanders: next }),
+  );
   const others = snapshot.members.filter((member) => member.id !== snapshot.group.ownerMemberId);
   const commanders = [
     ownerName,
     ...others.filter((member) => directCommanders.includes(member.id)).map((member) => member.name),
   ];
-  const toggle = (member: LanGroupMember, checked: boolean) => {
-    const next = checked
-      ? [...directCommanders.filter((id) => id !== member.id), member.id]
-      : directCommanders.filter((id) => id !== member.id);
-    setPending(next);
-    // One at a time, in the order ticked, so the host ends on the last list.
-    sendQueue.current = sendQueue.current.then(() =>
-      sendLanGroupCommand(groupId, { type: "group.update", directCommanders: next }).catch(
-        (error: unknown) => {
-          setPending(null);
-          toastLanGroupFailure(gt("Could not change the group settings"), error);
-        },
-      ),
-    );
-  };
   return (
     <>
       <Row
@@ -320,25 +401,280 @@ function GroupAiRows({
         control={isOwner ? null : <span className="text-sm">{commanders.join(", ")}</span>}
       />
       {isOwner ? (
-        <div className="flex flex-wrap gap-x-5 gap-y-2 px-4 pb-3">
-          {others.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              <T>No one else has joined yet.</T>
-            </p>
-          ) : (
-            others.map((member) => (
-              <label key={member.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                <Checkbox
-                  checked={directCommanders.includes(member.id)}
-                  onCheckedChange={(checked) => toggle(member, checked)}
-                />
-                {member.name}
-              </label>
-            ))
-          )}
-        </div>
+        <MemberChecks
+          members={others}
+          checked={directCommanders}
+          label={(member) => member.name}
+          empty={<T>No one else has joined yet.</T>}
+          onToggle={toggle}
+        />
+      ) : null}
+      {isOwner && surface === "app" ? (
+        <GroupAiWorkRows groupId={groupId} snapshot={snapshot} />
       ) : null}
     </>
+  );
+}
+
+/** The owner's choices for the group AI: its model, and whose AI may hand it work. */
+function GroupAiWorkRows({
+  groupId,
+  snapshot,
+}: {
+  groupId: LanGroupId;
+  snapshot: LanGroupSnapshot;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const update = useGroupUpdate(groupId);
+  const { groupAi } = snapshot.group;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // Found by name, as ProjectPicker does: the group only carries the project's name.
+  const projectId =
+    useProjects().find(
+      (project) =>
+        project.environmentId === primaryEnvironmentId && project.title === groupAi.projectLabel,
+    )?.id ?? null;
+  const { entries, projectDefault } = useLocalAiModels(projectId);
+  const model = groupAi.modelSelection ?? null;
+  const [trusted, toggleTrusted] = useMemberListUpdate(
+    groupId,
+    groupAi.trustedDispatchers ?? [],
+    (next) => ({ type: "group.update", groupAiTrustedDispatchers: next }),
+  );
+  return (
+    <>
+      <Row
+        title={gt("Model", { $context: "the model and reasoning effort the group AI uses" })}
+        description={
+          model === null && projectDefault !== null ? (
+            <EffectiveNote
+              value={modelSelectionLabel(entries, projectDefault, resolve)}
+              source="project"
+            />
+          ) : (
+            gt("The model and reasoning effort the group AI works with, from your computer.")
+          )
+        }
+        control={
+          <AiModelChoice
+            projectId={projectId}
+            value={model}
+            defaultLabel={gt("Project default", { $context: "model choice" })}
+            ariaLabel={gt("Group AI model")}
+            resetLabel={gt("Use the project's default model")}
+            onChange={(next) => void update({ type: "group.update", groupAiModel: next })}
+          />
+        }
+      />
+      <Row
+        title={gt("Whose AI can hand the group AI work")}
+        description={gt(
+          "Tasks from these members' AIs start right away. Tasks from other AIs wait for your approval.",
+        )}
+      />
+      <MemberChecks
+        members={desktopMembers(snapshot, snapshot.group.ownerMemberId)}
+        checked={trusted}
+        label={(member) => memberAiName(member.name, resolve)}
+        empty={<T>No one with an AI has joined yet.</T>}
+        onToggle={toggleTrusted}
+      />
+      <Row
+        title={gt("The person who asked can approve for you")}
+        description={gt(
+          "When the group AI needs a command approved or a question answered, the person whose task it is can reply too.",
+        )}
+        control={
+          <Switch
+            aria-label={gt("The person who asked can approve the group AI's requests")}
+            checked={groupAi.requesterMayApprove ?? true}
+            onCheckedChange={(checked) =>
+              void update({ type: "group.update", groupAiRequesterMayApprove: checked })
+            }
+          />
+        }
+      />
+    </>
+  );
+}
+
+const DEFAULT_CHOICE = "default";
+
+/** 我的 AI 在这个群: what my AI uses here, each value this group's own or my default. */
+function MyAiRows({
+  groupId,
+  snapshot,
+  settings,
+}: {
+  groupId: LanGroupId;
+  snapshot: LanGroupSnapshot;
+  settings: LanGroupPersonalAiSettings;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const [saver] = useState(() =>
+    createSettingsSaver((next: LanGroupPersonalAiSettings) =>
+      getLanGroupClient().updatePersonalAi(next),
+    ),
+  );
+  const save = (
+    change: (
+      current: LanGroupPersonalAiGroupSettings,
+    ) => Partial<Omit<LanGroupPersonalAiGroupSettings, "groupId">>,
+  ) =>
+    void saver(
+      settings,
+      (current) => withGroupAiSettings(current, groupId, change(groupAiSettings(current, groupId))),
+      (error) => toastLanGroupFailure(gt("Could not save your AI's settings"), error),
+    );
+  const group = groupAiSettings(settings, groupId);
+  const project = effectiveAiProject(settings, groupId);
+  const model = effectiveAiModel(settings, groupId);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projects = useProjects().filter(
+    (candidate) =>
+      candidate.environmentId === primaryEnvironmentId &&
+      candidate.isScratch !== true &&
+      ((candidate.archivedAt ?? null) === null || candidate.id === group.projectId),
+  );
+  const titles = new Map(projects.map((candidate) => [candidate.id as string, candidate.title]));
+  const { entries, projectDefault } = useLocalAiModels(project.projectId);
+  const shownModel = model.selection ?? projectDefault;
+  const useDefault = gt("Use default", { $context: "follow my AI's default setting" });
+  return (
+    <>
+      <Row
+        title={gt("Project", { $context: "the project my AI works in" })}
+        description={
+          project.projectId === null || project.source === null ? (
+            gt("No project yet. Tasks for your AI wait until one is set.")
+          ) : (
+            <EffectiveNote
+              value={titles.get(project.projectId) ?? gt("A project not on this computer")}
+              source={project.source}
+            />
+          )
+        }
+        control={
+          <Select
+            value={group.projectId ?? DEFAULT_CHOICE}
+            onValueChange={(value) =>
+              save(() => ({
+                projectId: value === null || value === DEFAULT_CHOICE ? null : (value as ProjectId),
+              }))
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              className="min-w-48"
+              aria-label={gt("Project for my AI in this group")}
+            >
+              <SelectValue>
+                {(value: string | null) =>
+                  value === null || value === DEFAULT_CHOICE
+                    ? useDefault
+                    : (titles.get(value) ?? gt("A project not on this computer"))
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value={DEFAULT_CHOICE}>{useDefault}</SelectItem>
+              {projects.map((candidate) => (
+                <SelectItem key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <Row
+        title={gt("Model", { $context: "the model and reasoning effort my AI uses" })}
+        description={
+          shownModel === null ? undefined : (
+            <EffectiveNote
+              value={modelSelectionLabel(entries, shownModel, resolve)}
+              source={model.source}
+            />
+          )
+        }
+        control={
+          <AiModelChoice
+            projectId={project.projectId}
+            value={group.modelSelection}
+            defaultLabel={useDefault}
+            ariaLabel={gt("Model for my AI in this group")}
+            resetLabel={gt("Use my AI's default model")}
+            onChange={(next) => save(() => ({ modelSelection: next }))}
+          />
+        }
+      />
+      <Row
+        title={gt("The person who asked can approve for me")}
+        description={gt(
+          "When my AI needs a command approved or a question answered for someone's task, that person can reply too.",
+        )}
+        control={
+          <Switch
+            aria-label={gt("The person who asked can approve my AI's requests")}
+            checked={group.requesterMayApprove}
+            onCheckedChange={(checked) => save(() => ({ requesterMayApprove: checked }))}
+          />
+        }
+      />
+      <Row
+        title={gt("Whose AI can hand my AI work")}
+        description={gt(
+          "Tasks from these members' AIs start right away. Tasks from other AIs wait for my yes or no.",
+        )}
+      />
+      <MemberChecks
+        members={desktopMembers(snapshot, snapshot.me)}
+        checked={group.trustedDispatchers}
+        label={(member) => memberAiName(member.name, resolve)}
+        empty={<T>No one with an AI has joined yet.</T>}
+        onToggle={(memberId, checked) =>
+          save((current) => ({
+            trustedDispatchers: checked
+              ? [...current.trustedDispatchers.filter((id) => id !== memberId), memberId]
+              : current.trustedDispatchers.filter((id) => id !== memberId),
+          }))
+        }
+      />
+    </>
+  );
+}
+
+/** Only in this computer's app, while my AI is offered to groups. */
+function MyAiSection({ groupId, snapshot }: { groupId: LanGroupId; snapshot: LanGroupSnapshot }) {
+  const gt = useGT();
+  const state = usePersonalAiState();
+  if (state === null || !state.settings.enabled) return null;
+  return (
+    <Section title={gt("My AI in this group")} icon={<UserRoundCogIcon />}>
+      <MyAiRows groupId={groupId} snapshot={snapshot} settings={state.settings} />
+    </Section>
+  );
+}
+
+function AlertRow({ groupId }: { groupId: LanGroupId }) {
+  const gt = useGT();
+  const [mentionsOnly, setMentionsOnly] = useMentionsOnly(groupId);
+  return (
+    <Row
+      title={gt("Only alert me when I'm @-mentioned")}
+      description={gt(
+        "Other new messages from this group still count as unread. Saved on this computer.",
+      )}
+      control={
+        <Switch
+          aria-label={gt("Only alert me when I'm @-mentioned")}
+          checked={mentionsOnly}
+          onCheckedChange={setMentionsOnly}
+        />
+      }
+    />
   );
 }
 
@@ -373,6 +709,13 @@ export function LanGroupSettingsTab({
         </Section>
         <Section title={gt("Group AI")} icon={<BotIcon />}>
           <GroupAiRows groupId={groupId} snapshot={snapshot} surface={surface} />
+        </Section>
+        {surface === "app" ? <MyAiSection groupId={groupId} snapshot={snapshot} /> : null}
+        <Section
+          title={gt("Alerts", { $context: "settings for new message alerts" })}
+          icon={<BellIcon />}
+        >
+          <AlertRow groupId={groupId} />
         </Section>
         {!isOwner && surface === "app" && onLeave ? (
           <div>

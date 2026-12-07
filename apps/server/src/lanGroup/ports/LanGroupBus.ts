@@ -1,4 +1,7 @@
 import type {
+  LanGroupAttachment,
+  LanGroupAttachmentId,
+  LanGroupMentionSpan,
   LanGroupActor,
   LanGroupError,
   LanGroupEvent,
@@ -26,6 +29,14 @@ export interface LanGroupPostMessageInput {
   readonly mentions?: ReadonlyArray<LanGroupMention>;
   readonly replyTo?: LanGroupMessageId | null;
   readonly card?: LanGroupMessageCard | null;
+  readonly attachments?: ReadonlyArray<LanGroupAttachment>;
+  readonly mentionSpans?: ReadonlyArray<LanGroupMentionSpan>;
+}
+
+/** A stored file and its bytes. */
+export interface LanGroupAttachmentData {
+  readonly attachment: LanGroupAttachment;
+  readonly data: Uint8Array;
 }
 
 export class LanGroupBus extends Context.Service<
@@ -61,5 +72,18 @@ export class LanGroupBus extends Context.Service<
       groupId: LanGroupId,
       card: LanGroupMessageCard,
     ) => Effect.Effect<LanGroupMessage | null, LanGroupError>;
+    readonly getMessage: (
+      groupId: LanGroupId,
+      messageId: LanGroupMessageId,
+    ) => Effect.Effect<LanGroupMessage | null, LanGroupError>;
+    /** All the group's messages up to `uptoSeq`, oldest first (the group AI reads its history). */
+    readonly readMessages: (
+      groupId: LanGroupId,
+      uptoSeq: number,
+    ) => Effect.Effect<ReadonlyArray<LanGroupMessage>, LanGroupError>;
+    readonly readAttachment: (
+      groupId: LanGroupId,
+      attachmentId: LanGroupAttachmentId,
+    ) => Effect.Effect<LanGroupAttachmentData, LanGroupError>;
   }
 >()("t3/lanGroup/ports/LanGroupBus") {}

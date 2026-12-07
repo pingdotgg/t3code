@@ -21,8 +21,14 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
-import { LanGroupAiChat, LanGroupJobs } from "../ports/LanGroupAi.ts";
+import {
+  LanGroupAiChat,
+  LanGroupJobRequests,
+  LanGroupJobs,
+  LanGroupTaskChanges,
+} from "../ports/LanGroupAi.ts";
 import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
+import { safeFileName, storedMimeType } from "./attachmentFiles.ts";
 import { LanGroupHostStore, type MemberState } from "./HostStore.ts";
 
 const forbidden = (message: string) => new LanGroupError({ message, code: "forbidden" });
@@ -40,7 +46,8 @@ type Rule =
   | "the review's person"
   | "a desktop member, about its own AI"
   | "the machine running the job's AI"
-  | "a machine whose AI has work in progress";
+  | "a desktop member, about its own task"
+  | "a member for chat files; for screenshots a machine whose AI has work in progress";
 
 /**
  * Who may send each command (design section 6). `member.remove` naming yourself is leaving the
@@ -60,7 +67,20 @@ const PERMISSIONS: { readonly [Type in LanGroupCommandType]: Rule } = {
   "ai.presence": "a desktop member, about its own AI",
   "job.decide": "the machine running the job's AI",
   "job.report": "the machine running the job's AI",
-  "attachment.upload": "a machine whose AI has work in progress",
+  "job-request.upsert": "the machine running the job's AI",
+  "job.delegate": "the machine running the job's AI",
+  "task-change.propose": "the machine running the job's AI",
+  // The board and the request store check who may act on the task or request itself.
+  "task.create": "any member",
+  "task.assignToMyAi": "a desktop member, about its own task",
+  "task.retry": "any member",
+  "task.remove": "any member",
+  "task.update": "any member",
+  "task.delete": "any member",
+  "task-change.answer": "any member",
+  "job-request.answer": "any member",
+  "attachment.upload":
+    "a member for chat files; for screenshots a machine whose AI has work in progress",
 };
 
 // Commands whose writes are all this line's run in one transaction with their request id, so a
@@ -112,6 +132,8 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
   const store = yield* LanGroupHostStore;
   const board = yield* LanGroupBoard;
   const jobs = yield* LanGroupJobs;
+  const jobRequests = yield* LanGroupJobRequests;
+  const taskChanges = yield* LanGroupTaskChanges;
   const aiChat = yield* LanGroupAiChat;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -212,12 +234,24 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
         if (caller.client !== "desktop") return yield* forbidden("A browser runs no AI.");
         return;
       case "the machine running the job's AI":
-        if (command.type === "job.decide") return yield* requireAiRunner(caller, command.jobId);
-        if (command.type === "job.report") {
-          return yield* requireAiRunner(caller, command.report.jobId);
+        switch (command.type) {
+          case "job.decide":
+            return yield* requireAiRunner(caller, command.jobId);
+          case "job.report":
+            return yield* requireAiRunner(caller, command.report.jobId);
+          case "job-request.upsert":
+            return yield* requireAiRunner(caller, command.request.jobId);
+          case "job.delegate":
+          case "task-change.propose":
+            return yield* requireAiRunner(caller, command.parentJobId);
         }
         return;
-      case "a machine whose AI has work in progress":
+      case "a desktop member, about its own task":
+        if (caller.client !== "desktop") return yield* forbidden("A browser runs no AI.");
+        if (command.type !== "task.assignToMyAi") return;
+        return yield* requireAssignee(caller, command.taskId, "work");
+      case "a member for chat files; for screenshots a machine whose AI has work in progress":
+        if (command.type === "attachment.upload" && command.purpose === "message") return;
         return yield* requireWorkInProgress(caller);
     }
   });
@@ -254,30 +288,81 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
         if (command.replyTo !== null && !(yield* store.messageExists(groupId, command.replyTo))) {
           return yield* invalid("The message this replies to is not in the group.");
         }
+        const attachmentIds = command.attachmentIds ?? [];
+        if (command.text === "" && attachmentIds.length === 0) {
+          return yield* invalid("A message needs some text or a file.");
+        }
+        if (new Set(attachmentIds).size !== attachmentIds.length) {
+          return yield* invalid("The same file is attached twice.");
+        }
+        // Checked and bound in this command's transaction, so a file goes out with one message.
+        const attachments = yield* store.stagedAttachments(groupId, memberId, attachmentIds);
+        const mentioned = new Set(mentions.map(mentionKey));
+        const mentionSpans = (command.mentionSpans ?? []).filter(
+          (span) =>
+            span.start < span.end &&
+            span.end <= command.text.length &&
+            mentioned.has(mentionKey(span.mention)),
+        );
         const message = yield* store.bus.postMessage(groupId, {
           author: { type: "member", memberId },
           text: command.text,
           mentions,
           replyTo: command.replyTo,
+          attachments,
+          mentionSpans,
         });
+        yield* store.bindAttachments(groupId, message.id, attachmentIds);
         // Only people's messages reach the AI, so AI messages never wake an AI.
         return {
           result: { messageId: message.id },
-          followUp: aiChat.onHumanMessage(groupId, message),
+          followUp: Effect.andThen(
+            aiChat.onHumanMessage(groupId, message, command.workPlan),
+            jobRequests.onHumanMessage(groupId, message),
+          ),
         };
       }
       case "read.mark":
         yield* store.markRead(groupId, memberId, command.seq);
         return { result: {} };
+      case "task.create": {
+        const attachmentIds = command.attachmentIds ?? [];
+        if (new Set(attachmentIds).size !== attachmentIds.length) {
+          return yield* invalid("The same file is attached twice.");
+        }
+        // Like a message: only the caller's own files waiting to be sent, then bound to the task.
+        yield* store.stagedAttachments(groupId, memberId, attachmentIds);
+        const result = yield* board.handleCommand({ groupId, memberId, isOwner }, command);
+        const taskId = result.taskIds?.[0];
+        if (taskId !== undefined) yield* store.bindAttachments(groupId, taskId, attachmentIds);
+        return { result };
+      }
       case "draft.confirm":
       case "draft.discard":
       case "task.complete":
       case "review.pass":
       case "review.return":
+      case "task.assignToMyAi":
+      case "task.retry":
+      case "task.remove":
+      case "job.delegate":
         return { result: yield* board.handleCommand({ groupId, memberId, isOwner }, command) };
+      case "job-request.upsert":
+      case "job-request.answer":
+        return { result: yield* jobRequests.handleCommand({ groupId, memberId }, command) };
+      case "task.update":
+      case "task.delete":
+      case "task-change.propose":
+      case "task-change.answer":
+        return {
+          result: yield* taskChanges.handleCommand({ groupId, memberId, isOwner }, command),
+        };
       case "group.update": {
         if (command.directCommanders !== undefined) {
           yield* requireMembers(groupId, command.directCommanders);
+        }
+        if (command.groupAiTrustedDispatchers !== undefined) {
+          yield* requireMembers(groupId, command.groupAiTrustedDispatchers);
         }
         const projectId = command.groupAiProjectId;
         // Members see the project's name; its id stays on the host.
@@ -309,6 +394,15 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
           ...(command.directCommanders === undefined
             ? {}
             : { directCommanders: command.directCommanders }),
+          groupAi: {
+            ...(command.groupAiModel === undefined ? {} : { modelSelection: command.groupAiModel }),
+            ...(command.groupAiTrustedDispatchers === undefined
+              ? {}
+              : { trustedDispatchers: command.groupAiTrustedDispatchers }),
+            ...(command.groupAiRequesterMayApprove === undefined
+              ? {}
+              : { requesterMayApprove: command.groupAiRequesterMayApprove }),
+          },
         });
         return { result: {} };
       }
@@ -339,12 +433,16 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
         const data = Base64.decode(command.base64);
         if (Result.isFailure(data)) return yield* invalid("The attachment is not valid base64.");
         if (data.success.byteLength > LAN_GROUP_ATTACHMENT_MAX_BYTES) {
-          return yield* invalid("The attachment is too large.");
+          return yield* invalid(
+            `The file is larger than ${LAN_GROUP_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MiB.`,
+          );
         }
+        // The type comes from the bytes, so a file named .png that is not one never shows inline.
         const attachmentId = yield* store.putAttachment(groupId, memberId, {
-          name: command.name,
-          mimeType: command.mimeType,
+          name: safeFileName(command.name),
+          mimeType: storedMimeType(command.mimeType, data.success),
           data: data.success,
+          purpose: command.purpose ?? "screenshot",
         });
         return { result: { attachmentId } };
       }
@@ -404,6 +502,8 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
   const snapshot = Effect.fn("LanGroupHost.snapshot")(function* (caller: MemberState) {
     const view = yield* store.view(caller.groupId, caller.memberId);
     const { tasks, drafts } = yield* board.snapshot(caller.groupId);
+    const jobRequestList = yield* jobRequests.list(caller.groupId);
+    const taskChangeList = yield* taskChanges.list(caller.groupId);
     return {
       group: view.group,
       me: caller.memberId,
@@ -411,6 +511,8 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
       messages: view.messages,
       tasks,
       drafts,
+      jobRequests: jobRequestList,
+      taskChanges: taskChangeList,
       lastSeq: view.lastSeq,
       readSeq: view.readSeq,
       inviteUrl: caller.role === "owner" ? yield* inviteUrl(caller.groupId) : null,

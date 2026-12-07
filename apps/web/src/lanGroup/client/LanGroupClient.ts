@@ -5,6 +5,7 @@ import type {
   LanGroupId,
   LanGroupJoinInput,
   LanGroupListResult,
+  LanGroupPersonalAiAnswerInput,
   LanGroupPersonalAiDecideInput,
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
@@ -31,7 +32,12 @@ export interface LanGroupClient {
     onItem: (item: LanGroupStreamItem) => void,
     onError?: (error: unknown) => void,
   ): Unsubscribe;
-  command(groupId: LanGroupId, command: LanGroupCommand): Promise<LanGroupCommandResult>;
+  /** `requestId`: the id of an earlier try, so a retry is not done twice; a new one by default. */
+  command(
+    groupId: LanGroupId,
+    command: LanGroupCommand,
+    requestId?: string,
+  ): Promise<LanGroupCommandResult>;
   create(input: LanGroupCreateInput): Promise<LanGroupRef>;
   join(input: LanGroupJoinInput): Promise<LanGroupRef>;
   leave(groupId: LanGroupId): Promise<void>;
@@ -42,6 +48,10 @@ export interface LanGroupClient {
   ): Unsubscribe;
   updatePersonalAi(settings: LanGroupPersonalAiSettings): Promise<LanGroupPersonalAiState>;
   decidePersonalAi(input: LanGroupPersonalAiDecideInput): Promise<void>;
+  /** The AI's owner settles what their own AI waits on, on this machine. */
+  answerPersonalAi(input: LanGroupPersonalAiAnswerInput): Promise<void>;
+  /** Only the fake client: where a file uploaded to it is shown from; null for any other file. */
+  fileUrl?(attachmentId: string): string | null;
 }
 
 /** An id for one command; the host answers a repeated id with the first result. */

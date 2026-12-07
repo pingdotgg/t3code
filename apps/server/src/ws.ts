@@ -2481,6 +2481,7 @@ export const layerWsRpc = (
         [WS_METHODS.lanGroupPersonalAiSubscribe]: (_input) => lanGroupPersonalAi.subscribe(),
         [WS_METHODS.lanGroupPersonalAiUpdate]: (input) => lanGroupPersonalAi.update(input),
         [WS_METHODS.lanGroupPersonalAiDecide]: (input) => lanGroupPersonalAi.decide(input),
+        [WS_METHODS.lanGroupPersonalAiAnswer]: (input) => lanGroupPersonalAi.answer(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>

@@ -5,17 +5,21 @@ import type {
   LanGroupError,
   LanGroupEvent,
   LanGroupId,
+  LanGroupJobRequest,
   LanGroupMemberId,
   LanGroupMessage,
   LanGroupPersonalAiDecideInput,
+  LanGroupPersonalAiAnswerInput,
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
+  LanGroupTaskChangeProposal,
+  LanGroupWorkPlan,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
-/** The AI line (`../ai/`) implements these three services. */
+/** The AI line (`../ai/`) implements these services. */
 
 export type LanGroupJobCommand = Extract<
   LanGroupCommand,
@@ -24,8 +28,71 @@ export type LanGroupJobCommand = Extract<
 
 export type LanGroupJobEvent = Extract<
   LanGroupEvent,
-  { readonly type: "job.offered" | "job.withdrawn" }
+  { readonly type: "job.offered" | "job.withdrawn" | "job.answered" | "job.message" }
 >;
+
+/** Events only for the machine running a job's AI; the host and member links pass them on. */
+export const isLanGroupJobEvent = (event: LanGroupEvent): event is LanGroupJobEvent =>
+  event.type === "job.offered" ||
+  event.type === "job.withdrawn" ||
+  event.type === "job.answered" ||
+  event.type === "job.message";
+
+export type LanGroupJobRequestCommand = Extract<
+  LanGroupCommand,
+  { readonly type: "job-request.upsert" | "job-request.answer" }
+>;
+
+/**
+ * What an AI at work waits on a person for, mirrored into the group (`../ai/requests.ts`).
+ * Host: keeps the requests, checks who may settle them, passes answers to the AI's machine, and
+ * passes replies to a task's progress card into its thread.
+ */
+export class LanGroupJobRequests extends Context.Service<
+  LanGroupJobRequests,
+  {
+    readonly handleCommand: (
+      caller: { readonly groupId: LanGroupId; readonly memberId: LanGroupMemberId },
+      command: LanGroupJobRequestCommand,
+    ) => Effect.Effect<LanGroupCommandResult, LanGroupError>;
+    /** Pending and recently settled requests, for the snapshot. */
+    readonly list: (
+      groupId: LanGroupId,
+    ) => Effect.Effect<ReadonlyArray<LanGroupJobRequest>, LanGroupError>;
+    /** Host: a person's message was posted; a reply to a progress card goes to that thread. */
+    readonly onHumanMessage: (groupId: LanGroupId, message: LanGroupMessage) => Effect.Effect<void>;
+  }
+>()("t3/lanGroup/ports/LanGroupAi/LanGroupJobRequests") {}
+
+export type LanGroupTaskChangeCommand = Extract<
+  LanGroupCommand,
+  {
+    readonly type: "task.update" | "task.delete" | "task-change.propose" | "task-change.answer";
+  }
+>;
+
+/**
+ * Host: people change and delete tasks, and AIs at work propose such changes for a person to
+ * agree to (`../ai/taskChanges.ts`). Either way the board's rules apply as that person, and an
+ * offer the change makes stale is withdrawn from the AI's machine.
+ */
+export class LanGroupTaskChanges extends Context.Service<
+  LanGroupTaskChanges,
+  {
+    readonly handleCommand: (
+      caller: {
+        readonly groupId: LanGroupId;
+        readonly memberId: LanGroupMemberId;
+        readonly isOwner: boolean;
+      },
+      command: LanGroupTaskChangeCommand,
+    ) => Effect.Effect<LanGroupCommandResult, LanGroupError>;
+    /** Pending and recently settled proposals, for the snapshot. */
+    readonly list: (
+      groupId: LanGroupId,
+    ) => Effect.Effect<ReadonlyArray<LanGroupTaskChangeProposal>, LanGroupError>;
+  }
+>()("t3/lanGroup/ports/LanGroupAi/LanGroupTaskChanges") {}
 
 export class LanGroupJobs extends Context.Service<
   LanGroupJobs,
@@ -64,7 +131,12 @@ export class LanGroupAiChat extends Context.Service<
      * Host: a person's message was posted. Answers what it asks of the group AI (a reply, or a
      * task draft) and turns "@某人的AI ..." into a task. Never called for AI or system messages.
      */
-    readonly onHumanMessage: (groupId: LanGroupId, message: LanGroupMessage) => Effect.Effect<void>;
+    readonly onHumanMessage: (
+      groupId: LanGroupId,
+      message: LanGroupMessage,
+      /** The work plan the sender confirmed: its steps become the tasks instead. */
+      workPlan?: LanGroupWorkPlan,
+    ) => Effect.Effect<void>;
   }
 >()("t3/lanGroup/ports/LanGroupAi/LanGroupAiChat") {}
 
@@ -77,6 +149,10 @@ export class LanGroupPersonalAi extends Context.Service<
     ) => Effect.Effect<LanGroupPersonalAiState, LanGroupError>;
     readonly decide: (
       input: LanGroupPersonalAiDecideInput,
+    ) => Effect.Effect<LanGroupEmptyResult, LanGroupError>;
+    /** The AI's owner settles one of its jobs' requests here, not through the group. */
+    readonly answer: (
+      input: LanGroupPersonalAiAnswerInput,
     ) => Effect.Effect<LanGroupEmptyResult, LanGroupError>;
     /** Whether this machine offers its AI to groups, for the join request and ai.presence. */
     readonly offered: () => Effect.Effect<boolean>;

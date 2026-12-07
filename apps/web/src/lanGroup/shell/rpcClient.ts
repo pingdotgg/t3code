@@ -70,6 +70,10 @@ const commands = {
     label: "lan-group:personal-ai:decide",
     tag: WS_METHODS.lanGroupPersonalAiDecide,
   }),
+  answerPersonalAi: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "lan-group:personal-ai:answer",
+    tag: WS_METHODS.lanGroupPersonalAiAnswer,
+  }),
 };
 
 /** Runs one command on this app's primary environment; rejects with the server's error. */
@@ -150,12 +154,8 @@ export function createRpcLanGroupClient(): LanGroupClient {
         failed,
       );
     },
-    command: (groupId, command) =>
-      run(commands.command, {
-        groupId,
-        requestId: LanGroupRequestId.make(newLanGroupRequestId()),
-        command,
-      }),
+    command: (groupId, command, requestId = newLanGroupRequestId()) =>
+      run(commands.command, { groupId, requestId: LanGroupRequestId.make(requestId), command }),
     create: (input) => run(commands.create, input),
     join: (input) => run(commands.join, input),
     leave: async (groupId) => {
@@ -170,6 +170,9 @@ export function createRpcLanGroupClient(): LanGroupClient {
     updatePersonalAi: (settings) => run(commands.updatePersonalAi, settings),
     decidePersonalAi: async (input) => {
       await run(commands.decidePersonalAi, input);
+    },
+    answerPersonalAi: async (input) => {
+      await run(commands.answerPersonalAi, input);
     },
   };
 }

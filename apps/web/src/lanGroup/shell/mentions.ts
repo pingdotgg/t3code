@@ -1,4 +1,4 @@
-import type { LanGroupMember, LanGroupMention } from "@t3tools/contracts";
+import type { LanGroupMember, LanGroupMention, LanGroupMentionSpan } from "@t3tools/contracts";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { groupAiName, memberAiName } from "./names";
@@ -150,24 +150,55 @@ export function carryPickedMentions(
 
 const endsWord = (text: string, end: number) => !WORD.test(text[end] ?? "");
 
-/** What the message mentions: each picked target whose `@Label` is still intact, once. */
-export function mentionsToSend(
+/** Ranges of the text an @ does not count in, such as code and links. */
+export type InertRanges = ReadonlyArray<readonly [number, number]>;
+
+/** The picked mentions whose `@Label` is still intact and outside code and links, in order. */
+export function livePickedMentions(
   picked: ReadonlyArray<PickedMention>,
   text: string,
-): LanGroupMention[] {
-  const seen = new Set<string>();
+  inert: InertRanges = [],
+): PickedMention[] {
   return picked
     .filter(
       (entry) =>
-        text.slice(entry.start, entry.end) === `@${entry.label}` && endsWord(text, entry.end),
+        text.slice(entry.start, entry.end) === `@${entry.label}` &&
+        endsWord(text, entry.end) &&
+        !inert.some(([start, end]) => entry.start < end && entry.end > start),
     )
-    .toSorted((a, b) => a.start - b.start)
-    .flatMap(({ mention }) => {
-      const key = mentionKey(mention);
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [mention];
-    });
+    .toSorted((a, b) => a.start - b.start);
+}
+
+/** What the message mentions: each live picked target, once. */
+export function mentionsToSend(
+  picked: ReadonlyArray<PickedMention>,
+  text: string,
+  inert: InertRanges = [],
+): LanGroupMention[] {
+  const seen = new Set<string>();
+  return livePickedMentions(picked, text, inert).flatMap(({ mention }) => {
+    const key = mentionKey(mention);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [mention];
+  });
+}
+
+/**
+ * Where each live mention sits in the text that is sent: `text` with `trimmedStart` characters
+ * taken off its start (UTF-16 offsets).
+ */
+export function mentionSpansToSend(
+  picked: ReadonlyArray<PickedMention>,
+  text: string,
+  inert: InertRanges,
+  trimmedStart: number,
+): LanGroupMentionSpan[] {
+  return livePickedMentions(picked, text, inert).map(({ mention, start, end }) => ({
+    mention,
+    start: start - trimmedStart,
+    end: end - trimmedStart,
+  }));
 }
 
 /** A message's text split around the mentions it carries, for drawing them as chips. */

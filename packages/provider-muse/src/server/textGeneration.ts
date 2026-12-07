@@ -390,6 +390,13 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {
+      // Muse is asked in text only: say so rather than answer as if it saw the images.
+      if ((input.attachments ?? []).some((attachment) => attachment.type === "image")) {
+        return yield* new TextGenerationError({
+          operation: "generateTranscriptionPostProcessing",
+          detail: "Muse Code cannot read images.",
+        });
+      }
       return yield* runMuseJson({
         operation: "generateTranscriptionPostProcessing",
         prompt: input.prompt,

@@ -27,18 +27,22 @@ import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import { sendLanGroupCommand } from "../client/hooks";
+import { indexTasks, nextStep } from "../board/lanGroupBoard.logic";
+import { LanGroupTaskActions } from "../board/LanGroupTaskActions";
+import { NextStepNote, OriginNote } from "../board/LanGroupTaskMarks";
 import type { LanGroupMessageCardViewProps } from "../slots";
 import {
   assigneeName,
   canDecideDraft,
   draftRows,
   memberEventLine,
-  memberName,
   PROGRESS_STEPS,
   progressCardView,
   type ProgressCardStatus,
   type ProgressStep,
 } from "./cards.logic";
+import { LanGroupJobRequestCard } from "./LanGroupJobRequestCard";
+import { LanGroupTaskChangeCard } from "./LanGroupTaskChangeCard";
 
 /**
  * AI line ④: a card message in the chat: the task draft (confirm / discard, owner only), the AI
@@ -66,11 +70,22 @@ export function LanGroupMessageCardView({
       return task === undefined ? (
         <MissingCard />
       ) : (
-        <ProgressCard task={task} members={snapshot.members} onOpenTask={onOpenTask} />
+        <ProgressCard groupId={groupId} task={task} snapshot={snapshot} onOpenTask={onOpenTask} />
       );
     }
     case "member-event":
       return <MemberEventLine card={card} snapshot={snapshot} />;
+    case "job-request":
+      return <LanGroupJobRequestCard groupId={groupId} card={card} snapshot={snapshot} />;
+    case "task-change":
+      return (
+        <LanGroupTaskChangeCard
+          groupId={groupId}
+          proposalId={card.proposalId}
+          snapshot={snapshot}
+          onOpenTask={onOpenTask}
+        />
+      );
   }
 }
 
@@ -289,16 +304,20 @@ const STATUS_BADGE: Record<
 };
 
 function ProgressCard({
+  groupId,
   task,
-  members,
+  snapshot,
   onOpenTask,
 }: {
+  readonly groupId: LanGroupId;
   readonly task: LanGroupTask;
-  readonly members: ReadonlyArray<LanGroupMember>;
+  readonly snapshot: LanGroupSnapshot;
   readonly onOpenTask: (taskId: LanGroupTaskId) => void;
 }) {
   const gt = useGT();
+  const members = snapshot.members;
   const card = progressCardView(task);
+  const step = nextStep(task, indexTasks(snapshot.tasks), snapshot.group.ownerMemberId);
   const statusLabel: Record<ProgressCardStatus, string> = {
     waiting: gt("Waiting to start"),
     "waiting-approval": gt("Waiting for approval"),
@@ -315,18 +334,9 @@ function ProgressCard({
     "pr-opened": gt("Pull request", { $context: "AI task progress step" }),
     "awaiting-review": gt("Waiting for review"),
   };
-  const runner =
-    task.assignee.type === "member-ai" ? memberName(members, task.assignee.memberId) : null;
+  // Who acts next says the rest; a failed round shows why, when the AI said.
   const note =
-    card.status === "waiting-approval"
-      ? runner === null
-        ? gt("The group owner needs to accept this request first.")
-        : gt("{name} needs to accept this request first.", { name: runner })
-      : card.status === "declined"
-        ? gt("The AI's owner declined this task. It is back in to-do.")
-        : card.status === "failed"
-          ? (card.summary ?? gt("The AI could not finish this round."))
-          : card.summary;
+    card.status === "declined" || card.status === "waiting-approval" ? null : card.summary;
   return (
     <CardFrame
       icon={<BotIcon />}
@@ -336,6 +346,7 @@ function ProgressCard({
       <div className="flex min-w-0 flex-col gap-1">
         <h3 className="text-base font-semibold text-foreground">{task.title}</h3>
         <AssigneeLabel assignee={task.assignee} members={members} />
+        <OriginNote task={task} members={members} />
       </div>
       {card.status === "declined" || card.status === "failed" ? null : (
         <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -396,8 +407,10 @@ function ProgressCard({
         </div>
       ) : null}
       {note ? <p className="text-sm whitespace-pre-wrap text-muted-foreground">{note}</p> : null}
-      <div className="flex justify-end">
-        <Button size="sm" variant="outline" onClick={() => onOpenTask(task.id)}>
+      <NextStepNote step={step} members={members} me={snapshot.me} />
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <LanGroupTaskActions groupId={groupId} task={task} snapshot={snapshot} />
+        <Button size="sm" variant="outline" className="ms-auto" onClick={() => onOpenTask(task.id)}>
           <T>View</T>
         </Button>
       </div>

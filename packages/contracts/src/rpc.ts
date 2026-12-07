@@ -532,6 +532,7 @@ import {
   LanGroupListInput,
   LanGroupListResult,
   LanGroupPersonalAiDecideInput,
+  LanGroupPersonalAiAnswerInput,
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
   LanGroupRef,
@@ -715,6 +716,7 @@ export const WS_METHODS = {
   lanGroupPersonalAiSubscribe: "lanGroup.personalAi.subscribe",
   lanGroupPersonalAiUpdate: "lanGroup.personalAi.update",
   lanGroupPersonalAiDecide: "lanGroup.personalAi.decide",
+  lanGroupPersonalAiAnswer: "lanGroup.personalAi.answer",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -2520,6 +2522,12 @@ const WsLanGroupPersonalAiDecideRpc = Rpc.make(WS_METHODS.lanGroupPersonalAiDeci
   error: LanGroupRpcError,
 });
 
+const WsLanGroupPersonalAiAnswerRpc = Rpc.make(WS_METHODS.lanGroupPersonalAiAnswer, {
+  payload: LanGroupPersonalAiAnswerInput,
+  success: LanGroupEmptyResult,
+  error: LanGroupRpcError,
+});
+
 const WsBoardSubscribeRpc = Rpc.make(WS_METHODS.boardSubscribe, {
   payload: BoardListInput,
   success: BoardListResult,
@@ -2804,6 +2812,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLanGroupPersonalAiSubscribeRpc,
   WsLanGroupPersonalAiUpdateRpc,
   WsLanGroupPersonalAiDecideRpc,
+  WsLanGroupPersonalAiAnswerRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

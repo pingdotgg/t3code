@@ -34,6 +34,46 @@ export const ensureLanGroupBoardSchema = Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS idx_lan_group_tasks_group
     ON lan_group_tasks (group_id, created_at)
   `;
+  // Round 2: files and hand-off chains, the assignee's model pick, why the round started and who
+  // asked for it (the reviewer who sent it back, the person who retried it), and removal.
+  const columns = new Set(
+    (yield* sql<{ readonly name: string }>`PRAGMA table_info(lan_group_tasks)`).map(
+      (column) => column.name,
+    ),
+  );
+  for (const [name, definition] of [
+    ["attachments", "TEXT NOT NULL DEFAULT '[]'"],
+    ["origin", "TEXT"],
+    ["ai_model", "TEXT"],
+    ["round_kind", "TEXT NOT NULL DEFAULT 'first'"],
+    ["round_requested_by", "TEXT"],
+    ["archived_at", "TEXT"],
+  ] as const) {
+    if (!columns.has(name)) {
+      yield* sql.unsafe(`ALTER TABLE lan_group_tasks ADD COLUMN ${name} ${definition}`);
+    }
+  }
+  // Before round kinds, every later round was a review sending the work back.
+  if (!columns.has("round_kind")) {
+    yield* sql`UPDATE lan_group_tasks SET round_kind = 'returned' WHERE round_no > 0`;
+  }
+  // Failed rounds used to stay in progress; they wait in to-do for a retry now.
+  yield* sql`
+    UPDATE lan_group_tasks SET column_key = 'todo'
+    WHERE column_key = 'doing' AND progress IS NOT NULL
+      AND json_extract(progress, '$.stage') = 'failed'
+      AND json_extract(progress, '$.round') = round_no
+  `;
+  // One task per tool call of an AI handing out work, so a retried call makes no second task.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS lan_group_delegations (
+      group_id TEXT NOT NULL,
+      parent_job_id TEXT NOT NULL,
+      call_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      PRIMARY KEY (group_id, parent_job_id, call_id)
+    )
+  `;
   yield* sql`
     CREATE TABLE IF NOT EXISTS lan_group_drafts (
       draft_id TEXT PRIMARY KEY,

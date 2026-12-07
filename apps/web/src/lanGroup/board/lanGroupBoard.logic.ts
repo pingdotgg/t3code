@@ -1,9 +1,16 @@
 import type {
   BoardColumn,
+  LanGroupAiRequest,
   LanGroupAssignee,
+  LanGroupDraftId,
+  LanGroupJobId,
+  LanGroupJobStage,
   LanGroupMember,
   LanGroupMemberId,
+  LanGroupSnapshot,
   LanGroupTask,
+  LanGroupTaskChangeId,
+  LanGroupTaskId,
 } from "@t3tools/contracts";
 import { LAN_GROUP_HOST_PREFIX } from "@t3tools/contracts";
 
@@ -120,6 +127,302 @@ export function canReturnReview(review: LanGroupTask, byId: TaskById): boolean {
   return review.reviews.some((id) => {
     const other = byId.get(id);
     return other !== undefined && isAiWork(other);
+  });
+}
+
+/** The stage the AI reported for the task's current round, if it reported one. */
+export const currentStage = (task: LanGroupTask): LanGroupJobStage | null =>
+  task.progress !== null && task.progress.round === task.round ? task.progress.stage : null;
+
+export const isRemoved = (task: LanGroupTask) => task.archivedAt != null;
+
+/** Who acts on a task next, as its card and detail say it. */
+export type NextStep =
+  | { readonly kind: "done" }
+  | { readonly kind: "removed" }
+  | { readonly kind: "waits"; readonly titles: ReadonlyArray<string> }
+  /** The AI's owner (the group owner for the group AI) has to accept the job. */
+  | { readonly kind: "approve"; readonly approver: LanGroupMemberId }
+  | { readonly kind: "ai" }
+  | { readonly kind: "review"; readonly reviewer: LanGroupMemberId | null }
+  | { readonly kind: "person"; readonly memberId: LanGroupMemberId }
+  | { readonly kind: "failed" }
+  | { readonly kind: "declined" };
+
+const assigneeMemberId = (task: LanGroupTask) =>
+  task.assignee.type === "group-ai" ? null : task.assignee.memberId;
+
+export function nextStep(task: LanGroupTask, byId: TaskById, ownerId: LanGroupMemberId): NextStep {
+  if (isRemoved(task)) return { kind: "removed" };
+  if (task.column === "done") return { kind: "done" };
+  if (task.kind === "review") {
+    if (task.column === "review") return { kind: "review", reviewer: assigneeMemberId(task) };
+    return { kind: "waits", titles: pendingWaitTitles(task, byId) };
+  }
+  if (!isAiWork(task)) {
+    const waiting = pendingWaitTitles(task, byId);
+    return waiting.length > 0
+      ? { kind: "waits", titles: waiting }
+      : { kind: "person", memberId: assigneeMemberId(task) as LanGroupMemberId };
+  }
+  const stage = currentStage(task);
+  if (stage === "failed") return { kind: "failed" };
+  if (stage === "declined") return { kind: "declined" };
+  if (task.column === "review") {
+    const review = reviewOf(task, byId);
+    return { kind: "review", reviewer: review === null ? null : assigneeMemberId(review) };
+  }
+  const waiting = pendingWaitTitles(task, byId);
+  if (waiting.length > 0) return { kind: "waits", titles: waiting };
+  if (stage === "waiting-approval") {
+    return { kind: "approve", approver: assigneeMemberId(task) ?? ownerId };
+  }
+  return { kind: "ai" };
+}
+
+/** The review task still on the board that checks this work, if one does. */
+export const reviewOf = (task: LanGroupTask, byId: TaskById): LanGroupTask | null =>
+  [...byId.values()].find(
+    (entry) => entry.kind === "review" && !isRemoved(entry) && entry.reviews.includes(task.id),
+  ) ?? null;
+
+/** Whether the task's AI runs on my machine: my own AI, or the group AI when I own the group. */
+export const isMyAi = (task: LanGroupTask, me: LanGroupMemberId, ownerId: LanGroupMemberId) =>
+  task.assignee.type === "group-ai"
+    ? me === ownerId
+    : task.assignee.type === "member-ai" && task.assignee.memberId === me;
+
+/** The current round failed or its AI's owner declined it; a person retries or removes it. */
+const endedUndone = (task: LanGroupTask) => {
+  const stage = currentStage(task);
+  return stage === "failed" || stage === "declined";
+};
+
+/**
+ * A failed or declined AI round can be offered again by its AI's owner, its requester or the
+ * group owner.
+ */
+export function canRetry(task: LanGroupTask, me: LanGroupMemberId, ownerId: LanGroupMemberId) {
+  return (
+    isAiWork(task) &&
+    !isRemoved(task) &&
+    endedUndone(task) &&
+    (me === ownerId ||
+      me === task.requestedBy ||
+      (task.assignee.type === "member-ai" && task.assignee.memberId === me))
+  );
+}
+
+/**
+ * A failed or declined task nothing waits on can come off the board: its requester or the group
+ * owner.
+ */
+export function canRemove(
+  task: LanGroupTask,
+  me: LanGroupMemberId,
+  ownerId: LanGroupMemberId,
+  byId: TaskById,
+) {
+  return (
+    isAiWork(task) &&
+    !isRemoved(task) &&
+    endedUndone(task) &&
+    (me === ownerId || me === task.requestedBy) &&
+    ![...byId.values()].some(
+      (other) =>
+        !isRemoved(other) && (other.waitsOn.includes(task.id) || other.reviews.includes(task.id)),
+    )
+  );
+}
+
+/**
+ * What I may change on a task as its requester or the group owner: anything before it starts,
+ * all but who it is for after its AI failed. A round its AI took counts as started, like the host
+ * counts it.
+ */
+export function taskChangeAccess(
+  task: LanGroupTask,
+  me: LanGroupMemberId,
+  ownerId: LanGroupMemberId,
+): "any" | "content" | null {
+  if (isRemoved(task) || task.column !== "todo") return null;
+  if (me !== ownerId && me !== task.requestedBy) return null;
+  if (isAiWork(task) && currentStage(task) === "failed") return "content";
+  return task.progress?.round === task.round && task.progress.accepted === true ? null : "any";
+}
+
+/** The titles of the tasks on the board that wait on this one or review it. */
+export const waitingTitles = (task: LanGroupTask, byId: TaskById) =>
+  [...byId.values()].flatMap((other) =>
+    other.id !== task.id &&
+    !isRemoved(other) &&
+    (other.waitsOn.includes(task.id) || other.reviews.includes(task.id))
+      ? [other.title]
+      : [],
+  );
+
+/** Whether I can hand my own task to my AI: a person's open work task for me, and I offer one. */
+export function canHandToMyAi(
+  task: LanGroupTask,
+  me: LanGroupMemberId,
+  members: ReadonlyArray<LanGroupMember>,
+) {
+  return (
+    task.kind === "work" &&
+    task.assignee.type === "member" &&
+    task.assignee.memberId === me &&
+    task.column !== "done" &&
+    (members.find((member) => member.id === me)?.ai ?? null) !== null
+  );
+}
+
+/** Who a new task can go to: each person, each AI a member offers, and the group AI. */
+export function assigneeChoices(
+  members: ReadonlyArray<LanGroupMember>,
+): ReadonlyArray<LanGroupAssignee> {
+  return [
+    { type: "group-ai" },
+    ...members.flatMap((member): Array<LanGroupAssignee> =>
+      member.ai === null ? [] : [{ type: "member-ai", memberId: member.id }],
+    ),
+    ...members.map((member): LanGroupAssignee => ({ type: "member", memberId: member.id })),
+  ];
+}
+
+export const assigneeKey = (assignee: LanGroupAssignee) =>
+  assignee.type === "group-ai" ? "group-ai" : `${assignee.type}:${assignee.memberId}`;
+
+/** The group's newest tasks still on the board, most recently changed first. */
+export function recentTasks(tasks: ReadonlyArray<LanGroupTask>, count: number) {
+  return tasks
+    .filter((task) => !isRemoved(task))
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, count);
+}
+
+/** Something on the group page that waits for me, newest first within each kind. */
+export type TodoItem =
+  | { readonly kind: "approve"; readonly taskId: LanGroupTaskId; readonly title: string }
+  /** An AI at work waits for my yes or my answer (a `job-request` card). */
+  | {
+      readonly kind: "request";
+      readonly taskId: LanGroupTaskId;
+      readonly jobId: LanGroupJobId;
+      readonly requestId: string;
+      readonly title: string;
+    }
+  /** An AI proposes to change or delete a task, and I decide (a `task-change` card). */
+  | {
+      readonly kind: "change";
+      readonly taskId: LanGroupTaskId;
+      readonly proposalId: LanGroupTaskChangeId;
+      readonly title: string;
+    }
+  | { readonly kind: "review"; readonly taskId: LanGroupTaskId; readonly title: string }
+  | { readonly kind: "draft"; readonly draftId: LanGroupDraftId; readonly title: string }
+  | { readonly kind: "task"; readonly taskId: LanGroupTaskId; readonly title: string };
+
+/**
+ * What waits for me in this group: jobs my machine waits for my yes on, AI requests and task
+ * changes I am asked to settle, reviews ready for me, drafts I as the owner confirm, and my own
+ * tasks that can start.
+ */
+export function todoItems(
+  snapshot: LanGroupSnapshot,
+  pendingRequests: ReadonlyArray<LanGroupAiRequest>,
+): ReadonlyArray<TodoItem> {
+  const byId = indexTasks(snapshot.tasks);
+  const open = snapshot.tasks.filter((task) => !isRemoved(task));
+  const isMine = (task: LanGroupTask) =>
+    task.assignee.type === "member" && task.assignee.memberId === snapshot.me;
+  return [
+    ...pendingRequests.flatMap((request): Array<TodoItem> => {
+      const task = byId.get(request.job.taskId);
+      return request.job.groupId === snapshot.group.id &&
+        task !== undefined &&
+        task.round === request.job.round &&
+        isMyAi(task, snapshot.me, snapshot.group.ownerMemberId)
+        ? [{ kind: "approve", taskId: task.id, title: task.title }]
+        : [];
+    }),
+    ...(snapshot.jobRequests ?? []).flatMap((request): Array<TodoItem> =>
+      request.status === "pending" && request.deciders.includes(snapshot.me)
+        ? [
+            {
+              kind: "request",
+              taskId: request.taskId,
+              jobId: request.jobId,
+              requestId: request.requestId,
+              title: byId.get(request.taskId)?.title ?? request.title,
+            },
+          ]
+        : [],
+    ),
+    ...(snapshot.taskChanges ?? []).flatMap((proposal): Array<TodoItem> =>
+      proposal.status === "pending" && proposal.deciders.includes(snapshot.me)
+        ? [
+            {
+              kind: "change",
+              taskId: proposal.taskId,
+              proposalId: proposal.id,
+              title: byId.get(proposal.taskId)?.title ?? proposal.before.title,
+            },
+          ]
+        : [],
+    ),
+    ...open.flatMap((task): Array<TodoItem> =>
+      task.kind === "review" && isMine(task) && task.column === "review"
+        ? [{ kind: "review", taskId: task.id, title: task.title }]
+        : [],
+    ),
+    ...(snapshot.me === snapshot.group.ownerMemberId
+      ? snapshot.drafts.flatMap((draft): Array<TodoItem> =>
+          draft.status === "pending"
+            ? [{ kind: "draft", draftId: draft.id, title: draft.title }]
+            : [],
+        )
+      : []),
+    ...open.flatMap((task): Array<TodoItem> =>
+      myTaskAction(task, snapshot.me, byId) === "complete"
+        ? [{ kind: "task", taskId: task.id, title: task.title }]
+        : [],
+    ),
+  ];
+}
+
+/**
+ * Where a task waits for me right now: my AI's job for my yes, or my review. `key` changes with
+ * each round, so a turn alerts once.
+ */
+export interface MyTurn {
+  readonly key: string;
+  readonly kind: "approve" | "review";
+  readonly task: LanGroupTask;
+}
+
+export function myTurns(snapshot: LanGroupSnapshot): ReadonlyArray<MyTurn> {
+  const { me } = snapshot;
+  return snapshot.tasks.flatMap((task): Array<MyTurn> => {
+    if (isRemoved(task)) return [];
+    if (
+      isAiWork(task) &&
+      currentStage(task) === "waiting-approval" &&
+      // Taken already, it only waits for a project to work in.
+      task.progress?.accepted !== true &&
+      isMyAi(task, me, snapshot.group.ownerMemberId)
+    ) {
+      return [{ key: `approve:${task.id}:${task.round}`, kind: "approve" as const, task }];
+    }
+    const mine = task.assignee.type === "member" && task.assignee.memberId === me;
+    return task.kind === "review" && mine && task.column === "review"
+      ? [
+          {
+            key: `review:${task.id}:${task.round}:${task.updatedAt}`,
+            kind: "review" as const,
+            task,
+          },
+        ]
+      : [];
   });
 }
 

@@ -153,6 +153,8 @@ export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
   modelSelection: ModelSelection;
+  /** Images for drivers whose model reads them; others answer from the prompt alone. */
+  attachments?: ReadonlyArray<ChatAttachment> | undefined;
 }
 
 export interface TranscriptionPostProcessingResult {

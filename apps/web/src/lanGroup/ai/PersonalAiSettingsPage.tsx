@@ -5,7 +5,7 @@ import type {
   LanGroupPersonalAiSettings,
   LanGroupPersonalAiState,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { BotIcon, GitBranchIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -26,6 +26,12 @@ import { toastManager } from "../../components/ui/toast";
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { getLanGroupClient, usePersonalAiState } from "../client/hooks";
+import {
+  AiModelChoice,
+  EffectiveNote,
+  modelSelectionLabel,
+  useLocalAiModels,
+} from "./AiModelChoice";
 import {
   createSettingsSaver,
   isAutoAccepted,
@@ -111,6 +117,7 @@ function PersonalAiSettings({ state }: { readonly state: LanGroupPersonalAiState
           }
         />
         <ProjectRow settings={state.settings} onChange={save} />
+        <ModelRow settings={state.settings} onChange={save} />
         <AutoAcceptRow state={state} onChange={save} />
       </SettingsSection>
       {recent.length === 0 ? null : (
@@ -169,6 +176,45 @@ function ProjectRow({
             ))}
           </SelectPopup>
         </Select>
+      }
+    />
+  );
+}
+
+function ModelRow({
+  settings,
+  onChange,
+}: {
+  readonly settings: LanGroupPersonalAiSettings;
+  readonly onChange: (change: SettingsChange) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const value = settings.modelSelection ?? null;
+  const { entries, projectDefault } = useLocalAiModels(settings.projectId);
+  return (
+    <SettingsRow
+      title={gt("Model", { $context: "the model and reasoning effort my AI uses" })}
+      description={gt(
+        "The model and reasoning effort my AI works with. A group can choose its own in the group's settings.",
+      )}
+      status={
+        value === null && projectDefault !== null ? (
+          <EffectiveNote
+            value={modelSelectionLabel(entries, projectDefault, resolve)}
+            source="project"
+          />
+        ) : undefined
+      }
+      control={
+        <AiModelChoice
+          projectId={settings.projectId}
+          value={value}
+          defaultLabel={gt("Project default", { $context: "model choice" })}
+          ariaLabel={gt("Model for my AI")}
+          resetLabel={gt("Use the project's default model")}
+          onChange={(next) => onChange((current) => ({ ...current, modelSelection: next }))}
+        />
       }
     />
   );

@@ -1,5 +1,7 @@
 import type {
   LanGroupActor,
+  LanGroupAttachment,
+  LanGroupAttachmentId,
   LanGroupCommand,
   LanGroupCommandResult,
   LanGroupDraft,
@@ -273,7 +275,10 @@ export function isLanGroupFakeEnabled(): boolean {
   return typeof localStorage !== "undefined" && localStorage.getItem("t3.lanGroup.fake") === "1";
 }
 
-export function createFakeLanGroupClient(): LanGroupClient {
+/** `extra`: AI requests and proposed task changes a test starts with; the demo data has none. */
+export function createFakeLanGroupClient(
+  extra: Pick<LanGroupSnapshot, "jobRequests" | "taskChanges"> = {},
+): LanGroupClient {
   const me = readFakeMe();
   let seq = messages.length;
   let state: LanGroupSnapshot = {
@@ -289,6 +294,7 @@ export function createFakeLanGroupClient(): LanGroupClient {
     messages,
     tasks,
     drafts,
+    ...extra,
     lastSeq: seq,
     readSeq: 6,
     inviteUrl:
@@ -392,6 +398,27 @@ export function createFakeLanGroupClient(): LanGroupClient {
       case "member.removed":
         state = { ...state, members: state.members.filter((m) => m.id !== event.memberId) };
         break;
+      case "job-request.upserted": {
+        const key = (r: { readonly jobId: string; readonly requestId: string }) =>
+          `${r.jobId}/${r.requestId}`;
+        state = {
+          ...state,
+          jobRequests: [
+            ...(state.jobRequests ?? []).filter((r) => key(r) !== key(event.request)),
+            event.request,
+          ],
+        };
+        break;
+      }
+      case "task-change.upserted":
+        state = {
+          ...state,
+          taskChanges: [
+            ...(state.taskChanges ?? []).filter((p) => p.id !== event.proposal.id),
+            event.proposal,
+          ],
+        };
+        break;
       default:
         break;
     }
@@ -400,14 +427,50 @@ export function createFakeLanGroupClient(): LanGroupClient {
   };
 
   const now = () => new Date().toISOString();
-  const updateTask = (id: LanGroupTaskId, patch: Partial<LanGroupTask>) => {
+  // A field left undefined, as in a task edit, stays as it is.
+  const updateTask = (
+    id: LanGroupTaskId,
+    patch: { readonly [K in keyof LanGroupTask]?: LanGroupTask[K] | undefined },
+  ) => {
     const current = state.tasks.find((t) => t.id === id);
-    if (current) emit({ type: "task.upserted", task: { ...current, ...patch, updatedAt: now() } });
+    const fields = Object.fromEntries(
+      Object.entries(patch).filter(([, value]) => value !== undefined),
+    ) as Partial<LanGroupTask>;
+    if (current) emit({ type: "task.upserted", task: { ...current, ...fields, updatedAt: now() } });
+  };
+
+  // Uploaded files, shown from data URLs since nothing stores them.
+  const files = new Map<
+    string,
+    { readonly attachment: LanGroupAttachment; readonly url: string }
+  >();
+  const filesOf = (ids: ReadonlyArray<string> | undefined) =>
+    (ids ?? []).flatMap((id) => files.get(id)?.attachment ?? []);
+  let created = 0;
+  const addTask = (fields: Omit<Parameters<typeof task>[0], "id" | "column">) => {
+    created += 1;
+    const id = `task-local-${created}` as LanGroupTaskId;
+    const madeAt = now();
+    emit({
+      type: "task.upserted",
+      task: task({
+        id,
+        column: "todo",
+        requirement: null,
+        draftId: null,
+        requestedBy: me,
+        createdAt: madeAt,
+        updatedAt: madeAt,
+        ...fields,
+      }),
+    });
+    return id;
   };
 
   const command = async (command: LanGroupCommand): Promise<LanGroupCommandResult> => {
     switch (command.type) {
       case "message.send": {
+        const attachments = filesOf(command.attachmentIds);
         const next: LanGroupMessage = {
           id: `msg-local-${seq + 1}` as LanGroupMessageId,
           seq: seq + 1,
@@ -416,10 +479,31 @@ export function createFakeLanGroupClient(): LanGroupClient {
           mentions: command.mentions,
           replyTo: command.replyTo,
           card: null,
+          ...(attachments.length === 0 ? {} : { attachments }),
+          ...(command.mentionSpans === undefined ? {} : { mentionSpans: command.mentionSpans }),
           createdAt: now(),
           updatedAt: now(),
         };
         emit({ type: "message.upserted", message: next });
+        if (command.workPlan !== undefined) {
+          const taskIds: Array<LanGroupTaskId> = [];
+          for (const step of command.workPlan.steps) {
+            const previous = taskIds.at(-1);
+            taskIds.push(
+              addTask({
+                ...step,
+                kind: "work",
+                waitsOn:
+                  command.workPlan.mode === "sequential" && previous !== undefined
+                    ? [previous]
+                    : [],
+                sourceMessageId: next.id,
+                attachments,
+              }),
+            );
+          }
+          return { messageId: next.id, taskIds };
+        }
         if (command.mentions.some((m) => m.type === "group-ai")) {
           setTimeout(() => {
             emit({
@@ -508,19 +592,131 @@ export function createFakeLanGroupClient(): LanGroupClient {
         updateTask(command.taskId, { column: "todo" });
         return {};
       }
-      case "group.update":
+      case "group.update": {
+        const groupAi = state.group.groupAi;
         emit({
           type: "group.updated",
           group: {
             ...state.group,
             name: command.name ?? state.group.name,
             groupAi: {
-              ...state.group.groupAi,
-              directCommanders: command.directCommanders ?? state.group.groupAi.directCommanders,
+              ...groupAi,
+              directCommanders: command.directCommanders ?? groupAi.directCommanders,
+              modelSelection:
+                command.groupAiModel === undefined ? groupAi.modelSelection : command.groupAiModel,
+              trustedDispatchers: command.groupAiTrustedDispatchers ?? groupAi.trustedDispatchers,
+              requesterMayApprove:
+                command.groupAiRequesterMayApprove ?? groupAi.requesterMayApprove,
             },
           },
         });
         return {};
+      }
+      case "attachment.upload": {
+        const id = `file-local-${files.size + 1}` as LanGroupAttachmentId;
+        files.set(id, {
+          attachment: {
+            id,
+            name: command.name,
+            mimeType: command.mimeType,
+            bytes: Math.floor((command.base64.length * 3) / 4),
+          },
+          url: `data:${command.mimeType};base64,${command.base64}`,
+        });
+        return { attachmentId: id };
+      }
+      case "task.create":
+        return {
+          taskIds: [
+            addTask({
+              title: command.title,
+              details: command.details,
+              acceptanceCriteria: command.acceptanceCriteria,
+              kind: "work",
+              assignee: command.assignee,
+              waitsOn: command.waitsOn,
+              attachments: filesOf(command.attachmentIds),
+            }),
+          ],
+        };
+      case "task.update": {
+        const { type: _type, taskId, ...fields } = command;
+        updateTask(taskId, fields);
+        return {};
+      }
+      case "task.delete":
+      case "task.remove":
+        updateTask(command.taskId, { archivedAt: now() });
+        return {};
+      case "task.assignToMyAi":
+        updateTask(command.taskId, {
+          assignee: { type: "member-ai", memberId: me },
+          aiModel: command.aiModel,
+          roundKind: "first",
+        });
+        return {};
+      case "task.retry": {
+        const current = state.tasks.find((t) => t.id === command.taskId);
+        if (current === undefined) return {};
+        const round = current.round + 1;
+        updateTask(command.taskId, {
+          column: "todo",
+          round,
+          roundKind: "retry",
+          progress: current.progress && {
+            ...current.progress,
+            round,
+            stage: "offered",
+            accepted: false,
+            updatedAt: now(),
+          },
+        });
+        return {};
+      }
+      case "job-request.answer": {
+        const request = state.jobRequests?.find(
+          (r) => r.jobId === command.jobId && r.requestId === command.requestId,
+        );
+        if (request === undefined) return {};
+        emit({
+          type: "job-request.upserted",
+          request: {
+            ...request,
+            status:
+              command.decision === "approve"
+                ? "approved"
+                : command.decision === "decline"
+                  ? "declined"
+                  : "answered",
+            resolvedBy: me,
+            reason: command.decision === "decline" ? command.reason : null,
+            answers: command.decision === "answer" ? command.answers : {},
+            updatedAt: now(),
+          },
+        });
+        return {};
+      }
+      case "task-change.answer": {
+        const proposal = state.taskChanges?.find((p) => p.id === command.proposalId);
+        if (proposal === undefined) return {};
+        if (command.decision === "approve") {
+          updateTask(
+            proposal.taskId,
+            proposal.change.kind === "delete" ? { archivedAt: now() } : proposal.change.fields,
+          );
+        }
+        emit({
+          type: "task-change.upserted",
+          proposal: {
+            ...proposal,
+            status: command.decision === "approve" ? "approved" : "declined",
+            resolvedBy: me,
+            declineReason: command.decision === "decline" ? (command.reason ?? null) : null,
+            updatedAt: now(),
+          },
+        });
+        return {};
+      }
       case "invite.renew":
         return { inviteUrl: state.inviteUrl ?? "" };
       case "member.remove":
@@ -545,6 +741,7 @@ export function createFakeLanGroupClient(): LanGroupClient {
       return () => groupListeners.delete(onItem);
     },
     command: (_groupId, next) => command(next),
+    fileUrl: (attachmentId) => files.get(attachmentId)?.url ?? null,
     create: async () => ({ groupId: GROUP }),
     join: async () => ({ groupId: GROUP }),
     leave: async () => undefined,
@@ -557,6 +754,10 @@ export function createFakeLanGroupClient(): LanGroupClient {
       personalAi = { ...personalAi, settings };
       for (const listener of personalListeners) listener(personalAi);
       return personalAi;
+    },
+    // The demo has no AI threads: settling one's own AI's request is settling it in the group.
+    answerPersonalAi: async ({ jobId, requestId, decision, reason, answers }) => {
+      await command({ type: "job-request.answer", jobId, requestId, decision, reason, answers });
     },
     decidePersonalAi: async (input) => {
       personalAi = {
