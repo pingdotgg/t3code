@@ -26,7 +26,7 @@ import {
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
 import {
@@ -333,7 +333,7 @@ function cloneRepository(
 
 function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const parsed = parseNewThreadLink(linkSearch, m, { locale: currentFormattingLocale() });
   if (!parsed.ok) {
     alert(m(msg("Could not open link")), parsed.error);
     return;

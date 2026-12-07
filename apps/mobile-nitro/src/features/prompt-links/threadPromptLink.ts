@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreads, environmentThreadShells } from "../../state/threads.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -38,7 +38,7 @@ function dropPendingLink(): void {
  */
 export function takeThreadPromptLink(ref: ScopedThreadRef, search: string): void {
   dropPendingLink();
-  const parsed = parseThreadLinkPrompt(search, m);
+  const parsed = parseThreadLinkPrompt(search, m, { locale: currentFormattingLocale() });
   if (!parsed.ok) {
     alert(m(msg("Could not open link")), parsed.error);
     return;
