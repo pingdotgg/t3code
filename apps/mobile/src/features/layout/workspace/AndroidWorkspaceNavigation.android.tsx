@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
-import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { useWorkspaceHasConnections } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
 import {
   androidWorkspaceTabNavigationState,
@@ -95,7 +95,7 @@ export function AndroidWorkspaceNavigation(props: {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
-  const connectionState = useWorkspaceConnectionState();
+  const hasConnections = useWorkspaceHasConnections();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
@@ -142,7 +142,7 @@ export function AndroidWorkspaceNavigation(props: {
         selectedTab={selectedTab}
         dark={themeAppearance === "dark"}
         textScale={scale}
-        newEnabled={connectionState.hasConnections}
+        newEnabled={hasConnections}
         safeAreaTop={toolbar.paddingTop}
         safeAreaBottom={insets.bottom}
         headerHeight={toolbar.height}

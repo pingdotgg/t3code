@@ -1,6 +1,7 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
@@ -24,10 +25,10 @@ import {
   deriveLatestThreadRun,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   CommandId,
@@ -71,21 +72,9 @@ import {
 } from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import {
-  buildThreadFeed,
-  createThreadFeedCache,
-} from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  acknowledgedThreadMessagesAtom,
-  pruneCaughtUpAcknowledgedThreadMessages,
-} from "./acknowledged-thread-messages";
-import {
-  appendAcceptedThreadMessages,
-  selectPendingAcknowledgedMessages,
-} from "../features/threads/pending-thread-feed";
+import { useStableCallback } from "../lib/useStableCallback";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
   composerAttachmentUploadBlockReason,
@@ -133,14 +122,11 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
+import { msg, useMessages, plural, part } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
-import {
-  useSelectedThreadProjection,
-  useSelectedThreadVisibleTurnItems,
-} from "./use-thread-detail";
+import { useQuietThreadStructure, useQuietThreadVisibleTurnItems } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
@@ -156,13 +142,22 @@ const fullHistoryThreadKeysAtom = Atom.make<Readonly<Record<string, true>>>({}).
   Atom.keepAlive,
 );
 
+/**
+ * Keeps the previous value while a fresh derivation equals it. A streaming thread adds tool calls
+ * and messages several times a second, and each would otherwise hand memoized children new props.
+ */
+function useEqualValue<T>(value: T): T {
+  const [previous, setPrevious] = useState(value);
+  if (Equal.equals(previous, value)) return previous;
+  setPrevious(value);
+  return value;
+}
+
 function setKeepFullHistory(threadKey: string, keep: boolean) {
   const { [threadKey]: kept, ...rest } = appAtomRegistry.get(fullHistoryThreadKeysAtom);
   if ((kept === true) === keep) return;
   appAtomRegistry.set(fullHistoryThreadKeysAtom, keep ? { ...rest, [threadKey]: true } : rest);
 }
-
-const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
@@ -246,10 +241,10 @@ export function useThreadComposerState(input: {
     selectedEnvironmentRuntime,
   } = useThreadSelection();
   const resolve = useMessages();
-  const locale = useLocale();
-  const selectedThreadProjection = useSelectedThreadProjection();
-  const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
-  const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
+  // Streamed text never reaches this state, so a streaming reply does not re-run it; the feed reads
+  // the live thread on its own (useSelectedThreadFeed).
+  const selectedThreadProjection = useQuietThreadStructure(selectedThreadDetailRef);
+  const selectedThreadVisibleTurnItems = useQuietThreadVisibleTurnItems(selectedThreadDetailRef);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
@@ -269,11 +264,13 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
-  const selectedThreadQueuedMessages = selectedThreadKey
-    ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
-        (message) => message.creation === undefined,
-      )
-    : [];
+  const selectedThreadQueuedMessages = useEqualValue(
+    selectedThreadKey
+      ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
+          (message) => message.creation === undefined,
+        )
+      : [],
+  );
   // The thread sends one message at a time, the head of its queue.
   const dispatchingQueuedMessageId =
     selectedThreadQueuedMessages.find((message) => dispatchingQueuedMessageIds[message.messageId])
@@ -289,53 +286,6 @@ export function useThreadComposerState(input: {
     }));
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
-  const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
-  const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
-  const selectedThreadSequence = useAtomValue(
-    selectedThreadDetailRef === null
-      ? EMPTY_THREAD_SEQUENCE_ATOM
-      : environmentThreadDetails.sequenceAtom(selectedThreadDetailRef),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
-  useEffect(() => {
-    if (selectedThreadKey === null || acknowledgedMessages.length === 0) return;
-    pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
-      sequence: selectedThreadSequence,
-      messages: selectedThreadMessages,
-    });
-  }, [acknowledgedMessages, selectedThreadKey, selectedThreadSequence, selectedThreadMessages]);
-  // A thread whose creation has not delivered its turn yet: the prompt only
-  // exists in the outbox, so it is appended to whatever the server has. The
-  // detail is usually present but empty during a worktree checkout, so this
-  // cannot be an either/or with the loaded messages.
-  const pendingCreationMessage = selectedThreadCreation?.message ?? null;
-  const [feedCache] = useState(createThreadFeedCache);
-  const selectedThreadFeed = (() => {
-    const pendingCreation =
-      pendingCreationMessage !== null &&
-      !selectedThreadMessages?.some((message) => message.id === pendingCreationMessage.messageId)
-        ? [pendingThreadCreationMessage(pendingCreationMessage)]
-        : [];
-    const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
-      anchoredMessages: pendingCreation,
-      attempts: selectedThreadAttempts,
-      nodes: selectedThreadNodes,
-      cache: feedCache,
-      resolve,
-      locale,
-    });
-    const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-      threadKey: selectedThreadKey,
-      queuedMessages: selectedThreadQueuedMessages,
-      sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
-    });
-    return appendAcceptedThreadMessages(
-      feed,
-      pendingAcknowledgments,
-      pendingCreation.length > 0 ? pendingCreationMessage : null,
-    );
-  })();
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -374,11 +324,13 @@ export function useThreadComposerState(input: {
     projection: selectedThreadProjection?.projection,
   });
   const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
+    ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
-  const selectedThreadActivityRun = selectedThreadProjection
-    ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
-    : (selectedThreadShell?.latestRun ?? null);
+  const selectedThreadActivityRun = useEqualValue(
+    selectedThreadProjection
+      ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
+      : (selectedThreadShell?.latestRun ?? null),
+  );
   const selectedThreadAnnouncedRun = announcedRun(
     selectedThreadActivityRun,
     selectedThreadProjection?.projection.runs ?? [],
@@ -625,7 +577,7 @@ export function useThreadComposerState(input: {
     scheduleUnusedComposerAttachmentCleanup(draft.attachments);
   };
 
-  const onSendMessage = async (
+  const sendMessage = async (
     followUpOverride?: ActiveTurnComposerAction,
     beforeDispatch?: (
       text: string,
@@ -981,6 +933,15 @@ export function useThreadComposerState(input: {
     return null;
   })();
 
+  // Stable per thread so the composer subtree skips the renders each streamed tool call or message
+  // causes here. The latest sendMessage reads the selected thread, so a send still awaiting input
+  // when the thread changes is dropped rather than retargeted; its draft stays on its own thread.
+  const sendSelected = useStableCallback(sendMessage);
+  const readSelectedThreadKey = useStableCallback(() => selectedThreadKey);
+  const sendingThreadKey = selectedThreadKey;
+  const onSendMessage = async (...args: Parameters<typeof sendMessage>) =>
+    readSelectedThreadKey() === sendingThreadKey ? await sendSelected(...args) : null;
+
   /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
   const onSendCommand = async (text: string) => {
     if (
@@ -1058,7 +1019,6 @@ export function useThreadComposerState(input: {
   return {
     feedbackSubmissions,
     dismissFeedback,
-    selectedThreadFeed,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,

@@ -44,7 +44,7 @@ import {
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { savedConnectionLabelsAtom } from "../../state/use-remote-environment-registry";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
@@ -161,7 +161,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const environmentLabels = useAtomValue(savedConnectionLabelsAtom);
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const sidebarScrollGesture = useNativeGesture();
   const {
@@ -257,7 +257,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListSearchMatches({
     threads,
     projects,
-    savedConnectionsById,
+    environmentLabels,
     environmentIds: searchEnvironmentIds,
     projectRefs: selectedProjectScope?.projectRefs ?? null,
     query: props.searchQuery,
@@ -293,7 +293,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(threads, props.visible);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const {
@@ -428,7 +428,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectByKey,
     projectIconFallbacksByKey,
     projectTitleByProjectKey,
-    savedConnectionsById,
+    environmentLabels,
     listEnvironments,
     rowPermissionsByEnvironmentId,
     threadSearchMatchByKey,
@@ -471,8 +471,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             project={projectByKey.get(pendingScopeKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
-                ? (savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ?? null)
+              environmentLabels.size > 1
+                ? (environmentLabels.get(item.pendingTask.environmentId) ?? null)
                 : null
             }
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
@@ -515,8 +515,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
-                ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+              environmentLabels.size > 1
+                ? (environmentLabels.get(thread.environmentId) ?? null)
                 : null
             }
             environmentMachine={machineByEnvironmentId.get(thread.environmentId)}

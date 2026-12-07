@@ -28,7 +28,8 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
-  readonly savedConnectionsById: Readonly<Record<string, { readonly environmentLabel: string }>>;
+  /** Saved environments' labels; search shows them only when there is more than one. */
+  readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -38,15 +39,8 @@ export function useThreadListSearchMatches(input: {
 }) {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const environmentLabelById = useMemo(() => {
-    if (Object.keys(input.savedConnectionsById).length <= 1) return undefined;
-    return new Map(
-      Object.entries(input.savedConnectionsById).map(
-        ([environmentId, connection]) =>
-          [environmentId as EnvironmentId, connection.environmentLabel] as const,
-      ),
-    );
-  }, [input.savedConnectionsById]);
+  const environmentLabelById =
+    input.environmentLabels.size > 1 ? input.environmentLabels : undefined;
   const projectTitleByKey = useMemo(
     () =>
       new Map(

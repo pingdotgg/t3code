@@ -7,12 +7,11 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
-const useIsFocusedMock = vi.fn<() => boolean>(() => {
-  throw new Error("Couldn't find a navigation object.");
-});
 // React Navigation throws this outside a navigator, as for the Arrange threads sheet.
 vi.mock("@react-navigation/native", () => ({
-  useIsFocused: () => useIsFocusedMock(),
+  useNavigation: () => {
+    throw new Error("Couldn't find a navigation object.");
+  },
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,

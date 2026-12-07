@@ -98,26 +98,20 @@ function storedPreferencesOf<E>(result: AsyncResult.AsyncResult<Preferences, E>)
 
 /**
  * Material You palettes follow the system wallpaper, which can change while the
- * app is in the background.
+ * app is in the background. Android's window focus returns with every resume as
+ * well as after split screen, so it alone reads them again; each read is a slow native call.
  */
 const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
   const initial = readSystemColorPalettes();
   if (!isSystemColorsAvailable) return initial;
   let current = initial;
-  const refresh = () => {
+  const subscription = AppState.addEventListener("focus", () => {
     const next = readSystemColorPalettes();
     if (JSON.stringify(current) === JSON.stringify(next)) return;
     current = next;
     get.setSelf(next);
-  };
-  const subscription = AppState.addEventListener("change", (state) => {
-    if (state === "active") refresh();
   });
-  const focusSubscription = AppState.addEventListener("focus", refresh);
-  get.addFinalizer(() => {
-    subscription.remove();
-    focusSubscription.remove();
-  });
+  get.addFinalizer(() => subscription.remove());
   return initial;
 }).pipe(Atom.withLabel("mobile:system-color-palettes"));
 

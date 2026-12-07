@@ -36,6 +36,17 @@ config.resolver = {
     "@t3tools/mobile-device-stream": generatedDeviceStreamRoot,
     "@t3tools/mobile-preview-stream": generatedPreviewStreamRoot,
   },
+  // remark-math only needs the math syntax, but the package index also exports KaTeX HTML output.
+  // Resolving straight to the syntax module keeps KaTeX out of the bundle and off startup.
+  resolveRequest: (context, moduleName, platform) => {
+    const resolution = context.resolveRequest(context, moduleName, platform);
+    return moduleName === "micromark-extension-math" && resolution.type === "sourceFile"
+      ? {
+          type: "sourceFile",
+          filePath: path.join(path.dirname(resolution.filePath), "lib/syntax.js"),
+        }
+      : resolution;
+  },
 };
 
 async function writeFileIfChanged(filePath, contents) {

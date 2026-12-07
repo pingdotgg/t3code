@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
+  markdownForNativeParsing,
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
   markdownWithHtml,
@@ -12,6 +13,21 @@ import {
 
 const rewrite = (markdown: string) =>
   markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+
+describe("native markdown passes", () => {
+  it("parse a reply once when the HTML pass leaves it unchanged", () => {
+    const processor: { parse: (markdown: string) => unknown } = Object.getPrototypeOf(unified());
+    const parse = vi.spyOn(processor, "parse");
+    try {
+      expect(rewrite(markdownForNativeParsing("Wrap `<Page>` in `src/app/page.tsx`."))).toBe(
+        "Wrap `<Page>` in [src/app/page.tsx](<src/app/page.tsx>).",
+      );
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+});
 
 describe("absolute paths in prose", () => {
   it("become links without corrupting the source around them", () => {

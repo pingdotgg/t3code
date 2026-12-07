@@ -26,8 +26,13 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { isAppActive } from "../lib/appState";
 
-const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+// Android stops JS timers in the background, where a timer yield would hold a save until the next
+// foreground and finish it as the app resumes. Nothing is on screen there to keep smooth.
+const yieldToScrollIdle = Effect.suspend(() =>
+  isAppActive() ? yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle)) : Effect.void,
+);
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;

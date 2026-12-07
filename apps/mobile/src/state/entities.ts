@@ -51,6 +51,9 @@ const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
 const EMPTY_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("mobile-thread:empty"),
 );
+const NO_CHILD_THREAD_INPUTS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(
+  Atom.withLabel("mobile-child-thread-inputs:empty"),
+);
 /** Stands for the localized fallback title, resolved where the link renders. */
 const FALLBACK_THREAD_TITLE = Symbol("fallback-thread-title");
 type ThreadLinkTitle = string | typeof FALLBACK_THREAD_TITLE;
@@ -232,8 +235,10 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
-export function useChildThreadInputs(ref: ScopedThreadRef) {
-  return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
+export function useChildThreadInputs(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? NO_CHILD_THREAD_INPUTS_ATOM : environmentThreadShells.childThreadInputsAtom(ref),
+  );
 }
 
 export function useSideChats(ref: ScopedThreadRef) {

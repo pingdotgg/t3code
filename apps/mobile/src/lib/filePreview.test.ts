@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { inlineFilePreviewKind, isPdfFile } from "./filePreview";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import {
+  createMediaVisibility,
   ThreadMediaRetainContext,
   ThreadMediaVisibleContext,
 } from "../features/threads/ThreadMarkdownVideo";
@@ -148,11 +149,16 @@ vi.mock("../state/assets", () => ({
   assetEnvironment: {},
 }));
 vi.mock("../features/threads/ThreadMarkdownVideo", async (importOriginal) => {
-  const { createContext } = await import("react");
+  const { createContext, useContext, useSyncExternalStore } = await import("react");
   const actual = await importOriginal<typeof import("../features/threads/ThreadMarkdownVideo")>();
+  const ThreadMediaVisibleContext = createContext(actual.createMediaVisibility(true));
   return {
     ...actual,
-    ThreadMediaVisibleContext: createContext(true),
+    ThreadMediaVisibleContext,
+    useThreadMediaVisible() {
+      const visibility = useContext(ThreadMediaVisibleContext);
+      return useSyncExternalStore(visibility.subscribe, visibility.visible);
+    },
     ThreadMarkdownVideo: (props: Parameters<typeof actual.ThreadMarkdownVideo>[0]) =>
       createElement(actual.ThreadMarkdownVideo, { ...props, thumbnailVisible: true }),
   };
@@ -513,7 +519,7 @@ describe("ThreadInlineFilePreview playback", () => {
           { value: retainRow },
           createElement(
             ThreadMediaVisibleContext,
-            { value: visible },
+            { value: createMediaVisibility(visible) },
             createElement(ThreadInlineFilePreview, {
               source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
               onOpen() {},

@@ -4,8 +4,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
-  effectiveHiddenNavigationTabs,
   enabledNavigationTabs,
+  resolveHiddenNavigationTabs,
+  sharedSlotAbsentee,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -42,9 +43,14 @@ export function useNavigationTabOrder() {
 
 export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return effectiveHiddenNavigationTabs(saved?.hiddenNavigationTabs, selected, saved?.sharedSlotTab);
+  const hidden = resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs);
+  // Selects the absentee, not the selected tab, so most tab switches don't re-render callers.
+  const absentee =
+    useWorkspaceTabsSelector((state) =>
+      sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab, hidden),
+    ) ?? sharedSlotAbsentee("threads", saved?.sharedSlotTab, hidden);
+  return [...hidden, absentee];
 }
 
 export function useEnabledNavigationTabs() {

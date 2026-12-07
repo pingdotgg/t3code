@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, useEffect, useLayoutEffect } from "react";
+import { act, use, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
@@ -113,7 +113,10 @@ vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
   useWorkspaceEnvironments: () => [],
 }));
-vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
+vi.mock("../../state/shell", () => ({
+  shellCachesReadAtom: Atom.make(true),
+  useEnvironmentShellReadiness: () => ({}),
+}));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 vi.mock("../../lib/appState", () => ({
   subscribeAppActive: (onActive: () => void) => {
@@ -125,7 +128,11 @@ vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
+import { scopedProjectKey } from "../../lib/scopedEntities";
+import { ActiveNewTaskContext, useActiveNewTask } from "../../state/active-new-task";
+import { shellCachesReadAtom } from "../../state/shell";
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
+import { updateNewTaskFlowState } from "./new-task-flow-state";
 
 function project(environment: string, id: string): EnvironmentProject {
   return {
@@ -154,6 +161,14 @@ function setup() {
   });
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
+  const idleCallbacks = new Map<number, () => void>();
+  let nextIdleHandle = 0;
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+    nextIdleHandle += 1;
+    idleCallbacks.set(nextIdleHandle, callback);
+    return nextIdleHandle;
+  });
+  vi.stubGlobal("cancelIdleCallback", (handle: number) => idleCallbacks.delete(handle));
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
   mocks.presentation.mockReturnValue({
@@ -233,6 +248,17 @@ function setup() {
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
+  const listReads: Array<{
+    readonly context: unknown;
+    readonly activeNewTask: ReturnType<typeof useActiveNewTask>;
+  }> = [];
+  // A list row reader: it reads the active task the way Home does, with no flow props.
+  function ListProbe() {
+    const context = use(ActiveNewTaskContext);
+    const activeNewTask = useActiveNewTask();
+    listReads.push({ context, activeNewTask });
+    return null;
+  }
   function Probe(props: { readonly pickOnMount?: EnvironmentProject }) {
     const value = useNewTaskFlow();
     useLayoutEffect(() => {
@@ -269,12 +295,14 @@ function setup() {
     get current() {
       return current;
     },
+    listReads,
     async render(active: boolean, pickOnMount?: EnvironmentProject) {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
             <NewTaskFlowProvider active={active} flowKey="test-flow">
               <Probe pickOnMount={pickOnMount} />
+              <ListProbe />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
         ),
@@ -290,10 +318,21 @@ function setup() {
     async expireIdle() {
       await act(async () => vi.advanceTimersByTime(11_000));
     },
+    async runIdleCallbacks() {
+      const callbacks = [...idleCallbacks.values()];
+      idleCallbacks.clear();
+      await act(async () => {
+        for (const callback of callbacks) callback();
+      });
+    },
+    readShellCaches(read: boolean) {
+      act(() => registry.set(shellCachesReadAtom as Atom.Writable<boolean>, read));
+    },
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
       vi.useRealTimers();
+      vi.unstubAllGlobals();
     },
   };
 }
@@ -306,6 +345,57 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("marks the active draft's list row only once the draft has a row", async () => {
+  using screen = setup();
+  await screen.render(true);
+  const unlisted = screen.current.activeNewTask;
+  expect(unlisted).toEqual({ pendingKey: null });
+  // The lists read this value, so choosing a project for an empty draft must not change it.
+  await act(async () => screen.current.setProject(screen.projects[1]!));
+  expect(screen.current.activeNewTask).toBe(unlisted);
+
+  act(() => screen.current.setPrompt("fix the build"));
+  expect(screen.current.activeNewTask).toEqual({
+    pendingKey: `draft-task:${screen.current.draftKey}`,
+  });
+});
+
+it("updates list readers without changing the context that wraps the app", async () => {
+  using screen = setup();
+  await screen.render(true);
+  const unlisted = screen.listReads.length;
+
+  act(() => screen.current.setPrompt("fix the build"));
+
+  const listed = screen.listReads.slice(unlisted);
+  // One render, already reading the listed draft; the context value is the same store.
+  expect(listed).toEqual([
+    {
+      context: screen.listReads[0]!.context,
+      activeNewTask: { pendingKey: `draft-task:${screen.current.draftKey}` },
+    },
+  ]);
+  expect(listed[0]!.context).toBe(screen.listReads[0]!.context);
+});
+
+it("catches a held flow up in idle time once the cached projects are read", async () => {
+  using screen = setup();
+  screen.readShellCaches(false);
+  await screen.render(false);
+  act(() =>
+    updateNewTaskFlowState("test-flow", {
+      projectKey: scopedProjectKey(EnvironmentId.make("one"), ProjectId.make("b")),
+    }),
+  );
+  await screen.runIdleCallbacks();
+  expect(screen.current.selectedProject).toEqual(screen.projects[0]);
+
+  screen.readShellCaches(true);
+  expect(screen.current.selectedProject).toEqual(screen.projects[0]);
+  await screen.runIdleCallbacks();
+  expect(screen.current.selectedProject).toEqual(screen.projects[1]);
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {

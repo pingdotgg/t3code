@@ -23,6 +23,16 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+const appState = vi.hoisted(() => ({ current: "active" }));
+vi.mock("react-native", () => ({
+  AppState: {
+    get currentState() {
+      return appState.current;
+    },
+  },
+}));
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
@@ -592,5 +602,33 @@ describe("mobile SQLite environment cache store", () => {
         setListScrolling(false, scrollOwner);
       }
     }),
+  );
+
+  it.effect("finishes saves in the background, where Android stops JS timers", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      appState.current = "background";
+      // Timers that never fire, like Android's while the app is in the background.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* store
+        .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* store
+        .saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+      expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(true);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          vi.useRealTimers();
+          appState.current = "active";
+        }),
+      ),
+    ),
   );
 });

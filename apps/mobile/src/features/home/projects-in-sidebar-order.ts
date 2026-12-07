@@ -29,16 +29,23 @@ const sameProjectOrder = (previous: ProjectOrder, next: ProjectOrder) =>
     );
   });
 
+// Grouping normalizes every project path, so it reruns only when the projects change.
+const sidebarProjectScopesFamily = Atom.family((mode: SidebarProjectGroupingMode) =>
+  Atom.make((get) =>
+    buildHomeProjectScopes({
+      projects: get(environmentProjects.projectsAtom),
+      environmentId: null,
+      projectGroupingMode: mode,
+    }),
+  ),
+);
+
 // Thread shells change on every agent tick, but the sidebar order they decide rarely does. The
 // equality check keeps screens that list projects from re-rendering on each tick.
 const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode) =>
   Atom.make((get) =>
     sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({
-        projects: get(environmentProjects.projectsAtom),
-        environmentId: null,
-        projectGroupingMode: mode,
-      }),
+      scopes: get(sidebarProjectScopesFamily(mode)),
       threads: get(environmentThreadShells.threadShellsAtom),
       pendingTasks: [],
       projectSortOrder: "updated_at",

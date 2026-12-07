@@ -4,7 +4,11 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
+import {
+  linkedThreadStep,
+  resetAndroidWorkspace,
+  returnToAndroidWorkspaceList,
+} from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -155,6 +159,17 @@ describe("Android workspace navigation", () => {
     const backInParent = open(inChild, thread.params);
     expect(backInParent.routes).toEqual(parent.routes);
     expect(backInParent.index).toBe(parent.index);
+  });
+
+  it("sends no reset when the stack already shows the workspace list", () => {
+    const root = router.getInitialState(options);
+    const actions: RootStackResetAction[] = [];
+    resetAndroidWorkspace({
+      dispatch: (action) => actions.push(action),
+      getParent: () => undefined,
+      getState: () => root,
+    });
+    expect(actions).toEqual([]);
   });
 });
 

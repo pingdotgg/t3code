@@ -5,7 +5,7 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes } from "./homeThreadList";
+import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
 
@@ -143,5 +143,42 @@ describe("home project scopes", () => {
         projectGroupingMode: "repository",
       }),
     ).toHaveLength(2);
+  });
+
+  it("sorts by latest thread activity, then project time, then title", () => {
+    const environmentId = EnvironmentId.make("environment-local");
+    const projects = [
+      ["gamma", "2026-06-01T00:00:00.000Z"],
+      ["delta", "2026-06-03T00:00:00.000Z"],
+      ["beta", "2026-06-01T00:00:00.000Z"],
+      ["alpha", "2026-06-03T00:00:00.000Z"],
+    ].map(([name, updatedAt]) =>
+      makeProject({ environmentId, id: ProjectId.make(name!), title: name!, updatedAt }),
+    );
+    const threads = [
+      ["beta", "2026-06-05T00:00:00.000Z"],
+      ["gamma", "2026-06-02T00:00:00.000Z"],
+    ].map(([name, latestUserMessageAt]) =>
+      makeThread({
+        environmentId,
+        projectId: ProjectId.make(name!),
+        id: ThreadId.make(`thread-${name}`),
+        title: name!,
+        latestUserMessageAt,
+      }),
+    );
+
+    const sorted = sortHomeProjectScopes({
+      scopes: buildHomeProjectScopes({
+        projects,
+        environmentId: null,
+        projectGroupingMode: "separate",
+      }),
+      threads,
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    });
+
+    expect(sorted.map((scope) => scope.title)).toEqual(["beta", "alpha", "delta", "gamma"]);
   });
 });

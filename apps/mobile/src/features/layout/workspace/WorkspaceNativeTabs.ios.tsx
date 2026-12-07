@@ -17,7 +17,11 @@ import {
 import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
-import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
+import {
+  WorkspaceTabsContext,
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "./WorkspaceTabsContext";
 import type { NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
@@ -50,9 +54,10 @@ function RetainedWorkspaceTab(props: {
   readonly prewarm: boolean;
   readonly setMountedSlots: Dispatch<SetStateAction<ReadonlySet<string>>>;
   readonly setPrewarmRequests: Dispatch<SetStateAction<ReadonlyMap<string, number>>>;
-  readonly children: (workspace: SlotWorkspace, headerOnly: boolean) => ReactNode;
+  readonly children: (slot: SlotPage, headerOnly: boolean) => ReactNode;
 }) {
-  const workspace = useWorkspaceTabs()!;
+  // Not the tab state: a slot reads its own pinned copy, so switching tabs leaves it alone.
+  const controls = useWorkspaceTabControls()!;
   // Whether this slot is the visible one, read by cleanups after the switch has committed.
   const activeRef = useRef(props.active);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed active flag to a ref that header cleanups read after the tab switch commits
@@ -63,37 +68,28 @@ function RetainedWorkspaceTab(props: {
   // Bound to this slot's tab, so a hidden slot keeps the page it showed while its search state
   // stays live.
   const slotAtom = useMemo(
-    () => pinnedWorkspaceTabsAtom(workspace.stateAtom, props.tab),
-    [workspace.stateAtom, props.tab],
+    () => pinnedWorkspaceTabsAtom(controls.stateAtom, props.tab),
+    [controls.stateAtom, props.tab],
   );
-  const slotWorkspace = {
-    ...workspace,
-    // The settings slot also shows an overflow tab, which it does without Settings open.
-    settingsOpen: props.active ? workspace.settingsOpen : props.slot === "settings",
-    state: { ...workspace.state, selectedTab: props.tab },
-    stateAtom: slotAtom,
-  };
-  const [content, setContent] = useState(
-    props.active
-      ? { source: workspace, workspace: slotWorkspace, children: props.children, headerOnly: false }
-      : null,
-  );
-  const stale = content?.source !== workspace || content?.children !== props.children;
-  if (props.active && (content?.headerOnly !== false || stale))
-    setContent({
-      source: workspace,
-      workspace: slotWorkspace,
-      children: props.children,
-      headerOnly: false,
-    });
+  // The settings slot also shows an overflow tab, which it does without Settings open.
+  const settingsOpen = props.active ? controls.settingsOpen : props.slot === "settings";
+  const slotContent = (headerOnly: boolean) => ({
+    source: controls,
+    workspace: { ...controls, settingsOpen, stateAtom: slotAtom },
+    page: { tab: props.tab, settingsOpen },
+    children: props.children,
+    headerOnly,
+  });
+  const [content, setContent] = useState(props.active ? slotContent(false) : null);
+  const stale =
+    content?.source !== controls ||
+    content.workspace.stateAtom !== slotAtom ||
+    content.workspace.settingsOpen !== settingsOpen ||
+    content.children !== props.children;
+  if (props.active && (content?.headerOnly !== false || stale)) setContent(slotContent(false));
   // A slot not shown yet follows the workspace, so the page it opens with stays current.
   else if (!props.active && props.prewarm && (content === null || (content.headerOnly && stale)))
-    setContent({
-      source: workspace,
-      workspace: slotWorkspace,
-      children: props.children,
-      headerOnly: true,
-    });
+    setContent(slotContent(true));
   const activity = {
     active: props.active,
     isActive,
@@ -140,7 +136,7 @@ function RetainedWorkspaceTab(props: {
     return () => cancelAnimationFrame(frame);
   }, [headerOnly, optionsByRoute, slot, setPrewarmRequests]);
   // Built apart from the providers: a header option write re-renders their readers, not the tab.
-  const body = content ? content.children(content.workspace, content.headerOnly) : null;
+  const body = content ? content.children(content.page, content.headerOnly) : null;
   return content ? (
     <NativeWorkspaceTabActivityContext value={activity}>
       <WorkspaceSlotOptionsContext value={slotOptions}>
@@ -150,18 +146,23 @@ function RetainedWorkspaceTab(props: {
   ) : null;
 }
 
-type SlotWorkspace = NonNullable<ReturnType<typeof useWorkspaceTabs>>;
+/** The page a slot shows: its own tab, or Settings. */
+interface SlotPage {
+  readonly tab: NavigationTab;
+  readonly settingsOpen: boolean;
+}
 
 export function WorkspaceNativeTabs(props: {
   /** Renders a slot's tree for its own tab, which can lay out differently from the shown one. */
-  readonly children: (workspace: SlotWorkspace, headerOnly: boolean) => ReactNode;
+  readonly children: (slot: SlotPage, headerOnly: boolean) => ReactNode;
   readonly hidden: boolean;
   /** The sidebar column draws the tabs itself, so they leave with it. */
   readonly tabsInSidebarColumn?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const workspace = useWorkspaceTabs()!;
+  const { settingsOpen } = useWorkspaceTabControls()!;
+  const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab)!;
   const order = useEnabledNavigationTabs();
   const primaryTabs = order.slice(0, 4);
   const overflow = order[4];
@@ -176,11 +177,10 @@ export function WorkspaceNativeTabs(props: {
   const hiddenWithSidebar =
     deviceType === "pad" &&
     layout.usesSplitView &&
-    workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
+    workspaceUsesColumns(selectedTab, settingsOpen) &&
     !panes.primarySidebarVisible;
   const { colors } = useControlTheme();
-  const selectedTab = workspace.state.selectedTab;
-  const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
+  const selectedSlot = settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
     selectedSlot === -1 ? "settings" : NATIVE_WORKSPACE_TAB_SLOTS[selectedSlot]!;
   // A slot renders its body the first time it's selected. Until it has, UIKit keeps the last
@@ -290,8 +290,7 @@ export function WorkspaceNativeTabs(props: {
       </WorkspaceColumnMetricsContext>
       {(deviceType === "pad" ||
         compactTabs ||
-        (layout.variant === "medium" &&
-          !workspaceUsesColumns(selectedTab, workspace.settingsOpen))) &&
+        (layout.variant === "medium" && !workspaceUsesColumns(selectedTab, settingsOpen))) &&
       !props.hidden &&
       !props.tabsInSidebarColumn &&
       !hiddenWithSidebar ? (

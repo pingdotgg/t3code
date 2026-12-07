@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import {
   NAVIGATION_TAB_ORDER,
@@ -31,16 +32,20 @@ export interface WorkspaceTabState {
 
 export interface WorkspaceTabsState {
   readonly selectedTab: WorkspaceTab;
-  readonly selectionRevision: number;
   readonly tabs: Readonly<Record<WorkspaceSearchTab, WorkspaceTabState>>;
 }
 
 /**
  * The tab state as a slot for `tab` sees it: live, except that its own tab stays selected, so a
- * retained iOS slot keeps rendering its own page after the user switches away.
+ * retained iOS slot keeps rendering its own page after the user switches away. A tab switch only
+ * changes the selection, so every slot keeps its last state instead of re-rendering.
  */
 export function pinnedWorkspaceTabsAtom(base: Atom.Atom<WorkspaceTabsState>, tab: WorkspaceTab) {
-  return Atom.make((get) => ({ ...get(base), selectedTab: tab }));
+  return Atom.make((get) => {
+    const { tabs } = get(base);
+    const previous = Option.getOrUndefined(get.self<WorkspaceTabsState>());
+    return previous?.tabs === tabs ? previous : { selectedTab: tab, tabs };
+  });
 }
 
 function emptyTab(): WorkspaceTabState {
@@ -58,7 +63,6 @@ export function initialWorkspaceTabsState(
 ): WorkspaceTabsState {
   return {
     selectedTab,
-    selectionRevision: 0,
     tabs: {
       threads: emptyTab(),
       pullRequests: emptyTab(),
@@ -83,13 +87,7 @@ export function workspaceTabsReducer(
   action: WorkspaceTabsAction,
 ): WorkspaceTabsState {
   if (action.type === "select")
-    return action.tab === state.selectedTab
-      ? state
-      : {
-          ...state,
-          selectedTab: action.tab,
-          selectionRevision: state.selectionRevision + 1,
-        };
+    return action.tab === state.selectedTab ? state : { ...state, selectedTab: action.tab };
   const tab = action.tab ?? state.selectedTab;
   if (tab === "usage" || tab === "workflows") return state;
   const current = state.tabs[tab];

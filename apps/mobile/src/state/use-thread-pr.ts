@@ -87,7 +87,6 @@ const EMPTY_PULL_REQUESTS: ReadonlyArray<never> = [];
 const NO_SERVER_CONFIG_ATOM = Atom.make<unknown>(null);
 
 export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPresentation | null {
-  const demand = use(ThreadPrDemandContext);
   const resolve = useMessages();
   const supportsLinks = useAtomValue(
     thread === null
@@ -114,6 +113,9 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
           ),
     [pullRequests, thread, supportsLinks, resolve],
   );
+  // Read only by rows with a pull request: the context flips whenever the list hides or shows,
+  // and a row without one has nothing to poll.
+  const demand = pullRequestRef !== null && use(ThreadPrDemandContext);
   const key =
     thread === null || pullRequestRef === null
       ? null

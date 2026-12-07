@@ -88,6 +88,68 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
   };
 }
 
+type ThreadListEnvironments = ReturnType<typeof collectEnvironments>;
+
+function keepSameSet<S extends ReadonlySet<unknown>>(previous: S, next: S): S {
+  if (previous.size !== next.size) return next;
+  for (const value of previous) if (!next.has(value)) return next;
+  return previous;
+}
+
+function keepSameMap<M extends ReadonlyMap<unknown, unknown>>(previous: M, next: M): M {
+  if (previous.size !== next.size) return next;
+  for (const [key, value] of previous) {
+    if (next.get(key) !== value || (value === undefined && !next.has(key))) return next;
+  }
+  return previous;
+}
+
+/**
+ * A reconnect changes only the reorderable set. The other collections keep their identity, so the
+ * lists keyed by them skip rebuilding and their rows keep their props.
+ */
+function keepUnchanged(
+  previous: ThreadListEnvironments,
+  next: ThreadListEnvironments,
+): ThreadListEnvironments {
+  return {
+    providersByEnvironmentId: keepSameMap(
+      previous.providersByEnvironmentId,
+      next.providersByEnvironmentId,
+    ),
+    machineByEnvironmentId: keepSameMap(
+      previous.machineByEnvironmentId,
+      next.machineByEnvironmentId,
+    ),
+    settlementEnvironmentIds: keepSameSet(
+      previous.settlementEnvironmentIds,
+      next.settlementEnvironmentIds,
+    ),
+    snoozeEnvironmentIds: keepSameSet(previous.snoozeEnvironmentIds, next.snoozeEnvironmentIds),
+    pinningEnvironmentIds: keepSameSet(previous.pinningEnvironmentIds, next.pinningEnvironmentIds),
+    autoSettleOptOutEnvironmentIds: keepSameSet(
+      previous.autoSettleOptOutEnvironmentIds,
+      next.autoSettleOptOutEnvironmentIds,
+    ),
+    pinReorderEnvironmentIds: keepSameSet(
+      previous.pinReorderEnvironmentIds,
+      next.pinReorderEnvironmentIds,
+    ),
+    activeReorderEnvironmentIds: keepSameSet(
+      previous.activeReorderEnvironmentIds,
+      next.activeReorderEnvironmentIds,
+    ),
+    titleRegenerationEnvironmentIds: keepSameSet(
+      previous.titleRegenerationEnvironmentIds,
+      next.titleRegenerationEnvironmentIds,
+    ),
+    snoozePresetsByEnvironmentId: keepSameMap(
+      previous.snoozePresetsByEnvironmentId,
+      next.snoozePresetsByEnvironmentId,
+    ),
+  };
+}
+
 export function createThreadListEnvironmentsAtom(
   configsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>,
   connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>,
@@ -122,7 +184,7 @@ export function createThreadListEnvironmentsAtom(
     }
     if (changed) {
       previous = next;
-      result = collectEnvironments(next);
+      result = keepUnchanged(result, collectEnvironments(next));
     }
     return result;
   }).pipe(Atom.withLabel("thread-list-environments"));
