@@ -164,6 +164,31 @@ export const watchHover = (id: string, showing: boolean) =>
     }),
   );
 
+// Without a document, as on the server and in a Play, an element counts as still hovered.
+const hovered = (id: string) =>
+  typeof document === "undefined" || document.getElementById(id)?.matches(":hover") !== false;
+
+/**
+ * As `ClaimHover`, for a hover card whose trigger `over` the kit can't say the pointer left: after
+ * a cold wait, the card claims the popup only if the pointer is still on `over`.
+ */
+export const ClaimHoverOver = Command.make(
+  "t3/ui/ClaimHoverOver",
+  {
+    args: { id: Schema.String, delay: Schema.Number, over: Schema.NullOr(Schema.String) },
+    mode: "switch",
+  },
+  ({ id, delay, over }) =>
+    Effect.gen(function* () {
+      const group = yield* HoverGroup;
+      if (delay > 0 && !(yield* group.warm)) {
+        yield* Effect.sleep(delay);
+        if (over !== null && !hovered(over)) return "left" as const;
+      }
+      return (yield* group.claim(id)) ? ("opened" as const) : ("held" as const);
+    }),
+);
+
 /** Whether the element with `id` is under the pointer, for a hover card handed back its turn. */
 export const IsHovered = Command.make(
   "t3/ui/IsHovered",

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 
 import { HoverGroup } from "./HoverGroup.ts";
+import * as PreviewCard from "./PreviewCard.ts";
 import * as Tooltip from "./Tooltip.ts";
 
 const testLayer = Layer.mergeAll(TestGlobalEvents.layer, HoverGroup.layer).pipe(
@@ -81,5 +82,72 @@ it.effect.each([
       redrawn.filter((path) => !path.includes("/Tooltip[t3]")),
       [],
     );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const CardMessage = UiSchema.TaggedEnum({
+  RequestedOpenCard: { triggerId: Schema.NullOr(Schema.String) },
+  RequestedCloseCard: {},
+});
+
+// Two rows sharing one hover card, whose triggers ask the kit for a shorter delay than the card's.
+const Rows = Html.component({
+  name: "Rows",
+  model: Schema.Struct({ open: Schema.Boolean, triggerId: Schema.NullOr(Schema.String) }),
+  message: CardMessage,
+}).make({
+  init: () => ({ open: false, triggerId: null }),
+  update: {
+    RequestedOpenCard: ($, { triggerId }) => $.evolve({ open: true, triggerId }),
+    RequestedCloseCard: ($) => $.evolve({ open: false }),
+  },
+  view: (h, model) =>
+    PreviewCard.Root(h, {
+      key: "card",
+      props: { open: model.open, triggerId: model.triggerId, id: "rows-card" },
+      onEmit: (event) =>
+        event._tag === "RequestedOpen"
+          ? CardMessage.RequestedOpenCard({ triggerId: event.triggerId })
+          : event._tag === "RequestedClose"
+            ? CardMessage.RequestedCloseCard()
+            : undefined,
+      view: (previewCard) =>
+        h.div.children(
+          ["row-a", "row-b"].map((id) =>
+            previewCard
+              .trigger({ element: h.a.key(id).attr("id", id).attr("href", `#${id}`), delay: 200 })
+              .children(id),
+          ),
+          h.button.on("click", CardMessage.RequestedCloseCard()).children("Close card"),
+          PreviewCard.Content(h, previewCard, { children: [`Card for ${model.triggerId}`] }),
+        ),
+    }),
+});
+
+const row = (name: string) => HtmlLocator.role("link", { name });
+const enter = { pointerType: "mouse", x: 1, y: 1 };
+
+it.effect("a hover card opens at once within 400ms of the shared popup closing", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Rows, {});
+    yield* play.fire(row("row-a"), "pointerenter", enter);
+    yield* TestClock.adjust("600 millis");
+    yield* play.expect(Locator.text("Card for row-a")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close card" }));
+    yield* play.expect(Locator.text("Card for row-a")).toBeAbsent();
+    yield* TestClock.adjust("300 millis");
+    yield* play.fire(row("row-b"), "pointerenter", enter);
+    yield* play.expect(Locator.text("Card for row-b")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a cold hover card waits apps/web's 600ms, whatever its trigger asks of the kit", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Rows, {});
+    yield* play.fire(row("row-a"), "pointerenter", enter);
+    yield* TestClock.adjust("599 millis");
+    yield* play.expect(Locator.text("Card for")).toBeAbsent();
+    yield* TestClock.adjust("1 millis");
+    yield* play.expect(Locator.text("Card for row-a")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

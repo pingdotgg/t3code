@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
-  ClaimHover,
+  ClaimHoverOver,
   IsHovered,
   TravelHover,
   watchHover,
@@ -33,7 +33,7 @@ const RootMessage = UiSchema.TaggedEnum({
   RequestedCloseCard: { reason: PreviewCardDismissReason },
   SettledCard: { open: Schema.Boolean },
   Claimed: {
-    opened: Schema.Boolean,
+    outcome: Schema.Literals(["opened", "held", "left"]),
     triggerId: Schema.NullOr(Schema.String),
     reason: PreviewCardOpenReason,
   },
@@ -54,10 +54,24 @@ const fromHoverIntent = (intent: HoverIntent) =>
         ? RootMessage.LeftSafePolygon({ over: intent.over })
         : Component.noop;
 
-const claim = (id: string, triggerId: string | null, reason: PreviewCardOpenReason) =>
-  ClaimHover.make({ id, delay: 0 }).pipe(
-    Command.map((opened) => RootMessage.Claimed({ opened, triggerId, reason })),
+// apps/web's shared tooltip: open 600ms after the pointer rests on a trigger, unless warm.
+const OPEN_DELAY_MS = 600;
+
+const claim = (
+  id: string,
+  triggerId: string | null,
+  reason: PreviewCardOpenReason,
+  delay: number,
+) =>
+  ClaimHoverOver.make({ id, delay, over: reason === "trigger-hover" ? triggerId : null }).pipe(
+    Command.map((outcome) => RootMessage.Claimed({ outcome, triggerId, reason })),
   );
+
+const RootProps = Schema.Struct({
+  ...PreviewCardProps.fields,
+  /** Milliseconds a hover rests on a trigger before the card opens when the popup is cold. */
+  delay: Schema.optional(Schema.Number),
+});
 
 const changedHover = (view: HoverGroupView) => RootMessage.ChangedHover(view);
 
@@ -68,7 +82,7 @@ const changedHover = (view: HoverGroupView) => RootMessage.ChangedHover(view);
  */
 export const Root = Html.component({
   name: "HoverIntentPreviewCard",
-  props: PreviewCardProps,
+  props: RootProps,
   model: Schema.Struct({
     self: Schema.NullOr(Schema.String),
     onTrigger: Schema.Boolean,
@@ -86,7 +100,14 @@ export const Root = Html.component({
     // before the verdict on that leave: the verdict hands the card over instead.
     RequestedOpenCard: ($, { triggerId, reason, id }) =>
       !$.props.open
-        ? $.evolve({ self: id }).run(claim(id, triggerId, reason))
+        ? $.evolve({ self: id }).run(
+            claim(
+              id,
+              triggerId,
+              reason,
+              reason === "trigger-hover" ? ($.props.delay ?? OPEN_DELAY_MS) : 0,
+            ),
+          )
         : reason === "trigger-hover" &&
             triggerId !== ($.props.triggerId ?? null) &&
             ($.model.onTrigger || $.model.traveling)
@@ -94,20 +115,22 @@ export const Root = Html.component({
           : $.evolve({ onTrigger: reason === "trigger-hover", traveling: false }).emit(
               PreviewCardEvents.RequestedOpen({ triggerId, reason }),
             ),
-    Claimed: ($, { opened, triggerId, reason }) =>
-      opened
+    Claimed: ($, { outcome, triggerId, reason }) =>
+      outcome === "opened"
         ? $.evolve({
             onTrigger: reason === "trigger-hover",
             traveling: false,
             waiting: null,
             replaced: false,
           }).emit(PreviewCardEvents.RequestedOpen({ triggerId, reason }))
-        : $.evolve({ waiting: triggerId }),
+        : outcome === "held"
+          ? $.evolve({ waiting: triggerId })
+          : $.model,
     RequestedCloseCard: ($, { reason }) =>
       $.props.open && ($.model.onTrigger || $.model.traveling) && reason === "trigger-hover"
         ? $.model
         : $.evolve({ onTrigger: false, traveling: false })
-            .run(Command.interrupt(ClaimHover))
+            .run(Command.interrupt(ClaimHoverOver))
             .emit(PreviewCardEvents.RequestedClose({ reason })),
     SettledCard: ($, { open }) =>
       $.evolve(open ? {} : { onTrigger: false, traveling: false }).emit(
@@ -137,7 +160,7 @@ export const Root = Html.component({
         ? $.model
         : !hovered || $.model.self === null
           ? $.evolve({ waiting: null })
-          : $.run(claim($.model.self, triggerId, "trigger-hover")),
+          : $.run(claim($.model.self, triggerId, "trigger-hover", 0)),
     DepartedTrigger: ($) =>
       !$.props.open
         ? $.model
@@ -193,8 +216,9 @@ export const Root = Html.component({
         }).pipe(Mount.map(fromHoverIntent)),
       ),
     );
+    const { delay: _delay, ...kitProps } = p.props;
     return p.child(KitPreviewCard, {
-      props: p.props,
+      props: kitProps,
       onEmit: {
         RequestedOpen: ({ triggerId, reason }) =>
           RootMessage.RequestedOpenCard({ triggerId, reason, id: hoverId }),
@@ -205,6 +229,15 @@ export const Root = Html.component({
         const active = previewCard.open ? previewCard.triggerId : null;
         return {
           ...previewCard,
+          // The HoverGroup times the opening, so the kit asks at once.
+          trigger: View.wrapPart(
+            previewCard.trigger,
+            <B extends View.PartTarget<"a">>(options: {
+              readonly element: B;
+              readonly delay?: number | undefined;
+              readonly closeDelay?: number | undefined;
+            }) => previewCard.trigger({ ...options, delay: 0 }),
+          ),
           popup: View.wrapPart(previewCard.popup, <B extends View.PartTarget<"div">>(builder: B) =>
             active === null
               ? handOff(previewCard.popup(builder), model.replaced)
@@ -216,8 +249,12 @@ export const Root = Html.component({
   },
 });
 
-/** A trigger link drawn outside the card's `view`, given the card's `open` and popup id. */
-export const Trigger = KitPreviewCardTrigger;
+/**
+ * A trigger link drawn outside the card's `view`, given the card's `open` and popup id. The card's
+ * `delay` and the HoverGroup time its opening, so a `delay` here is ignored.
+ */
+export const Trigger: typeof KitPreviewCardTrigger = (h, options) =>
+  KitPreviewCardTrigger(h, { ...options, props: { ...options.props, delay: 0 } });
 
 /**
  * `Trigger` on any element, such as a whole sidebar card, as apps/web's hover cards open over
@@ -226,7 +263,7 @@ export const Trigger = KitPreviewCardTrigger;
 export const TriggerOn = <E>(
   element: E,
   props: Parameters<typeof KitPreviewCardTrigger>[1]["props"],
-): E => KitPreviewCardTrigger({ a: element as never }, { element: element as never, props }) as E;
+): E => Trigger({ a: element as never }, { element: element as never, props }) as E;
 
 export type PreviewCardParts = Component.Headless.Parts<typeof KitPreviewCard>;
 
