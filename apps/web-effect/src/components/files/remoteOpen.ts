@@ -159,6 +159,60 @@ export class LiveRemoteOpen extends Query.StreamService<LiveRemoteOpen>()("files
   );
 }
 
+/**
+ * apps/web's isClientHostEnvironment: the environment runs on the machine this app runs on, so
+ * its files need no download limit. The desktop app's own environment, and a primary served from
+ * this device (the desktop's at any address, a browser's at loopback).
+ */
+export function isClientHostEnvironment(input: {
+  readonly environmentId: EnvironmentId;
+  readonly hostEnvironmentId: string | null;
+  readonly target: ConnectionTarget | null;
+  readonly isDesktopRenderer: boolean;
+}): boolean {
+  if (input.isDesktopRenderer && input.environmentId === input.hostEnvironmentId) return true;
+  if (input.target?._tag !== "PrimaryConnectionTarget") return false;
+  if (input.isDesktopRenderer) return true;
+  const hostname = parseHostname(input.target.httpBaseUrl);
+  return hostname !== null && isLoopbackHostname(hostname);
+}
+
+/** Whether an environment runs on this machine; see `isClientHostEnvironment`. */
+export class LiveClientHostEnvironment extends Query.StreamService<LiveClientHostEnvironment>()(
+  "files/LiveClientHostEnvironment",
+  { args: { environmentId: EnvironmentId }, success: Schema.Boolean },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+      const hostId =
+        desktopBridge === undefined
+          ? Effect.succeed(Option.none<EnvironmentId>())
+          : hostEnvironmentId(desktopBridge);
+      return ({ environmentId }) =>
+        Option.match(registry, {
+          onNone: () => Stream.succeed(false),
+          onSome: (registry) =>
+            Stream.unwrap(
+              Effect.map(hostId, (host) =>
+                SubscriptionRef.changes(registry.entries).pipe(
+                  Stream.map((entries) =>
+                    isClientHostEnvironment({
+                      environmentId,
+                      hostEnvironmentId: Option.getOrNull(host),
+                      target: entries.get(environmentId)?.target ?? null,
+                      isDesktopRenderer: isElectron,
+                    }),
+                  ),
+                  Stream.changes,
+                ),
+              ),
+            ),
+        });
+    }),
+  );
+}
+
 const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];
 
 /** Phone and tablet browsers have no desktop editor to receive a vscode:// remote link. */

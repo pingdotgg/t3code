@@ -3527,6 +3527,9 @@ function AttachmentPreviewDialog(
               fallback: () => h.div.class("min-h-0 flex-1"),
               props: {
                 attachment: target,
+                ...(props.environmentId === undefined
+                  ? {}
+                  : { environmentId: props.environmentId }),
                 theme,
                 origin: m(
                   msg({ context: "where an attachment comes from: the unsent message" })`Draft`,

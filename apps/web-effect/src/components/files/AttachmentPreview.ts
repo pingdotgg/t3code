@@ -1,6 +1,6 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -8,6 +8,7 @@ import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,7 @@ import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.t
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { FontPreview } from "./richPreview.ts";
+import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 
 // apps/web's AttachmentFilePreview: a sent file in the right panel, read through its asset URL.
 
@@ -53,6 +55,8 @@ const LargeTextPreview = Component.lazy("AttachmentLargeTextPreview", () =>
 
 export const AttachmentPreviewProps = Schema.Struct({
   attachment: AttachmentTarget,
+  /** The environment the file was sent to; on this machine its files have no download limit. */
+  environmentId: Schema.optional(EnvironmentId),
   theme: Schema.Literals(["dark", "light"]),
   /** apps/web's `file`: a draft file not uploaded yet, read through this object URL. */
   localUrl: Schema.optional(Schema.String),
@@ -284,6 +288,13 @@ export const AttachmentPreviewNoDeps = Html.component({
   message: AttachmentPreviewMessage,
   events: AttachmentPreviewEvents,
   reads: { i18n: I18n },
+  queries: {
+    clientHost: {
+      query: LiveClientHostEnvironment,
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
+    },
+  },
   restore: false,
 }).make({
   init: ($) =>
@@ -463,8 +474,11 @@ export const AttachmentPreviewNoDeps = Html.component({
       return source(text);
     };
 
-    // apps/web's isLocalFile: a file still on this device has no download limit.
-    const isLocalFile = url?.startsWith("blob:") === true;
+    // apps/web's isLocalFile: a file still on this device, or on an environment running on this
+    // machine, has no download limit.
+    const isLocalFile =
+      url?.startsWith("blob:") === true ||
+      (AsyncResult.isSuccess(h.queries.clientHost) && h.queries.clientHost.value);
     const viewer = { url: url ?? "", name: attachment.name, theme, isLocalFile };
     const fallback = () => SurfaceLoading(h, m);
     const basename = attachment.name.split(/[\\/]/).at(-1) ?? "";
@@ -695,6 +709,7 @@ export const AttachmentPreviewNoDeps = Html.component({
 
 export const AttachmentPreview = AttachmentPreviewNoDeps.pipe(
   Component.provide(MintAttachmentUrl.layer),
+  Component.provide(LiveClientHostEnvironment.layer),
   Component.provide(ReadAttachmentText.layer),
   Component.provide(SaveAttachment.layer),
 );
