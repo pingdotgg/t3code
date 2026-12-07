@@ -1765,6 +1765,20 @@ const SETTINGS_SEARCH_ITEMS = [
     contextAgentOnly: true,
   },
   {
+    id: "context-agent-image-generation",
+    title: msg("Use image generation"),
+    to: "/settings/context-agent/tools",
+    searchTerms: [msg("context-agent tools image generation picture openai paid /image")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-claude-images",
+    title: msg("Images in Claude conversations"),
+    to: "/settings/context-agent/tools",
+    searchTerms: [msg("context-agent tools image claude openai consent prompt cross provider")],
+    contextAgentOnly: true,
+  },
+  {
     id: "context-agent-improvement-model",
     title: msg("Improvement scan model"),
     to: "/settings/context-agent/improvements",

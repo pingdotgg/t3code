@@ -29,8 +29,10 @@ import {
   readRecallSettings,
 } from "./engineMemorySettings.ts";
 import {
+  IMAGE_SETTINGS_PATH,
   KAGI_SETTINGS_PATH,
   keyGoesToThisMachine,
+  readImageSettings,
   readKagiSettings,
 } from "./engineToolSettings.ts";
 
@@ -140,6 +142,7 @@ export const contextAgentAppSettingsReaders: {
   interpretation: readInterpretationSettings,
   imports: readImportSettings,
   kagi: readKagiSettings,
+  image: readImageSettings,
 };
 
 /**
@@ -160,6 +163,7 @@ export const runContextAgentAppSettingsCommand = (
     );
   const imports = (body: object) => post("imports", "/api/settings/imports", body);
   const kagi = (body: object) => post("kagi", KAGI_SETTINGS_PATH, body);
+  const image = (body: object) => post("image", IMAGE_SETTINGS_PATH, body);
   return Match.valueTags(command, {
     SetConcurrency: ({ concurrency }) => kanban({ _tag: "SetConcurrency", concurrency }),
     MoveProject: ({ projectId, before }) => kanban({ _tag: "MoveProject", projectId, before }),
@@ -193,5 +197,7 @@ export const runContextAgentAppSettingsCommand = (
       Effect.andThen(keyGoesToThisMachine(appUrl), kagi({ _tag: "register", key })),
     RemoveKagiKey: () => kagi({ _tag: "remove" }),
     SetKagiEnabled: ({ enabled }) => kagi({ _tag: enabled ? "enable" : "disable" }),
+    SetImageGeneration: ({ enabled }) => image({ _tag: "image_generation", enabled }),
+    SetClaudeImageConsent: ({ consent }) => image({ _tag: "cross_provider_media", mode: consent }),
   });
 };

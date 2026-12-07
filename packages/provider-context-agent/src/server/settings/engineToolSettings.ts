@@ -1,17 +1,43 @@
 /**
- * The context-agent app's settings of the tools its models call, over its HTTP API, read into
- * T3's contract: Kagi's web search and page reading.
+ * The context-agent app's settings of the tools its models and commands call, over its HTTP API,
+ * read into T3's contract: Kagi's web search and page reading, and image generation.
  *
  * @module provider-context-agent/server/settings/engineToolSettings
  */
-import { ContextAgentKagiSettings } from "@t3tools/contracts";
+import {
+  ContextAgentClaudeImageConsent,
+  type ContextAgentImageSettings,
+  ContextAgentKagiSettings,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as HttpClient from "effect/http/HttpClient";
 
 import { engineMcpUrl } from "../engineMcpServer.ts";
-import { getAppSettingUnless, settingsError } from "./appSettingsHttp.ts";
+import { getAppSetting, getAppSettingUnless, settingsError } from "./appSettingsHttp.ts";
+
+export const IMAGE_SETTINGS_PATH = "/api/settings/image";
+
+/** The provider pair the app keeps the consent of a Claude conversation's images under. */
+const CLAUDE_IMAGE_PAIR = "anthropic->openai:media.image.generate";
+
+const ImageView = Schema.Struct({
+  imageGenerationEnabled: Schema.Boolean,
+  crossProviderMediaConsent: Schema.Struct({
+    pairs: Schema.Record(Schema.String, ContextAgentClaudeImageConsent),
+  }),
+});
+
+/** A pair the user never chose is not allowed, as the app decides. */
+export const readImageSettings = (httpClient: HttpClient.HttpClient, appUrl: string) =>
+  Effect.map(
+    getAppSetting(httpClient, appUrl, ImageView, IMAGE_SETTINGS_PATH),
+    ({ imageGenerationEnabled, crossProviderMediaConsent }): ContextAgentImageSettings => ({
+      enabled: imageGenerationEnabled,
+      claudeConsent: crossProviderMediaConsent.pairs[CLAUDE_IMAGE_PAIR] ?? "disabled",
+    }),
+  );
 
 export const KAGI_SETTINGS_PATH = "/api/settings/kagi";
 

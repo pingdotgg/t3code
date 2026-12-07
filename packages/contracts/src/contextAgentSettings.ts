@@ -517,6 +517,20 @@ export const ContextAgentKagiSettings = Schema.TaggedUnion({
 });
 export type ContextAgentKagiSettings = typeof ContextAgentKagiSettings.Type;
 
+/** Whether a Claude conversation's image prompt goes to OpenAI: never, after asking, or always. */
+export const ContextAgentClaudeImageConsent = Schema.Literals(["disabled", "ask", "always"]);
+export type ContextAgentClaudeImageConsent = typeof ContextAgentClaudeImageConsent.Type;
+
+/**
+ * Image generation, which the `/image` command runs with OpenAI after asking, at a cost for each
+ * image. Claude makes no images, so a Claude conversation's image needs its own consent.
+ */
+export const ContextAgentImageSettings = Schema.Struct({
+  enabled: Schema.Boolean,
+  claudeConsent: ContextAgentClaudeImageConsent,
+});
+export type ContextAgentImageSettings = typeof ContextAgentImageSettings.Type;
+
 /** The app's own settings, which apply to every project and client; each key is read on its own. */
 export const ContextAgentAppSettings = Schema.Struct({
   goals: ContextAgentGoalSettings,
@@ -527,6 +541,7 @@ export const ContextAgentAppSettings = Schema.Struct({
   interpretation: ContextAgentInterpretationSettings,
   imports: ContextAgentImportSettings,
   kagi: ContextAgentKagiSettings,
+  image: ContextAgentImageSettings,
 });
 export type ContextAgentAppSettings = typeof ContextAgentAppSettings.Type;
 
@@ -583,6 +598,9 @@ export const ContextAgentAppSettingsCommand = Schema.TaggedUnion({
   RemoveKagiKey: {},
   /** Turning it on needs a registered key. */
   SetKagiEnabled: { enabled: Schema.Boolean },
+  /** `/image` makes images only while this is on. */
+  SetImageGeneration: { enabled: Schema.Boolean },
+  SetClaudeImageConsent: { consent: ContextAgentClaudeImageConsent },
 });
 export type ContextAgentAppSettingsCommand = typeof ContextAgentAppSettingsCommand.Type;
 

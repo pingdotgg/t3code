@@ -33,7 +33,7 @@ const workInstance = {
 
 const NO_MODEL = { model: null };
 
-/** The memory and tool settings of an app that has imported nothing and has no Kagi key. */
+/** The memory and tool settings of an app that has imported nothing, has no Kagi key and makes no images. */
 const PART_ANSWERS: Readonly<Record<string, object>> = {
   "/api/settings/conversation": { summaryStartPercent: 25 },
   "/api/settings/recall": { crossProjectRecall: false, externalAgentMemory: false },
@@ -66,6 +66,10 @@ const PART_ANSWERS: Readonly<Record<string, object>> = {
     watch: null,
   },
   "/api/settings/kagi": { keyRegistered: false, enabled: false },
+  "/api/settings/image": {
+    imageGenerationEnabled: false,
+    crossProviderMediaConsent: { version: 1, pairs: {} },
+  },
 };
 
 /** Apps answering by their address: each runs its own number of cards at once. */
