@@ -541,6 +541,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "move-limited-threads",
+    title: msg("Move to an account with room"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit move seat account switch continue")],
+  },
+  {
     id: "limit-wait-for-reset",
     title: msg("Wait for usage limit reset"),
     to: "/settings/threads",

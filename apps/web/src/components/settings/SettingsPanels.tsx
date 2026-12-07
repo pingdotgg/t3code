@@ -575,6 +575,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(settings.moveLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads
+      ? [gt`Move to an account with room`]
+      : []),
     ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
       ? [gt`Wait for usage limit reset`]
       : []),
@@ -764,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      moveLimitedThreads: DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads,
       limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2085,6 +2089,22 @@ export function ThreadsSettingsPanel() {
                 updateSettings({ snoozeLimitedThreads: Boolean(checked) })
               }
               aria-label={gt`Snooze until limits reset`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("move-limited-threads")}
+          description={gt`Move a thread that hit its usage limit to another account of the same group with room, and continue it there.`}
+          settingKeys={["moveLimitedThreads"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["moveLimitedThreads"]}
+              checked={settings.moveLimitedThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ moveLimitedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Move to an account with room`}
             />
           }
         />
