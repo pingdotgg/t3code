@@ -151,6 +151,68 @@ export const cases: ReadonlyArray<Case> = [
     ],
   },
   {
+    id: "exotic-edge-shell-casing",
+    kind: "bad",
+    source:
+      "#48779 added a standalone shell casing test file with Kelvin-sign Unicode and duplicate matrices",
+    type: "real",
+    rev: "b4b7a178f06",
+    paths: ["packages/shared/src/shell.casing.test.ts"],
+    targets: [
+      {
+        path: "packages/shared/src/shell.casing.test.ts",
+        title: "resolveCommandPath finds $expected for $command",
+      },
+      {
+        path: "packages/shared/src/shell.casing.test.ts",
+        title: "the spawn resolver finds $expected for $command",
+      },
+    ],
+  },
+  {
+    id: "cosmetic-popover-scroll-browser-file",
+    kind: "bad",
+    source: "#48913 added a standalone browser test file for hiding a popover on container scroll",
+    type: "real",
+    rev: "37ad1baa8c1",
+    paths: ["apps/web/src/components/ui/popover.browser.test.tsx"],
+    targets: [
+      {
+        path: "apps/web/src/components/ui/popover.browser.test.tsx",
+        title:
+          "hides an open popover while its trigger is scrolled out of its container, keeping its focus",
+      },
+    ],
+  },
+  {
+    id: "cosmetic-fold-threshold",
+    kind: "bad",
+    source: "#34306 added a browser test for the Show full message fold-height threshold tweak",
+    type: "real",
+    rev: "a9f2d7d5f4b",
+    paths: ["apps/web/src/components/chat/MessagesTimeline.browser.test.tsx"],
+    targets: [
+      {
+        path: "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
+        title: "folds a user message only when the fold hides at least as much as it shows",
+      },
+    ],
+  },
+  {
+    id: "focus-tweak-standalone-browser-file",
+    kind: "bad",
+    source: "#48142 added a 90-line standalone browser test file for SQLite paging focus retention",
+    type: "real",
+    rev: "58fdc24e67a",
+    paths: ["apps/web/src/components/files/BinaryViewer.browser.test.tsx"],
+    targets: [
+      {
+        path: "apps/web/src/components/files/BinaryViewer.browser.test.tsx",
+        title: "keeps keyboard focus on Next rows while a page loads and at the last page",
+      },
+    ],
+  },
+  {
     id: "deadlock-race-fix",
     kind: "guard",
     source: "#22094 run metrics read lineage inside the transaction so a writer cannot deadlock",
@@ -189,6 +251,25 @@ export const cases: ReadonlyArray<Case> = [
     path: "packages/shared/src/markdownLinks.test.ts",
     after: '    ["file://localhost/home/me/notes.md", "/home/me/notes.md"],\n',
     insert: '    ["C:/repo/src/app.ts", "C:/repo/src/app.ts"],\n',
+    targets: [],
+  },
+  {
+    id: "setup-script-permission-guard",
+    kind: "guard",
+    source:
+      "#49254 skips running a setup script if project command permission is revoked mid-start",
+    type: "real",
+    rev: "9f28d61c0d7",
+    paths: ["apps/server/src/project/ProjectSetupScriptRunner.test.ts"],
+    targets: [],
+  },
+  {
+    id: "fork-rewind-history-guard",
+    kind: "guard",
+    source: "#49178 keeps inherited conversation when a forked thread is rewound to its baseline",
+    type: "real",
+    rev: "8ed54ef220c",
+    paths: ["apps/server/src/orchestration-v2/testkit/ProviderSwitch.integration.test.ts"],
     targets: [],
   },
 ];

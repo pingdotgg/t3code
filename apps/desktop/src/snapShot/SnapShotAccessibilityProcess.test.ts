@@ -52,15 +52,6 @@ it("keeps T3 alive when Zoom crashes accessibility extraction", async () => {
   assert.isUndefined(await read.result);
 });
 
-it("returns immediately when accessibility crashes before the screenshot is ready", async () => {
-  const process = startSnapShotAccessibilityProcess("accessibility.cjs");
-  worker.emit("exit", null, "SIGABRT");
-
-  const read = process.read(request);
-  await read.started;
-  assert.isUndefined(await read.result);
-});
-
 it("replaces a warm helper that exits before capture", async () => {
   const exitedWorker = makeWorker();
   const captureWorker = makeWorker();

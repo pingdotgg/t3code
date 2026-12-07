@@ -3,7 +3,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { SendIcon } from "lucide-react";
 import { msg, T, useGT, select } from "gt-react";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -17,7 +17,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -56,35 +56,40 @@ export function PullRequestCommentForm({
   onQuoted: () => void;
 }) {
   const gt = useGT();
-  const [body, setBody] = useState("");
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
+  const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
+  const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
-  const [answeredQuoteRequest, setAnsweredQuoteRequest] = useState(quoteRequest);
-  const [pendingQuotes, setPendingQuotes] = useState<ReadonlyArray<string>>([]);
-  const [caretAfterQuote, setCaretAfterQuote] = useState(false);
-  let quotes = pendingQuotes;
-  if (quoteRequest !== answeredQuoteRequest) {
-    setAnsweredQuoteRequest(quoteRequest);
-    if (quoteRequest) quotes = [...quotes, quoteRequest.text];
-  }
-  // A successful post clears the draft, so quotes wait until posting settles.
-  if (quotes.length > 0 && !locked) {
-    setPendingQuotes([]);
-    setBody((draft) => [draft.trimEnd(), ...quotes].filter((part) => part.length > 0).join("\n\n"));
-    setCaretAfterQuote(true);
-  } else if (quotes !== pendingQuotes) {
-    setPendingQuotes(quotes);
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the composer and moves the DOM caret after a quote lands
+  const answeredQuoteRequest = useRef(quoteRequest);
+  // A successful post clears the draft, so quotes wait here until posting settles.
+  const queuedQuotes = useRef<Array<string>>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- appends quotes to the persisted draft, then moves the DOM caret
   useEffect(() => {
-    const textarea = textareaRef.current;
-    if (!caretAfterQuote || !textarea) return;
-    setCaretAfterQuote(false);
-    onQuoted();
-    textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-    textarea.scrollTop = textarea.scrollHeight;
-  }, [caretAfterQuote, textareaRef, onQuoted]);
+    if (quoteRequest !== answeredQuoteRequest.current) {
+      answeredQuoteRequest.current = quoteRequest;
+      if (quoteRequest) queuedQuotes.current.push(quoteRequest.text);
+    }
+    if (locked || queuedQuotes.current.length === 0) return;
+    const draft = usePullRequestReviewStore.getState().commentBodies[reviewKey] ?? "";
+    setCommentBody(
+      reviewKey,
+      [draft.trimEnd(), ...queuedQuotes.current].filter((part) => part.length > 0).join("\n\n"),
+    );
+    queuedQuotes.current = [];
+    // The textarea shows the quote only after the store update renders.
+    window.requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      onQuoted();
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      textarea.scrollTop = textarea.scrollHeight;
+    });
+  }, [quoteRequest, locked, reviewKey, setCommentBody, textareaRef, onQuoted]);
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -102,7 +107,7 @@ export function PullRequestCommentForm({
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -121,7 +126,7 @@ export function PullRequestCommentForm({
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
-        setBody("");
+        clearCommentBody(reviewKey, text);
         onClose();
       }
       setSubmitting(null);
@@ -139,7 +144,7 @@ export function PullRequestCommentForm({
       toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
       return;
     }
-    setBody("");
+    clearCommentBody(reviewKey, text);
     setSubmitting(null);
     onClose();
     onCommented();
