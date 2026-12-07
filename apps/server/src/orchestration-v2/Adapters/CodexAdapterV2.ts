@@ -9031,13 +9031,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           compactThread: Effect.fn("CodexAdapterV2.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const pendingTurn = { turnInput };
               yield* Ref.update(pendingRootTurns, (current) =>
-                new Map(current).set(threadId, { turnInput }),
+                new Map(current).set(threadId, pendingTurn),
               );
-              // Clear on interruption; a late turn/started must not be adopted after an interrupted start.
               yield* client.request("thread/compact/start", { threadId }).pipe(
-                Effect.onError(() =>
+                Effect.onError((cause) =>
                   Ref.update(pendingRootTurns, (current) => {
+                    if (current.get(threadId) !== pendingTurn) return current;
+                    // Codex may have accepted an interrupted start; its late turn/started
+                    // must still register as this root turn so Stop can reach it.
+                    if (Cause.hasInterrupts(cause)) return current;
                     const next = new Map(current);
                     next.delete(threadId);
                     return next;
