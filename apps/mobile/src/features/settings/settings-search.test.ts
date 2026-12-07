@@ -15,6 +15,7 @@ const SECTIONS = [
     title: "Interface",
     rows: [
       { id: "SettingsAppearance", label: "Appearance" },
+      { id: "SettingsFollowUp", label: "Chat" },
       { id: "SettingsKeyboard", label: "Keyboard" },
       { id: "SettingsVoice", label: "Voice" },
     ],
@@ -50,6 +51,8 @@ describe("filterSettingsSections", () => {
     { query: "line spacing", expected: [["Interface", ["Appearance"]]] },
     { query: "paragraph spacing", expected: [["Interface", ["Appearance"]]] },
     { query: "dyslexia", expected: [["Interface", ["Appearance"]]] },
+    { query: "vibration", expected: [["Interface", ["Chat"]]] },
+    { query: "haptics", expected: [["Interface", ["Chat"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
