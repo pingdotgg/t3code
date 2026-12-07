@@ -378,19 +378,26 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
   let retrying = false;
   let unstarted = false;
+  /** The problems last logged, which a held retry finding them again does not log twice. */
+  let warned = "";
   const state = yield* SubscriptionRef.make<{ revision: number; problem: string | null }>({
     revision: 0,
     problem: null,
   });
   const told = (problem: WorkflowDefinitionProblem) =>
     problem.file === undefined ? problem.message : `${problem.file}: ${problem.message}`;
-  const report = Effect.suspend(() => {
-    const problems = [...broken.values(), ...[...held.values()].flat(), ...misnamed, ...between];
-    return SubscriptionRef.update(state, (current) => ({
-      revision: current.revision + 1,
-      problem: problems.length === 0 ? null : problems.map(told).join("\n"),
-    }));
-  });
+  // A new revision starts every watcher over, so a held retry that finds nothing new keeps it.
+  const report = (fresh: boolean) =>
+    Effect.suspend(() => {
+      const problems = [...broken.values(), ...[...held.values()].flat(), ...misnamed, ...between];
+      return SubscriptionRef.updateSome(state, (current) => {
+        const next = {
+          revision: current.revision + 1,
+          problem: problems.length === 0 ? null : problems.map(told).join("\n"),
+        };
+        return fresh || next.problem !== current.problem ? Option.some(next) : Option.none();
+      });
+    });
 
   const directoryMissing = yield* Ref.make(false);
   /** Every name in the folder, or the one file. */
@@ -558,7 +565,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     // Asked again while something stands between files: the runs that held a version may be over.
     if (!changed && between.length === 0 && held.size === 0) {
-      if (renamed) yield* report;
+      if (renamed) yield* report(true);
       return true;
     }
     const runs = yield* unfinished;
@@ -588,21 +595,26 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         }
       }
     }
-    if (held.size > 0) {
+    const warning = [...[...held.values()].flat(), ...problems.map((entry) => entry.problem)]
+      .map(told)
+      .join("\n");
+    const quiet = !changed && warning === warned;
+    if (held.size > 0 && !quiet) {
       yield* Effect.logWarning("Some workflow definition changes were not taken", {
         problems: [...held.values()].flat(),
       });
     }
     // What is left was so before any of these changes, so it holds none of them back.
     const standing = problems.map((entry) => entry.problem);
-    if (standing.length > 0) {
+    if (standing.length > 0 && !quiet) {
       yield* Effect.logWarning("Workflow definitions have problems", { problems: standing });
     }
+    warned = warning;
     const taking = [...pending.keys()].filter((name) => !held.has(name));
     // An engine that did not start is tried again, as the runs it tripped on may have ended.
     if (taking.length === 0 && !unstarted) {
       between = standing;
-      yield* report;
+      yield* report(changed);
       return true;
     }
     const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
@@ -615,7 +627,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       for (const name of taking) pending.delete(name);
     }
     between = failed === null ? standing : [...standing, { message: failed }];
-    yield* report;
+    yield* report(true);
     return true;
   });
 

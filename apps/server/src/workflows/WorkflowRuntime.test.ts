@@ -390,6 +390,10 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
       yield* fileSystem.writeFileString(at("hold.ts"), greet("hello"));
       yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
       yield* problem(true);
+      // Trying the held change again finds nothing new, so watchers are not started over.
+      const { revision } = yield* definitions.read;
+      yield* TestClock.adjust("1 minute");
+      assert.equal((yield* definitions.read).revision, revision);
       yield* workflows.signal({ runId: held.runId, wait: "go" }, "go on", { id: "s1" });
       yield* workflows.waitFor(held.runId, (run) => run.status === "completed");
       // Nothing is told of the folder now: the held change goes in on its own.
