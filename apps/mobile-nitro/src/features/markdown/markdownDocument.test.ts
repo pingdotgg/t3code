@@ -89,6 +89,18 @@ describe("markdownParts", () => {
         ].join("\n"),
       },
     ]);
+
+    const diagramAndScreenshot = [
+      "- ![Architecture diagram][diagram]",
+      "",
+      "![Screenshot](./screenshot.png)",
+      "",
+      "[diagram]: ./architecture.png",
+    ].join("\n");
+    const inlineImages = markdownParts(diagramAndScreenshot).flatMap((part) =>
+      part.kind === "markdown" ? extractInlineMarkdownImageUrls(part.text) : [],
+    );
+    expect(inlineImages).toEqual(["./architecture.png"]);
   });
 
   it("handles angle-bracketed paths with spaces, titles, and CRLF line endings", () => {
