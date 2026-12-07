@@ -60,6 +60,11 @@ const BACKEND_READINESS_PATH = "/.well-known/t3/environment";
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
+// Spawned fds 0..$1 are all set by the spawner (gaps become /dev/null); anything above is
+// inherited from Electron. bash, because dash cannot close multi-digit fds; -p skips BASH_ENV.
+export const CLOSE_FDS_ABOVE_THEN_EXEC =
+  'keep=$1; shift; for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*) ;; *) if [ "$fd" -gt "$keep" ]; then eval "exec $fd>&-"; fi ;; esac; done; exec "$@"';
+
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
 
@@ -94,6 +99,8 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly extendEnv: boolean;
   readonly bootstrap: DesktopBackendBootstrapValue;
   readonly bootstrapDelivery: DesktopBackendBootstrapDelivery;
+  /** Linux: Electron holds files without O_CLOEXEC; close them in the child before exec. */
+  readonly closeInheritedFds?: boolean;
   readonly httpBaseUrl: URL;
   readonly captureOutput: boolean;
   readonly preflightFailure: Option.Option<PreflightFailure>;
@@ -514,7 +521,22 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
     }
   }
-  const command = ChildProcess.make(options.executablePath, options.args, {
+  const highestFd = Math.max(2, ...Object.keys(additionalFds).map((name) => Number(name.slice(2))));
+  const [executable, args] = options.closeInheritedFds
+    ? [
+        "bash",
+        [
+          "-p",
+          "-c",
+          CLOSE_FDS_ABOVE_THEN_EXEC,
+          options.executablePath,
+          String(highestFd),
+          options.executablePath,
+          ...options.args,
+        ],
+      ]
+    : [options.executablePath, options.args];
+  const command = ChildProcess.make(executable, args, {
     cwd: options.cwd,
     env: options.env,
     extendEnv: options.extendEnv,
