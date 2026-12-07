@@ -56,7 +56,9 @@ function NotesList({
           aria-current={current ? "page" : undefined}
           className={cn(
             "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            current
+              ? "font-semibold text-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
           onClick={() => onNavigate(group.url)}
         >

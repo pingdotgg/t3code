@@ -478,15 +478,60 @@ it("creates a region note over the visible page from the form, and keeps the tex
 
   await screen.getByRole("button", { name: "Save note" }).click();
   await vi.waitFor(() => expect(env.create).toHaveBeenCalledTimes(2));
-  await expect.element(textbox).toHaveValue("");
+  await expect.element(screen.getByRole("group", { name: "New note" })).not.toBeInTheDocument();
   const keys = env.create.mock.calls.map(([, target]) => target.input.idempotencyKey);
   expect(keys[1]).toBe(keys[0]);
   expect(keys[0]!.length).toBeGreaterThanOrEqual(8);
 
-  await textbox.fill("Another one");
+  await screen.getByRole("button", { name: "Add note" }).click();
+  await screen.getByRole("textbox", { name: "Note" }).fill("Another one");
   await screen.getByRole("button", { name: "Save note" }).click();
   await vi.waitFor(() => expect(env.create).toHaveBeenCalledTimes(3));
   expect(env.create.mock.calls[2]![1].input.idempotencyKey).not.toBe(keys[0]);
+});
+
+it("closes the note form after a saved note and returns focus to Add note, but keeps it open when saving fails", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success({
+        ...snapshot,
+        instances: [{ id: "dev", label: ".iter8-dev", canRead: true, canWrite: true }],
+        pages: [{ ...page, instanceId: "dev", served: true }],
+      }),
+    ),
+  );
+  env.create.mockReturnValueOnce(Effect.fail(new Iter8ReviewError({ reason: "unavailable" })));
+  await using screen = await render(
+    env.frame({ url: `${origin}/plans`, pickNote: null, composeNote: () => composeTarget }),
+  );
+  const addNote = screen.getByRole("button", { name: "Add note" });
+  const form = screen.getByRole("group", { name: "New note" });
+  await addNote.click();
+  await screen.getByRole("textbox", { name: "Note" }).fill("The hero is too tall");
+  await screen.getByRole("button", { name: "Save note" }).click();
+  await vi.waitFor(() => expect(env.create).toHaveBeenCalledTimes(1));
+  await expect.element(form).toBeVisible();
+  await expect
+    .element(screen.getByRole("textbox", { name: "Note" }))
+    .toHaveValue("The hero is too tall");
+
+  await screen.getByRole("button", { name: "Save note" }).click();
+  await expect.element(form).not.toBeInTheDocument();
+  await expect.element(addNote).toHaveFocus();
+  await expect.element(addNote).toHaveAttribute("aria-pressed", "false");
+});
+
+it("returns focus to Add note when Escape closes the note form", async () => {
+  using env = setup();
+  await using screen = await render(
+    env.frame({ url: `${origin}/plans`, pickNote: null, composeNote: () => composeTarget }),
+  );
+  const addNote = screen.getByRole("button", { name: "Add note" });
+  await addNote.click();
+  await expect.element(screen.getByRole("textbox", { name: "Note" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("group", { name: "New note" })).not.toBeInTheDocument();
+  await expect.element(addNote).toHaveFocus();
 });
 
 it("ends a pick when the reviewer switches tabs, and Add note starts a new pick in the new tab", async () => {
@@ -536,6 +581,17 @@ it("shows the dock for a page with no notes, with Add note available and Send wa
   await expect.element(sendButton).toBeDisabled();
   await userEvent.hover(sendButton.element().parentElement!);
   await expect.element(screen.getByText("Add a note first")).toBeVisible();
+});
+
+it("describes a disabled Send round with its reason for keyboard and screen-reader users", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(AsyncResult.success({ ...snapshot, pages: [{ ...page, notes: [] }] })),
+  );
+  await using screen = await render(env.frame({ url: `${origin}/plans` }));
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+  await expect.element(sendButton).toBeDisabled();
+  await expect.element(sendButton).toHaveAccessibleDescription("Add a note first");
+  expect(sendButton.element().parentElement!.tabIndex).toBe(0);
 });
 
 it("tells a desktop user how to add the first note", async () => {
@@ -959,5 +1015,8 @@ it("shows the iter8 attach command when no live session runs in the thread's fol
     )
     .toBeVisible();
   await expect.element(screen.getByText("iter8 attach pg1", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Send round" })).toBeDisabled();
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+  await expect.element(sendButton).toBeDisabled();
+  await expect.element(sendButton).toHaveAccessibleDescription("No session owns this page");
+  await expect.element(screen.getByRole("toolbar").getByRole("status")).not.toBeInTheDocument();
 });

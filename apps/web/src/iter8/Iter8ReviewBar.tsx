@@ -7,7 +7,7 @@ import {
   MessageSquarePlusIcon,
   SendIcon,
 } from "lucide-react";
-import { type KeyboardEvent, useId } from "react";
+import { type KeyboardEvent, type Ref, useId } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -80,15 +80,22 @@ function BindingRow({ binding }: { binding: Iter8BindingView }) {
       </div>
     );
   }
+  const text =
+    binding.kind === "bound"
+      ? gt("Round goes to {label}", { label: binding.label })
+      : gt("Will pair with {label} on send", { label: binding.label });
   return (
-    <div className="flex min-h-7 shrink-0 items-center gap-1.5 px-2 text-xs text-muted-foreground">
-      <LinkIcon aria-hidden className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">
-        {binding.kind === "bound"
-          ? gt("Round goes to {label}", { label: binding.label })
-          : gt("Will pair with {label} on send", { label: binding.label })}
-      </span>
-    </div>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <div className="flex min-h-7 shrink-0 items-center gap-1.5 px-2 text-xs text-muted-foreground" />
+        }
+      >
+        <LinkIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 truncate">{text}</span>
+      </TooltipTrigger>
+      <TooltipPopup>{text}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -117,7 +124,14 @@ function OpenInNewTab({
   if (unavailable !== null) {
     return (
       <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+        <TooltipTrigger
+          render={
+            <span
+              tabIndex={0}
+              className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+        >
           <Button
             size={size}
             variant="ghost"
@@ -174,6 +188,7 @@ export function Iter8ReviewBar({
   openExternallyUnavailable = null,
   binding = null,
   writeBlocked = null,
+  addNoteRef,
 }: {
   path: string;
   paths: ReadonlyArray<string>;
@@ -200,14 +215,19 @@ export function Iter8ReviewBar({
   binding?: Iter8BindingView | null;
   /** Why iter8 cannot take writes right now; disables adding and sending. */
   writeBlocked?: string | null;
+  addNoteRef?: Ref<HTMLButtonElement>;
 }) {
   const gt = useGT();
   const noticeId = useId();
+  const sendReasonId = useId();
   const blocked = Boolean(writeBlocked);
   const status = writeBlocked || notice || roundLabel;
   const statusNotice = blocked || Boolean(notice);
   const showOpen = onAddNote === null || addNoteMode === "compose";
   const closesComposer = addNoteMode === "compose" && picking;
+  const sendDisabledNow = sendDisabled || sending || blocked;
+  const sendReason = sendDisabled || blocked ? writeBlocked || sendTooltip : null;
+  const sendDescribedBy = statusNotice ? noticeId : sendReason === null ? undefined : sendReasonId;
   return (
     <>
       <div
@@ -221,6 +241,7 @@ export function Iter8ReviewBar({
             <TooltipTrigger
               render={
                 <Button
+                  ref={addNoteRef}
                   size="xs"
                   variant="ghost"
                   aria-pressed={picking}
@@ -293,22 +314,34 @@ export function Iter8ReviewBar({
           </span>
         ) : null}
         <Tooltip>
-          <TooltipTrigger render={<span className="ms-1 inline-flex shrink-0" />}>
+          <TooltipTrigger
+            render={
+              <span
+                tabIndex={sendReason === null ? undefined : 0}
+                className="ms-1 inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
             <Button
               size="xs"
               variant="default"
-              disabled={sendDisabled || sending || blocked}
-              aria-describedby={statusNotice ? noticeId : undefined}
+              disabled={sendDisabledNow}
+              aria-describedby={sendDescribedBy}
               onClick={onSend}
             >
               <SendIcon />
               {sending ? gt("Sending…") : gt("Send round")}
             </Button>
+            {!statusNotice && sendReason !== null ? (
+              <span id={sendReasonId} className="sr-only">
+                {sendReason}
+              </span>
+            ) : null}
           </TooltipTrigger>
           <TooltipPopup>{writeBlocked || sendTooltip}</TooltipPopup>
         </Tooltip>
       </div>
-      {binding ? (
+      {binding && !blocked ? (
         <div onKeyDown={onKeyDown}>
           <BindingRow binding={binding} />
         </div>

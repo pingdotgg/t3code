@@ -140,6 +140,7 @@ export function Iter8ReviewFrame({
     null,
   );
   const composeKeyRef = useRef<string>("");
+  const addNoteRef = useRef<HTMLButtonElement>(null);
 
   const { match, snapshot, status } = review;
   const pins = match && setPins ? reviewPins(match.page, match.path, focusedNoteId) : null;
@@ -272,12 +273,12 @@ export function Iter8ReviewFrame({
               text: gt("Page reopened. Reload to send."),
               detail: gt("iter8 reopened this page since it loaded. Reload it, then send again."),
             };
-  const blockedReason =
-    activeRefusal !== null
-      ? sessionReason(activeRefusal)
-      : availability.kind === "blocked" && availability.reason !== "no-drafts"
-        ? sessionReason(availability.reason)
-        : null;
+  const blockedBy =
+    activeRefusal ??
+    (availability.kind === "blocked" && availability.reason !== "no-drafts"
+      ? availability.reason
+      : null);
+  const blockedReason = blockedBy === null ? null : sessionReason(blockedBy);
   const notice = blockedReason?.text ?? null;
   const noticeDetail = blockedReason?.detail ?? null;
   const ready =
@@ -295,6 +296,12 @@ export function Iter8ReviewFrame({
         })
       : gt("Add a note first"));
   const paths = [...new Set(["/", path, ...groupNotesByPath(page).map((group) => group.path)])];
+  const bindingLine = bindingView(binding, selectedOwner, (ownerId) =>
+    setChosenOwner({ pageId: page.id, ownerId }),
+  );
+  // The binding line already says no session is connected, so the bar does not repeat it.
+  const bindingExplainsNotice =
+    bindingLine.kind === "none" && (blockedBy === "no-session" || blockedBy === "no-pairing");
 
   const send = async (input: Iter8SendRoundInput, refusalContext: Omit<Refusal, "reason">) => {
     setSendingPageId(input.pageId);
@@ -384,6 +391,11 @@ export function Iter8ReviewFrame({
     }
   };
 
+  const closeComposer = () => {
+    setComposer(null);
+    addNoteRef.current?.focus();
+  };
+
   const toggleComposer = () => {
     if (composerOpen) {
       setComposer(null);
@@ -418,6 +430,7 @@ export function Iter8ReviewFrame({
     const result = await createNote({ environmentId, input });
     if (result._tag !== "Success") return noteNotSaved();
     composeKeyRef.current = randomUUID();
+    closeComposer();
     return true;
   };
 
@@ -454,7 +467,7 @@ export function Iter8ReviewFrame({
         path={path}
         paths={paths}
         roundLabel={roundLabel([page], roundStatus(page))}
-        notice={notice}
+        notice={bindingExplainsNotice ? null : notice}
         noticeDetail={noticeDetail}
         sendTooltip={sendTooltip}
         sendDisabled={!ready}
@@ -468,9 +481,8 @@ export function Iter8ReviewFrame({
         onKeyDown={onDockKeyDown}
         addNoteMode={composeAvailable ? "compose" : "pick"}
         openExternallyUnavailable={openExternallyUnavailable}
-        binding={bindingView(binding, selectedOwner, (ownerId) =>
-          setChosenOwner({ pageId: page.id, ownerId }),
-        )}
+        binding={bindingLine}
+        addNoteRef={addNoteRef}
         writeBlocked={writeBlocked}
       />
       {children}
@@ -484,7 +496,7 @@ export function Iter8ReviewFrame({
               pathLabel={path}
               disabled={!canWriteNotes}
               onSubmit={submitRegionNote}
-              onCancel={() => setComposer(null)}
+              onCancel={closeComposer}
             />
           ) : null
         }

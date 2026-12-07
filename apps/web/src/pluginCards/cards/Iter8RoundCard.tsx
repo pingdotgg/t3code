@@ -127,7 +127,10 @@ export function Iter8RoundCard({
                   className="border-t border-border/60 py-2.5 first:border-t-0 first:pt-0.5"
                 >
                   <p
-                    className={cn("text-sm", open ? "text-foreground/85" : "text-muted-foreground")}
+                    className={cn(
+                      "text-sm wrap-anywhere",
+                      open ? "text-foreground/85" : "text-muted-foreground",
+                    )}
                   >
                     {note.text}
                   </p>

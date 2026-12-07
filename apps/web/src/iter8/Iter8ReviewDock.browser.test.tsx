@@ -224,6 +224,18 @@ it("says iter8 is not running in the bar and disables adding and sending", async
   await expect.element(screen.getByRole("button", { name: "Send round" })).toBeDisabled();
 });
 
+it("replaces the binding line with the not-running notice", async () => {
+  const { ui } = bar({
+    binding: { kind: "bound", label: "Polish the checkout flow" },
+    writeBlocked: "iter8 is not running",
+  });
+  await using screen = await render(ui);
+  await expect.element(screen.getByRole("status")).toMatchTextContent("iter8 is not running");
+  await expect
+    .element(screen.getByText("Round goes to Polish the checkout flow"))
+    .not.toBeInTheDocument();
+});
+
 it("keeps the open note form closable from the bar while iter8 is not running", async () => {
   const { ui, props } = bar({
     addNoteMode: "compose",
