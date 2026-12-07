@@ -35,7 +35,13 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  issueAssetUrl,
+  readMcpAppHtml,
+  rebaseOwnAssetUrl,
+  resolveAsset,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -229,6 +235,35 @@ describe("AssetAccess", () => {
 
       yield* fs.remove(imagePath);
       expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rebases this server's asset URLs onto its own origin for its browser", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-browser-asset-" });
+      const filePath = path.join(outside, "compare.html");
+      yield* fs.writeFileString(filePath, "<p>compare</p>");
+      const { relativeUrl } = yield* issueAssetUrl({
+        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+      });
+      const localOrigin = "http://127.0.0.1:16644";
+      // A client behind a port forward builds the URL from the origin it reaches the server at.
+      expect(
+        yield* rebaseOwnAssetUrl(`http://localhost:16647${relativeUrl}?v=1#top`, localOrigin),
+      ).toBe(`${localOrigin}${relativeUrl}?v=1#top`);
+      expect(yield* rebaseOwnAssetUrl(`https://relay.example${relativeUrl}`, localOrigin)).toBe(
+        `${localOrigin}${relativeUrl}`,
+      );
+
+      const [token, fileName] = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+      const otherServer = `http://localhost:16647${ASSET_ROUTE_PREFIX}/${token}x/${fileName}`;
+      expect(yield* rebaseOwnAssetUrl(otherServer, localOrigin)).toBe(otherServer);
+      expect(yield* rebaseOwnAssetUrl("http://localhost:5173/app", localOrigin)).toBe(
+        "http://localhost:5173/app",
+      );
+      expect(yield* rebaseOwnAssetUrl("about:blank", localOrigin)).toBe("about:blank");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

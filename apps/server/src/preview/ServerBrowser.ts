@@ -86,6 +86,9 @@ import type {
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { rebaseOwnAssetUrl } from "../assets/AssetAccess.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -748,11 +751,23 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const assetSigner = yield* AssetSigner.AssetSigner;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
   const launchServices = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
+  // This browser runs on the server's host, where the origin a client reached the server at
+  // (a port forward, a relay) may not exist; it loads the server's own assets from loopback.
+  const localOrigin = config.port === 0 ? null : resolveLocalOrigin(config.host, config.port);
+  const loadableUrl = (url: string): Promise<string> =>
+    localOrigin === null
+      ? Promise.resolve(url)
+      : runPromise(
+          rebaseOwnAssetUrl(url, localOrigin).pipe(
+            Effect.provideService(AssetSigner.AssetSigner, assetSigner),
+          ),
+        );
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -1357,6 +1372,8 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    const initialLoadUrl =
+      snapshot.navStatus._tag === "Loading" ? await loadableUrl(snapshot.navStatus.url) : null;
     const desktop =
       adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
@@ -1675,16 +1692,14 @@ const make = Effect.gen(function* () {
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
     ) {
       tab.loading = true;
-      const initialUrl = URL.parse(snapshot.navStatus.url);
+      const reload = (desktop || adopted) && page.url() === snapshot.navStatus.url;
+      const url = reload ? snapshot.navStatus.url : (initialLoadUrl ?? snapshot.navStatus.url);
+      const initialUrl = URL.parse(url);
       if (initialUrl) initialUrl.hash = "";
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
-      const url = snapshot.navStatus.url;
       tab.initialNavigation = settleOnAuth(tab, () =>
-        ((desktop || adopted) && page.url() === url
-          ? page.reload(options)
-          : page.goto(url, options)
-        ).catch((cause: unknown) => {
+        (reload ? page.reload(options) : page.goto(url, options)).catch((cause: unknown) => {
           throw ServerBrowserPage.toOperationError(cause, NAVIGATION_TIMEOUT_MS);
         }),
       );
@@ -2489,8 +2504,9 @@ const make = Effect.gen(function* () {
     const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
+    const target = await loadableUrl(url);
     const navigation = settleOnAuth(tab, () =>
-      tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
+      tab.page.goto(target, { timeout: remaining(), waitUntil: "commit" }),
     );
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -3595,7 +3611,7 @@ const make = Effect.gen(function* () {
       // bounded wait for a page script that never yields comes first.
       case "navigate":
         if (typeof message.url === "string") {
-          const url = normalizePreviewUrl(message.url);
+          const url = await loadableUrl(normalizePreviewUrl(message.url));
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
           tab.control.trackUntilHandoff(
@@ -3625,9 +3641,8 @@ const make = Effect.gen(function* () {
       case "reload":
         tab.pendingInitialRequestUrl = null;
         if (tab.crash) {
-          tab.control.trackUntilHandoff(
-            tab.page.goto(tab.crashedUrl ?? tab.crash.url, VIEWER_NAVIGATION_OPTIONS),
-          );
+          const url = await loadableUrl(tab.crashedUrl ?? tab.crash.url);
+          tab.control.trackUntilHandoff(tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS));
           return;
         }
         await leaveBusyPage(tab, session);

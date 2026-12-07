@@ -1036,6 +1036,27 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/**
+ * Points a URL of this server's asset route at `origin`; any other URL is returned unchanged.
+ * Clients build asset URLs from the origin they reach this server at, which this host may not.
+ */
+export const rebaseOwnAssetUrl = Effect.fn("AssetAccess.rebaseOwnAssetUrl")(function* (
+  url: string,
+  origin: string,
+) {
+  const parsed = URL.parse(url);
+  if (parsed === null || !parsed.pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`)) return url;
+  const [encodedPayload, signature] =
+    parsed.pathname.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/", 1)[0]?.split(".") ?? [];
+  if (!encodedPayload || !signature) return url;
+  const signer = yield* AssetSigner.AssetSigner;
+  const own = yield* signer.verify(encodedPayload, signature).pipe(
+    Effect.tapError((cause) => Effect.logError("Failed to load the asset signing key.", { cause })),
+    Effect.orElseSucceed(() => false),
+  );
+  return own ? `${origin}${parsed.pathname}${parsed.search}${parsed.hash}` : url;
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
