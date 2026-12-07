@@ -11159,6 +11159,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.pendingPromptSteers.length > 0;
 
         const canReconnectForPromptRetry = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          // Adopt native children before failure settlement hands them off to the idle session.
+          yield* reconcileOutlivingSubagents(context, { allowIdle: false });
           if (hasPromptActivity(context) || hasSurvivingBackgroundWork(context)) return false;
           if (
             openAgentRequests.size > 0 ||
@@ -11168,12 +11170,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             return false;
           }
-          if (yield* sessionHasPendingBackgroundWork) return false;
-          if (flavor.outlivingSubagentsAtWork === undefined) return true;
-          return (
-            (yield* flavor.outlivingSubagentsAtWork({ sessionId: context.nativeThreadId }))
-              .length === 0
-          );
+          return !(yield* sessionHasPendingBackgroundWork);
         });
 
         const commitAcpAppContext = Effect.fnUntraced(function* (input: {

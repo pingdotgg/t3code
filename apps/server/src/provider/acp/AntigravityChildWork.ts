@@ -1348,6 +1348,9 @@ interface DiskSwarmMember {
   readonly stopped: boolean;
 }
 
+const isWorkingSwarmMember = (member: DiskSwarmMember) =>
+  !member.killed && !member.parked && !member.stopped;
+
 async function readDiskSwarmMembersByConversationId(
   profileRoot: string,
   rootSessionId: string,
@@ -1673,7 +1676,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       const childIds = new Set<string>();
       let swarmCount = 0;
       for (const [convId, member] of swarmMembers) {
-        if (member.killed || member.parked || member.stopped) continue;
+        if (!isWorkingSwarmMember(member)) continue;
         if (swarmCount >= MAX_DETACHED_CHILDREN) break;
         swarmCount += 1;
         childIds.add(convId);
@@ -1712,7 +1715,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember !== undefined) {
           // Swarm workers report board notices into the coordinator inbox while still active;
           // live roster state in members.json takes precedence over historical inbox entries.
-          if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
+          if (!isWorkingSwarmMember(swarmMember)) continue;
         } else {
           const reportedAt = await getReported();
           if (reportedAt === null) continue;
@@ -1765,12 +1768,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
 );
 
 /**
- * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
- * Children outlive T3's process and the run that launched them; agy resumes them after a restart
- * and wakes them on `send_message`, so a later run adopts them from these records.
+ * Discovers working swarm members and `invoke_subagent` children after a session resumes.
  */
-export const readAntigravityDetachedChildrenAtWork = Effect.fn(
-  "readAntigravityDetachedChildrenAtWork",
+export const readAntigravityOutlivingChildrenAtWork = Effect.fn(
+  "readAntigravityOutlivingChildrenAtWork",
 )(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {
@@ -1782,10 +1783,29 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     }> = [];
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return children;
+    const swarmMembers = await readDiskSwarmMembersByConversationId(
+      profileRoot,
+      input.rootSessionId,
+    );
+    for (const [childId, member] of swarmMembers) {
+      if (children.length >= MAX_DETACHED_CHILDREN) break;
+      if (!isWorkingSwarmMember(member)) continue;
+      const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+      if (record?.state === "SUBAGENT_STATE_KILLED") continue;
+      children.push({
+        nativeTaskId: `swarm:${childId}`,
+        childSessionId: childId,
+        title: member.name,
+        prompt: "",
+      });
+    }
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
-    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    const inbox = await readInbox(profileRoot, input.rootSessionId).catch(() => undefined);
+    if (inbox === undefined) return children;
+    const reported = lastReportTimes(inbox);
     for (const childId of childIds) {
+      if (swarmMembers.has(childId)) continue;
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);

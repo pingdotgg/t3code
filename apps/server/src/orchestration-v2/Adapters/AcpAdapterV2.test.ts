@@ -1347,12 +1347,15 @@ describe("AcpAdapterV2", () => {
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
+        ...(backgroundWork ? { continuationRequests: { offer: () => Effect.void } } : {}),
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
           ...(backgroundWork
             ? {
+                enablePostSettleContinuation: true,
+                subagentsOutlivingPrompt: () => Effect.succeed(["task-still-running"]),
                 outlivingSubagentsAtWork: () =>
                   Effect.succeed([
                     {
@@ -1464,7 +1467,11 @@ describe("AcpAdapterV2", () => {
       const resumed = yield* runTurn(1);
       const completed = resumed.at(-1);
       if (backgroundWork) {
-        assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "failed");
+        if (completed?.type !== "turn.terminal" || completed.status !== "failed") {
+          return assert.fail("expected a failed terminal");
+        }
+        assert.isTrue(completed.childTurnsContinue);
+        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
         assert.deepEqual(promptWorkers, [1]);
         assert.deepEqual(restoredSessions, []);
         assert.deepEqual(retryTitles(resumed), []);

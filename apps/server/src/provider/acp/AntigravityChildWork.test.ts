@@ -12,6 +12,7 @@ import {
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
+  readAntigravityOutlivingChildrenAtWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -397,6 +398,42 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           toolCallIds: ["call_alive", "call_killed"],
         }),
       ).toEqual(["call_alive"]);
+    }),
+  );
+
+  it.effect("discovers resumed swarm workers that are still at work from their roster", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-" });
+      const swarmDirectory = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "swarm",
+      );
+      yield* fs.makeDirectory(swarmDirectory, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(swarmDirectory, "members.json"),
+        JSON.stringify({
+          members: {
+            coordinator: { conversation_id: ROOT, role: "coordinator" },
+            researcher: { conversation_id: CHILD, desired_state: "RUNNING" },
+            parked: { conversation_id: "parked-child", wake_mode: "mentions" },
+            stopped: { conversation_id: "stopped-child", phase: "STOPPED" },
+          },
+        }),
+      );
+      const lookup = { profileDirectory: profile, rootSessionId: ROOT };
+      const taskId = `swarm:${CHILD}`;
+      expect(yield* readAntigravityOutlivingChildrenAtWork(lookup)).toEqual([
+        { nativeTaskId: taskId, childSessionId: CHILD, title: "researcher", prompt: "" },
+      ]);
+      expect(yield* readAntigravityChildrenAtWork({ ...lookup, toolCallIds: [taskId] })).toEqual([
+        taskId,
+      ]);
     }),
   );
 
