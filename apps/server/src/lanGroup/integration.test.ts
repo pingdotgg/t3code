@@ -2,14 +2,17 @@ import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   type LanGroupCommand,
   type LanGroupId,
+  lanGroupJobId,
   type LanGroupMemberId,
   type LanGroupPersonalAiState,
   LanGroupRequestId,
   type LanGroupSnapshot,
   type LanGroupStreamItem,
   type LanGroupTask,
+  type LanGroupTaskChangeId,
   type LanGroupTaskId,
   type OrchestrationV2DomainEvent,
   ProjectId,
@@ -31,8 +34,14 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as LanGroupHandlers from "../mcp/toolkits/lanGroup/handlers.ts";
+import { LanGroupToolkit } from "../mcp/toolkits/lanGroup/tools.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -44,11 +53,13 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ThreadFolders from "../threadFolders/ThreadFolderService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { LanGroupPort, LanGroupPortOptions } from "./host/GroupPort.ts";
+import { LanGroupJobThreads } from "./ai/jobThreads.ts";
 import { LanGroupHostStore } from "./host/HostStore.ts";
 import * as LanGroup from "./layer.ts";
 import { LanGroupPersonalAi } from "./ports/LanGroupAi.ts";
 import { LanGroupBus } from "./ports/LanGroupBus.ts";
 import { LanGroupClient } from "./ports/LanGroupClient.ts";
+import { LanGroupUplink } from "./ports/LanGroupUplink.ts";
 
 /**
  * Two T3 servers in one process, 张三 hosting and 李四 joined over the real TLS group port, each
@@ -129,11 +140,17 @@ const makeMachine = Effect.fn("test.makeMachine")(function* (input: {
     ...input,
     launches: [] as Array<ThreadLaunch.ThreadLaunchInput>,
     followUps: [] as Array<ThreadManagement.ThreadManagementSendInput>,
+    /** The same messages, to wait on. */
+    sent: yield* Queue.unbounded<ThreadManagement.ThreadManagementSendInput>(),
     threadsByCommand: new Map<string, string>(),
     shells: new Map<string, FakeShell>(),
     runs: new Map<string, Array<FakeRun>>(),
     replies: new Map<string, string>(),
     prompts: [] as Array<string>,
+    /** What each thread waits on a person for, and the turn items that describe it. */
+    runtimeRequests: new Map<string, Array<Record<string, unknown>>>(),
+    turnItems: new Map<string, Array<Record<string, unknown>>>(),
+    dispatched: [] as Array<Record<string, unknown>>,
     domainEvents: yield* PubSub.unbounded<OrchestrationV2DomainEvent>(),
   };
 });
@@ -223,13 +240,25 @@ const layerOutside = (machine: Machine) => {
             thread: machine.shells.get(threadId),
             runs,
             messages,
-            runtimeRequests: [],
-            turnItems: [],
+            runtimeRequests: machine.runtimeRequests.get(threadId) ?? [],
+            turnItems: machine.turnItems.get(threadId) ?? [],
           } as never;
+        }),
+      // Like the thread taking an answer: the request it answers is no longer pending.
+      dispatch: (command) =>
+        Effect.sync(() => {
+          machine.dispatched.push(command as never);
+          if (command.type === "runtime-request.respond") {
+            for (const request of machine.runtimeRequests.get(command.threadId) ?? []) {
+              if (request.id === command.requestId) request.status = "resolved";
+            }
+          }
+          return {} as never;
         }),
       sendToThread: (input) =>
         Effect.sync(() => {
           machine.followUps.push(input);
+          Queue.offerUnsafe(machine.sent, input);
           const runs = machine.runs.get(input.threadId) ?? [];
           const run: FakeRun = {
             id: `${input.threadId}-run-${runs.length + 1}`,
@@ -273,6 +302,9 @@ const buildNode = Effect.fn("test.buildNode")(function* (machine: Machine, datab
     personalAi: Context.get(context, LanGroupPersonalAi),
     port: Context.get(context, LanGroupPort),
     store: Context.get(context, LanGroupHostStore),
+    jobThreads: Context.get(context, LanGroupJobThreads),
+    uplink: Context.get(context, LanGroupUplink),
+    config: Context.get(context, ServerConfig.ServerConfig),
   };
 });
 type Node = Effect.Success<ReturnType<typeof buildNode>>;
@@ -853,4 +885,478 @@ it.live("李四's machine, off when his AI got a job, gets the offer again on re
       ]);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+/**
+ * 张三 hosts, 李四 joined with his AI on, taking 张三's requests without asking; the group AI
+ * works in 张三's project.
+ */
+const twoMachines = Effect.fn("test.twoMachines")(function* () {
+  const zhang = yield* makeMachine({
+    name: "zhangsan",
+    projectId: ProjectId.make("project-export-zhangsan"),
+    projectTitle: "数据导出服务",
+    branch: "t3code/export-excel",
+  });
+  const li = yield* makeMachine({
+    name: "lisi",
+    projectId: ProjectId.make("project-export-lisi"),
+    projectTitle: "数据导出服务（李四）",
+    branch: "t3code/export-tests",
+  });
+  const host = yield* buildNode(zhang);
+  const member = yield* buildNode(li);
+  const { groupId } = yield* host.client.create({ name: GROUP_NAME, ownerName: "张三" });
+  const invite = yield* host.port.inviteUrl(groupId);
+  assert(invite !== null);
+  yield* member.client.join({ inviteUrl: invite, name: "李四" });
+  const memberItems = yield* collect(member.client.subscribe({ groupId }));
+  yield* waitFor(
+    memberItems,
+    "李四's link to connect",
+    (item) => item.type === "connection" && item.state === "connected",
+  );
+  const owner = yield* host.bus.ownerMemberId(groupId);
+  const lisi = yield* memberJoined(groupId, member);
+  yield* untilView(host, groupId, "李四's AI in the group", (view) =>
+    view.members.some((m) => m.id === lisi && m.online && m.ai !== null) ? true : undefined,
+  );
+  yield* member.personalAi.update({
+    enabled: true,
+    projectId: li.projectId,
+    autoAcceptFrom: [zhangsanOnList(groupId, owner)],
+  });
+  yield* send(host, groupId, { type: "group.update", groupAiProjectId: zhang.projectId });
+  return { zhang, li, host, member, groupId, owner, lisi };
+});
+
+/** The one task with this title, as the host has it. */
+const taskTitled = (node: Node, groupId: LanGroupId, title: string) =>
+  untilView(node, groupId, `the task "${title}"`, (view) =>
+    view.tasks.find((task) => task.title === title),
+  );
+
+/** A thread's newest run ends without finishing its work. */
+const failRun = (machine: Machine, threadId: string) =>
+  Effect.suspend(() => {
+    machine.runs.get(threadId)!.at(-1)!.status = "failed";
+    return threadEvent(machine, "run.updated", threadId);
+  });
+
+/** Calls a group tool as the AI in `threadId` does, through the MCP handlers. */
+const callGroupTool = (
+  node: Node,
+  threadId: string,
+  tool: "lan_group_delegate" | "lan_group_propose_task_change",
+  params: Record<string, unknown>,
+) =>
+  Effect.gen(function* () {
+    const toolkit = yield* LanGroupToolkit;
+    return yield* toolkit.handle(tool, params as never).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts): unknown => parts.at(-1)?.result),
+    );
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(LanGroupHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(McpInvocationContext.McpInvocationContext, {
+              environmentId: EnvironmentId.make("environment:lan"),
+              requestNamespace: "provider:lan",
+              thread: {
+                threadId: ThreadId.make(threadId),
+                providerSessionId: "provider:lan",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration" as const]),
+              issuedAt: 0,
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+            }),
+            Layer.succeed(LanGroupJobThreads, node.jobThreads),
+            Layer.succeed(LanGroupClient, node.client),
+            Layer.succeed(LanGroupUplink, node.uplink),
+            PlatformCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+    Effect.orDie,
+  );
+
+/** 张三 asks 李四's AI for the tests, and it starts. */
+const lisiAtWork = Effect.fn("test.lisiAtWork")(function* (
+  setup: Effect.Success<ReturnType<typeof twoMachines>>,
+) {
+  const { li, host, groupId, lisi } = setup;
+  yield* send(host, groupId, {
+    type: "message.send",
+    text: "@李四的 AI 补导出测试",
+    mentions: [{ type: "member-ai", memberId: lisi }],
+    replyTo: null,
+  });
+  const tests = yield* taskTitled(host, groupId, "补导出测试");
+  yield* untilTask(host, groupId, tests.id, "李四's AI started", (task) => {
+    return task.progress?.stage === "started";
+  });
+  return { tests, thread: li.threadsByCommand.get(`command:lan-group-job:${tests.id}#0`)! };
+});
+
+it.live("a sequential plan starts the second step only after the first, from its branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { zhang, li, host, groupId, lisi } = yield* twoMachines();
+      yield* send(host, groupId, {
+        type: "message.send",
+        text: "@群AI 改导出代码，做完后 @李四的 AI 补导出测试",
+        mentions: [{ type: "group-ai" }, { type: "member-ai", memberId: lisi }],
+        replyTo: null,
+        workPlan: {
+          mode: "sequential",
+          steps: [
+            { assignee: { type: "group-ai" }, title: "改导出代码", details: "" },
+            { assignee: { type: "member-ai", memberId: lisi }, title: "补导出测试", details: "" },
+          ],
+        },
+      });
+      const code = yield* taskTitled(host, groupId, "改导出代码");
+      const tests = yield* taskTitled(host, groupId, "补导出测试");
+      expect(tests.waitsOn).toEqual([code.id]);
+      yield* untilTask(host, groupId, code.id, "the first step started", (task) => {
+        return task.column === "doing";
+      });
+      // A plan is not a question for the group AI: no model call, and no draft.
+      expect(zhang.prompts).toEqual([]);
+      expect(li.launches).toEqual([]);
+      expect(taskIn(yield* viewOf(host, groupId), tests.id).column).toBe("todo");
+
+      const codeThread = zhang.threadsByCommand.get(`command:lan-group-job:${code.id}#0`)!;
+      yield* finishRun(zhang, codeThread, "导出已支持 Excel。");
+      yield* untilTask(host, groupId, tests.id, "the second step started", (task) => {
+        return task.column === "doing";
+      });
+      expect(li.launches).toHaveLength(1);
+      expect(li.launches[0]?.workspaceStrategy).toEqual({
+        type: "worktree",
+        baseRef: "t3code/export-excel",
+        startFromOrigin: true,
+      });
+    }),
+  ),
+);
+
+it.live("an AI hands work to the other machine's AI, which asks its owner unless trusted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const setup = yield* twoMachines();
+      const { zhang, host, member, groupId, lisi } = setup;
+      const { tests, thread } = yield* lisiAtWork(setup);
+
+      // 李四's AI hands a part to the group AI, the way its MCP tool does it.
+      const handed = (yield* callGroupTool(member, thread, "lan_group_delegate", {
+        target: { type: "group-ai" },
+        title: "补金额格式化函数",
+        acceptanceCriteria: ["保留两位小数"],
+        afterParent: false,
+      })) as { readonly taskId: LanGroupTaskId };
+      const first = yield* untilTask(
+        host,
+        groupId,
+        handed.taskId,
+        "the group AI waiting for 张三",
+        (task) => task.progress?.stage === "waiting-approval",
+      );
+      expect(first.origin).toMatchObject({
+        dispatchedBy: { type: "member-ai", memberId: lisi },
+        parentTaskId: tests.id,
+        depth: 1,
+      });
+      expect(zhang.launches).toEqual([]);
+      yield* host.personalAi.decide({
+        jobId: lanGroupJobId(handed.taskId, 0),
+        decision: "accept",
+      });
+      yield* untilTask(host, groupId, handed.taskId, "the handed-out task started", (task) => {
+        return task.column === "doing";
+      });
+      expect(zhang.launches).toHaveLength(1);
+
+      // Once 张三 trusts 李四's AI for the group AI, its next hand-off starts on its own.
+      yield* send(host, groupId, { type: "group.update", groupAiTrustedDispatchers: [lisi] });
+      const second = (yield* callGroupTool(member, thread, "lan_group_delegate", {
+        target: { type: "group-ai" },
+        title: "补日期格式化函数",
+        afterParent: false,
+      })) as { readonly taskId: LanGroupTaskId };
+      yield* untilTask(host, groupId, second.taskId, "the trusted hand-off started", (task) => {
+        return task.column === "doing";
+      });
+      expect(zhang.launches).toHaveLength(2);
+    }),
+  ),
+);
+
+it.live("an image sent to 李四's AI reaches its thread, fetched over the member link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { li, host, member, groupId, lisi } = yield* twoMachines();
+      const bytes = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.from("表格截图"),
+      ]);
+      const { attachmentId } = yield* send(host, groupId, {
+        type: "attachment.upload",
+        name: "报错截图.png",
+        mimeType: "image/png",
+        base64: bytes.toString("base64"),
+        purpose: "message",
+      });
+      yield* send(host, groupId, {
+        type: "message.send",
+        text: "@李四的 AI 看下这个报错",
+        mentions: [{ type: "member-ai", memberId: lisi }],
+        replyTo: null,
+        attachmentIds: [attachmentId!],
+      });
+      const task = yield* untilView(
+        host,
+        groupId,
+        "the task from the message",
+        (view) => view.tasks[0],
+      );
+      expect(task.attachments?.map((file) => file.id)).toEqual([attachmentId]);
+      yield* untilTask(host, groupId, task.id, "李四's AI started", (entry) => {
+        return entry.column === "doing";
+      });
+      const images = li.launches[0]?.initialMessage?.attachments ?? [];
+      expect(images).toHaveLength(1);
+      const stored = resolveAttachmentPath({
+        attachmentsDir: member.config.attachmentsDir,
+        attachment: images[0]!,
+      });
+      assert(stored !== null);
+      expect(Buffer.from(yield* fs.readFile(stored)).equals(bytes)).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("a failed job is retried in its thread, and a declined one is asked again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const setup = yield* twoMachines();
+      const { li, host, member, groupId, lisi } = setup;
+      const { tests, thread } = yield* lisiAtWork(setup);
+      yield* failRun(li, thread);
+      yield* untilTask(host, groupId, tests.id, "the round failed", (task) => {
+        return task.progress?.stage === "failed";
+      });
+
+      yield* send(host, groupId, { type: "task.retry", taskId: tests.id, expectedRound: 0 });
+      yield* untilTask(host, groupId, tests.id, "the retry started", (task) => {
+        return task.round === 1 && task.column === "doing";
+      });
+      // Same thread, told it is a retry, not a review sending it back.
+      expect(li.launches).toHaveLength(1);
+      expect(li.followUps).toHaveLength(1);
+      expect(li.followUps[0]).toMatchObject({
+        threadId: thread,
+        commandId: `command:lan-group-job:${tests.id}#1`,
+      });
+      expect(li.followUps[0]?.text).toContain('张三 asked to retry "补导出测试" (round 2)');
+      expect(li.followUps[0]?.text).not.toContain("sent");
+
+      // 李四 now decides each job himself, and turns the next one down.
+      yield* member.personalAi.update({
+        enabled: true,
+        projectId: li.projectId,
+        autoAcceptFrom: [],
+      });
+      const { taskIds } = yield* send(host, groupId, {
+        type: "task.create",
+        title: "补导入测试",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member-ai", memberId: lisi },
+        waitsOn: [],
+      });
+      const imports = taskIds![0]!;
+      yield* untilPersonal(member, "the job waiting for 李四", (state) =>
+        state.requests.find((request) => request.job.taskId === imports),
+      );
+      yield* member.personalAi.decide({ jobId: lanGroupJobId(imports, 0), decision: "decline" });
+      yield* untilTask(host, groupId, imports, "the job declined", (task) => {
+        return task.progress?.stage === "declined";
+      });
+      // Retried, it goes to 李四 again under his rules: he is asked, and his yes starts it.
+      yield* send(host, groupId, { type: "task.retry", taskId: imports, expectedRound: 0 });
+      yield* untilPersonal(member, "the retried job waiting for 李四", (state) =>
+        state.requests.find((request) => request.job.taskId === imports && request.job.round === 1),
+      );
+      expect(li.launches).toHaveLength(1);
+      yield* member.personalAi.decide({ jobId: lanGroupJobId(imports, 1), decision: "accept" });
+      yield* untilTask(host, groupId, imports, "the retried job started", (task) => {
+        return task.column === "doing";
+      });
+      expect(li.launches).toHaveLength(2);
+      expect(li.launches[1]?.initialMessage?.text).toContain(
+        "张三 asked to try again because the last round did not finish",
+      );
+    }),
+  ),
+);
+
+it.live("an approval 李四's thread waits on is settled by 张三 in the group", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const setup = yield* twoMachines();
+      const { owner, li, host, groupId, lisi } = setup;
+      const { thread } = yield* lisiAtWork(setup);
+      li.runtimeRequests.set(thread, [
+        {
+          id: "r-cmd",
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: "session",
+            supportsFeedback: true,
+          },
+          createdAt: DateTime.nowUnsafe(),
+          resolvedAt: null,
+        },
+      ]);
+      li.turnItems.set(thread, [
+        {
+          type: "approval_request",
+          requestId: "r-cmd",
+          requestKind: "command",
+          prompt: "pnpm test",
+          reason: "跑导出测试",
+        },
+      ]);
+      yield* threadEvent(li, "runtime-request.updated", thread);
+
+      const mirrored = yield* untilView(host, groupId, "the request in the group", (view) =>
+        view.jobRequests?.find((request) => request.requestId === "r-cmd"),
+      );
+      expect(mirrored).toMatchObject({
+        kind: "approval",
+        title: "pnpm test",
+        detail: "跑导出测试",
+        deciders: [lisi, owner],
+        status: "pending",
+      });
+      expect(
+        (yield* viewOf(host, groupId)).messages.some(
+          (message) => message.card?.type === "job-request" && message.card.requestId === "r-cmd",
+        ),
+      ).toBe(true);
+
+      // 张三 asked for the task, so he may approve; 李四's machine answers its thread.
+      yield* send(host, groupId, {
+        type: "job-request.answer",
+        jobId: mirrored.jobId,
+        requestId: "r-cmd",
+        decision: "approve",
+        reason: null,
+        answers: {},
+      });
+      yield* untilView(host, groupId, "the request approved", (view) =>
+        view.jobRequests?.some(
+          (request) =>
+            request.requestId === "r-cmd" &&
+            request.status === "approved" &&
+            request.resolvedBy === owner,
+        )
+          ? true
+          : undefined,
+      );
+      expect(li.dispatched).toEqual([
+        expect.objectContaining({
+          type: "runtime-request.respond",
+          threadId: thread,
+          requestId: "r-cmd",
+          decision: "accept",
+        }),
+      ]);
+    }),
+  ),
+);
+
+it.live("a task change 李四's AI proposes is made once 张三 agrees, and not when he declines", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const setup = yield* twoMachines();
+      const { owner, li, host, member, groupId, lisi } = setup;
+      const { tests, thread } = yield* lisiAtWork(setup);
+      const { taskIds } = yield* send(host, groupId, {
+        type: "task.create",
+        title: "写导出说明",
+        details: "给财务看的说明",
+        acceptanceCriteria: [],
+        assignee: { type: "member", memberId: owner },
+        waitsOn: [tests.id],
+      });
+      const docs = taskIds![0]!;
+
+      const propose = (change: Record<string, unknown>, reason: string) =>
+        callGroupTool(member, thread, "lan_group_propose_task_change", {
+          taskId: docs,
+          change,
+          reason,
+        }).pipe(
+          Effect.map(
+            (result) => (result as { readonly proposalId: LanGroupTaskChangeId }).proposalId,
+          ),
+        );
+      const renamed = yield* propose({ kind: "update", title: "写导出和导入说明" }, "导入也要写");
+      const pending = yield* untilView(host, groupId, "the proposal in the group", (view) =>
+        view.taskChanges?.find((proposal) => proposal.id === renamed),
+      );
+      expect(pending).toMatchObject({
+        status: "pending",
+        deciders: [owner],
+        proposedBy: { type: "member-ai", memberId: lisi },
+      });
+      yield* send(host, groupId, {
+        type: "task-change.answer",
+        proposalId: renamed,
+        decision: "approve",
+      });
+      yield* untilTask(host, groupId, docs, "the task renamed", (task) => {
+        return task.title === "写导出和导入说明";
+      });
+
+      const cleared = yield* propose({ kind: "update", details: "" }, "说明不用细节");
+      yield* untilView(host, groupId, "the second proposal", (view) =>
+        view.taskChanges?.some((proposal) => proposal.id === cleared) ? true : undefined,
+      );
+      yield* send(host, groupId, {
+        type: "task-change.answer",
+        proposalId: cleared,
+        decision: "decline",
+        reason: "要细节",
+      });
+      const after = yield* untilView(host, groupId, "the proposal declined", (view) =>
+        view.taskChanges?.some(
+          (proposal) => proposal.id === cleared && proposal.status === "declined",
+        )
+          ? view
+          : undefined,
+      );
+      expect(taskIn(after, docs)).toMatchObject({
+        title: "写导出和导入说明",
+        details: "给财务看的说明",
+      });
+      // The proposing AI hears how each was settled, in its thread.
+      yield* waitFor(li.sent, "the decline in 李四's thread", (followUp) =>
+        followUp.text.includes("要细节"),
+      );
+    }),
+  ),
 );
