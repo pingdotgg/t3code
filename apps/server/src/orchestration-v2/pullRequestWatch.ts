@@ -232,7 +232,8 @@ export function evaluatePullRequestWatch(
 
   // CI can register late on any host, so every host waits, but running out of time is news only
   // where a host always reports checks: elsewhere an empty list can mean there are none.
-  let checksAwaitedSince = checks.length > 0 ? (inertHeld ? inertSince : null) : awaitedBefore;
+  let checksAwaitedSince =
+    checks.length > 0 ? (inertHeld || unread ? inertSince : null) : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
     if (detail.capabilities.checksAlwaysReport === true) {

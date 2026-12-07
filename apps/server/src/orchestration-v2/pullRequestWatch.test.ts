@@ -558,6 +558,19 @@ describe("evaluatePullRequestWatch", () => {
     const inert = detail({ checks: [skipped, check("docs", "neutral")] });
     const held = evaluate(watch(), inert, noRemarks, 0);
     assert.isTrue(held.next.checksPending);
+    const incomplete = detail({
+      checks: [
+        ...inert.checks,
+        { ...check("Workflow approval status", "pending"), placeholder: true },
+      ],
+    });
+    const blocked = evaluate(held.next, incomplete, noRemarks, 15 * 60_000);
+    assert.deepEqual(blocked.changes, []);
+    assert.equal(blocked.next.checksAwaitedSince, held.next.checksAwaitedSince);
+    const recovered = evaluate(blocked.next, inert, noRemarks, 16 * 60_000);
+    assert.deepEqual(recovered.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isNull(recovered.next.checksAwaitedSince);
+
     const later = evaluate(held.next, inert, noRemarks, 15 * 60_000);
     assert.deepEqual(later.changes, [{ kind: "checks-passed", count: 2, required: false }]);
     assert.isFalse(later.next.checksPending);
