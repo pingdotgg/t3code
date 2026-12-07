@@ -161,7 +161,9 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   if (
     filter.environmentIds !== undefined &&
     filter.environmentIds.length > 0 &&
-    !(filter.environmentIds as ReadonlyArray<string>).includes(entry.environmentId)
+    !(filter.environmentIds as ReadonlyArray<string>).includes(
+      entry.queriedEnvironmentId ?? entry.environmentId,
+    )
   ) {
     return false;
   }
@@ -232,8 +234,13 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   return true;
 }
 
+export interface EnvironmentWorklogEntries {
+  readonly environmentId: EnvironmentId;
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+}
+
 export function mergeEnvironmentWorklogs(input: {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<EnvironmentWorklogEntries>;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly timeZone: string;
@@ -243,13 +250,21 @@ export function mergeEnvironmentWorklogs(input: {
   readonly topProjectsLimit?: number | undefined;
 }): MergedWorklogViewModel {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
-  for (const envEntries of input.entriesByEnvironment) {
+  for (const { environmentId, entries: envEntries } of input.entriesByEnvironment) {
     for (const entry of envEntries) {
-      const core = agentWorklogEntryToCore(entry);
+      const core: WorklogCoreEntry = {
+        queriedEnvironmentId: environmentId,
+        ...agentWorklogEntryToCore(entry),
+      };
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
       }
-      const key = `${core.environmentId}:${core.source}:${core.runId ?? core.id}`;
+      const key = JSON.stringify([
+        core.queriedEnvironmentId,
+        core.environmentId,
+        core.source,
+        core.runId ?? core.id,
+      ]);
       const existing = byCompositeKey.get(key);
       if (!existing || core.endedAt >= existing.endedAt) {
         byCompositeKey.set(key, core);

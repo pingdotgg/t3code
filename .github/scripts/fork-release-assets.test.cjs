@@ -75,10 +75,13 @@ function fixture(t, channel = "stable", distribution) {
     writeFileSync(join(dir, name), contents);
   };
   const prefix = channel === "stable" ? "latest" : "nightly";
-  const desktopTargets =
-    distribution === "cli"
-      ? []
-      : desktop.filter(([target]) => distribution !== "windows" || target.startsWith("win-"));
+  const shipsDesktop =
+    {
+      cli: () => false,
+      windows: (target) => target.startsWith("win-"),
+      "windows-mac-arm64": (target) => target.startsWith("win-") || target === "mac-arm64",
+    }[distribution] ?? (() => true);
+  const desktopTargets = desktop.filter(([target]) => shipsDesktop(target));
   for (const [target, extensions, manifest] of desktopTargets) {
     const artifact = "desktop-" + target;
     const arch = target.split("-")[1];
@@ -125,6 +128,7 @@ for (const [channel, distribution] of [
   ["stable", "windows"],
   ["nightly", "windows"],
   ["preview", "windows"],
+  ["nightly", "windows-mac-arm64"],
 ]) {
   test(`stages the ${distribution ?? "default"} ${channel} matrix with version-matched metadata and source installer scripts`, async (t) => {
     const { options, archives, scripts } = fixture(t, channel, distribution);
@@ -154,6 +158,15 @@ for (const [channel, distribution] of [
           ...Object.keys(scripts),
           "SHA256SUMS",
         ].sort(),
+      );
+    } else if (distribution === "windows-mac-arm64") {
+      const version = options.version;
+      assert.ok(files.includes("T3CodeJP-" + version + "-arm64.dmg"));
+      assert.ok(files.includes("T3CodeJP-" + version + "-arm64.zip"));
+      assert.ok(files.includes("nightly-mac.yml"));
+      assert.ok(files.includes("t3-" + version + "-darwin-arm64.tar.gz"));
+      assert.ok(
+        !files.some((name) => /^T3CodeJP-.*-x64\.(?:dmg|zip)$|mac-x64|AppImage|\.deb$/.test(name)),
       );
     } else if (distribution !== "cli" && channel === "nightly") {
       assert.ok(files.includes("nightly-win-x64.yml"));

@@ -258,6 +258,7 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly baseRepositoryUserOwnerLogin?: string;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;

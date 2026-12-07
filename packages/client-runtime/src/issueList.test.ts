@@ -56,8 +56,11 @@ describe("continueIssuePage", () => {
 
   it("drops a continuation's error once a retry of the same cursors works", () => {
     const first = hold(answer({ errors: [firstPageFailure], nextCursors: cursors }));
+    const unavailable = continueIssuePage(first, { failure: "Repository lookup failed." }, cursors);
+    expect(unavailable.nextCursors).toEqual(cursors);
+    expect(unavailable.moreFailure).toBe("Repository lookup failed.");
     const failed = continueIssuePage(
-      first,
+      unavailable,
       answer({ errors: [failure], nextCursors: cursors }),
       cursors,
     );

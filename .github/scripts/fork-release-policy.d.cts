@@ -17,6 +17,7 @@ export type ForkReleasePlan =
       readonly isPrerelease: boolean;
       readonly makeLatest: boolean;
       readonly hasUpdateFeed: boolean;
+      readonly manifestPlatforms: "all" | "mac" | "win";
       readonly desktopTargets: ReadonlyArray<MatrixTarget>;
       readonly cliTargets: ReadonlyArray<MatrixTarget>;
     };

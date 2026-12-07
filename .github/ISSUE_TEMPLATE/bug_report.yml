@@ -1,112 +1,107 @@
-name: Bug report
-description: Report broken behavior, regressions, crashes, or reliability issues.
+name: バグ報告
+description: 動作の不具合、リグレッション、クラッシュ、不安定な挙動を報告します。
 title: "[Bug]: "
 labels:
   - bug
-  - needs-triage
+  - "status: needs-triage"
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-        Search existing issues first and keep the report focused on one problem.
+        不具合、リグレッション、クラッシュ、不安定な挙動の報告に使ってください。
+        先に既存の Issue を検索し、1つの Issue には1つの問題だけを書いてください。
 
   - type: checkboxes
     id: checks
     attributes:
-      label: Before submitting
+      label: 投稿前の確認
       options:
-        - label: I searched existing issues and did not find a duplicate.
+        - label: 既存の Issue を検索し、重複がないことを確認しました。
           required: true
-        - label: I included enough detail to reproduce or investigate the problem.
+        - label: 再現または調査に必要な情報を記載しました。
           required: true
 
   - type: dropdown
     id: area
     attributes:
-      label: Area
-      description: Which part of the project is affected?
+      label: 対象領域
+      description: 影響を受ける部分を選んでください。
       options:
-        - apps/web
-        - apps/server
-        - apps/desktop
-        - apps/mobile
-        - packages/contracts or packages/shared
-        - Build, CI, or release tooling
-        - Docs
-        - Not sure
+        - Web (apps/web)
+        - サーバー (apps/server)
+        - デスクトップ (apps/desktop)
+        - モバイル (apps/mobile)
+        - 共有パッケージ (packages/*)
+        - ビルド・CI・リリース
+        - ドキュメント
+        - 不明
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: Provide a minimal, deterministic repro.
+      label: 再現手順
+      description: 最小限で、毎回再現できる手順を書いてください。
       placeholder: |
-        1. Start the app with ...
-        2. Open ...
-        3. Disconnect the network
-        4. Reconnect and send another prompt
+        1. アプリを起動する
+        2. ... を開く
+        3. ... を実行する
     validations:
       required: true
 
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
-      placeholder: The thread should resume normally and accept the new message.
+      label: 期待する動作
     validations:
       required: true
 
   - type: textarea
     id: actual
     attributes:
-      label: Actual behavior
-      placeholder: The composer clears, no new turn starts, and the session stays in a pending state.
+      label: 実際の動作
     validations:
       required: true
 
   - type: dropdown
     id: impact
     attributes:
-      label: Impact
-      description: How bad is this in practice?
+      label: 影響度
       options:
-        - Blocks work completely
-        - Major degradation or frequent failure
-        - Minor bug or occasional failure
-        - Cosmetic issue
+        - 作業が完全に止まる
+        - 大きく支障がある、または頻繁に起きる
+        - 軽微、またはたまに起きる
+        - 見た目のみ
     validations:
       required: true
 
   - type: input
     id: version
     attributes:
-      label: Version or commit
-      description: Release version, commit SHA, or branch name if known.
+      label: バージョンまたはコミット
+      description: リリースバージョン、コミット SHA、ブランチ名など、分かる範囲で。
       placeholder: main @ abc1234
 
   - type: input
     id: environment
     attributes:
-      label: Environment
-      description: OS, browser or desktop app version, Node/Bun version, provider/model if relevant.
-      placeholder: macOS 15.3, Chrome 135, Bun 1.3.9, Codex app-server ...
+      label: 環境
+      description: OS、ブラウザやデスクトップアプリのバージョン、関係する場合はプロバイダーとモデル。
+      placeholder: Windows 11, Chrome 135, Codex ...
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs or stack traces
-      description: Paste the most relevant output only. Redact secrets.
+      label: ログやスタックトレース
+      description: 関係する部分だけを貼ってください。秘密情報は伏せてください。
       render: shell
 
   - type: upload
     id: attachments
     attributes:
-      label: Screenshots, recordings, or supporting files
-      description: Upload screenshots, short recordings, repro archives, or log files. Redact secrets before uploading.
+      label: スクリーンショット、録画、関連ファイル
+      description: アップロード前に秘密情報を伏せてください。
     validations:
       required: false
       accept: ".png,.jpg,.jpeg,.gif,.webp,.svg,.mp4,.mov,.webm,.log,.txt,.json,.zip"
@@ -114,6 +109,5 @@ body:
   - type: textarea
     id: workaround
     attributes:
-      label: Workaround
-      description: If you found a temporary workaround, include it.
-      placeholder: Restarting the provider session clears the stuck state.
+      label: 回避策
+      description: 一時的な回避策が見つかっていれば書いてください。

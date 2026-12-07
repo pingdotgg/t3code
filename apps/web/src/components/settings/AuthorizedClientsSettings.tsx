@@ -2,12 +2,14 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AuthAccessWriteScope,
   AuthDiagnosticsReadScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
   AuthRelayConfigureScope,
@@ -586,6 +588,120 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   );
 });
 
+function useCreatePairingLink(environmentId: EnvironmentId) {
+  const gt = useGT();
+  const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
+    reportFailure: false,
+  });
+
+  return async (scopes: ReadonlyArray<AuthGrantScope>, label?: string) => {
+    if (
+      scopes.length === 0 ||
+      !readEnvironmentScope(environmentId, AuthAccessWriteScope) ||
+      !scopes.every((scope) => readEnvironmentScope(environmentId, scope))
+    ) {
+      return null;
+    }
+    const result = await createPairingCredential({
+      environmentId,
+      input: { ...(label ? { label } : {}), scopes },
+    });
+    if (result._tag === "Success") return result.value;
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not create pairing URL"),
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+              : gt("Failed to create pairing URL."),
+        }),
+      );
+    }
+    return null;
+  };
+}
+
+export function TailscalePairingLinkAction({
+  environmentId,
+  endpoint,
+  delegatableScopes,
+  onPairingLinkCreated,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly endpoint: AdvertisedEndpoint;
+  readonly delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
+}) {
+  const gt = useGT();
+  const createPairingLink = useCreatePairingLink(environmentId);
+  const [isCreating, setIsCreating] = useState(false);
+  const [appLink, setAppLink] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  if (!scopes.every((scope) => delegatableScopes.includes(scope))) return null;
+
+  const handleCreate = async () => {
+    setIsCreating(true);
+    const created = await createPairingLink(scopes);
+    if (created) {
+      onPairingLinkCreated(created);
+      setAppLink(
+        buildPairingAppLink(resolveDesktopPairingUrl(endpoint.httpBaseUrl, created.credential)),
+      );
+    }
+    setIsCreating(false);
+  };
+
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={isCreating} onClick={() => void handleCreate()}>
+        {isCreating ? gt("Creating…") : <T>Create pairing link</T>}
+      </Button>
+      <Dialog
+        open={appLink !== null}
+        onOpenChange={(open) => {
+          if (!open) setAppLink(null);
+        }}
+      >
+        <DialogPopup className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{gt("Share this PC")}</DialogTitle>
+            <DialogDescription>
+              <T>
+                On another PC on the same Tailscale network, open this one-time link or paste it
+                into Add environment to view and operate threads.
+              </T>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <Input
+              aria-label={gt("Pairing link")}
+              readOnly
+              value={appLink ?? ""}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAppLink(null)}>
+              <T>Done</T>
+            </Button>
+            <Button
+              onClick={() => {
+                if (appLink) void copyToClipboard(appLink);
+              }}
+            >
+              {isCopied ? gt("Copied") : gt("Copy link")}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}
+
 type AuthorizedClientsHeaderActionProps = {
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
@@ -610,9 +726,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     "remoteClients",
     m,
   );
-  const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
-    reportFailure: false,
-  });
+  const createPairingLink = useCreatePairingLink(environmentId);
   const [dialogOpen, setDialogOpen] = useState(false);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");
@@ -636,37 +750,14 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   };
 
   const handleCreatePairingLink = async () => {
-    if (
-      selectedScopes.length === 0 ||
-      !readEnvironmentScope(environmentId, AuthAccessWriteScope) ||
-      !selectedScopes.every((scope) => readEnvironmentScope(environmentId, scope))
-    )
-      return;
     const dialogSession = pairingDialogSessionRef.current;
     setIsCreatingPairingLink(true);
-    const trimmedLabel = pairingLabel.trim();
-    const result = await createPairingCredential({
-      environmentId,
-      input: { ...(trimmedLabel ? { label: trimmedLabel } : {}), scopes: selectedScopes },
-    });
-    if (result._tag === "Success") {
-      onPairingLinkCreated(result.value);
+    const created = await createPairingLink(selectedScopes, pairingLabel.trim());
+    if (created) {
+      onPairingLinkCreated(created);
       if (dialogSession === pairingDialogSessionRef.current) {
         handlePairingDialogOpenChange(false);
       }
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : gt("Failed to create pairing URL.");
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt("Could not create pairing URL"),
-          description: message,
-        }),
-      );
     }
     setIsCreatingPairingLink(false);
   };

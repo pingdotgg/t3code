@@ -5,11 +5,13 @@ import {
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  T3_PROJECT_FILE_NAME,
   ThreadId,
   WS_METHODS,
   type IssueDetail,
   type IssueRef,
   type ThreadIssueLink,
+  type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -27,6 +29,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -48,6 +51,7 @@ import {
   emitThreadEvent,
   hasPendingAssetUrl,
   installFakeEnvironment,
+  launchFakeThread,
   rejectPendingCommand,
   threadWithHistory,
   threadWithQuestion,
@@ -63,7 +67,10 @@ const PNG = Uint8Array.from(
 );
 
 /** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable {
+function acceptAttachmentUploads(gate?: {
+  readonly ready: Promise<void>;
+  readonly onStart: () => void;
+}): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -75,7 +82,10 @@ function acceptAttachmentUploads(): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    if (gate) {
+      gate.onStart();
+      void gate.ready.then(() => this.dispatchEvent(new ProgressEvent("load")));
+    } else queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
   });
   return {
     [Symbol.dispose]: () => {
@@ -409,6 +419,260 @@ it("a new draft does not load its reserved thread before the server lists it", a
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
 });
+
+it.each([
+  "pm",
+  "standard",
+  "standard-failed",
+  "image-first",
+  "role-first",
+  "upload-remount",
+  "upload-remount-failed",
+] as const)(
+  "Start PM Session opens a named draft and sends as %s under the same thread",
+  async (sendRole) => {
+    using _environment = installFakeEnvironment([]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const policy = {
+      maxConcurrentWorkers: 4,
+      requireWorktreeIsolation: true,
+      allowNestedDelegation: false,
+      allowedTargets: [],
+      maxDelegatedTurns: 32,
+      directEditSuppressedProviders: [],
+    };
+    const records = new Map<ThreadId, { role: string; metaProjectId: string | null }>();
+    const roleChange = Promise.withResolvers<void>();
+    const boardReads: ThreadId[] = [];
+    using _board = answerRpc(WS_METHODS.pmGetBoard, (input: { readonly pmThreadId: ThreadId }) => {
+      boardReads.push(input.pmThreadId);
+      return Effect.succeed({
+        pmThreadId: input.pmThreadId,
+        ...(records.get(input.pmThreadId) ?? { role: "standard", metaProjectId: null }),
+        policy,
+        killSwitchActive: false,
+        delegatedTurnCount: 0,
+        workers: [],
+        generatedAt: "2026-03-17T19:12:28.000Z",
+        pendingQuestions: [],
+      });
+    });
+    const roleWrites: Array<{ readonly threadId: ThreadId; readonly role: string }> = [];
+    using _setRole = answerRpc(
+      WS_METHODS.pmSetRole,
+      (input: {
+        readonly threadId: ThreadId;
+        readonly role: string;
+        readonly metaProjectId?: string | null;
+      }) => {
+        roleWrites.push({ threadId: input.threadId, role: input.role });
+        const ready =
+          input.role === "standard" ? Effect.promise(() => roleChange.promise) : Effect.void;
+        return ready.pipe(
+          Effect.flatMap(() => {
+            if (input.role === "standard" && sendRole === "standard-failed")
+              return Effect.fail(new LaunchRefused());
+            const record = {
+              role: input.role,
+              metaProjectId:
+                input.metaProjectId ?? records.get(input.threadId)?.metaProjectId ?? null,
+            };
+            records.set(input.threadId, record);
+            return Effect.succeed({
+              threadId: input.threadId,
+              ...record,
+              delegationDepth: 0,
+              policy,
+              killSwitchActive: false,
+              delegatedTurnCount: 0,
+              createdAt: "2026-03-17T19:12:28.000Z",
+              updatedAt: "2026-03-17T19:12:28.000Z",
+            });
+          }),
+        );
+      },
+    );
+    using _workspaces = answerRpc(WS_METHODS.metaProjectsList, () =>
+      Effect.succeed({
+        metaProjects: [
+          {
+            id: "meta-platform",
+            title: "Platform",
+            instructionsMd: "",
+            members: [{ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, role: "backend" }],
+            threadLinks: [],
+            createdAt: "2026-03-17T19:12:28.000Z",
+            updatedAt: "2026-03-17T19:12:28.000Z",
+          },
+        ],
+      }),
+    );
+    // A new draft reads the project's t3.json for its default workspace mode before it opens.
+    using _projectFile = answerRpc(
+      WS_METHODS.projectsReadFile,
+      (input: { readonly relativePath: string }) =>
+        Effect.succeed({
+          relativePath: input.relativePath,
+          contents: "",
+          byteLength: 0,
+          truncated: false,
+          exists: false,
+        }),
+    );
+    // Earlier tests leave that read unanswered in the shared registry; start it again.
+    appAtomRegistry.refresh(
+      getProjectFileQueryAtom(ENVIRONMENT_ID, "/workspace/render", T3_PROJECT_FILE_NAME),
+    );
+    const launches: Array<{ readonly threadId: ThreadId; readonly projectId: string }> = [];
+    using _launch = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId }) => {
+        launches.push(input);
+        if (sendRole === "upload-remount-failed") return Effect.fail(new LaunchRefused());
+        return launchFakeThread(input);
+      },
+    );
+    const router = getRouter(createMemoryHistory({ initialEntries: ["/workspace/meta-platform"] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _releaseRoleChange = { [Symbol.dispose]: () => roleChange.resolve() };
+    const imagePreparation = Promise.withResolvers<void>();
+    using _compression = {
+      [Symbol.dispose]: () => {
+        imagePreparation.resolve();
+        compression.gate = null;
+      },
+    };
+    const upload = Promise.withResolvers<void>();
+    const uploadStarted = Promise.withResolvers<void>();
+    const remountDuringUpload =
+      sendRole === "upload-remount" || sendRole === "upload-remount-failed";
+    using _uploads = acceptAttachmentUploads(
+      remountDuringUpload
+        ? { ready: upload.promise, onStart: () => uploadStarted.resolve() }
+        : undefined,
+    );
+    using _releaseUpload = { [Symbol.dispose]: () => upload.resolve() };
+    const start = page.getByRole("button", { name: "Start PM session for Platform" });
+    await expect.element(start).toBeEnabled();
+    await userEvent.click(start);
+
+    await expect.element(page.getByText("PM session for Platform")).toBeVisible();
+    await expect.element(page.getByText("Starts in render on Render scenarios")).toBeVisible();
+    const pmThreadId = roleWrites[0]?.threadId;
+    expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
+
+    if (remountDuringUpload) {
+      const draftPath = router.history.location.pathname;
+      const editor = page.getByTestId("composer-editor");
+      await userEvent.click(editor);
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "upload-pm.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await expect.element(page.getByRole("img", { name: "upload-pm.png" })).toBeVisible();
+      await userEvent.keyboard("plan the release{Enter}");
+      await uploadStarted.promise;
+      await router.navigate({
+        to: "/workspace/$metaProjectId",
+        params: { metaProjectId: "meta-platform" },
+      });
+      await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+      await router.navigate({ href: draftPath });
+      const standardButton = page.getByRole("button", { name: "Start a standard thread instead" });
+      await expect.element(standardButton).toBeVisible();
+      await expect.element(standardButton).toBeDisabled();
+      expect(launches).toHaveLength(0);
+      expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
+      upload.resolve();
+      if (sendRole === "upload-remount-failed") {
+        await expect.element(standardButton).toBeEnabled();
+        expect(launches).toHaveLength(1);
+        expect(records.get(pmThreadId!)).toEqual({ role: "pm", metaProjectId: "meta-platform" });
+        return;
+      }
+    } else if (sendRole === "image-first" || sendRole === "role-first") {
+      compression.gate = imagePreparation.promise;
+      const editor = page.getByTestId("composer-editor");
+      await userEvent.click(editor);
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "pm-shot.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await userEvent.keyboard("plan the release{Enter}");
+      await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
+      expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
+      if (sendRole === "role-first") {
+        roleChange.resolve();
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+      }
+      imagePreparation.resolve();
+      await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
+      if (sendRole === "image-first") {
+        await expect.element(page.getByRole("img", { name: "pm-shot.png" })).toBeVisible();
+        await expect.element(editor).toHaveTextContent("plan the release");
+        expect(launches).toHaveLength(0);
+        roleChange.resolve();
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+        await userEvent.click(editor);
+        await userEvent.keyboard("{Enter}");
+      }
+    } else if (sendRole !== "pm") {
+      await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
+      expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
+      await userEvent.click(page.getByTestId("composer-editor"));
+      await userEvent.keyboard("plan the release{Enter}");
+      expect(launches).toHaveLength(0);
+      await expect
+        .element(page.getByTestId("composer-editor"))
+        .toHaveTextContent("plan the release");
+      roleChange.resolve();
+      if (sendRole === "standard") {
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+      } else {
+        await expect.element(page.getByText("Could not change thread role")).toBeVisible();
+        await expect.element(page.getByText("PM session for Platform")).toBeVisible();
+      }
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.click(page.getByTestId("composer-editor"));
+      await userEvent.keyboard("plan the release{Enter}");
+    }
+    await vi.waitFor(() => expect(launches).toHaveLength(1));
+    // The role, the notice and the send must name one thread, or the notice describes another.
+    expect(launches[0]).toMatchObject({ threadId: pmThreadId, projectId: PROJECT_ID });
+    await router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: pmThreadId! },
+    });
+    // The persisted view reads the PM record after launch, while the draft banner has gone.
+    const expectedRole =
+      sendRole === "pm" || sendRole === "standard-failed" || remountDuringUpload
+        ? "pm"
+        : "standard";
+    await expect
+      .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
+      .toHaveAttribute("aria-checked", String(expectedRole === "pm"));
+    expect(records.get(pmThreadId!)).toEqual({
+      role: expectedRole,
+      metaProjectId: "meta-platform",
+    });
+    expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));
+  },
+);
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
   using _environment = installFakeEnvironment([]);

@@ -1,9 +1,11 @@
 import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  parsePairingUrlFields,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -63,6 +65,21 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["http://192.168.1.20:3773/", "http://192.168.1.20:3773/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
+  });
+});
+
+describe("parsePairingUrlFields", () => {
+  const url = "https://pc.tail.ts.net:8443/pair#token=abc";
+
+  it.each([url, buildPairingAppLink(url)])("reads the destination and code from %s", (link) => {
+    expect(parsePairingUrlFields(link)).toEqual({
+      host: "https://pc.tail.ts.net:8443",
+      pairingCode: "abc",
+    });
+  });
+
+  it("rejects an app link with a non-network destination", () => {
+    expect(parsePairingUrlFields(buildPairingAppLink("file:///pair#token=abc"))).toBeNull();
   });
 });
 

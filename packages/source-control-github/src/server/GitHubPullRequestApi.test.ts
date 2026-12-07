@@ -58,6 +58,7 @@ const refusedReviewerResponse = () =>
 const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
   data: {
     repository: {
+      owner: { __typename: "Organization", login: "acme" },
       mergeCommitAllowed: true,
       squashMergeAllowed: false,
       rebaseMergeAllowed: true,

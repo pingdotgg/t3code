@@ -22,7 +22,7 @@ on:
         description: Stable version override (for example 1.2.3)
         type: string
       distribution:
-        description: all, windows, or cli (empty uses T3CODEJP_RELEASE_DISTRIBUTION, then all)
+        description: all, windows, windows-mac-arm64, or cli (empty uses T3CODEJP_RELEASE_DISTRIBUTION, then all)
         type: string
         default: ""
       validate_signing:
@@ -60,11 +60,13 @@ jobs:
       is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
       make_latest: ${{ steps.plan.outputs.make_latest }}
       has_update_feed: ${{ steps.plan.outputs.has_update_feed }}
+      manifest_platforms: ${{ steps.plan.outputs.manifest_platforms }}
       publish: ${{ steps.plan.outputs.publish }}
       require_signing: ${{ steps.plan.outputs.require_signing }}
       distribution: ${{ steps.plan.outputs.distribution }}
       desktop_matrix: ${{ steps.plan.outputs.desktop_matrix }}
       cli_matrix: ${{ steps.plan.outputs.cli_matrix }}
+      has_cli_jobs: ${{ steps.plan.outputs.has_cli_jobs }}
       deploy_web: ${{ steps.plan.outputs.deploy_web }}
     steps:
       # actions/checkout's credential cleanup enumerates orphaned submodules in .repos.
@@ -295,7 +297,7 @@ jobs:
     needs: [preflight, build_bundle]
     if: >-
       needs.preflight.outputs.should_build == 'true' &&
-      (needs.preflight.outputs.distribution == 'all' || needs.preflight.outputs.distribution == 'windows')
+      needs.preflight.outputs.distribution != 'cli'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.desktop_matrix) }}
@@ -325,7 +327,7 @@ jobs:
       resource_key: ${{ matrix.resource_key }}
       cli_archive: ${{ matrix.cli_archive }}
       launch_check: ${{ matrix.launch_check }}
-      linux_cli_job: ${{ needs.preflight.outputs.distribution == 'windows' && format('Native CLI linux {0}', matrix.arch) || '' }}
+      linux_cli_job: ${{ needs.preflight.outputs.has_cli_jobs == 'true' && format('Native CLI linux {0}', matrix.arch) || '' }}
       version: ${{ needs.preflight.outputs.version }}
       ref: ${{ needs.preflight.outputs.ref }}
       release_channel: ${{ needs.preflight.outputs.release_channel }}
@@ -343,7 +345,7 @@ jobs:
     needs: [preflight, build_bundle]
     if: >-
       needs.preflight.outputs.should_build == 'true' &&
-      (needs.preflight.outputs.distribution == 'cli' || needs.preflight.outputs.distribution == 'windows')
+      needs.preflight.outputs.has_cli_jobs == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.cli_matrix) }}
@@ -364,9 +366,8 @@ jobs:
       needs.preflight.outputs.should_build == 'true' &&
       needs.build_bundle.result == 'success' &&
       needs.quality.result == 'success' &&
-      ((needs.preflight.outputs.distribution == 'all' && needs.desktop.result == 'success') ||
-       (needs.preflight.outputs.distribution == 'windows' && needs.desktop.result == 'success' && needs.cli.result == 'success') ||
-       (needs.preflight.outputs.distribution == 'cli' && needs.cli.result == 'success'))
+      (needs.preflight.outputs.distribution == 'cli' || needs.desktop.result == 'success') &&
+      (needs.preflight.outputs.has_cli_jobs != 'true' || needs.cli.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -411,8 +412,15 @@ jobs:
       - name: Merge desktop updater manifests
         if: needs.preflight.outputs.has_update_feed == 'true'
         env:
-          PLATFORM: ${{ needs.preflight.outputs.distribution == 'windows' && 'win' || 'all' }}
+          PLATFORM: ${{ needs.preflight.outputs.manifest_platforms }}
         run: node scripts/merge-release-update-manifests.ts --platform "$PLATFORM" release-assets
+
+      # Unsigned macOS builds install only updates carrying this signature.
+      - name: Sign macOS update archives
+        if: needs.preflight.outputs.has_update_feed == 'true'
+        env:
+          T3CODEJP_MAC_UPDATE_SIGNING_KEY: ${{ secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-mac-update-manifests.ts release-assets
 
       - name: Upload validated release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -426,7 +434,9 @@ jobs:
   publish:
     name: Publish fork release
     needs: [preflight, collect]
+    # A skipped CLI or desktop job upstream would otherwise skip publication implicitly.
     if: >-
+      !cancelled() &&
       github.repository == 'YmSaki/t3codeJP' &&
       needs.preflight.outputs.publish == 'true' &&
       needs.collect.result == 'success'
@@ -481,6 +491,7 @@ jobs:
     name: Update fork Nightly pointer
     needs: [preflight, publish]
     if: >-
+      !cancelled() &&
       github.repository == 'YmSaki/t3codeJP' &&
       needs.preflight.outputs.publish == 'true' &&
       needs.preflight.outputs.release_channel == 'nightly' &&

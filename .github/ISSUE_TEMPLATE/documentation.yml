@@ -1,0 +1,29 @@
+name: ドキュメント
+description: ドキュメントの誤り、不足、分かりにくい箇所を報告します。
+title: "[Docs]: "
+labels:
+  - documentation
+  - "status: needs-triage"
+body:
+  - type: input
+    id: location
+    attributes:
+      label: 対象のページ
+      description: ファイルパスまたは URL を書いてください。
+      placeholder: docs/user/welcome-page.md
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 問題点
+      description: 誤っている、足りない、分かりにくい点を書いてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 修正案
+      description: どう直すとよいかの案があれば書いてください。

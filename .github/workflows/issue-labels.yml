@@ -25,17 +25,27 @@ jobs:
               {
                 name: "bug",
                 color: "d73a4a",
-                description: "Something is broken or behaving incorrectly.",
+                description: "Something isn't working",
               },
               {
                 name: "enhancement",
                 color: "a2eeef",
-                description: "Requested improvement or new capability.",
+                description: "New feature or request",
               },
               {
-                name: "needs-triage",
-                color: "fbca04",
-                description: "Issue needs maintainer review and initial categorization.",
+                name: "documentation",
+                color: "0075ca",
+                description: "Improvements or additions to documentation",
+              },
+              {
+                name: "question",
+                color: "d876e3",
+                description: "Further information is requested",
+              },
+              {
+                name: "status: needs-triage",
+                color: "ededed",
+                description: "未トリアージ・再現確認待ち",
               },
             ];
 

@@ -425,6 +425,7 @@ function makeMutableServerSettingsService(
     return {
       start: Effect.void,
       ready: Effect.void,
+      getTrustedSettings: Effect.die("Unexpected trusted settings read"),
       getSettings: Ref.get(settingsRef),
       updateSettings: (patch) =>
         Effect.gen(function* () {
@@ -4433,6 +4434,7 @@ it.layer(
       const settings = yield* makeMutableServerSettingsService(input.current);
       const serverSettings = {
         ...settings,
+        getTrustedSettings: Effect.die("Unexpected trusted settings read"),
         getSettings: Effect.suspend(() => {
           if (!readSeed) {
             readSeed = true;

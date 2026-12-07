@@ -171,6 +171,7 @@ test("each distribution selects its desktop and CLI build targets", async () => 
   const targets = (plan) => ({
     desktop: plan.desktopTargets.map(({ platform, arch }) => platform + "-" + arch),
     cli: plan.cliTargets.map(({ platform, arch }) => platform + "-" + arch),
+    manifests: plan.manifestPlatforms,
   });
   for (const [distribution, expected] of [
     [
@@ -178,12 +179,28 @@ test("each distribution selects its desktop and CLI build targets", async () => 
       {
         desktop: ["mac-arm64", "mac-x64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"],
         cli: [],
+        manifests: "all",
       },
     ],
-    ["windows", { desktop: ["win-x64", "win-arm64"], cli: ["linux-x64", "linux-arm64"] }],
+    [
+      "windows",
+      { desktop: ["win-x64", "win-arm64"], cli: ["linux-x64", "linux-arm64"], manifests: "win" },
+    ],
+    [
+      "windows-mac-arm64",
+      {
+        desktop: ["mac-arm64", "win-x64", "win-arm64"],
+        cli: ["linux-x64", "linux-arm64"],
+        manifests: "win",
+      },
+    ],
     [
       "cli",
-      { desktop: [], cli: ["mac-arm64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"] },
+      {
+        desktop: [],
+        cli: ["mac-arm64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"],
+        manifests: "win",
+      },
     ],
   ]) {
     const plan = await fixture({ distribution }).run();

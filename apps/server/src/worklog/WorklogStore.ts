@@ -534,7 +534,10 @@ const make = Effect.gen(function* () {
       )
       ON CONFLICT (source_key) DO UPDATE SET
         source = excluded.source,
-        environment_id = excluded.environment_id,
+        environment_id = CASE
+          WHEN agent_worklog_entries.source = 't3_run' THEN agent_worklog_entries.environment_id
+          ELSE excluded.environment_id
+        END,
         provider = excluded.provider,
         provider_instance_id = excluded.provider_instance_id,
         agent_key = excluded.agent_key,

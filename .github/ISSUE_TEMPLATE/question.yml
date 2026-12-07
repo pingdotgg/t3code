@@ -1,0 +1,30 @@
+name: 質問
+description: 使い方や挙動について質問します。
+title: "[Question]: "
+labels:
+  - question
+body:
+  - type: markdown
+    attributes:
+      value: |
+        不具合だと分かっている場合は「バグ報告」、提案の場合は「要望」を使ってください。
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 質問内容
+      description: 何をしようとしていて、何が分からないかを書いてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 試したこと
+      description: 読んだドキュメントや試した操作があれば書いてください。
+
+  - type: input
+    id: environment
+    attributes:
+      label: 環境
+      description: OS、アプリのバージョン、関係する場合はプロバイダーとモデル。

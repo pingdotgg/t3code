@@ -368,10 +368,12 @@ describe("pull request detail decoding", () => {
   const coreJson = (
     rollup: ReadonlyArray<Record<string, unknown>>,
     pullRequest: Record<string, unknown> = {},
+    owner = { __typename: "Organization", login: "pingdotgg" },
   ) =>
     JSON.stringify({
       data: {
         repository: {
+          owner,
           mergeCommitAllowed: true,
           squashMergeAllowed: true,
           rebaseMergeAllowed: true,
@@ -435,6 +437,25 @@ describe("pull request detail decoding", () => {
     rollup: ReadonlyArray<Record<string, unknown>>,
     pullRequest?: Record<string, unknown>,
   ) => expectSuccess(decodePullRequestCoreJson(coreJson(rollup, pullRequest)));
+
+  it.each([
+    ["User", "maintainer"],
+    ["Organization", undefined],
+  ])("reads the personal base owner of a fork PR when the base is a %s", (__typename, expected) => {
+    const detail = expectSuccess(
+      decodePullRequestCoreJson(
+        coreJson(
+          [],
+          {
+            isCrossRepository: true,
+            headRepositoryOwner: { __typename: "User", login: "contributor" },
+          },
+          { __typename, login: "maintainer" },
+        ),
+      ),
+    );
+    expect(detail.baseRepositoryUserOwnerLogin).toBe(expected);
+  });
 
   it.each([
     [{}, true],

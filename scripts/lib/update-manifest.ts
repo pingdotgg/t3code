@@ -2,6 +2,8 @@ export interface UpdateManifestFile {
   readonly url: string;
   readonly sha512: string;
   readonly size: number;
+  /** Ed25519 signature of a macOS update ZIP; see @t3tools/shared/macUpdateSignature. */
+  readonly signature?: string;
 }
 
 export type UpdateManifestScalar = string | number | boolean;
@@ -17,6 +19,7 @@ interface MutableUpdateManifestFile {
   url?: string;
   sha512?: string;
   size?: number;
+  signature?: string;
 }
 
 function stripSingleQuotes(value: string): string {
@@ -48,6 +51,7 @@ function parseFileRecord(
     url: currentFile.url,
     sha512: currentFile.sha512,
     size: currentFile.size,
+    ...(currentFile.signature === undefined ? {} : { signature: currentFile.signature }),
   };
 }
 
@@ -110,6 +114,17 @@ export function parseUpdateManifest(
         );
       }
       currentFile.size = Number(fileSizeMatch[1]);
+      continue;
+    }
+
+    const fileSignatureMatch = line.match(/^    signature:s*(.+)$/);
+    if (fileSignatureMatch?.[1]) {
+      if (currentFile === null) {
+        throw new Error(
+          `Invalid ${platformLabel} update manifest at ${sourcePath}:${lineNumber}: signature without a file entry.`,
+        );
+      }
+      currentFile.signature = stripSingleQuotes(fileSignatureMatch[1].trim());
       continue;
     }
 
@@ -219,7 +234,12 @@ export function mergeUpdateManifests(
   const filesByUrl = new Map<string, UpdateManifestFile>();
   for (const file of [...primary.files, ...secondary.files]) {
     const existing = filesByUrl.get(file.url);
-    if (existing && (existing.sha512 !== file.sha512 || existing.size !== file.size)) {
+    if (
+      existing &&
+      (existing.sha512 !== file.sha512 ||
+        existing.size !== file.size ||
+        existing.signature !== file.signature)
+    ) {
       throw new Error(
         `Cannot merge ${platformLabel} update manifests: conflicting file entry for ${file.url}.`,
       );
@@ -259,6 +279,7 @@ export function serializeUpdateManifest(
     lines.push(`  - url: ${file.url}`);
     lines.push(`    sha512: ${file.sha512}`);
     lines.push(`    size: ${file.size}`);
+    if (file.signature !== undefined) lines.push(`    signature: ${file.signature}`);
   }
 
   for (const key of Object.keys(manifest.extras).toSorted()) {

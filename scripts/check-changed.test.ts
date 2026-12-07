@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
@@ -405,7 +406,10 @@ it("lists the ignored inputs that main's pathspecs list, without entering node_m
   assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
-function launcherFixture() {
+function launcherFixture(
+  compilerCase?: "matching" | "missing" | "skipped" | "partial",
+  colocated = false,
+) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -445,20 +449,24 @@ function launcherFixture() {
     `
     import fs from 'node:fs';
     import path from 'node:path';
+    import { spawnSync } from 'node:child_process';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    if (args[0] === 'test' && process.env.REAL_VP) {
+      const result = spawnSync(process.execPath, [process.env.REAL_VP, ...args, '--config', 'vite.config.ts'], { stdio: 'inherit' });
+      process.exit(result.status ?? 1);
+    }
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
-  // Select the Windows launcher without changing the Effect runtime's host platform.
+  // Exercise Windows launch and sibling paths without changing the Effect runtime's host platform.
   write(
     "scripts/check-changed.ts",
-    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "check-changed.ts"), "utf8").replace(
-      "vitePlusCommand(args, platform)",
-      'vitePlusCommand(args, "win32")',
-    ),
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "check-changed.ts"), "utf8")
+      .replace("vitePlusCommand(args, platform)", 'vitePlusCommand(args, "win32")')
+      .replace("path.join(dir, entry)", 'path.join(dir, entry).replaceAll("/", "\\\\")'),
   );
   for (const name of ["effect", "@effect/platform-node", "@t3tools/shared"]) {
     const dest = NodePath.join(root, "node_modules", name);
@@ -468,6 +476,26 @@ function launcherFixture() {
       dest,
       "junction",
     );
+  }
+  if (compilerCase) {
+    write("vite.config.ts", "export default { test: { include: ['apps/*/src/*.test.ts'] } };");
+    for (const app of ["web", "mobile"]) {
+      write(`apps/${app}/package.json`, JSON.stringify({ name: `@t3tools/${app}` }));
+      write(`apps/${app}/src/Example.tsx`, "export const Example = 1;");
+      write(`apps/${app}/src/Other.tsx`, "export const Other = 1;");
+      const sourceName = colocated ? "reactCompilerCoverage.ts" : "Example.tsx";
+      const caseName = `${app === "web" ? "apps/web/" : ""}src/${sourceName}`;
+      write(
+        `apps/${app}/src/reactCompilerCoverage.test.ts`,
+        `
+        import { describe, it, expect } from ${JSON.stringify(import.meta.resolve("vite-plus/test"))};
+        describe("React Compiler coverage", () => {
+          it.skipIf(${compilerCase === "skipped"})("compiles ${compilerCase === "missing" ? "renamed" : caseName}", () => expect(true).toBe(true));
+          it("unrelated check", () => expect(true).toBe(true));
+        });
+      `,
+      );
+    }
   }
   const git = (...args: Array<string>) =>
     NodeChildProcess.execFileSync("git", args, { cwd: root, stdio: "pipe", env });
@@ -496,7 +524,13 @@ function launcherFixture() {
       return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
         cwd: root,
         encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
+        env: {
+          ...env,
+          TEMP: NodeOS.tmpdir(),
+          RECORDS: records,
+          FAIL_STEP: failStep,
+          REAL_VP: compilerCase ? NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")) : "",
+        },
       });
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
@@ -567,3 +601,101 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+it.each(["web", "mobile"])(
+  "runs the full %s compiler suite selected by a Windows colocated path",
+  (app) => {
+    using project = launcherFixture("matching", true);
+    project.write(`apps/${app}/src/reactCompilerCoverage.ts`, "export const coverage = 1;");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const compilerRuns = project
+      .calls()
+      .filter(
+        ({ args }) =>
+          args[0] === "test" && args.includes(`apps/${app}/src/reactCompilerCoverage.test.ts`),
+      );
+    expect(compilerRuns).toHaveLength(1);
+    expect(compilerRuns[0]?.args.includes("-t")).toBe(false);
+  },
+);
+
+it.each(
+  ([false, true] as const).flatMap((suiteChanged) =>
+    (["matching", "missing", "skipped", "partial"] as const).map((mode) => ({
+      mode,
+      suiteChanged,
+    })),
+  ),
+)(
+  "verifies executed compiler targets when cases are $mode and suiteChanged is $suiteChanged",
+  ({ mode, suiteChanged }) => {
+    using project = launcherFixture(mode);
+    project.write("apps/web/src/Example.tsx", "export const Example = 2;");
+    if (mode === "partial") project.write("apps/web/src/Other.tsx", "export const Other = 2;");
+    if (suiteChanged) {
+      const suite = "apps/web/src/reactCompilerCoverage.test.ts";
+      project.write(suite, NodeFS.readFileSync(NodePath.join(project.root, suite), "utf8") + "\n");
+    }
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(mode === "matching" ? 0 : 1);
+    const compilerRuns = project
+      .calls()
+      .filter(
+        ({ args }) =>
+          args[0] === "test" &&
+          args.some(
+            (arg) => arg.replaceAll("\\", "/") === "apps/web/src/reactCompilerCoverage.test.ts",
+          ),
+      );
+    expect(compilerRuns).toHaveLength(1);
+    expect(compilerRuns[0]?.args.includes("-t")).toBe(!suiteChanged);
+    if (mode !== "matching") {
+      expect(result.stdout).toContain("Compiler cases did not pass");
+      expect(
+        NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+      ).toBe(false);
+    }
+  },
+);
+
+it.each(
+  (["web", "mobile"] as const).flatMap((unfilteredApp) =>
+    (["matching", "missing", "skipped", "partial"] as const).map((mode) => ({
+      unfilteredApp,
+      mode,
+    })),
+  ),
+)(
+  "keeps mixed compiler suites filtered independently with $unfilteredApp unfiltered and $mode cases",
+  ({ unfilteredApp, mode }) => {
+    using project = launcherFixture(mode);
+    for (const app of ["web", "mobile"]) {
+      project.write(`apps/${app}/src/Example.tsx`, "export const Example = 2;");
+      if (mode === "partial") project.write(`apps/${app}/src/Other.tsx`, "export const Other = 2;");
+    }
+    const suite = `apps/${unfilteredApp}/src/reactCompilerCoverage.test.ts`;
+    project.write(suite, NodeFS.readFileSync(NodePath.join(project.root, suite), "utf8") + "\n");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(mode === "matching" ? 0 : 1);
+    for (const app of ["web", "mobile"]) {
+      const compilerRuns = project
+        .calls()
+        .filter(
+          ({ args }) =>
+            args[0] === "test" && args.includes(`apps/${app}/src/reactCompilerCoverage.test.ts`),
+        );
+      expect(compilerRuns).toHaveLength(1);
+      expect(compilerRuns[0]?.args.includes("-t")).toBe(app !== unfilteredApp);
+      if (mode !== "matching") {
+        expect(result.stdout).toContain(
+          `compiles ${app === "web" ? "apps/web/" : ""}src/${mode === "partial" ? "Other" : "Example"}\\.tsx$`,
+        );
+      }
+    }
+    if (mode !== "matching") {
+      expect(
+        NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+      ).toBe(false);
+    }
+  },
+);

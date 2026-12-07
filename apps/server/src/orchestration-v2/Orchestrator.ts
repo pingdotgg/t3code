@@ -94,6 +94,7 @@ import { modelSwitchSince } from "./modelSwitch.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import { isInitialOwnRemarksSecond } from "./pullRequestWatch.core.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -5404,7 +5405,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
                       remarksThrough: startedAt,
-                      remarkIds: [],
+                      remarkIds:
+                        existing.endedWatch &&
+                        isInitialOwnRemarksSecond({ startedAt }, existing.endedWatch.remarksThrough)
+                          ? existing.endedWatch.remarkIds
+                          : [],
+                      ...(existing.endedWatch?.suppressedRemarks && {
+                        suppressedRemarks: existing.endedWatch.suppressedRemarks.filter((remark) =>
+                          isInitialOwnRemarksSecond({ startedAt }, remark.at),
+                        ),
+                      }),
                       wakes: 0,
                     },
                     command.until,

@@ -30,6 +30,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
@@ -225,6 +226,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly projectId?: ProjectId;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -318,7 +320,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -708,6 +710,37 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+/** Publishes a newly launched thread through the same shell and thread streams as fixtures. */
+export function launchFakeThread(
+  input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId },
+) {
+  const { threadId } = input;
+  const runId = RunId.make(`${threadId}-run-1`);
+  const messageId = input.initialMessage?.messageId ?? MessageId.make(`${threadId}-user-1`);
+  const thread: FakeThread = {
+    id: threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runs: [run(threadId, runId, 1, messageId, input.modelSelection)],
+    items: [userItem(threadId, runId, messageId, 0, input.initialMessage?.text ?? "")],
+  };
+  threads = [...threads, thread];
+  sequence += 1;
+  const published =
+    shellSubscriber === null
+      ? Effect.void
+      : Queue.offer(shellSubscriber, {
+          kind: "thread.updated" as const,
+          sequence,
+          location: "active" as const,
+          thread: shellOf(thread),
+        });
+  return published.pipe(
+    Effect.as({ threadId, projection: projectionOf(thread), resumed: false, sequence }),
+  );
 }
 
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {

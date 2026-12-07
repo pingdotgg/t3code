@@ -11,12 +11,41 @@ import type {
   ThreadRole,
 } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const pmBoardEnvironment = createPmBoardEnvironmentAtoms(connectionAtomRuntime);
+
+const pendingRoleChangesAtom = Atom.make<ReadonlyMap<string, number>>(new Map()).pipe(
+  Atom.keepAlive,
+);
+
+function changePendingRoleCount(key: string, delta: number) {
+  const next = new Map(appAtomRegistry.get(pendingRoleChangesAtom));
+  const count = (next.get(key) ?? 0) + delta;
+  if (count === 0) next.delete(key);
+  else next.set(key, count);
+  appAtomRegistry.set(pendingRoleChangesAtom, next);
+}
+
+export function readPmRoleChangePending(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  return (
+    (appAtomRegistry
+      .get(pendingRoleChangesAtom)
+      .get(scopedThreadKey(scopeThreadRef(environmentId, threadId))) ?? 0) > 0
+  );
+}
+
+export function usePmRoleChangePending(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  return useAtomValue(pendingRoleChangesAtom, (pending) => (pending.get(key) ?? 0) > 0);
+}
 
 export interface PmBoardPendingQuestionItem {
   readonly workerThreadId: ThreadId;
@@ -81,14 +110,16 @@ export function usePmBoardActions() {
   });
 
   return {
-    setRole: (input: {
+    setRole: async (input: {
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly role: ThreadRole;
       readonly metaProjectId?: string | null | undefined;
       readonly policy?: PmWorkerPolicy | undefined;
-    }) =>
-      setRole({
+    }) => {
+      const key = scopedThreadKey(scopeThreadRef(input.environmentId, input.threadId));
+      changePendingRoleCount(key, 1);
+      const result = await setRole({
         environmentId: input.environmentId,
         input: {
           threadId: input.threadId,
@@ -96,7 +127,10 @@ export function usePmBoardActions() {
           ...(input.metaProjectId === undefined ? {} : { metaProjectId: input.metaProjectId }),
           ...(input.policy === undefined ? {} : { policy: input.policy }),
         },
-      }),
+      });
+      changePendingRoleCount(key, -1);
+      return result;
+    },
     updatePolicy: (target: PmPolicyUpdateTarget) =>
       updatePolicy({
         environmentId: target.environmentId,

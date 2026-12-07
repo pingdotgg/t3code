@@ -150,13 +150,18 @@ test(
     await atlasRow.tap();
     await expect(oldestInSidebar).toHaveCount(0);
 
-    await screen.getByRole("button", "All conversations in Atlas").tap();
-    const history = screen.getByRole("dialog", "All conversations in Atlas");
-    await expect(history.getByRole("button", /^Review release/)).toHaveCount(1);
-    await expect(history.getByRole("button", /^Beacon release/)).toHaveCount(0);
-    const oldestRow = history.getByRole("button", /^Oldest release/);
-    await expect(oldestRow).toBeVisible();
-    await oldestRow.tap();
+    await screen.getByRole("button", "Beacon", { exact: true }).tap();
+    const more = screen.getByRole("button", "Show more", { exact: true });
+    const less = screen.getByRole("button", "Show less", { exact: true });
+    await app.screenshot("project-history");
+    await expect(more).toHaveCount(1);
+    await more.tap();
+    await expect(oldestInSidebar).toBeVisible();
+    await expect(less).toBeVisible();
+    await less.tap();
+    await expect(oldestInSidebar).toHaveCount(0);
+    await more.tap();
+    await oldestInSidebar.tap();
     await expect(browser).toHaveURL(new RegExp(`/${oldest}$`));
     await expect(screen.getByRole("heading", "Oldest release")).toBeVisible();
   },

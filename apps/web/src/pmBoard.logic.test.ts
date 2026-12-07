@@ -6,6 +6,7 @@ import {
   classifyPmWorkerBucket,
   formatPmWorkerElapsed,
   groupPmWorkers,
+  resolvePmDraftSession,
 } from "./pmBoard.logic.ts";
 
 const envId = EnvironmentId.make("env-1");
@@ -27,6 +28,24 @@ const worker = (
   lastMessagePreview: null,
   startedAt,
   updatedAt: "2026-11-22T10:05:00.000Z",
+});
+
+describe("resolvePmDraftSession", () => {
+  it.each([
+    ["a PM record", { role: "pm", metaProjectId: "meta-1" }, false, { metaProjectId: "meta-1" }],
+    [
+      "a PM record with no workspace",
+      { role: "pm", metaProjectId: null },
+      false,
+      { metaProjectId: null },
+    ],
+    ["a standard record", { role: "standard", metaProjectId: "meta-1" }, false, null],
+    ["a worker record", { role: "worker", metaProjectId: "meta-1" }, false, null],
+    ["a board not read yet", undefined, false, null],
+    ["a send that may leave the thread", { role: "pm", metaProjectId: "meta-1" }, true, null],
+  ] as const)("%s", (_name, board, sendMayLeaveDraftThread, expected) => {
+    expect(resolvePmDraftSession({ board, sendMayLeaveDraftThread })).toEqual(expected);
+  });
 });
 
 describe("classifyPmWorkerBucket and groupPmWorkers", () => {

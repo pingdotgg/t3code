@@ -6,6 +6,14 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import {
+  ownPostsCutoff,
+  ownPostLogin,
+  remarkActiveAt,
+  initialOwnRemarksThrough,
+  unseenPullRequestRemarks,
+  type OwnPostsSince,
+} from "./pullRequestWatch.core.ts";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -51,12 +59,15 @@ export function evaluatePullRequestWatch(
     | "checks"
     | "mergeability"
     | "viewer"
+    | "provider"
+    | "baseRepositoryUserOwnerLogin"
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  ownPostsSince: OwnPostsSince = {},
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -208,25 +219,42 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const own = ownPostLogin(detail);
+  const ownCutoff = Math.floor(ownPostsCutoff(detail, ownPostsSince) / 1000) * 1000;
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
-    );
-  });
+  const suppressed = watch.suppressedRemarks ?? [];
+  const initialOwnThrough = initialOwnRemarksThrough(watch);
+  const unseen = unseenPullRequestRemarks(watch, detail, remarks);
+  const fresh = unseen.filter(
+    (remark) =>
+      remark.author?.login.toLowerCase() !== own || Date.parse(remarkActiveAt(remark)) >= ownCutoff,
+  );
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
-  const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
+  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(remarkActiveAt(remark))));
+  const atLatest = fresh.filter((remark) => Date.parse(remarkActiveAt(remark)) === latest);
+  const remarksThrough = latest === through ? watch.remarksThrough : remarkActiveAt(atLatest[0]!);
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
-    ...atLatest.map((remark) => remark.id),
+    ...fresh
+      .filter(
+        (remark) =>
+          Date.parse(remarkActiveAt(remark)) === latest ||
+          (latest === Date.parse(watch.startedAt) &&
+            Date.parse(remarkActiveAt(remark)) >= initialOwnThrough),
+      )
+      .map((remark) => remark.id),
   ];
+  const freshIds = new Set(fresh.map((remark) => remark.id));
+  const suppressedRemarks = [
+    ...suppressed,
+    ...unseen
+      .filter((remark) => !freshIds.has(remark.id))
+      .map((remark) => ({ id: remark.id, at: remarkActiveAt(remark) })),
+  ].filter(
+    (remark) =>
+      Date.parse(remark.at) >=
+      (latest === Date.parse(watch.startedAt) ? initialOwnThrough : latest),
+  );
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
@@ -275,6 +303,7 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(suppressedRemarks.length > 0 && { suppressedRemarks }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

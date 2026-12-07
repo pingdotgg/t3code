@@ -5,38 +5,23 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon } from "lucide-react";
 import { useState } from "react";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useQuietThreadShells } from "../../state/entities";
-import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import {
+  projectConversationScopes,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf";
 import { filterSidebarV2VisibleThreads, sortWorkingThreadsBySend } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 
 const HISTORY_PAGE_SIZE = 25;
-
-function projectConversationScopes(projects: readonly ScopedProjectRef[]): OlderSettledScope[] {
-  const projectIdsByEnvironment = new Map<EnvironmentId, ProjectId[]>();
-  for (const { environmentId, projectId } of projects) {
-    const ids = projectIdsByEnvironment.get(environmentId) ?? [];
-    ids.push(projectId);
-    projectIdsByEnvironment.set(environmentId, ids);
-  }
-  return Array.from(projectIdsByEnvironment, ([environmentId, projectIds]) => ({
-    environmentId,
-    projectIds,
-  }));
-}
 
 export function ProjectConversationHistory(props: {
   readonly project: SidebarProjectSnapshot;
