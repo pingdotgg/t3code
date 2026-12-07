@@ -156,6 +156,7 @@ function AttachmentVideo(props: {
     <View layout={{ width: props.width }}>
       <VideoFilePreview
         url={state._tag === "Success" ? state.url : null}
+        unavailable={state._tag === "Failure"}
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}

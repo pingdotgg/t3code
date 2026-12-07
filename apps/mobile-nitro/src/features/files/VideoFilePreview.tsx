@@ -280,6 +280,8 @@ export function VideoFilePreview(props: {
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
+  /** The host could not serve the video, so `url` will stay null. */
+  readonly unavailable?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -300,7 +302,13 @@ export function VideoFilePreview(props: {
         }
         style={{ background: theme.subtle, cornerRadius: props.inline ? radius : 0 }}
       >
-        <ActivityIndicator />
+        {props.unavailable ? (
+          <Text fontSize={14} color={theme.muted} textAlign="center">
+            {m(msg("Video unavailable"))}
+          </Text>
+        ) : (
+          <ActivityIndicator />
+        )}
       </View>
     );
   }
