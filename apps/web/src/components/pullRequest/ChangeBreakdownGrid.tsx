@@ -15,15 +15,18 @@ type DiffTotals = { additions: number; deletions: number };
 export function ChangeBreakdownGrid({
   breakdown,
   total,
+  excludeTestFiles = false,
 }: {
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
+  excludeTestFiles?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   return (
     <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
       {(Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>).map((kind) => {
+        if (excludeTestFiles && (kind === "tests" || kind === "mocks")) return null;
         const { additions, deletions } = breakdown[kind];
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
@@ -38,7 +41,11 @@ export function ChangeBreakdownGrid({
         <>
           <div className="col-span-3 border-t border-border" />
           <BreakdownRow
-            label={gt({ context: "sum of changed lines" })`Total`}
+            label={
+              excludeTestFiles
+                ? gt`Total without test files`
+                : gt({ context: "sum of changed lines" })`Total`
+            }
             additions={total.additions}
             deletions={total.deletions}
           />
