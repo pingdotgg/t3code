@@ -12,7 +12,7 @@ import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
-import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
+import { arrayElementsEqual, parseProjectKey, projectKey } from "./entities.ts";
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
@@ -42,21 +42,6 @@ export function createEnvironmentProjectAtoms(input: {
       return new Map(projects.map((project) => [project.id, project] as const));
     }).pipe(Atom.withLabel(`environment-project-index:${environmentId}`)),
   );
-
-  const environmentProjectRefsAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previous: ReadonlyArray<ScopedProjectRef> = [];
-    return Atom.make((get) => {
-      const next = get(environmentProjectsAtom(environmentId)).map((project) => ({
-        environmentId,
-        projectId: project.id,
-      }));
-      if (projectRefsEqual(previous, next)) {
-        return previous;
-      }
-      previous = next;
-      return next;
-    }).pipe(Atom.withLabel(`environment-project-refs:${environmentId}`));
-  });
 
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed project. Replaced source objects can be collected.
@@ -96,19 +81,6 @@ export function createEnvironmentProjectAtoms(input: {
     }).pipe(Atom.withLabel(`environment-project:${key}`));
   });
 
-  let previousProjectRefs: ReadonlyArray<ScopedProjectRef> = [];
-  const projectRefsAtom = Atom.make((get) => {
-    const refs: ScopedProjectRef[] = [];
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      refs.push(...get(environmentProjectRefsAtom(environmentId)));
-    }
-    if (projectRefsEqual(previousProjectRefs, refs)) {
-      return previousProjectRefs;
-    }
-    previousProjectRefs = refs;
-    return refs;
-  }).pipe(Atom.withLabel("environment-project-refs"));
-
   let previousProjects: ReadonlyArray<EnvironmentProject> = [];
   const projectsAtom = Atom.make((get) => {
     const next: EnvironmentProject[] = [];
@@ -141,8 +113,6 @@ export function createEnvironmentProjectAtoms(input: {
   return {
     environmentProjectsAtom,
     environmentProjectIndexAtom,
-    environmentProjectRefsAtom,
-    projectRefsAtom,
     projectsAtom,
     projectConfigsReadyAtom,
     projectAtom: (ref: ScopedProjectRef) => projectAtomFamily(projectKey(ref)),

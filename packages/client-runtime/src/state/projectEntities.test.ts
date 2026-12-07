@@ -127,7 +127,6 @@ describe("project scratch identity", () => {
       expect(after[0]).toBe(
         registry.get(projects.projectAtom({ environmentId, projectId: updatedProjects[0]!.id })),
       );
-      expect(after.slice(10)).toEqual(before.slice(10));
       expect(after[10]).toBe(before[10]);
       expect(after[11]).toBe(before[11]);
     } finally {
