@@ -54,7 +54,7 @@ export function WorktreeBaseBranchPickerRouteScreen() {
 
   return (
     <BranchPickerScreen
-      title={gt("Base branch")}
+      title={gt`Base branch`}
       project={project}
       branches={visibleBranches}
       selectedBranchName={value ?? ""}
@@ -63,7 +63,7 @@ export function WorktreeBaseBranchPickerRouteScreen() {
       loading={
         query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
       }
-      error={project ? branches.error : gt("Choose a project to list its branches.")}
+      error={project ? branches.error : gt`Choose a project to list its branches.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}
       onRefresh={branches.refresh}
@@ -71,7 +71,7 @@ export function WorktreeBaseBranchPickerRouteScreen() {
       selectionDisabled={!canWrite}
       onSelect={(branch) => select(branch.name)}
       defaultOption={{
-        title: gt("Repository default"),
+        title: gt`Repository default`,
         selected: value === "",
         onSelect: () => select(""),
       }}

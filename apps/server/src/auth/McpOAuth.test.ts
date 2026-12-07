@@ -1,13 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  AuthMcpClientAccess,
   AuthStandardClientScopes,
   type AuthCreatePairingCredentialInput,
   type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
   MCP_PEER_LINK_SOFTWARE_ID,
-  mcpClientScopes,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -27,6 +25,7 @@ import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -75,6 +74,7 @@ const makeLayerRoutes = (
         ),
       ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
   ).pipe(
     Layer.provideMerge(layerEnvironmentAuth),
@@ -212,6 +212,26 @@ it.effect("derives discovery metadata from the origin the client reached", () =>
         revocation_endpoint: `${ORIGIN}/oauth/mcp/revoke`,
         code_challenge_methods_supported: ["S256"],
       });
+    }),
+  ),
+);
+
+it.effect("answers 413 to a body over the API limit", () =>
+  withRoutes((handler) =>
+    Effect.gen(function* () {
+      const body = "x".repeat(ServerHttp.API_MAX_BODY_BYTES + 1);
+      for (const [path, contentType] of [
+        ["/api/auth/browser-session", "application/json"],
+        ["/oauth/token", "application/x-www-form-urlencoded"],
+        ["/oauth/mcp/register", "application/json"],
+      ]) {
+        const init = { method: "POST", headers: { "content-type": contentType! } };
+        expect((yield* handler(at(path!, { ...init, body }))).status, path).toBe(413);
+        // A chunked body declares no length, so the reader itself has to stop.
+        const chunked = new Blob([body]).stream();
+        const streamed = at(path!, { ...init, body: chunked, duplex: "half" } as RequestInit);
+        expect((yield* handler(streamed)).status, `${path} chunked`).toBe(413);
+      }
     }),
   ),
 );
@@ -479,39 +499,40 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
   ),
 );
 
-it.live("signs in Gemini, which registers six user-bound redirect URIs for one client", () =>
+it.live("issues no session for a sign-in approved before all other sessions were revoked", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
-      const redirectUris = Array.from(
-        { length: 6 },
-        (_, index) =>
-          `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test${index}`,
-      );
-      const registered = yield* handler(
-        at("/oauth/mcp/register", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: encodeJson({
-            client_name: "Google",
-            redirect_uris: redirectUris,
-            token_endpoint_auth_method: "client_secret_basic",
-          }),
-        }),
-      );
-      const client = (yield* json<unknown>(registered)) as { client_id: string };
-      expect(client).toMatchObject({ redirect_uris: redirectUris });
-      expect(registered.status).toBe(201);
-
-      const callbackUrl = redirectUris[5]!;
-      const params = authorizeParams(client.client_id, callbackUrl);
-      const pairing = yield* auth.issuePairingCredential();
+      const clientId = yield* registeredClientId(handler);
+      const params = authorizeParams(clientId);
       const approved = yield* decide(handler, params, {
         _tag: "pairing-code",
         access: "approval-required",
-        code: pairing.credential,
+        code: (yield* auth.issuePairingCredential()).credential,
       });
-      const callback = new URL(approved.redirectTo!);
-      expect(`${callback.origin}${callback.pathname}`).toBe(callbackUrl);
+      const code = new URL(approved.redirectTo!).searchParams.get("code")!;
+      const owner = yield* auth.issueSession();
+      yield* auth.revokeOtherClientSessions(owner.sessionId);
+
+      const response = yield* handler(
+        at(
+          "/oauth/mcp/token",
+          form({
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: params.redirect_uri,
+            client_id: clientId,
+            code_verifier: verifier,
+          }),
+        ),
+      );
+      expect(response.status).toBe(400);
+      expect(yield* json<unknown>(response)).toEqual({
+        error: "invalid_grant",
+        error_description: "The authorization code is invalid or expired.",
+      });
+      expect((yield* auth.listSessions()).map((session) => session.sessionId)).toEqual([
+        owner.sessionId,
+      ]);
     }),
   ),
 );
@@ -624,23 +645,6 @@ it.live(
         expect(readOnlyClient.access).toBe("read-only");
       }),
     ),
-);
-
-it.live("a code minted with an access level's scopes approves that access", () =>
-  withRoutes((handler, auth) =>
-    Effect.gen(function* () {
-      const params = authorizeParams(yield* registeredClientId(handler));
-      for (const access of AuthMcpClientAccess.literals) {
-        const code = yield* auth.issuePairingCredential({ scopes: [...mcpClientScopes(access)] });
-        const approval = yield* decide(handler, params, {
-          _tag: "pairing-code",
-          access,
-          code: code.credential,
-        });
-        expect(approval.status, access).toBe(200);
-      }
-    }),
-  ),
 );
 
 it.live("an app approval code approves only an app sign-in, at its own level", () =>

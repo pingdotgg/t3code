@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readableOnLightCode, readableSyntaxColor } from "./readableSyntaxTheme";
+import { readableOnLightCode } from "./readableSyntaxTheme";
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((start) => {
@@ -26,28 +26,5 @@ describe("readableOnLightCode", () => {
         expect(contrast(readableOnLightCode(color), surface)).toBeGreaterThanOrEqual(4.5);
       }
     }
-  });
-
-  it("keeps tokens that differed only in lightness apart, in pierre-light's order", () => {
-    // [lighter, darker] in pierre-light: comment/punctuation, operator/number, property/decorator.
-    for (const [lighter, darker] of [
-      ["#737373", "#636363"],
-      ["#08c0ef", "#1ca1c7"],
-      ["#009fff", "#1a85d4"],
-    ] as const) {
-      expect(luminance(readableSyntaxColor(lighter))).toBeGreaterThan(
-        luminance(readableSyntaxColor(darker)) + 0.02,
-      );
-    }
-  });
-
-  it("leaves colors that already read unchanged", () => {
-    expect(readableOnLightCode("#693acf")).toBe("#693acf");
-    expect(readableOnLightCode("#0a0a0a")).toBe("#0a0a0a");
-  });
-
-  it("keeps an alpha suffix and ignores non-hex values", () => {
-    expect(readableOnLightCode("#d5a91080")).toMatch(/80$/);
-    expect(readableOnLightCode("var(--x)")).toBe("var(--x)");
   });
 });

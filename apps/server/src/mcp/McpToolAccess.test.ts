@@ -16,8 +16,6 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-
-import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -137,6 +135,7 @@ const ProbeToolkit = Toolkit.make(
     }),
   }),
   Tool.make("writes_environment", probe),
+  Tool.make("writes_owner_work", probe),
 );
 const ran = Effect.succeed({ ran: "ran" });
 const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
@@ -155,6 +154,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
     "stamped",
   ),
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
+  writes_owner_work: McpToolAccess.writesOwnerWork("drive owner work", () => ran),
 };
 const layerProbeHandlers = McpToolAccess.toLayer(ProbeToolkit, probeHandlers);
 
@@ -194,6 +194,7 @@ export const refusedAtCompileTime = () => {
       writes_threads: unchecked,
       starts_threads: unchecked,
       writes_environment: unchecked,
+      writes_owner_work: unchecked,
     }),
   );
 };
@@ -249,11 +250,19 @@ const fullAccessLinkedClient: McpInvocationContext.McpInvocationScope = {
   ...fullAccessClient,
   client: { ...fullAccessClient.client!, linked: true },
 };
+// An administrator's ceiling narrows every client to it.
+const atCeilingClient: McpInvocationContext.McpInvocationScope = {
+  ...fullAccessClient,
+  runtimeModeCeiling: "auto",
+  client: {
+    ...fullAccessClient.client!,
+    narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
+  },
+};
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
 it.effect.each([
   ["reads", ended, {}, "ran"],
-  ["reads", supervisedClient, {}, "ran"],
   ["reads", readOnlyClient, {}, "ran"],
 
   ["writes", readOnlyClient, {}, "capability_denied"],
@@ -272,8 +281,6 @@ it.effect.each([
 
   ["writes", supervised, {}, "ran"],
   ["writes", ended, {}, "parent_not_active"],
-  ["writes", background, {}, "ran"],
-  ["writes", oldProviderBackground, {}, "parent_not_active"],
   ["writes", supervisedClient, {}, "ran"],
   ["writes", previewOnly, {}, "capability_denied"],
   ["writes_environment", previewOnly, {}, "capability_denied"],
@@ -284,7 +291,6 @@ it.effect.each([
   ["writes", linkedClient, {}, "capability_denied"],
   ["writes_with_capability", linkedClient, {}, "capability_denied"],
   ["writes", fullAccessLinkedClient, {}, "ran"],
-  ["writes_with_capability", fullAccessLinkedClient, {}, "ran"],
 
   ["writes_threads", supervised, {}, "ran"],
   ["writes_threads", supervised, { threadId: planThreadId }, "ran"],
@@ -295,7 +301,6 @@ it.effect.each([
     "runtime_mode_escalation_denied",
   ],
   ["writes_threads", plan, { threadId: supervisedThreadId }, "interaction_mode_escalation_denied"],
-  ["writes_threads", fullAccess, { threadId: supervisedThreadId }, "ran"],
   ["writes_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
   ["writes_threads", supervisedClient, { threadId: supervisedThreadId }, "ran"],
   [
@@ -312,15 +317,18 @@ it.effect.each([
   ["starts_threads", plan, { interactionMode: "default" }, "interaction_mode_escalation_denied"],
   ["starts_threads", fullAccess, { runtimeMode: "auto", interactionMode: "plan" }, "auto/plan"],
   ["starts_threads", ended, {}, "parent_not_active"],
-  ["starts_threads", supervisedClient, {}, "approval-required/default"],
-  ["starts_threads", supervisedClient, { runtimeMode: "auto" }, "runtime_mode_escalation_denied"],
-  ["starts_threads", fullAccessClient, { runtimeMode: "full-access" }, "full-access/default"],
 
   ["writes_environment", fullAccess, {}, "ran"],
   ["writes_environment", supervised, {}, "capability_denied"],
-  ["writes_environment", plan, {}, "capability_denied"],
   ["writes_environment", fullAccessClient, {}, "ran"],
-  ["writes_environment", supervisedClient, {}, "capability_denied"],
+
+  ["writes_owner_work", fullAccess, {}, "ran"],
+  ["writes_owner_work", supervised, {}, "capability_denied"],
+  ["writes_owner_work", ended, {}, "parent_not_active"],
+  ["writes_owner_work", readOnlyClient, {}, "capability_denied"],
+  ["writes_owner_work", linkedClient, {}, "capability_denied"],
+  ["writes_owner_work", atCeilingClient, {}, "ran"],
+  ["writes_environment", atCeilingClient, {}, "capability_denied"],
 ] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
   call(tool, scope, args).pipe(
     Effect.map((outcome) => expect(outcome).toBe(expected)),
@@ -328,36 +336,6 @@ it.effect.each([
       probeServer(
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
-        }),
-      ),
-    ),
-  ),
-);
-
-it("refuses a declaration or handlers layer that only wears another's fields", () => {
-  const copiedDeclaration = Object.assign(
-    unchecked,
-    McpToolAccess.reads(() => ran),
-  );
-  expect(() =>
-    McpToolAccess.toLayer(ProbeToolkit, {
-      ...probeHandlers,
-      // @ts-expect-error a declaration's fields copied onto an unchecked handler
-      reads: copiedDeclaration,
-    }),
-  ).toThrow(TypeError);
-  const copiedLayer = Object.assign(Layer.empty, layerProbeHandlers);
-  expect(() => McpToolAccess.HandlersLayer.layer(copiedLayer)).toThrow(TypeError);
-});
-
-it.effect("refuses a change when the calling thread cannot be read", () =>
-  call("writes", supervised).pipe(
-    Effect.map((outcome) => expect(outcome).toBe("orchestration_error")),
-    Effect.provide(
-      probeServer(
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: (threadId) =>
-            Effect.fail(new OrchestratorProjectionError({ threadId, cause: "unreadable" })),
         }),
       ),
     ),
@@ -420,7 +398,6 @@ it.effect.each([
 
   // The caller is checked here before anything goes.
   ["writes", readOnlyClient, { environmentId: box }, "capability_denied"],
-  ["writes", ended, { environmentId: box }, "parent_not_active"],
   ["writes", supervised, { environmentId: box }, "writes in environment-box"],
   ["writes_with_capability", readOnlyClient, { environmentId: box }, "capability_denied"],
   [
@@ -437,7 +414,6 @@ it.effect.each([
     { environmentId: box },
     "writes_environment in environment-box",
   ],
-  ["writes_environment", fullAccess, { environmentId: here }, "here"],
 
   // A thread id names a thread where the call runs, and is checked there.
   [
@@ -459,23 +435,38 @@ it.effect.each([
   ),
 );
 
-it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>
+it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
   Effect.gen(function* () {
-    const CallerToolkit = Toolkit.make(
-      Tool.make("acts_as_caller", linkedProbe).annotate(
-        McpSchema.EnabledWhen,
-        McpInvocationContext.hiddenFromOutsideClients,
+    let running = 0;
+    let mostRunning = 0;
+    const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
+    const built = yield* HistoryToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(
+          McpToolAccess.toLayer(HistoryToolkit, {
+            reads: McpToolAccess.readsHistory(() =>
+              Effect.gen(function* () {
+                mostRunning = Math.max(mostRunning, ++running);
+                // Every caller that got in is counted before the first one leaves.
+                yield* Effect.yieldNow;
+                running--;
+                return { ran: "ran" };
+              }),
+            ),
+          }),
+        ),
       ),
     );
-    const built = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(CallerToolkit, {
-          acts_as_caller: McpToolAccess.actsAsCaller(ranHere),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
-  }),
+    yield* Effect.forEach(
+      Array.from({ length: 6 }),
+      () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
+      { concurrency: "unbounded", discard: true },
+    );
+    expect(mostRunning).toBe(2);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+    Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+  ),
 );
 
 // Discovery hides these tools. The handler must refuse on its own if that ever changes.

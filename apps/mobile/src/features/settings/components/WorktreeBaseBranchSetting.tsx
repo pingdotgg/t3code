@@ -28,20 +28,18 @@ export function WorktreeBaseBranchSetting(props: {
   useEffect(() => () => saveOnExit(), []);
   return (
     <View className="gap-2 px-4 py-3">
-      <Text className="text-sm text-foreground">{gt("Base branch")}</Text>
+      <Text className="text-sm text-foreground">{gt`Base branch`}</Text>
       <Text className="text-sm text-foreground-muted">
-        {gt(
-          "The branch, tag, or commit new worktrees start from, such as dev. Leave empty to use the repository’s default branch.",
-        )}
+        {gt`The branch, tag, or commit new worktrees start from, such as dev. Leave empty to use the repository’s default branch.`}
       </Text>
       <AppTextInput
         key={props.value}
-        accessibilityLabel={gt("Base branch for new worktrees")}
+        accessibilityLabel={gt`Base branch for new worktrees`}
         onChangeText={(text) => {
           draft.current = { text, over: props.value };
         }}
         defaultValue={props.value ?? ""}
-        placeholder={props.value === null ? gt("Mixed") : gt("Repository default")}
+        placeholder={props.value === null ? gt`Mixed` : gt`Repository default`}
         editable={!props.disabled}
         autoCapitalize="none"
         autoCorrect={false}
