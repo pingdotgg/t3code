@@ -1,9 +1,13 @@
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the tree's kit list
+import { VirtualList, VirtualListEvents } from "effect/ui/kit";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
@@ -204,7 +208,59 @@ it.effect("a click opens a file as a preview tab, and a double click keeps it op
     s.loaded("dirs", at(""), root)
       .click(readme)
       .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }))
+      .resolve(PersistStoredValue, Component.noop)
       .fire(readme, "dblclick", {})
       .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
+  }),
+);
+
+it.effect("a file tab's explorer starts where the tree that opened the file was scrolled", () =>
+  Effect.gen(function* () {
+    // The tab's explorer is a new tree; apps/web keeps one, so the row a double click's first
+    // press opened must still be under the pointer for its second press.
+    const stored = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+        removeItem: (key: string) => stored.delete(key),
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const scrolled = {
+      first: 20,
+      last: 40,
+      atStart: false,
+      atEnd: false,
+      offset: 480,
+      height: 400,
+      length: 2_000,
+    };
+
+    const files = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    files
+      .loaded("dirs", at(""), root)
+      .childEmit(VirtualList, VirtualListEvents.Scrolled({ ...scrolled, scrolling: false }))
+      .click(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }));
+    assert.deepStrictEqual(files.pending.at(-1)?.command.args, {
+      key: `t3code.effect.fileTree.opening.${props.cwd}`,
+      value: JSON.stringify({ offset: 480, path: "README.md" }),
+      area: "session",
+    });
+    // A scene settles the write without running it; this is the write it makes.
+    files.resolve(PersistStoredValue, Component.noop);
+    stored.set(
+      `t3code.effect.fileTree.opening.${props.cwd}`,
+      JSON.stringify({ offset: 480, path: "README.md" }),
+    );
+
+    // The explorer starts at that offset, and its mount reveal leaves the opened row in place.
+    const explorer = yield* Story.make(FileBrowserNoDeps, { ...props, selectedPath: "README.md" });
+    explorer
+      .loaded("dirs", at(""), root)
+      .send(FileBrowserMessage.RequestedReveal({ path: "README.md", explicit: false }));
+    assert.strictEqual(explorer.model.restoredOffset, 480);
+    assert.strictEqual(explorer.model.scrollRequest, 0);
   }),
 );

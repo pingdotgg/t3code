@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
-import { storedJson } from "../../lib/storage.ts";
+import { storedJson, storedSessionJson } from "../../lib/storage.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import {
   DownloadWorkspaceFile,
@@ -102,6 +102,10 @@ export const FileBrowserModel = Schema.Struct({
   selectionAnchor: Schema.String,
   /** A file this tree opened: its reveal is skipped, so a click keeps the search. */
   openedFromTree: Schema.String,
+  /** How far the tree is scrolled, once a scroll settles. */
+  offset: Schema.Number,
+  /** Where a tree opened from another one's row starts scrolled; 0 at the top. */
+  restoredOffset: Schema.Number,
   /** "Expand all" stays on, opening folders as they load, until a folder closes. */
   expandAll: Schema.Boolean,
   /**
@@ -128,6 +132,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
     range: Schema.Boolean,
   },
   DoubleClickedFile: { path: Schema.String },
+  ScrolledTree: { offset: Schema.Number },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
   PressedEscapeInSearch: { repeat: Schema.Boolean },
@@ -192,6 +197,17 @@ class RefreshFiles extends Command.Service<RefreshFiles>()("t3/files/RefreshFile
 
 const storedExpanded = (cwd: string) =>
   storedJson(`t3code.effect.fileTree.expanded.${cwd}`, Schema.Array(Schema.String));
+
+/**
+ * Where the tree was scrolled when one of its rows opened a file. apps/web keeps one tree for the
+ * Files and file tabs; here the opened tab's explorer is a new tree, which starts at this offset
+ * and leaves that file's row in place, so a double click's second press lands on the same row.
+ */
+const storedOpening = (cwd: string) =>
+  storedSessionJson(
+    `t3code.effect.fileTree.opening.${cwd}`,
+    Schema.Struct({ offset: Schema.Number, path: Schema.String }),
+  );
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
@@ -488,8 +504,14 @@ export const FileBrowserNoDeps = Html.component({
   },
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
+  init: ($) => {
+    const opening = storedOpening($.props.cwd)
+      .read()
+      .pipe(
+        Option.filter(({ path }) => path === $.props.selectedPath),
+        Option.getOrNull,
+      );
+    return $.set({
       expanded: Object.fromEntries(
         storedExpanded($.props.cwd)
           .readOr([])
@@ -507,11 +529,14 @@ export const FileBrowserNoDeps = Html.component({
       revealPending: "",
       selection: [],
       selectionAnchor: "",
-      openedFromTree: "",
+      openedFromTree: opening?.path ?? "",
+      offset: opening?.offset ?? 0,
+      restoredOffset: opening?.offset ?? 0,
       expandAll: false,
       opening: {},
       tooltip: null,
-    }),
+    });
+  },
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
@@ -569,6 +594,7 @@ export const FileBrowserNoDeps = Html.component({
           query: $.model.search.trim(),
         }),
       ),
+    ScrolledTree: ($, { offset }) => $.evolve({ offset }),
     DoubleClickedFile: ($, { path }) =>
       $.emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
     PressedRow: ($, { path, kind, toggle, range }) => {
@@ -591,6 +617,7 @@ export const FileBrowserNoDeps = Html.component({
             // The open file opens no reveal, so only a new one is marked.
             openedFromTree: path === $.props.selectedPath ? "" : path,
           })
+          .run(storedOpening($.props.cwd).save({ offset: $.model.offset, path }))
           .emit(FileBrowserEvents.RequestedOpenFile({ path, preview: true }));
       }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
@@ -626,7 +653,8 @@ export const FileBrowserNoDeps = Html.component({
         storedExpanded($.props.cwd).save(expandedList(expanded)),
       );
     },
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
+    // The search replaces the rows the restored offset was for.
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, restoredOffset: 0 }),
     // apps/web: Escape clears a query; on an empty field it leaves the field.
     PressedEscapeInSearch: ($, { repeat }) =>
       $.model.search.length > 0 || repeat
@@ -1142,8 +1170,21 @@ export const FileBrowserNoDeps = Html.component({
                             id: model.scrollRequest,
                           },
                         }
-                      : {}),
+                      : model.restoredOffset > 0 && searchResults === null
+                        ? {
+                            scrollTo: {
+                              target: VirtualListUi.ScrollTarget.Offset({
+                                offset: model.restoredOffset,
+                              }),
+                              id: "restored",
+                            },
+                          }
+                        : {}),
                   },
+                  onEmit: ({ offset, scrolling }) =>
+                    scrolling || searchResults !== null
+                      ? undefined
+                      : FileBrowserMessage.ScrolledTree({ offset }),
                   view: (virtualList) =>
                     virtualList
                       .viewport(
