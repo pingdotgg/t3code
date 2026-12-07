@@ -8,6 +8,7 @@ import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
+  toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
 import {
@@ -116,6 +117,18 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${digest}`;
 }
 
+/** Scoped to the thread so its deletion frees the file; the asset reader re-derives it from
+ * the file's bytes, so an id a provider wrote into a stored row cannot reach other files. */
+export function toolOutputImageAttachmentId(
+  threadId: string,
+  bytes: Uint8Array,
+  extension: string,
+): string | null {
+  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const id = createDeterministicAttachmentId(threadId, `tool-output-image:${digest}`);
+  return id === null ? null : `${id}${attachmentIdExtensionSuffix(extension)}`;
+}
+
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
   if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
@@ -145,6 +158,22 @@ export function threadHtmlRenderAttachmentIds(
       ? [attachmentId]
       : [];
   });
+}
+
+/** Only this thread's ids qualify, preserving source images when deleting a fork. */
+export function threadToolOutputImageAttachmentIds(
+  threadId: string,
+  items: Iterable<{ readonly output?: unknown }>,
+) {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  if (segment === null) return [];
+  return Array.from(items).flatMap((item) =>
+    toolOutputImages(item.output).flatMap(({ attachmentId }) =>
+      attachmentId !== undefined && parseThreadSegmentFromAttachmentId(attachmentId) === segment
+        ? [attachmentId]
+        : [],
+    ),
+  );
 }
 
 export function attachmentRelativePath(attachment: ChatAttachment): string | null {
