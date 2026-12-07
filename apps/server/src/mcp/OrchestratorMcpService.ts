@@ -69,7 +69,7 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -145,6 +145,8 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as UsageService from "../usage/UsageService.ts";
+import { taskUsage } from "./toolkits/orchestrator/taskUsage.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1411,6 +1413,15 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const usageService = yield* Effect.serviceOption(UsageService.UsageService);
+  const priceTaskTurn = Option.map(
+    usageService,
+    ({ priceTokens }) =>
+      (input: Parameters<typeof priceTokens>[0]) =>
+        priceTokens(input).pipe(
+          Effect.orElseSucceed(() => ({ costUsd: 0, costSource: "unpriced" as const })),
+        ),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1954,6 +1965,7 @@ const make = Effect.gen(function* () {
           "subagents",
           "providerThreads",
           "providerTurns",
+          "attempts",
           "runtimeRequests",
           "nodes",
         ],
@@ -1962,13 +1974,20 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const childRun = delegatedTaskRun(childControls, task);
+    const followupRuns =
+      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const usageRuns =
+      followupRuns ??
+      childControls.runs.filter(
+        (run) => run.delegatedTaskId === undefined || run.delegatedTaskId === task.id,
+      );
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
     });
-    const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
+    const resultTransfer = taskResultTransfer(scope.thread.threadId, childControls, task) ?? null;
+    const settledRunId = task.result === null ? undefined : resultTransfer?.sourcePoint.runId;
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -1995,9 +2014,13 @@ const make = Effect.gen(function* () {
         : [];
     const resultRunIds = [
       ...new Set(
-        [taskResultRun?.id, terminalRun?.id, ...reportRuns.map((run) => run.id)].filter(
-          (id): id is RunId => id !== undefined,
-        ),
+        [
+          taskResultRun?.id,
+          terminalRun?.id,
+          childRun?.id,
+          settledRunId,
+          ...reportRuns.map((run) => run.id),
+        ].filter((id): id is RunId => id !== undefined),
       ),
     ];
     const resultRecords = yield* threadManagement
@@ -2059,7 +2082,6 @@ const make = Effect.gen(function* () {
             ? resultTransfers.find((transfer) => transfer.sourcePoint.runId === undefined)
             : undefined) ??
           null);
-    const resultTransfer = taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
     const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
     const latestTerminalSummary = canExposeTaskRunResult(terminalRun)
       ? terminalRun.id === childRun?.id
@@ -2068,16 +2090,44 @@ const make = Effect.gen(function* () {
       : null;
     const resultContextTransferId = resultTransfer?.id ?? null;
     const latestTerminalResultContextTransferId = resultTransferForRun(terminalRun)?.id ?? null;
-    const executionRun =
-      task.result === null
-        ? (taskResultRun ?? childRun)
-        : (childControls.runs.find((run) => run.id === resultTransfer?.sourcePoint.runId) ??
-          childRun);
+    const settledRun =
+      settledRunId === undefined
+        ? undefined
+        : childControls.runs.find((run) => run.id === settledRunId);
+    const executionRun = (task.result === null ? taskResultRun : settledRun) ?? childRun;
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const providerFailure =
+      status === "failed"
+        ? latestRootProviderFailure(
+            settledRun ?? taskResultRun ?? childRun ?? null,
+            resultRecords.turnItems,
+          )
+        : null;
+    const executionDriver = Option.isSome(priceTaskTurn)
+      ? (yield* loadProviders).find((provider) => provider.instanceId === modelSelection.instanceId)
+          ?.driver
+      : undefined;
+    const usage = yield* taskUsage(
+      {
+        runs: usageRuns,
+        attempts: childControls.attempts ?? [],
+        providerTurns: childControls.providerTurns,
+      },
+      Option.getOrUndefined(
+        Option.map(
+          priceTaskTurn,
+          (price) => (input: Parameters<typeof price>[0]) =>
+            price({
+              ...input,
+              ...(executionDriver === undefined ? {} : { driver: executionDriver }),
+            }),
+        ),
+      ),
+    );
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2117,6 +2167,17 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      usage,
+      failure:
+        providerFailure === null
+          ? null
+          : {
+              class: providerFailure.class,
+              message: providerFailure.message,
+              ...(providerFailure.class === "usage_limit" && providerFailure.resetAt != null
+                ? { resetAt: providerFailure.resetAt }
+                : {}),
+            },
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"

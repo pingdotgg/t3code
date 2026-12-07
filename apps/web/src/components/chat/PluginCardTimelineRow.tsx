@@ -46,6 +46,7 @@ export function PluginCardTimelineRow({
   if (renderer === null) return null;
   const card = createElement(renderer, {
     card: row.card,
+    createdAt: row.createdAt,
     environmentId: activeThreadEnvironmentId,
     threadRef: { environmentId: activeThreadEnvironmentId, threadId: row.card.threadId },
   });

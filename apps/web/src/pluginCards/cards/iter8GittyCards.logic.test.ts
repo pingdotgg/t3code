@@ -1,14 +1,18 @@
-import { describe, expect, it } from "vite-plus/test";
+import { iter8OpenCardKey, type PluginCard } from "@t3tools/contracts";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
+  claimPageAutoOpen,
   isOpenablePage,
+  isPageOpenedCard,
   mergeRequestLabel,
   noteMeta,
   pageLabel,
   pageUrl,
   pipelineLabel,
   pushSummary,
+  resetPageAutoOpenForTests,
   splitPath,
 } from "./iter8GittyCards.logic";
 
@@ -175,5 +179,70 @@ describe("iter8 and gitty card copy", () => {
     });
     expect(pipelineLabel("running", marked)).toBe("⟦Pipeline running⟧");
     expect(pipelineLabel("none", marked)).toBeNull();
+  });
+});
+
+describe("page-opened cards", () => {
+  const NOW = Date.parse("2026-12-05T10:00:00.000Z");
+  const url = "http://abc123.localhost:3990/";
+  const card = (
+    overrides: Partial<Pick<PluginCard, "id">> = {},
+  ): Pick<PluginCard, "id" | "kind"> => ({
+    id: `iter8.round:${iter8OpenCardKey("tool-1", url)}`,
+    kind: "iter8.round",
+    ...overrides,
+  });
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+  beforeEach(resetPageAutoOpenForTests);
+
+  it("tells a page-opened card from a round card by its key", () => {
+    expect(isPageOpenedCard(card())).toBe(true);
+    expect(isPageOpenedCard(card({ id: "iter8.round:R3" }))).toBe(false);
+    expect(isPageOpenedCard(card({ id: "iter8.round:note:N1" }))).toBe(false);
+    expect(isPageOpenedCard(card({ id: "iter8.round:open:" }))).toBe(false);
+    expect(isPageOpenedCard({ ...card(), kind: "gitty.push" })).toBe(false);
+  });
+
+  it.each([0, 1, 119_999])("opens a card whose row is %i ms old", (age) => {
+    expect(claimPageAutoOpen(card(), ago(age), NOW)).toBe(true);
+  });
+
+  it.each([120_000, 120_001, 3_600_000])(
+    "leaves a card whose row is %i ms old to history",
+    (age) => {
+      expect(claimPageAutoOpen(card(), ago(age), NOW)).toBe(false);
+    },
+  );
+
+  it("does not open a card whose row time is in the future", () => {
+    expect(claimPageAutoOpen(card(), ago(-1), NOW)).toBe(false);
+    expect(claimPageAutoOpen(card(), ago(-5_000), NOW)).toBe(false);
+  });
+
+  it.each([undefined, "", "yesterday"])("does not open a card with row time %j", (createdAt) => {
+    expect(claimPageAutoOpen(card(), createdAt, NOW)).toBe(false);
+  });
+
+  it("does not open a card whose key does not name a page", () => {
+    expect(claimPageAutoOpen(card({ id: "iter8.round:R3" }), ago(0), NOW)).toBe(false);
+    expect(claimPageAutoOpen(card({ id: "iter8.round:open:tool-1:" }), ago(0), NOW)).toBe(false);
+  });
+
+  it("opens each card once, however often it renders", () => {
+    expect(claimPageAutoOpen(card(), ago(0), NOW)).toBe(true);
+    expect(claimPageAutoOpen(card(), ago(0), NOW)).toBe(false);
+    expect(
+      claimPageAutoOpen(
+        card({ id: `iter8.round:${iter8OpenCardKey("tool-2", url)}` }),
+        ago(0),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not spend the one open on a card that was too old", () => {
+    expect(claimPageAutoOpen(card(), ago(300_000), NOW)).toBe(false);
+    expect(claimPageAutoOpen(card(), ago(0), NOW)).toBe(true);
   });
 });

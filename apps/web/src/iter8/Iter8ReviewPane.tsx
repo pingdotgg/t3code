@@ -1,7 +1,7 @@
 import type { EnvironmentId, Iter8Note, Iter8ReviewSnapshot } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { FileIcon } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { FileIcon, TriangleAlertIcon } from "lucide-react";
+import type { KeyboardEvent, ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -17,6 +17,8 @@ function NotesList({
   environmentId,
   match,
   canAddNotes,
+  composeMode,
+  composerOpen,
   canUpdate,
   canDelete,
   focusedNoteId,
@@ -26,6 +28,8 @@ function NotesList({
   environmentId: EnvironmentId;
   match: Iter8PageMatch;
   canAddNotes: boolean;
+  composeMode: boolean;
+  composerOpen: boolean;
   canUpdate: boolean;
   canDelete: boolean;
   focusedNoteId: string | null;
@@ -37,9 +41,13 @@ function NotesList({
   if (page.notes.length === 0) {
     return (
       <p className="px-2 py-3 text-sm text-muted-foreground">
-        {canAddNotes
-          ? gt("No notes yet. Use Add note to pin one on the page.")
-          : gt("No notes yet. Open the page in a new tab to add notes with iter8.")}
+        {composerOpen
+          ? gt("No notes yet.")
+          : canAddNotes
+            ? composeMode
+              ? gt("No notes yet. Use Add note to write one about this page.")
+              : gt("No notes yet. Use Add note to pin one on the page.")
+            : gt("No notes yet. Open the page in a new tab to add notes with iter8.")}
       </p>
     );
   }
@@ -52,7 +60,9 @@ function NotesList({
           aria-current={current ? "page" : undefined}
           className={cn(
             "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            current
+              ? "font-semibold text-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
           onClick={() => onNavigate(group.url)}
         >
@@ -86,6 +96,7 @@ export function Iter8ReviewPane({
   failed,
   view,
   canAddNotes,
+  composeMode = false,
   canUpdate,
   canDelete,
   focusedNoteId,
@@ -94,6 +105,8 @@ export function Iter8ReviewPane({
   onNavigate,
   onRetry,
   onKeyDown,
+  composer = null,
+  writeBlocked = null,
 }: {
   environmentId: EnvironmentId;
   snapshot: Iter8ReviewSnapshot | null;
@@ -101,6 +114,8 @@ export function Iter8ReviewPane({
   failed: boolean;
   view: Iter8PaneView;
   canAddNotes: boolean;
+  /** Notes are written in a form, not pinned on the page. */
+  composeMode?: boolean;
   canUpdate: boolean;
   canDelete: boolean;
   focusedNoteId: string | null;
@@ -109,6 +124,10 @@ export function Iter8ReviewPane({
   onNavigate: (url: string) => void;
   onRetry: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  /** Shown above the notes list in either view, so its text survives a switch to Sessions. */
+  composer?: ReactNode | null;
+  /** iter8 cannot take writes: the reason, and how to look again. */
+  writeBlocked?: { text: string; onRetry: () => void } | null;
 }) {
   const gt = useGT();
   return (
@@ -138,11 +157,21 @@ export function Iter8ReviewPane({
           </ToggleGroup>
         </div>
       ) : null}
+      {writeBlocked ? (
+        <div className="flex shrink-0 items-center gap-2 px-4 pb-1">
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">{writeBlocked.text}</span>
+          <Button size="xs" variant="outline" onClick={writeBlocked.onRetry}>
+            {gt("Retry")}
+          </Button>
+        </div>
+      ) : null}
       <ScrollArea className="min-h-0 flex-1">
         <div className="px-2 pb-2">
+          {composer}
           {failed ? (
             <div className="flex flex-col items-start gap-2 px-2 py-3">
-              <p className="text-sm text-muted-foreground">
+              <p role="alert" className="text-sm text-muted-foreground">
                 {gt("Couldn't read iter8's review state.")}
               </p>
               <Button size="xs" variant="outline" onClick={onRetry}>
@@ -154,6 +183,8 @@ export function Iter8ReviewPane({
               environmentId={environmentId}
               match={match}
               canAddNotes={canAddNotes}
+              composeMode={composeMode}
+              composerOpen={composer !== null}
               canUpdate={canUpdate}
               canDelete={canDelete}
               focusedNoteId={focusedNoteId}
