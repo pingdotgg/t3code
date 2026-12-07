@@ -1654,12 +1654,14 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
             "ExitOnForwardFailure=yes",
             "-o",
             "ControlMaster=no",
+            // Only a request: the master forwards an agent only when its own config does.
+            ...(agentRefreshCommand === null ? [] : ["-o", "ForwardAgent=yes"]),
             "-T",
             "-L",
             controlMasterForward,
             "--",
             hostSpec,
-            "sh -c 'exec cat >/dev/null'",
+            agentRefreshCommand ?? "sh -c 'exec cat >/dev/null'",
           ],
           stdin: "pipe" as const,
         };
