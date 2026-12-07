@@ -28,6 +28,7 @@ import {
   ComposerMessage,
   ComposerNoDeps,
   promptEditorRecords,
+  ReadMovedUploads,
 } from "./Composer.ts";
 import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
@@ -193,14 +194,10 @@ it.effect("moving a draft to another machine drops its uploads on the old one, a
     const key = s.current.subscriptions().find((entry) => entry.includes("moved-uploads"));
     assert.isDefined(key);
     s.subscription(key!, ComposerMessage.MovedUploadsMachine({ environmentId: other }));
-    const read = s.current.pending.find(
-      (pending) => pending.command.name === "t3/ComposerReadMovedUploads",
-    );
-    assert.isDefined(read);
     // The page still has the local file's bytes; the other one's are gone.
     const bytes = new File(["data"], "local.txt", { type: "text/plain" });
     s.resolve(
-      read!.command,
+      ReadMovedUploads,
       ComposerMessage.ReadMovedUploads({
         environmentId: other,
         attachmentIds: [local.id, lost.id],
@@ -785,6 +782,73 @@ describe("Composer question", () => {
     assert.deepInclude(s.current.model.questionAttachments[0], {
       id: staged.id,
       questionId: "db",
+      status: "ready",
+      uploaded: attachment,
+    });
+  });
+
+  it("undo takes back a set-aside image the draft dropped as a copy of its own", () => {
+    const existing = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-existing"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
+      .shared(DraftReviewComments, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({
+        ...model,
+        attachments: [existing],
+        imageKeys: { [existing.id]: "same-image" },
+      }));
+    s.keepPending("settings").keepPending("notices");
+    s.loaded("catalog", MEMORY_COMPOSER_CATALOG).send(
+      ComposerMessage.ArrivedQuestion({ requestId }),
+    );
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    settle();
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    settle();
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+      Toast.ScopedOwner,
+      Toast.addScoped(threadScope, {
+        id: "composer-question-set-aside",
+        variant: "info",
+        title: "Your typed text was set aside",
+        description: "It will be back in the composer once the question is answered.",
+      }),
+    );
+    settle();
+    const attachment = { ...existing, id: ChatAttachmentId.make("att-copy") };
+    // It lands in the thread's draft as a copy of the image already there, so only one shows.
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment,
+        previewUrl: null,
+        pendingId: staged.id,
+        dedupKey: "same-image",
+      }),
+    );
+    settle();
+    assert.deepStrictEqual(s.current.model.attachments, [existing]);
+
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+    settle();
+    assert.deepStrictEqual(s.current.model.attachments, [existing]);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      id: staged.id,
       status: "ready",
       uploaded: attachment,
     });

@@ -546,10 +546,13 @@ class RestoreHeldUploads extends Command.Service<RestoreHeldUploads>()(
 }
 
 /** The files the page's queue still holds for uploads on the machine a draft left. */
-class ReadMovedUploads extends Command.Service<ReadMovedUploads>()("t3/ComposerReadMovedUploads", {
-  args: { environmentId: EnvironmentId, attachmentIds: Schema.Array(Schema.String) },
-  success: ComposerMessage,
-}) {
+export class ReadMovedUploads extends Command.Service<ReadMovedUploads>()(
+  "t3/ComposerReadMovedUploads",
+  {
+    args: { environmentId: EnvironmentId, attachmentIds: Schema.Array(Schema.String) },
+    success: ComposerMessage,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const uploads = yield* AttachmentUploads.AttachmentUploads;
@@ -4884,12 +4887,14 @@ const flushPending = (
   const gone = new Set<string>();
   const drop = new Set(dropped);
   const keys = new Set(Object.values($.model.imageKeys));
+  const duplicates = new Set<string>();
   for (const entry of pending) {
     if (entry.status === "failed") continue;
     if (entry.uploaded === null) break;
     gone.add(entry.id);
     if (entry.dedupKey !== null && keys.has(entry.dedupKey)) {
       drop.add(pendingChipId(entry));
+      duplicates.add(entry.id);
       continue;
     }
     if (entry.dedupKey !== null) keys.add(entry.dedupKey);
@@ -4911,7 +4916,7 @@ const flushPending = (
     landing,
     { pending: pending.filter((entry) => !gone.has(entry.id)), uploading },
     drop,
-  );
+  ).evolve({ setAsideAnswers: (entries) => noteSetAsideDuplicates(entries, duplicates) });
   const pasted = landing.find((entry) => entry.pastedText);
   if (pasted === undefined) return step;
   return step.send(
@@ -5202,6 +5207,10 @@ const takeBackSetAsideFiles = (model: ComposerModel, entry: SetAsideAnswer) => {
   const landed = new Set<string>();
   let inFlight = 0;
   for (const file of entry.attachments) {
+    if (entry.duplicates.includes(file.id)) {
+      if (file.uploaded !== null) back.push({ ...file, status: "ready", error: null });
+      continue;
+    }
     const pending = model.pending.find((candidate) => candidate.id === file.id);
     if (pending !== undefined) {
       staged.add(pending.id);
@@ -5242,6 +5251,18 @@ const takeBackSetAsideFiles = (model: ComposerModel, entry: SetAsideAnswer) => {
     previews: Object.fromEntries(Object.entries(model.previews).filter(([id]) => !landed.has(id))),
   };
 };
+
+/** Set-aside files the draft dropped as copies of its own images, which undo still takes back. */
+const noteSetAsideDuplicates = (
+  entries: ReadonlyArray<SetAsideAnswer>,
+  duplicates: ReadonlySet<string>,
+) =>
+  duplicates.size === 0
+    ? entries
+    : entries.map((entry) => {
+        const ids = entry.attachments.flatMap((file) => (duplicates.has(file.id) ? [file.id] : []));
+        return ids.length === 0 ? entry : { ...entry, duplicates: [...entry.duplicates, ...ids] };
+      });
 
 /** A set-aside file that finished uploading in the thread's draft, so undo can find it there. */
 const noteSetAsideUpload = (
@@ -5324,6 +5345,7 @@ const pickQuestionOption = (
             questionId: progress.question.id,
             text: displaced,
             attachments: moved,
+            duplicates: [],
           },
         ],
       })

@@ -443,6 +443,8 @@ export const SetAsideAnswer = Schema.Struct({
   questionId: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(QuestionAttachment),
+  /** Those that landed as copies of an image the draft already had: undo still takes them back. */
+  duplicates: Schema.Array(Schema.String),
 });
 export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 
