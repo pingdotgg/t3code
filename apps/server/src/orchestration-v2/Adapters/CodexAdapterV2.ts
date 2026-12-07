@@ -10161,6 +10161,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   },
                   nativeConversationHeadRef,
                   status: "idle" as const,
+                  // The kept turns' own reports describe the context that remains.
+                  contextUsage: null,
                   updatedAt: codexTimestamp(response.thread.updatedAt),
                 },
                 messages: [],
