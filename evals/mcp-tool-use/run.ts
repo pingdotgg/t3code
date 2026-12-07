@@ -92,6 +92,7 @@ import {
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
+import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as ThreadLaunch from "../../apps/server/src/orchestration-v2/ThreadLaunchService.ts";
 import * as Project from "../../apps/server/src/project/ProjectService.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
@@ -1151,6 +1152,9 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
       Layer.mergeAll(
         Layer.mock(Project.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-evals-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
       ),
     ),
   );
