@@ -1,23 +1,15 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ManagedPolicyTheme,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
-  policy: null as unknown as import("effect/reactivity").Atom.Writable<
-    { organization: string; ui: { theme: ManagedPolicyTheme } } | undefined
-  >,
-  live: null as unknown as import("effect/reactivity").Atom.Writable<boolean>,
+  locked: null as unknown as import("effect/reactivity").Atom.Writable<string | null>,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
-  server.policy = Atom.make(undefined) as never;
-  server.live = Atom.make(true);
+  server.locked = Atom.make<string | null>(null);
   const nightfall = {
     id: "nightfall",
     name: "Nightfall",
@@ -27,10 +19,8 @@ vi.mock(import("../state/server"), async () => {
   } as const;
   return {
     themeServerSettingsAtom: server.settings,
+    lockedDefaultThemeAtom: server.locked,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
-    globalManagedPolicyAtom: server.policy,
-    globalConfigIsLiveAtom: server.live,
-    globalPolicyThemeAtom: Atom.make((get) => get(server.policy)?.ui.theme),
   } as never;
 });
 vi.mock(import("../state/primaryEnvironment"), async () => {
@@ -110,37 +100,20 @@ describe("adopting both defaults together", () => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
   });
 
-  it("adopts an unlocked policy theme once per organization", () => {
+  it("a policy-locked default beats the stored choice and refuses changes", () => {
     stubWindowStorage();
     appAtomRegistry.set(server.settings, DEFAULT_SERVER_SETTINGS);
-    const switchTo = (organization: string, id: string) =>
-      appAtomRegistry.set(server.policy, {
-        organization,
-        ui: {
-          theme: {
-            value: { id, name: id, appearance: "dark", canvas: "#1a1b26", accent: "#7aa2f7" },
-            locked: false,
-          },
-        },
-      });
     const stop = startDefaultThemeAdoption();
     try {
-      setTheme("light");
-      appAtomRegistry.set(server.live, false);
-      switchTo("Alpha", "alpha");
-      expect(getThemeSnapshot().theme).toBe("light");
-      appAtomRegistry.set(server.live, true);
-      expect(getThemeSnapshot().theme).toBe("alpha");
-      setTheme("light");
-      switchTo("Beta", "beta");
-      expect(getThemeSnapshot().theme).toBe("beta");
-      setTheme("light");
-      switchTo("Alpha", "alpha");
-      expect(getThemeSnapshot().theme).toBe("light");
+      setTheme("grove");
+      appAtomRegistry.set(server.locked, "nightfall");
+      expect(getThemeSnapshot().theme).toBe("nightfall");
+      expect(setTheme("ocean")).toBe(false);
+      appAtomRegistry.set(server.locked, null);
+      expect(getThemeSnapshot().theme).toBe("grove");
     } finally {
+      appAtomRegistry.set(server.locked, null);
       stop();
-      appAtomRegistry.set(server.policy, undefined);
-      appAtomRegistry.set(server.live, true);
       vi.unstubAllGlobals();
     }
   });

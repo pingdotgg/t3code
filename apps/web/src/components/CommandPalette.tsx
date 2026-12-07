@@ -121,7 +121,6 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { usePolicyTheme } from "../hooks/useEnvironmentTheme";
 import { useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -588,7 +587,6 @@ function OpenCommandPaletteDialog(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
-  const themeLocked = usePolicyTheme()?.locked === true;
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1854,7 +1852,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (!themeLocked) actionItems.push(changeThemeItem);
+  actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
 
   actionItems.push({ ...themeEditorItem, surface: "dev" });

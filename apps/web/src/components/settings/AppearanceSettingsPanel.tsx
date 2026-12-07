@@ -22,8 +22,7 @@ import {
 } from "../SidebarStageBackdrop";
 import { useAtomValue } from "@effect/atom-react";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
-import { usePolicyTheme } from "../../hooks/useEnvironmentTheme";
-import { globalManagedPolicyAtom } from "../../state/server";
+import { themeLockedByAtom } from "../../state/server";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -111,9 +110,7 @@ export function AppearanceSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const customThemes = useCustomThemes();
-  const policyTheme = usePolicyTheme();
-  const organization = useAtomValue(globalManagedPolicyAtom)?.organization;
-  const themeLockedBy = policyTheme?.locked ? organization : undefined;
+  const themeLockedBy = useAtomValue(themeLockedByAtom);
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -165,24 +162,29 @@ export function AppearanceSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
-          {themeLockedBy !== undefined ? (
+          {themeLockedBy !== null ? (
             <p className="mb-3 text-xs text-muted-foreground">
               {gt`Managed by ${{ organization: themeLockedBy }}.`}
             </p>
           ) : null}
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
+          <div
+            inert={themeLockedBy !== null}
+            className={themeLockedBy === null ? undefined : "opacity-50"}
+          >
+            <ThemeLibrary
+              appearanceMode={appearanceMode}
+              customThemes={customThemes}
+              initialAppearance={resolvedTheme}
+              refreshTheme={refreshTheme}
+              isImportOpen={isImportThemeOpen}
+              setAppearanceMode={setAppearanceMode}
+              setTheme={setTheme}
+              setThemeHalf={setThemeHalf}
+              theme={theme}
+              themeHalves={themeHalves}
+              onImportOpenChange={setIsImportThemeOpen}
+            />
+          </div>
         </div>
       </SettingsSection>
 

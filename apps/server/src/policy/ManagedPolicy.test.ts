@@ -86,10 +86,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         shell: "plana",
         hidden: ["git", "dev"],
         settingsSections: ["/settings/appearance"],
-        theme: {
-          value: { id: "plana", name: "Plana", appearance: "light", colors: { canvas: "#faf8f5" } },
-          locked: true,
-        },
       };
       const policy = yield* loadFrom(
         JSON.stringify({ schemaVersion: 1, organization: "Example Corp", ui }),
@@ -177,13 +173,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             ...base,
             settings: { "observability.otlpTracesUrl": { value: "", locked: true } },
           }),
-          // A reserved id would capture everyone whose stored preference is the stock "dark".
-          JSON.stringify({
-            ...base,
-            ui: {
-              theme: { value: { id: "dark", name: "Dark", appearance: "dark" }, locked: true },
-            },
-          }),
         ],
         (contents) =>
           loadFrom(contents).pipe(
@@ -191,7 +180,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 15);
+      assert.lengthOf(reasons, 14);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
       assert.include(reasons[7], "adds entries users could not remove");

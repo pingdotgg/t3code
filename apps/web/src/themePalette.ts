@@ -13,6 +13,7 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
+  PLANA_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
@@ -35,7 +36,7 @@ import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
-import { globalPolicyThemeAtom, themeServerEnvironmentThemesAtom } from "./state/server";
+import { lockedDefaultThemeAtom, themeServerEnvironmentThemesAtom } from "./state/server";
 
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
@@ -51,7 +52,6 @@ export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
 export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
 const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-export const POLICY_THEME_STORAGE_KEY = "t3code:policy-theme:v1";
 
 const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
 
@@ -420,55 +420,6 @@ function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
   return appAtomRegistry.get(environmentThemeDefinitionsAtom);
 }
 
-export type PolicyTheme = { readonly theme: ThemeDefinition; readonly locked: boolean };
-
-function readStoredPolicyTheme(): PolicyTheme | null {
-  try {
-    const parsed: unknown = JSON.parse(
-      window.localStorage.getItem(POLICY_THEME_STORAGE_KEY) ?? "null",
-    );
-    if (parsed === null || typeof parsed !== "object") return null;
-    const { theme, locked } = parsed as Record<string, unknown>;
-    const [definition] = parseStoredThemes([theme]);
-    return definition === undefined ? null : { theme: definition, locked: locked === true };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The managed policy's theme, from whichever environment the global config follows, so
- * hosted web gets it too. Falls back to the cached copy until a config arrives.
- */
-export const policyThemeAtom = Atom.make((get): PolicyTheme | null => {
-  const policy = get(globalPolicyThemeAtom);
-  const [theme] = policy ? publishedThemeDefinitions([policy.value]) : [];
-  const next =
-    policy === undefined
-      ? readStoredPolicyTheme()
-      : policy && theme
-        ? { theme, locked: policy.locked }
-        : null;
-  const previous = Option.getOrNull(get.self<PolicyTheme | null>());
-  return previous !== null && Equal.equals(previous, next) ? previous : next;
-}).pipe(Atom.keepAlive, Atom.withLabel("web-policy-theme"));
-
-export function storePolicyTheme(policyTheme: PolicyTheme | null) {
-  if (appAtomRegistry.get(globalPolicyThemeAtom) === undefined) return;
-  try {
-    if (policyTheme === null) window.localStorage.removeItem(POLICY_THEME_STORAGE_KEY);
-    else window.localStorage.setItem(POLICY_THEME_STORAGE_KEY, JSON.stringify(policyTheme));
-  } catch {
-    // Without the stored copy the next launch paints the user's own theme until connect.
-  }
-}
-
-/** While a policy locks its theme, that theme replaces the user's choice. */
-export function getLockedPolicyThemeId(): string | null {
-  const policyTheme = appAtomRegistry.get(policyThemeAtom);
-  return policyTheme?.locked ? policyTheme.theme.id : null;
-}
-
 export function isReservedThemeId(themeId: string): boolean {
   return RESERVED_THEME_IDS.has(themeId);
 }
@@ -486,12 +437,10 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   const unsubscribeEnvironment = subscribeAtomChanges(environmentThemeDefinitionsAtom, () =>
     listener(),
   );
-  const unsubscribePolicy = subscribeAtomChanges(policyThemeAtom, () => listener());
   if (typeof window === "undefined") {
     return () => {
       customThemeListeners.delete(listener);
       unsubscribeEnvironment();
-      unsubscribePolicy();
     };
   }
   const handleStorage = (event: StorageEvent) => {
@@ -504,7 +453,6 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   return () => {
     customThemeListeners.delete(listener);
     unsubscribeEnvironment();
-    unsubscribePolicy();
     window.removeEventListener("storage", handleStorage);
   };
 }
@@ -1377,19 +1325,18 @@ export function updateThemeColorFamily(
   }
 }
 
-const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
+const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
+  ...BUILT_IN_THEMES,
+  PLANA_THEME,
+];
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
-  const policyTheme = appAtomRegistry.get(policyThemeAtom);
-  const policyDefinition = policyTheme?.theme.id === themeId ? policyTheme.theme : null;
-  // A locked policy theme wins over a local or published theme that shares its id.
-  if (policyTheme?.locked && policyDefinition) return policyDefinition;
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
     getEnvironmentThemes().find((definition) => definition.id === themeId) ??
-    policyDefinition
+    null
   );
 }
 
@@ -1881,7 +1828,8 @@ export function applyThemeColorPreview(
   syntax: ThemeDefinition["syntax"],
   css?: string,
 ): void {
-  if (typeof document === "undefined") return;
+  if (typeof document === "undefined" || appAtomRegistry.get(lockedDefaultThemeAtom) !== null)
+    return;
   const root = document.documentElement;
   if (!root?.style) return;
 

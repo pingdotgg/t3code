@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
-  POLICY_THEME_STORAGE_KEY,
   getThemeColorsForMode,
+  getThemeModes,
   invalidateCustomThemes,
   isKnownThemePreference,
   resolveThemeAppearance,
@@ -13,11 +13,11 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
-  publishedThemeDefinitions,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   toCanonicalThemeColor,
 } from "./themePalette";
+import { PLANA_THEME } from "@t3tools/shared/themePalettes";
 
 const THEME_STORAGE_KEY = "t3code:theme";
 
@@ -201,47 +201,17 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
-  it("paints a locked policy theme over the user's own choice", () => {
-    const [policyTheme] = publishedThemeDefinitions([
-      { id: "plana", name: "Plana", appearance: "light", canvas: "#faf8f5", accent: "#2f5d4a" },
-    ]);
-    if (!policyTheme) throw new Error("expected the policy theme");
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "ember",
-        "t3code:theme-halves:v1": JSON.stringify({ dark: "grove" }),
-        [POLICY_THEME_STORAGE_KEY]: JSON.stringify({ theme: policyTheme, locked: true }),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("plana");
-    expect(boot.isDark).toBe(false);
-    expect(boot.bootVariables["--boot-background"]).toBe(policyTheme.colors.canvas);
-  });
-
-  it("paints a locked policy theme over a saved theme with the same id", () => {
-    const [policyTheme, localTheme] = publishedThemeDefinitions([
-      { id: "plana", name: "Plana", appearance: "light", canvas: "#faf8f5", accent: "#2f5d4a" },
-      { id: "plana", name: "Local", appearance: "dark", canvas: "#1a1b26", accent: "#7aa2f7" },
-    ]);
-    if (!policyTheme || !localTheme) throw new Error("expected both themes");
-    const boot = runBootScript({
-      storage: {
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([localTheme]),
-        [POLICY_THEME_STORAGE_KEY]: JSON.stringify({ theme: policyTheme, locked: true }),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("plana");
-    expect(boot.bootVariables["--boot-background"]).toBe(policyTheme.colors.canvas);
-  });
-
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+    for (const theme of [
+      T3_CHAT_THEME,
+      GROVE_THEME,
+      OCEAN_THEME,
+      EMBER_THEME,
+      IRIS_THEME,
+      PLANA_THEME,
+    ]) {
       expect(theme.appearance).toBe("light");
-      for (const mode of ["light", "dark"] as const) {
+      for (const mode of getThemeModes(theme)) {
         const colors = getThemeColorsForMode(theme, mode);
         expect(colors).not.toBeNull();
         const boot = runBootScript({

@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  isManagedSettingPath,
   type EnvironmentId,
   type EnvironmentTheme,
   type ServerConfig,
@@ -204,26 +205,9 @@ export const globalEnvironmentIdAtom = Atom.make(
     null,
 ).pipe(Atom.withLabel("web-global-environment-id"));
 
-/** Whether the config app-wide UI follows came from a running server, not from the config cache. */
-export const globalConfigIsLiveAtom = Atom.make((get): boolean => {
-  const environmentId = get(globalEnvironmentIdAtom);
-  if (environmentId === null) return false;
-  const projection = AsyncResult.getOrElse(
-    get(serverEnvironment.configProjection({ environmentId, input: {} })),
-    () => null,
-  );
-  return projection?.source === "live";
-}).pipe(Atom.withLabel("web-global-config-is-live"));
-
 export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom)?.ui).pipe(
   Atom.withLabel("web-global-ui-policy"),
 );
-
-/** Undefined until a config arrives, so the theme falls back to its cached copy; null means none. */
-export const globalPolicyThemeAtom = Atom.make((get) => {
-  const config = get(globalConfigAtom);
-  return config === null ? undefined : (config.managedPolicy?.ui?.theme ?? null);
-}).pipe(Atom.withLabel("web-global-policy-theme"));
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
@@ -251,6 +235,18 @@ export const themeServerEnvironmentThemesAtom = Atom.make(
 export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
+
+/** The organization whose policy locks the theme environment's default theme. */
+export const themeLockedByAtom = Atom.make((get): string | null => {
+  const policy = get(themeServerConfigAtom)?.managedPolicy;
+  return policy !== undefined && isManagedSettingPath(policy, "defaultTheme")
+    ? policy.organization
+    : null;
+}).pipe(Atom.withLabel("web-theme-locked-by"));
+
+export const lockedDefaultThemeAtom = Atom.make((get): string | null =>
+  get(themeLockedByAtom) === null ? null : get(themeServerSettingsAtom).defaultTheme,
+).pipe(Atom.withLabel("web-locked-default-theme"));
 
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ServerProvider> =>

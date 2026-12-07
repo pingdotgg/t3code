@@ -57,6 +57,8 @@ t3 theme clear           # Remove the default without changing current client th
 t3 theme show            # List the default and all published themes
 ```
 
+When a [managed policy](managed-policy.md) locks the default theme, web and desktop clients always use it and you cannot choose another theme.
+
 ### Publish a theme
 
 Save an exported theme JSON into `~/.t3/userdata/themes/` on the server (or `themes/` under your custom state directory). The filename sets the theme ID (e.g. `nightfall.json` → `t3 theme set nightfall`). Avoid reserved IDs (`system`, `light`, `dark`, or built-in theme IDs).

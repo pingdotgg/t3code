@@ -4,7 +4,6 @@ import * as Struct from "effect/Struct";
 
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
-import { EnvironmentTheme, environmentThemeFileHasColors } from "./environmentTheme.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 import {
@@ -108,55 +107,11 @@ export type UiSurface = typeof UiSurface.Type;
 export const UiShell = Schema.Literals(["default", "plana"]);
 export type UiShell = typeof UiShell.Type;
 
-/**
- * Ids clients resolve to something else, so a policy theme with one would never paint.
- * Mirrors `UNPUBLISHABLE_THEME_IDS` in `@t3tools/shared/themePalettes`, which depends on this package.
- */
-const UNPUBLISHABLE_POLICY_THEME_IDS: ReadonlySet<string> = new Set([
-  "system",
-  "light",
-  "dark",
-  "t3-chat",
-  "grove",
-  "ocean",
-  "ember",
-  "iris",
-  "t3-chat-dark",
-  "t3-grove",
-  "t3-ocean",
-  "t3-ember",
-  "t3-iris",
-  "t3-code",
-]);
-
-/**
- * A theme shipped with the policy. The value carries the whole palette so every client can render
- * it without the server's themes folder; `locked` stops users choosing another theme.
- */
-export const ManagedPolicyTheme = Schema.Struct({
-  value: EnvironmentTheme.mapFields(Struct.omit(["background"])).check(
-    Schema.makeFilter((theme) => !UNPUBLISHABLE_POLICY_THEME_IDS.has(theme.id), {
-      expected: "a theme id other than a built-in or reserved one",
-    }),
-    Schema.makeFilter(
-      (theme) =>
-        environmentThemeFileHasColors(theme) ||
-        Object.values(theme.variants ?? {}).some(
-          (colors) => colors !== undefined && Object.keys(colors).length > 0,
-        ),
-      { expected: "a theme with canvas and accent, or colors" },
-    ),
-  ),
-  locked: Schema.Boolean,
-});
-export type ManagedPolicyTheme = typeof ManagedPolicyTheme.Type;
-
 export const ManagedPolicyUi = Schema.Struct({
   shell: Schema.optionalKey(UiShell),
   hidden: Schema.optionalKey(Schema.Array(UiSurface)),
   /** Only these Settings paths (e.g. `"/settings/appearance"`) are shown and reachable. */
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
-  theme: Schema.optionalKey(ManagedPolicyTheme),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 

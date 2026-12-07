@@ -10,17 +10,16 @@ import {
   type ClientSettingsPatch,
   type ManagedPolicySetting,
   type ManagedPolicySummary,
-  type ManagedPolicyTheme,
   type UiShell,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { PLANA_THEME } from "@t3tools/shared/themePalettes";
 
 import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
   applyManagedClientSettings,
 } from "../managedClientSettings.logic";
-import type { ThemeDefinition } from "../themePalette";
 import { effectiveHiddenSurfaces } from "../uiSurfaces.logic";
 
 export type PolicyAdminScope = "defaults" | "org" | "user";
@@ -134,25 +133,8 @@ export interface PolicyAdminDraft {
   readonly connectAllowed: boolean;
   readonly webhookTasksAllowed: boolean;
   readonly clientSettings: Readonly<Record<string, ManagedPolicySetting>>;
-  readonly theme?: ManagedPolicyTheme | undefined;
-}
-
-/** Snapshots a theme from the admin's own library into the policy's theme-file format. */
-export function policyThemeFromCustomTheme(
-  theme: ThemeDefinition,
-  locked: boolean,
-): ManagedPolicyTheme {
-  return {
-    value: {
-      id: theme.id,
-      name: theme.label.trim().slice(0, 48),
-      appearance: theme.appearance,
-      colors: theme.colors,
-      ...(theme.variants ? { variants: theme.variants } : {}),
-      ...(theme.css ? { css: theme.css } : {}),
-    },
-    locked,
-  };
+  /** Theme id the policy locks as `defaultTheme`; empty leaves the theme to users. */
+  readonly defaultTheme: string;
 }
 
 export function createInitialPolicyDraft(
@@ -170,7 +152,7 @@ export function createInitialPolicyDraft(
     connectAllowed: activePolicy?.limits?.connect !== false,
     webhookTasksAllowed: activePolicy?.limits?.webhookTasks !== false,
     clientSettings: { ...activePolicy?.clientSettings },
-    theme: activePolicy?.ui?.theme,
+    defaultTheme: activePolicy === undefined ? PLANA_THEME.id : "",
   };
 }
 
@@ -201,18 +183,25 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
   );
   const hasClientSettings = Object.keys(clientEntries).length > 0;
 
+  const { defaultTheme: _oldDefaultTheme, ...preservedSettings } = base?.settings ?? {};
+  const settings = {
+    ...preservedSettings,
+    ...(draft.defaultTheme !== ""
+      ? { defaultTheme: { value: draft.defaultTheme, locked: true } }
+      : {}),
+  };
+
   return {
     schemaVersion: 1,
     organization,
     ...(supportUrl ? { supportUrl } : {}),
-    ...(base?.settings !== undefined ? { settings: base.settings } : {}),
+    ...(Object.keys(settings).length > 0 ? { settings } : {}),
     ui: {
       ...(base?.ui?.settingsSections !== undefined
         ? { settingsSections: base.ui.settingsSections }
         : {}),
       shell: draft.shell,
       hidden: [...draft.hidden],
-      ...(draft.theme !== undefined ? { theme: draft.theme } : {}),
     },
     ...(hasClientSettings ? { clientSettings: clientEntries } : {}),
     ...(hasLimits ? { limits: mergedLimits } : {}),
@@ -310,7 +299,10 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
     connectAllowed: document.limits?.connect !== false,
     webhookTasksAllowed: document.limits?.webhookTasks !== false,
     clientSettings: { ...document.clientSettings },
-    theme: document.ui?.theme,
+    defaultTheme:
+      typeof document.settings?.defaultTheme?.value === "string"
+        ? document.settings.defaultTheme.value
+        : "",
   };
 }
 

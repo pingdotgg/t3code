@@ -3,6 +3,8 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { lockedDefaultThemeAtom } from "../state/server";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -10,7 +12,6 @@ import {
   canonicalThemePreference,
   isKnownThemePreference,
   getThemePreferenceMode,
-  getLockedPolicyThemeId,
   getThemePreviewAppearance,
   parseThemeHalves,
   resolveDesktopTheme,
@@ -61,7 +62,7 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
 }
 
 function readStoredThemeHalves(): ThemeHalves | null {
-  if (typeof window === "undefined" || getLockedPolicyThemeId() !== null) return null;
+  if (typeof window === "undefined" || isThemeLocked()) return null;
   try {
     return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
   } catch {
@@ -218,9 +219,19 @@ function writeThemePreference(theme: Theme): void {
   }
 }
 
+function isThemeLocked(): boolean {
+  return appAtomRegistry.get(lockedDefaultThemeAtom) !== null;
+}
+
 function getStored(): Theme {
-  const lockedThemeId = getLockedPolicyThemeId();
-  if (lockedThemeId !== null) return lockedThemeId;
+  const stored = getStoredPreference();
+  const locked = appAtomRegistry.get(lockedDefaultThemeAtom);
+  if (locked === null) return stored;
+  // An empty default is the stock theme, which keeps the user's own mode.
+  return locked === "" ? readAppearanceModePreference(stored) : locked;
+}
+
+function getStoredPreference(): Theme {
   if (themeStorageReadFailure !== null) {
     return DEFAULT_THEME_SNAPSHOT.theme;
   }
@@ -520,6 +531,7 @@ export function useRenderedAppearance() {
 
 export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
+  if (isThemeLocked() && next !== getStored()) return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
@@ -553,8 +565,7 @@ export function setTheme(next: Theme): boolean {
     });
     return false;
   }
-  // A locked policy theme keeps painting; the saved choice returns when the lock lifts.
-  applyTheme(getLockedPolicyThemeId() ?? next, { suppressTransitions: true });
+  applyTheme(next, { suppressTransitions: true });
   emitChange();
   return true;
 }
@@ -585,7 +596,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
 }
 
 function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || isThemeLocked()) return false;
   try {
     const current = readStoredThemeHalvesRaw();
     const next: { light?: string; dark?: string } = { ...current };

@@ -8,6 +8,7 @@ import {
   type UiShell,
   type UiSurface,
 } from "@t3tools/contracts";
+import { BUILT_IN_THEMES, PLANA_THEME } from "@t3tools/shared/themePalettes";
 import {
   CheckIcon,
   CopyIcon,
@@ -28,7 +29,6 @@ import { Input } from "../components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
-import { useCustomThemes } from "../hooks/useCustomThemes";
 import { globalManagedPolicyAtom } from "../state/server";
 import {
   ALL_UI_SURFACES,
@@ -41,7 +41,6 @@ import {
   draftToPolicyDocument,
   fetchControlPlaneState,
   isAllowedControlPlaneApiUrl,
-  policyThemeFromCustomTheme,
   publishControlPlaneState,
   resolvePreviewRows,
   saveControlPlaneSecret,
@@ -56,6 +55,7 @@ import {
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 // Theme ids cannot contain "_", so this never collides with one.
 const NO_THEME = "__none";
+const POLICY_THEMES = [PLANA_THEME, ...BUILT_IN_THEMES];
 
 export function PlanaPolicyAdminPage(): ReactNode {
   const activePolicy = useAtomValue(globalManagedPolicyAtom);
@@ -72,8 +72,6 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
     createInitialPolicyDraft(activePolicy),
   );
-  const customThemes = useCustomThemes();
-  const libraryTheme = customThemes.find((theme) => theme.id === draft.theme?.value.id);
   const [userOverrides, setUserOverrides] = useState<ClientSettingsPatch>({});
   const [secrets, setSecrets] = useState<ReadonlyArray<RemoteSecretMeta>>([]);
   const [auditEntries, setAuditEntries] = useState<ReadonlyArray<RemoteAuditRow>>([]);
@@ -560,88 +558,40 @@ export function PlanaPolicyAdminPage(): ReactNode {
                 ) : null}
 
                 {scope === "org" ? (
-                  <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <h2 className="text-sm font-medium text-foreground">Theme</h2>
-                        <p className="text-xs text-muted-foreground">
-                          Build or import the theme in Settings → Appearance, then pick it here.
-                          Publishing copies its colors into the policy.
-                        </p>
-                      </div>
-                      <div className="w-44 shrink-0">
-                        <Select
-                          onValueChange={(value) => {
-                            const picked = customThemes.find((theme) => theme.id === value);
-                            setDraft((prev) => ({
-                              ...prev,
-                              theme: picked
-                                ? policyThemeFromCustomTheme(picked, prev.theme?.locked ?? false)
-                                : undefined,
-                            }));
-                          }}
-                          value={draft.theme?.value.id ?? NO_THEME}
-                        >
-                          <SelectTrigger aria-label="Organization theme">
-                            <span>{draft.theme?.value.name ?? "None"}</span>
-                          </SelectTrigger>
-                          <SelectPopup>
-                            <SelectItem value={NO_THEME}>None</SelectItem>
-                            {draft.theme &&
-                            !customThemes.some((theme) => theme.id === draft.theme?.value.id) ? (
-                              <SelectItem value={draft.theme.value.id}>
-                                {draft.theme.value.name}
-                              </SelectItem>
-                            ) : null}
-                            {customThemes.map((theme) => (
-                              <SelectItem key={theme.id} value={theme.id}>
-                                {theme.label}
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      </div>
+                  <section className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-sm font-medium text-foreground">Theme</h2>
+                      <p className="text-xs text-muted-foreground">
+                        Locks every web and desktop client to this theme.
+                      </p>
                     </div>
-                    {draft.theme ? (
-                      <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2">
-                        <div className="flex flex-col">
-                          <span className="text-sm text-foreground">Lock theme</span>
-                          <span className="text-xs text-muted-foreground">
-                            Off: applied once as a default. On: users cannot pick another theme.
+                    <div className="w-44 shrink-0">
+                      <Select
+                        onValueChange={(value) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            defaultTheme: value === NO_THEME || value === null ? "" : value,
+                          }))
+                        }
+                        value={draft.defaultTheme || NO_THEME}
+                      >
+                        <SelectTrigger aria-label="Organization theme">
+                          <span>
+                            {POLICY_THEMES.find((theme) => theme.id === draft.defaultTheme)
+                              ?.label ??
+                              (draft.defaultTheme || "None")}
                           </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {libraryTheme ? (
-                            <Button
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  theme: policyThemeFromCustomTheme(
-                                    libraryTheme,
-                                    prev.theme?.locked ?? false,
-                                  ),
-                                }))
-                              }
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                            >
-                              Use latest colors
-                            </Button>
-                          ) : null}
-                          <Switch
-                            checked={draft.theme.locked}
-                            onCheckedChange={(checked) =>
-                              setDraft((prev) =>
-                                prev.theme
-                                  ? { ...prev, theme: { ...prev.theme, locked: Boolean(checked) } }
-                                  : prev,
-                              )
-                            }
-                          />
-                        </div>
-                      </div>
-                    ) : null}
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value={NO_THEME}>None</SelectItem>
+                          {POLICY_THEMES.map((theme) => (
+                            <SelectItem key={theme.id} value={theme.id}>
+                              {theme.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
                   </section>
                 ) : null}
 
