@@ -58,6 +58,7 @@ export function eventPathContainsSelector(event: Event, selector: string): boole
 
 const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
+const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
 // The right-panel launcher registers its own window capture listener when it
 // mounts. When the panel opens after page load that listener runs after ours,
@@ -69,6 +70,18 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
     ?.toLowerCase();
   const key = surfaceShortcutKey(event);
   return key !== null && (launcherKeys?.includes(key) ?? false);
+}
+
+// ComposerPendingUserInputPanel listens on document bubble for 1-9 option
+// shortcuts, so leave active option digits alone instead of typing into the composer.
+function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
+  if (!/^[1-9]$/.test(event.key)) return false;
+  const rawCount = document
+    .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
+    ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
+  if (!rawCount) return false;
+  const optionCount = Number.parseInt(rawCount, 10);
+  return Number.isInteger(optionCount) && Number.parseInt(event.key, 10) <= optionCount;
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
@@ -100,6 +113,7 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.key.length !== 1) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
+  if (isPendingUserInputOptionKey(event)) return false;
   if (isKeyClaimedInPath(event)) return false;
 
   return true;
