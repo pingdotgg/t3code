@@ -56,8 +56,8 @@ export class GitHubStarPrompt extends Context.Service<
   }
 >()("@t3tools/web-effect/services/GitHubStarPrompt") {}
 
-const storedSent = storedJson(GITHUB_STAR_PROMPT_SENT_KEY, Schema.Number);
-const storedDismissed = storedJson(GITHUB_STAR_PROMPT_DISMISSED_KEY, Schema.Boolean);
+export const storedSent = storedJson(GITHUB_STAR_PROMPT_SENT_KEY, Schema.Number);
+export const storedDismissed = storedJson(GITHUB_STAR_PROMPT_DISMISSED_KEY, Schema.Boolean);
 
 interface Tracked {
   readonly environmentId: EnvironmentId;

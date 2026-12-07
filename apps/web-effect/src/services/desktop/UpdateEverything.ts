@@ -77,7 +77,7 @@ const HandedOffServer = Schema.Struct({
 });
 type HandedOffServer = typeof HandedOffServer.Type;
 
-const savedResult = storedJson(
+export const savedResult = storedJson(
   "t3code:update-everything-result:v1",
   Schema.Struct({
     savedAt: Schema.Number,

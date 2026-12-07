@@ -238,7 +238,7 @@ const sshNeedsDesktop = msg("SSH environments are only available in the desktop 
 const ANALYTICS_DEVICE_ID_KEY = "t3code:analytics-device-id";
 
 // apps/web's id, kept as long as this profile's site data; blocked storage only drops it.
-const analyticsDevice = {
+export const analyticsDevice = {
   id: Effect.sync(
     Option.liftThrowable(() => {
       const existing = window.localStorage.getItem(ANALYTICS_DEVICE_ID_KEY);
