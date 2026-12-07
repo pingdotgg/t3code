@@ -1,0 +1,86 @@
+name: Build Android Prototype APK
+
+on:
+  push:
+    branches:
+      - feat/android-termux-shell-prototype
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: standalone (JS bundled, no Metro needed) or dev-client (Metro hot-reload)
+        required: true
+        default: standalone
+        type: choice
+        options:
+          - standalone
+          - dev-client
+      abi:
+        description: Android ABI
+        required: true
+        default: arm64-v8a
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - x86_64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-prototype-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      APP_VARIANT: development
+      EXPO_NO_GIT_STATUS: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+      BUILD_MODE: ${{ inputs.build_mode || 'standalone' }}
+      ABI: ${{ inputs.abi || 'arm64-v8a' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile...
+
+      - name: Setup Java 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Run Termux bridge unit & E2E tests
+        working-directory: apps/mobile
+        run: |
+          vp test run src/features/termux/termuxShellProtocol.test.ts src/features/termux/termuxPtyBridgeScript.e2e.test.ts
+          vp run typecheck
+
+      - name: Prebuild Android project
+        working-directory: apps/mobile
+        run: vp exec expo prebuild --clean --platform android --no-install
+
+      - name: Build Android APK
+        working-directory: apps/mobile/android
+        run: |
+          if [ "$BUILD_MODE" = "dev-client" ]; then
+            ./gradlew app:assembleDebug --no-daemon -PreactNativeArchitectures="$ABI"
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/t3code-dev-termux-prototype-${ABI}-dev-client.apk"
+          else
+            ./gradlew app:assembleRelease --no-daemon -PreactNativeArchitectures="$ABI"
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/t3code-dev-termux-prototype-${ABI}-standalone.apk"
+          fi
+
+      - name: Upload prototype APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3code-dev-termux-prototype-${{ env.ABI }}-${{ env.BUILD_MODE }}
+          path: ${{ runner.temp }}/t3code-dev-termux-prototype-*.apk
+          retention-days: 14
