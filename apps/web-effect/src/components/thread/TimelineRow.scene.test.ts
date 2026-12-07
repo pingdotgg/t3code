@@ -710,6 +710,49 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("drops a live thought's italic markers around a snake_case name, as apps/web", () =>
+    Effect.gen(function* () {
+      const thought: WorkEntry = {
+        id: "t",
+        createdAt: "",
+        itemType: "reasoning",
+        label: "Thinking",
+        detail: "",
+        command: "",
+        status: "running",
+        failed: false,
+        action: "",
+        output: "Check _read_file_ before *edit_file*.",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "",
+        qa: [],
+        links: [],
+        fetch: null,
+      };
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.WorkGroup({
+          id: "group:t",
+          foldId: null,
+          summary: "Thought",
+          hasFailure: false,
+          live: true,
+          kind: "other",
+          entries: [thought],
+        }),
+      });
+      s.expectMount(
+        MountThoughtPreview({ markdown: "Check read_file before edit_file.", fallback: "Thought" }),
+      ).expectMount(ObserveVisibleAnimation({}));
+    }),
+  );
+
   it.effect("shows T3's icon for an MCP server's tools whose provider sent none, as apps/web", () =>
     Effect.gen(function* () {
       const icon = "data:image/png;base64,AA==";
