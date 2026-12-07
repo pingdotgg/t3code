@@ -19,7 +19,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
+import { closeOnSuccessCommand, projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
@@ -226,6 +226,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
     const reusableTerminalId =
       script.stopOnSettle ||
+      script.closeOnSuccess ||
       options?.preferNewTerminal ||
       !canReuseTerminal ||
       !readEnvironmentScope(environmentId, AuthTerminalReadScope)
@@ -284,8 +285,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const writeResult = await terminalActions.writeToTerminal(
       targetTerminalId,
       options?.shellHistory === "preserve"
-        ? `${script.command}\r`
-        : projectScriptTerminalInput(script.command),
+        ? `${script.closeOnSuccess ? closeOnSuccessCommand(script.command) : script.command}\r`
+        : projectScriptTerminalInput(script.command, { closeOnSuccess: script.closeOnSuccess }),
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

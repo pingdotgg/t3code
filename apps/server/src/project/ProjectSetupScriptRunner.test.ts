@@ -44,12 +44,14 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  readonly closeOnSuccess?: boolean;
   readonly command?: string;
   readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
   readonly trigger?: "setup" | "settle";
+  readonly unobserved?: boolean;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const opens: TerminalOpenInput[] = [];
@@ -121,7 +123,9 @@ const makeHarness = Effect.fn(function* (options: {
     worktreePath: "/repo/.t3/worktrees/feature",
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     ...(options.trigger ? { trigger: options.trigger } : {}),
-    observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
+    ...(options.unobserved
+      ? {}
+      : { observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) } }),
     project: {
       id: ProjectId.make("project-1"),
       workspaceRoot: "/repo",
@@ -133,6 +137,7 @@ const makeHarness = Effect.fn(function* (options: {
           icon: "configure",
           runOnWorktreeCreate: true,
           ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
+          ...(options.closeOnSuccess ? { closeOnSuccess: true } : {}),
         },
       ],
     },
@@ -169,6 +174,25 @@ describe("ProjectSetupScriptRunner", () => {
       expect(submitted).toContain("$global:LASTEXITCODE");
       expect(submitted).not.toContain("\x1b[200~");
     }),
+  );
+
+  it.effect.each([
+    ["/bin/zsh", " vp i && exit\r"],
+    ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", " vp i && exit\r"],
+    ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", " vp i\r"],
+  ] as const)(
+    "closes an unobserved %s run on success only where the shell accepts &&",
+    ([shell, input]) =>
+      Effect.gen(function* () {
+        const { start, writes, emit } = yield* makeHarness({
+          shell,
+          closeOnSuccess: true,
+          unobserved: true,
+        });
+        yield* start;
+        yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+        expect(yield* Queue.take(writes)).toBe(input);
+      }),
   );
 
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>

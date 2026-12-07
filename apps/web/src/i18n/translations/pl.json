@@ -9475,6 +9475,7 @@
   "14b0d0551eb4b4dc": "Czekaj na zakończenie przed startem agenta",
   "7f8696ec0b38b0db": "Uruchom w worktree wątku, gdy wątek zostanie dokończony",
   "0396d0a4da08cc4f": "Zatrzymaj to działanie, gdy wątek zostanie dokończony",
+  "11a7f9ac2ca7f115": "Zamknij terminal, gdy polecenie zakończy się powodzeniem",
   "186de0880630db0b": "Otwieraj podgląd automatycznie, gdy to działanie się uruchamia",
   "f02cb349294e714e": "Usuń",
   "7c785ec68fc205f5": "Zapisywanie…",

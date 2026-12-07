@@ -8518,6 +8518,7 @@
   "14b0d0551eb4b4dc": "Vänta tills den är klar innan agenten startar",
   "7f8696ec0b38b0db": "Kör i trådens worktree när tråden blir klar",
   "0396d0a4da08cc4f": "Stoppa den här åtgärden när tråden blir klar",
+  "11a7f9ac2ca7f115": "Stäng terminalen när kommandot lyckas",
   "186de0880630db0b": "Öppna förhandsvisningen automatiskt när åtgärden körs",
   "f02cb349294e714e": "Ta bort",
   "7c785ec68fc205f5": "Sparar…",

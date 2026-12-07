@@ -8422,6 +8422,7 @@
   "14b0d0551eb4b4dc": "Wait for it to finish before the agent starts",
   "7f8696ec0b38b0db": "Run in the thread's worktree when the thread settles",
   "0396d0a4da08cc4f": "Stop this action when the thread settles",
+  "11a7f9ac2ca7f115": "Close the terminal when the command succeeds",
   "186de0880630db0b": "Open preview automatically when this action runs",
   "f02cb349294e714e": "Delete",
   "7c785ec68fc205f5": "Saving…",

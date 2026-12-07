@@ -65,6 +65,18 @@ export function settleProjectScript(scripts: readonly ProjectScript[]): ProjectS
  * zsh with HIST_IGNORE_SPACE, and fish. Only the first line is prefixed, so later
  * entries from multiline input may still enter history. PowerShell/PSReadLine history is not suppressed.
  */
-export function projectScriptTerminalInput(command: string): string {
-  return ` ${command}\r`;
+export function projectScriptTerminalInput(
+  command: string,
+  options?: { readonly closeOnSuccess?: boolean | undefined },
+): string {
+  return ` ${options?.closeOnSuccess ? closeOnSuccessCommand(command) : command}\r`;
+}
+
+/**
+ * The shell exiting ends the session, and clients close a terminal whose shell exits.
+ * A trailing `;` would leave `; && exit`, which shells reject. A trailing comment
+ * swallows the exit, so that terminal just stays open.
+ */
+export function closeOnSuccessCommand(command: string): string {
+  return `${command.replace(/[\s;]+$/, "")} && exit`;
 }

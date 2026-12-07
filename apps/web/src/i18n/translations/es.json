@@ -8572,6 +8572,7 @@
   "14b0d0551eb4b4dc": "Esperar a que termine antes de que empiece el agente",
   "7f8696ec0b38b0db": "Ejecutar en el worktree del hilo cuando el hilo se resuelva",
   "0396d0a4da08cc4f": "Detener esta acción cuando el hilo se resuelva",
+  "11a7f9ac2ca7f115": "Cerrar la terminal cuando el comando termine correctamente",
   "186de0880630db0b": "Abrir la vista previa automáticamente cuando se ejecute esta acción",
   "f02cb349294e714e": "Eliminar",
   "7c785ec68fc205f5": "Guardando…",

@@ -8619,6 +8619,7 @@
   "14b0d0551eb4b4dc": "Attendre la fin avant que l’agent démarre",
   "7f8696ec0b38b0db": "Exécuter dans le worktree du fil quand le fil est clos",
   "0396d0a4da08cc4f": "Arrêter cette action quand le fil est clos",
+  "11a7f9ac2ca7f115": "Fermer le terminal lorsque la commande réussit",
   "186de0880630db0b": "Ouvrir l’aperçu automatiquement quand cette action s’exécute",
   "f02cb349294e714e": "Supprimer",
   "7c785ec68fc205f5": "Enregistrement…",

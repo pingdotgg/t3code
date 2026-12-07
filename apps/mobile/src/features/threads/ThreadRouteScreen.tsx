@@ -1147,7 +1147,9 @@ function ThreadRouteContent(
         cwd,
         worktreePath: preferredWorktreePath,
         env,
-        initialInput: projectScriptTerminalInput(script.command),
+        initialInput: projectScriptTerminalInput(script.command, {
+          closeOnSuccess: script.closeOnSuccess,
+        }),
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });
