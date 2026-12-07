@@ -31,7 +31,9 @@ test(
         makeState(T3_HOME).cli(["thread", "send", thread.threadId, "Queued message"]),
       );
       await t3.open(thread);
-      await screen.getByRole("button", "Edit queued message").tap();
+      const editQueued = screen.getByRole("button", "Edit queued message");
+      await expect(editQueued).toBeEnabled({ timeout: 60_000 });
+      await editQueued.tap();
       await screen.getByRole("textbox").fill("Edited queued message");
 
       const databasePath = await runPromise(
