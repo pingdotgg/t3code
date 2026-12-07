@@ -1565,6 +1565,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
         shell: containedSpawnCommand.shell,
+        // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
+        forceKillAfter: "5 seconds",
       }),
     )
     .pipe(

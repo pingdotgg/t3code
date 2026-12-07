@@ -135,6 +135,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
+    ["- run `vp\n- [shared.ts](./a/shared.ts) or `b`", ["./a/shared.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
     ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
@@ -165,6 +166,18 @@ describe("resolveMarkdownFileLinkTarget", () => {
     ["src\\Example.cs", "C:\\repo\\src\\Example.cs"],
   ])("resolves the relative link %s against a windows cwd", (href, target) => {
     expect(resolveMarkdownFileLinkTarget(href, "C:\\repo")).toBe(target);
+  });
+
+  it("collapses ../ in a relative link against the markdown file's folder", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("../operations/a.md:12", "/repo", "/repo/docs/internals"),
+    ).toBe("/repo/docs/operations/a.md:12");
+  });
+
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("/tmp/artifacts/link/../only.txt", "/repo", "/repo/docs"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
   });
 
   it("does not treat filename line references as external schemes", () => {
