@@ -21,6 +21,7 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -352,28 +353,94 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
   const { locked } = props;
   const value = traits.selectValue(control.descriptor);
   const choices = selectableProviderOptionChoices(control.descriptor);
-  // An "Ultrathink:" prefix selects a level the column does not offer.
-  const shown = choices.some((option) => option.id === value);
   return (
-    <div role="radiogroup" aria-label={descriptor.label} className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5">
       {locked ? (
         <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
           {messages(ULTRATHINK_IN_BODY_NOTE)}
         </div>
       ) : null}
-      {choices.map((option, index) => (
-        <ColumnRow
-          key={option.id}
-          label={option.label}
-          selected={option.id === value}
-          tabStop={shown ? option.id === value : index === 0}
-          description={option.description}
-          isDefault={option.isDefault}
-          disabled={locked}
-          onPick={() => traits.changeSelect(control.descriptor, option.id)}
-        />
-      ))}
+      <ThinkingEffortButton
+        choices={choices}
+        value={value}
+        disabled={locked}
+        onPick={(id) => traits.changeSelect(control.descriptor, id)}
+      />
     </div>
+  );
+}
+
+/**
+ * One row naming the current level; its popover moves between the levels the model supports on a
+ * slider, so the column stays short whatever the number of levels.
+ */
+function ThinkingEffortButton(props: {
+  choices: ReturnType<typeof selectableProviderOptionChoices>;
+  value: string | undefined;
+  disabled: boolean;
+  onPick: (id: string) => void;
+}) {
+  const gt = useGT();
+  const { choices } = props;
+  const index = choices.findIndex((option) => option.id === props.value);
+  const current = index === -1 ? null : choices[index];
+  const currentLabel = current?.label ?? props.value ?? "";
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-effort-row
+            data-effort-level={currentLabel}
+            tabIndex={0}
+            disabled={props.disabled || choices.length === 0}
+            aria-label={gt`Thinking effort: ${{ level: currentLabel }}`}
+            className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.09]")}
+          />
+        }
+      >
+        <OptionRowText label={gt`Thinking effort`} value={currentLabel} />
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="-me-1 size-3.5 shrink-0 text-muted-foreground"
+        />
+      </PopoverTrigger>
+      <PopoverPopup
+        side="right"
+        align="start"
+        sideOffset={6}
+        padding="compact"
+        collisionAvoidance={{ fallbackAxisSide: "end" }}
+        className="w-56"
+        {...composerFloatingLayerProps}
+      >
+        <div className="flex flex-col gap-2 pb-1">
+          <PopoverTitle>{currentLabel}</PopoverTitle>
+          {current?.description ? (
+            <p className="text-muted-foreground text-xs">{current.description}</p>
+          ) : null}
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, choices.length - 1)}
+            step={1}
+            value={Math.max(0, index)}
+            aria-label={gt`Thinking effort`}
+            aria-valuetext={currentLabel}
+            className="h-1 w-full cursor-pointer accent-muted-foreground"
+            onChange={(event) => {
+              const next = choices[Number(event.currentTarget.value)];
+              if (next && next.id !== props.value) props.onPick(next.id);
+            }}
+          />
+          <div className="flex justify-between gap-1 text-3xs text-muted-foreground/80">
+            <span className="truncate">{choices[0]?.label}</span>
+            <span className="truncate">{choices.at(-1)?.label}</span>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }
 

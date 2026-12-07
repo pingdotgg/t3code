@@ -89,20 +89,28 @@ function Column() {
   );
 }
 
-it("draws an agent's reasoning as bars and keeps its mode out of the levels", async () => {
+it("draws an agent's reasoning as bars and keeps its mode off the effort slider", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
   const status = screen.getByRole("status");
   expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
   await expect.element(status).toHaveTextContent("");
 
-  const levels = screen.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(levels.getByRole("radio")).toHaveLength(3);
+  const effort = screen.getByRole("button", { name: "Thinking effort: Medium" });
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
-  // Up and Down walk from the levels through the option rows without opening their menus.
-  await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  // The levels sit on a slider in the button's popover.
+  await userEvent.click(effort);
+  const slider = page.getByRole("slider", { name: "Thinking effort" });
+  (slider.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect
+    .element(screen.getByRole("button", { name: "Thinking effort: High" }))
+    .toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  // Up and Down walk from the effort button through the option rows without opening their menus.
+  (screen.getByRole("button", { name: "Thinking effort: High" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toHaveFocus();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
