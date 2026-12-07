@@ -1685,7 +1685,7 @@ export const SidebarNoDeps = SidebarDef.make({
                   ),
                 )
                 .children(
-                  h.span.class("ml-[calc(var(--workspace-controls-left)+1px)] size-7 shrink-0"),
+                  h.span.class("ml-[var(--workspace-controls-left)] size-7 shrink-0"),
                   h.span
                     .class(
                       "ml-[3px] inline-flex items-baseline gap-1 text-sm font-medium tracking-tight",
@@ -1699,7 +1699,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 ),
               h.div
                 .class(
-                  "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
+                  "relative z-10 ml-[var(--workspace-controls-left)] flex shrink-0 items-center",
                 )
                 .children(
                   sidebarTip(h, {

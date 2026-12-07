@@ -702,7 +702,7 @@ export function AppView(
         h.div
           .attr("data-sidebar-control", "")
           .class(
-            "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
+            "fixed left-[var(--workspace-controls-left)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
           )
           .children(
             Tooltip.Trigger(h, {
