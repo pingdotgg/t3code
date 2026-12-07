@@ -10326,7 +10326,6 @@
   "cf063d4a1ffd5c6e": "Este comentário deixa a mensagem longa demais para enviar. Encurte-o para salvar e fechar.",
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
-  "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Controle móvel dos seus ambientes de programação ativos",
   "4dff75c6cde64b6e": "T3 Code, Threads",
   "fef8fba3d31d6e90": ["Tentar enviar ", ["name"], " novamente"],
@@ -12774,8 +12773,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modelo indisponível",
-  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "eb063890f20c2cbb": "Catálogo",
   "a146ee1d9ef69ff7": "Gerenciar modelos ocultos",
   "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
@@ -12783,13 +12780,11 @@
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
   "cd31d4062208981f": "Todos os provedores",
   "fd0e3dabf28f6c06": "Configurações da thread",
-  "92482884b20a2264": "Cancelar configurações da thread",
+  "172840d0f1bef435": "Fechar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
   "3810eda57e4cf9bb": "Mostrar modelos legados",
-  "6981a79a41fb2188": "Salvar",
-  "58ca2fa0558f5710": "Concluído",
   "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
@@ -13523,6 +13518,13 @@
   "9c628cb3fde9da73": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve no dispositivo ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
   "c8e72948aaef7156": "Salvo",
   "d7607321ec3bd1a8": "Salvar",
+  "5963543c7c6a2c47": "Resposta tátil",
+  "b5db608b982cf547": "Resposta tátil ao transmitir",
+  "83b0225b2d79b155": "Vibrar enquanto as respostas chegam.",
+  "d10ff70f121a7296": "resposta tátil",
+  "b81bb062c27f461b": "resposta tátil ao transmitir",
+  "a1c25237e923958d": "vibração",
+  "0a118e17be80ac33": "vibrar",
   "f86e7e678621647e": "Não foi possível adicionar a máquina",
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "c8b8bfa02ce2575d": "Máquinas aguardando entrada",
@@ -13688,5 +13690,200 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "2a2fa55f8a6965af": "Objetivo",
+  "a49ef781dc54ea85": "Copiar objetivo",
+  "8a4854e7c82b6069": "Mostra o objetivo e o uso",
+  "48be2e3b88eaa9d1": "Selecionar",
+  "eef86042b35e9374": "Selecionar threads",
+  "e881e0167d419c25": [["title"], " (selecionado)"],
+  "d94129ffe0e9924e": [["title"], " (não selecionado)"],
+  "4155b76a259950e4": ["Concluir (", ["count"], ")"],
+  "6b3182e820b112bf": ["Reabrir (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arquivar (", ["count"], ")"],
+  "09c559484f1464e3": ["Adiar (", ["count"], ")"],
+  "28fac855eaafbc19": ["Despertar (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fixar (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Desafixar (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Gerar títulos novamente (", ["count"], ")"],
+  "d16419640330f989": "Gerar títulos novamente",
+  "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selecionada"],
+        "other": [["count"], " selecionadas"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Cancelar seleção",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível concluir ", ["count"], " thread"],
+        "other": ["Não foi possível concluir ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível reabrir ", ["count"], " thread"],
+        "other": ["Não foi possível reabrir ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível adiar ", ["count"], " thread"],
+        "other": ["Não foi possível adiar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível despertar ", ["count"], " thread"],
+        "other": ["Não foi possível despertar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível fixar ", ["count"], " thread"],
+        "other": ["Não foi possível fixar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível desafixar ", ["count"], " thread"],
+        "other": ["Não foi possível desafixar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível gerar ", ["count"], " título novamente"],
+        "other": ["Não foi possível gerar ", ["count"], " títulos novamente"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Não foi possível marcar a thread como não lida.",
+  "4c0c891c91aca1dd": "Não foi possível marcar a thread como não lida",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível marcar ", ["count"], " thread como não lida"],
+        "other": ["Não foi possível marcar ", ["count"], " threads como não lidas"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível arquivar ", ["count"], " thread"],
+        "other": ["Não foi possível arquivar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluir ", ["count"], " thread?"],
+        "other": ["Excluir ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Esta ",
+          ["count"],
+          " thread será excluída permanentemente, incluindo o histórico do terminal."
+        ],
+        "other": [
+          "Estas ",
+          ["count"],
+          " threads serão excluídas permanentemente, incluindo o histórico do terminal."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível excluir ", ["count"], " thread"],
+        "other": ["Não foi possível excluir ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread concluída"],
+        "other": [["count"], " threads concluídas"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread adiada"],
+        "other": [["count"], " threads adiadas"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread desafixada"],
+        "other": [["count"], " threads desafixadas"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Desmarca esta thread.",
+  "7e2ae05570ad9a39": "Seleciona esta thread.",
+  "56ef974c72b05473": "Tirar foto",
+  "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
+  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes."
 }

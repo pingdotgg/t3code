@@ -447,11 +447,11 @@ patchedDependencies:
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
-  micromark-extension-llm-math@3.1.0: 6c191d17ea797a4ac6cc88b901041c5e6c5d4c4e508102a033e3f14e95bd2add
+  micromark-extension-llm-math@3.1.0: bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   nitro-ui-bundler@0.3.0: 911dc698218884529744dde81fd24b21b50091ae921654ef2ebbacb76badb77a
   nitro-ui-cli@0.3.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
-  nitro-ui-navigation@0.3.0: 42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7
+  nitro-ui-navigation@0.3.0: 00883445d7de72546b3be1f2fbcd57cacbff9d4f0968fa61ed8c81a3a5a3802d
   nitro-ui-renderer@0.3.0: ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb
   node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
@@ -1006,7 +1006,7 @@ importers:
         version: 0.3.0(@types/react@19.3.0)
       nitro-ui-navigation:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7)(@types/react@19.3.0)
+        version: 0.3.0(patch_hash=00883445d7de72546b3be1f2fbcd57cacbff9d4f0968fa61ed8c81a3a5a3802d)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.3.0
         version: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
@@ -25145,7 +25145,7 @@ snapshots:
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-llm-math@3.1.0(patch_hash=6c191d17ea797a4ac6cc88b901041c5e6c5d4c4e508102a033e3f14e95bd2add):
+  micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -25522,7 +25522,7 @@ snapshots:
       nitro-ui-harness: 0.3.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)
       nitro-ui-layout: 0.3.0
       nitro-ui-layout-starlight: 0.3.0
-      nitro-ui-navigation: 0.3.0(patch_hash=42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7)(@types/react@19.3.0)
+      nitro-ui-navigation: 0.3.0(patch_hash=00883445d7de72546b3be1f2fbcd57cacbff9d4f0968fa61ed8c81a3a5a3802d)(@types/react@19.3.0)
       nitro-ui-renderer: 0.3.0(patch_hash=ac2356a87e39494a5995eaaa2d0f4cd74a266ae04eb2bb2db770094aceb17eeb)(@types/react@19.3.0)
       nitro-ui-runtime: 0.3.0
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -25616,7 +25616,7 @@ snapshots:
 
   nitro-ui-layout@0.3.0: {}
 
-  nitro-ui-navigation@0.3.0(patch_hash=42e8234d031687a475a3493ecc322c6f6693fa7e73220f8b9885465155d7bcd7)(@types/react@19.3.0):
+  nitro-ui-navigation@0.3.0(patch_hash=00883445d7de72546b3be1f2fbcd57cacbff9d4f0968fa61ed8c81a3a5a3802d)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
@@ -26957,7 +26957,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=6c191d17ea797a4ac6cc88b901041c5e6c5d4c4e508102a033e3f14e95bd2add)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color

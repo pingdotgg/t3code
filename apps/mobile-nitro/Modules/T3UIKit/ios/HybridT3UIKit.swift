@@ -648,7 +648,7 @@ private final class DatePickerController: UIViewController,
 }
 
 @MainActor
-private func topViewController() -> UIViewController? {
+func topViewController() -> UIViewController? {
   let window = UIApplication.shared.connectedScenes
     .compactMap { ($0 as? UIWindowScene)?.keyWindow }
     .first
@@ -838,7 +838,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on compact phone Chats, and full-sidebar width without compose on iPad Split View.
+/// on compact phone tabs, and full-sidebar width without compose on iPad Split View.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -880,6 +880,14 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
+  }
+
+  static var showsFloatingCompose: Bool {
+    if let current, let shows = current.appliedShowsCompose {
+      return shows
+    }
+    return !hasVerticalRail() && !isDuoDevice
+      && rootTraitCollection()?.horizontalSizeClass != .regular
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1189,14 +1197,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
   }
 
-  /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the compact phone tab bar
-  /// only when the Chats tab is selected (identified by its filled bubble selected symbol).
-  private func isChatsTabSelected(in controller: UITabBarController) -> Bool {
-    let index = controller.selectedIndex
-    return selectedSystemImages.indices.contains(index)
-      && selectedSystemImages[index] == "text.bubble.fill"
-  }
-
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
     guard let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
@@ -1227,7 +1227,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && !Self.isDuoDevice && isChatsTabSelected(in: controller)
+    let showsCompose = isCompact && !Self.isDuoDevice
+    let showsComposeChanged = appliedShowsCompose != showsCompose
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
@@ -1270,6 +1271,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     WorkspaceComposeAction.action = action
     if wasNil {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
+    } else if showsComposeChanged {
+      NotificationCenter.default.post(name: Self.chromePostureChanged, object: nil)
     }
   }
 
@@ -1400,9 +1403,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let posture = Self.currentPosture()
     Self.publishPostureIfNeeded()
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
-    let expectedCompose =
-      !rail && !Self.isDuoDevice && expectedSidebar == nil
-      && (controller.map { isChatsTabSelected(in: $0) } ?? false)
+    let expectedCompose = !rail && !Self.isDuoDevice && expectedSidebar == nil
     if appliedRail != rail
       || appliedSidebarWidth != expectedSidebar
       || appliedShowsCompose != expectedCompose
