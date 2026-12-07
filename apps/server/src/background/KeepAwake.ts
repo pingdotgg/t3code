@@ -232,7 +232,7 @@ export const makeInhibitorHold = Effect.fn("KeepAwake.makeInhibitorHold")(functi
         yield* Ref.set(denied, true);
         yield* Effect.logWarning(
           "keep-awake sleep inhibitor denied by polkit; pausing keep-awake until the setting is toggled or the server restarts. Grant org.freedesktop.login1.inhibit-block-sleep via a polkit rule, run inside a user session, or turn off Keep awake while agents work.",
-          { exitCode, stderr: stderr.slice(0, 500) },
+          { exitCode, reason: "polkit-denied" },
         );
         return;
       }
