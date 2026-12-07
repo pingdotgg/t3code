@@ -1,4 +1,7 @@
-import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import {
@@ -13,83 +16,101 @@ import {
 
 import { MarkdownFindContext } from "~/components/chat/markdownFindContext";
 import { formatThreadFindCount } from "~/components/chat/threadFind";
-import { collectFindRanges, revealFolded } from "~/components/chat/threadFindHighlights";
+import {
+  collectFindRuns,
+  type FindRun,
+  findRunRange,
+  revealFolded,
+} from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
+import {
+  EMPTY_FIND_SEARCH,
+  findCountAt,
+  type FindMatch,
+  stepFindMatch,
+  withActiveFindMatch,
+} from "./RenderedMarkdownFind.logic";
 
 const ROW_SELECTOR = "[data-markdown-find-row]";
 // Long files are counted in slices this long, so typing stays responsive.
 const SLICE_MS = 8;
 // A revealed match keeps this distance from the scroller's edges.
 const REVEAL_MARGIN_PX = 24;
-// Blink rebuilds every registered range on a DOM or style change. A row with more matches
-// than this (one letter in a long document that is not virtualized) shows only the active one.
+// Blink rebuilds every registered range on a DOM or style change, and one letter in a large
+// code fence matches tens of thousands of times. A row with more matches than this shows only
+// the active one; its other matches stay numbers, and are still counted and stepped through.
 const MAX_PAINTED_PER_ROW = 2000;
+// Up to this many matches, the first one in view is found exactly. Above it, by bisection.
+const MAX_SCANNED_FOR_VIEW = 64;
 
-interface Match {
-  readonly row: number;
-  readonly occurrence: number;
+/** One mounted row's matches. No object per match: a dense row has too many. */
+interface RowMatches {
+  readonly runs: readonly FindRun[];
+  /** Each match's offset in the text of its run. */
+  readonly offsets: Int32Array;
+  /** The index of each run's first match, then the row's match count. */
+  readonly runStarts: Int32Array;
+  /** The registered ranges of the row's matches; none when there are too many. */
+  readonly painted: readonly Range[];
 }
 
-interface Search {
-  /** Match counts per row from text outside the DOM; null until that count ends. */
-  readonly indexed: readonly number[] | null;
-  /** Match counts read from mounted rows. They win: the DOM is what the reader sees. */
-  readonly measured: ReadonlyMap<number, number>;
-  readonly active: Match | null;
-  /** Each step bumps this, so stepping to the same match scrolls it back into view. */
-  readonly revealId: number;
-}
-
-const EMPTY_SEARCH: Search = { indexed: null, measured: new Map(), active: null, revealId: 0 };
-
-const countAt = (search: Search, row: number) =>
-  search.measured.get(row) ?? search.indexed?.[row] ?? 0;
-
-/** The first match at or after `from`, wrapping to the start of the file. */
-function firstMatchFrom(search: Search, from: Match, rowCount: number): Match | null {
-  for (let step = 0; step <= rowCount; step++) {
-    const row = (from.row + step) % rowCount;
-    // `from` can be the row after the last one, which is the first row again.
-    const occurrence = step === 0 && from.row < rowCount ? from.occurrence : 0;
-    if (occurrence < countAt(search, row)) return { row, occurrence };
+function matchRange(
+  matches: Pick<RowMatches, "runs" | "offsets" | "runStarts">,
+  index: number,
+  length: number,
+): Range | null {
+  const { runStarts } = matches;
+  // The last run that starts at or before the match.
+  let low = 0;
+  let high = matches.runs.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >>> 1;
+    if (runStarts[mid]! <= index) low = mid;
+    else high = mid - 1;
   }
-  return null;
+  const run = matches.runs[low];
+  return run ? findRunRange(run, matches.offsets[index]!, length) : null;
 }
 
-function stepMatch(search: Search, direction: 1 | -1, rowCount: number): Match | null {
-  const { active } = search;
-  if (!active) return firstMatchFrom(search, { row: 0, occurrence: 0 }, rowCount);
-  const occurrence = active.occurrence + direction;
-  if (occurrence >= 0 && occurrence < countAt(search, active.row)) {
-    return { row: active.row, occurrence };
+function indexRowMatches(row: Element, query: string): RowMatches {
+  const runs = collectFindRuns(row);
+  const found = runs.map((run) => findThreadSearchOccurrences(run.text, query));
+  const runStarts = new Int32Array(runs.length + 1);
+  for (const [index, offsets] of found.entries()) {
+    runStarts[index + 1] = runStarts[index]! + offsets.length;
   }
-  for (let step = 1; step <= rowCount; step++) {
-    const row = (((active.row + direction * step) % rowCount) + rowCount) % rowCount;
-    const count = countAt(search, row);
-    if (count > 0) return { row, occurrence: direction > 0 ? 0 : count - 1 };
+  const offsets = new Int32Array(runStarts[runs.length]!);
+  for (const [index, runOffsets] of found.entries()) offsets.set(runOffsets, runStarts[index]!);
+  const painted: Range[] = [];
+  if (offsets.length <= MAX_PAINTED_PER_ROW) {
+    for (let index = 0; index < offsets.length; index++) {
+      const range = matchRange({ runs, offsets, runStarts }, index, query.length);
+      if (range) painted.push(range);
+    }
   }
-  return null;
+  return { runs, offsets, runStarts, painted };
 }
 
-/** Keeps the active match on a real match after counts change, or picks the first one. */
-function withActiveMatch(search: Search, from: Match, rowCount: number, counted: boolean): Search {
-  const { active } = search;
-  // Until every row is counted, the first match could be in a row not counted yet.
-  if (!active)
-    return counted ? { ...search, active: firstMatchFrom(search, from, rowCount) } : search;
-  const count = countAt(search, active.row);
-  if (active.occurrence < count) return search;
-  // The mounted row shows fewer matches than its text outside the DOM predicted.
-  return {
-    ...search,
-    active:
-      count > 0
-        ? { row: active.row, occurrence: count - 1 }
-        : firstMatchFrom(search, { row: active.row + 1, occurrence: 0 }, rowCount),
-  };
+/** The first match whose bottom is below `top`, or the match count when there is none. */
+function firstMatchBelow(matches: RowMatches, top: number, length: number): number {
+  const count = matches.offsets.length;
+  const isBelow = (index: number) =>
+    (matchRange(matches, index, length)?.getBoundingClientRect().bottom ?? 0) > top;
+  if (count <= MAX_SCANNED_FOR_VIEW) {
+    for (let index = 0; index < count; index++) if (isBelow(index)) return index;
+    return count;
+  }
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (isBelow(mid)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
 }
 
 let fileHighlights: { readonly all: Highlight; readonly active: Highlight } | null = null;
@@ -102,6 +123,8 @@ function fileFindHighlights() {
   }
   if (!fileHighlights) {
     fileHighlights = { all: new Highlight(), active: new Highlight() };
+    // The active match is in both, and must show as active.
+    fileHighlights.active.priority = 1;
     CSS.highlights.set("t3-file-find", fileHighlights.all);
     CSS.highlights.set("t3-file-find-active", fileHighlights.active);
   }
@@ -145,31 +168,36 @@ export function RenderedMarkdownFind(props: {
   readonly rowCount: number;
   /** The shown text of a row that may be outside the DOM. Omit when every row stays mounted. */
   readonly rowText?: ((row: number) => string) | undefined;
-  /** Mounts a row that is outside the DOM. */
-  readonly showRow?: ((row: number) => void) | undefined;
+  /** Mounts a row that is outside the DOM. The promise ends when the list is at rest again. */
+  readonly showRow?: ((row: number) => Promise<void> | void) | undefined;
+  /** More text is still to come. Counts and steps wait for it, so each batch is not indexed. */
+  readonly loading?: boolean;
   readonly children: ReactNode;
 }) {
   const { fileKey, content, rowCount } = props;
   const gt = useGT();
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [find, setFind] = useState({ fileKey, content, open: false, query: "", focusId: 0 });
-  const [search, setSearch] = useState(EMPTY_SEARCH);
+  const [search, setSearch] = useState(EMPTY_FIND_SEARCH);
   if (find.fileKey !== fileKey) {
     setFind({ fileKey, content, open: false, query: "", focusId: 0 });
-    setSearch(EMPTY_SEARCH);
+    setSearch(EMPTY_FIND_SEARCH);
   } else if (find.content !== content) {
     // An edit or more streamed text: count again, but keep the reader's place.
     setFind({ ...find, content });
     setSearch({ ...search, indexed: null, measured: new Map() });
   }
   const { open, query } = find;
-  const searching = open && query.length > 0;
+  const loading = props.loading === true;
+  const searching = open && query.length > 0 && !loading;
   const indexes = props.rowText !== undefined;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocus = useRef<Element | null>(null);
   // Set by the reader's own searches and steps; text that only changes must not scroll.
   const pendingReveal = useRef(false);
-  const controller = useRef<{ sync: () => void; firstInView: () => Match } | null>(null);
+  const controller = useRef<{ sync: () => void; firstInView: () => FindMatch } | null>(null);
+  // The list's jump to a row outside the DOM, while it is in progress.
+  const jump = useRef<Promise<void> | null>(null);
   const latest = useEffectEvent(() => ({ active: search.active, showRow: props.showRow }));
   const readRowText = useEffectEvent((row: number) => props.rowText?.(row) ?? "");
 
@@ -177,65 +205,72 @@ export function RenderedMarkdownFind(props: {
   useEffect(() => {
     if (!surface || !searching) return;
     const highlights = fileFindHighlights();
-    const rows = new Map<HTMLElement, Range[]>();
+    const rows = new Map<HTMLElement, RowMatches>();
     const reported = new Map<number, number>();
-    let active: { readonly range: Range; readonly painted: boolean } | null = null;
+    let active: {
+      readonly row: HTMLElement;
+      readonly index: number;
+      readonly range: Range;
+    } | null = null;
     let requestedRow: number | null = null;
     let frame: number | null = null;
     const rowIndex = (row: HTMLElement) => Number(row.dataset.markdownFindRow);
-    const drop = (row: HTMLElement) => {
-      for (const range of rows.get(row) ?? []) {
-        highlights?.all.delete(range);
-        if (range !== active?.range) continue;
-        highlights?.active.delete(range);
-        active = null;
-      }
-      rows.delete(row);
+    const clearActive = () => {
+      if (active) highlights?.active.delete(active.range);
+      active = null;
     };
-    const markActive = (range: Range | null, painted: boolean) => {
-      if (range === (active?.range ?? null)) return;
-      if (active) {
-        highlights?.active.delete(active.range);
-        if (active.painted) highlights?.all.add(active.range);
-      }
-      active = range && { range, painted };
-      if (!range) return;
-      highlights?.all.delete(range);
-      highlights?.active.add(range);
+    const drop = (row: HTMLElement) => {
+      for (const range of rows.get(row)?.painted ?? []) highlights?.all.delete(range);
+      if (active?.row === row) clearActive();
+      rows.delete(row);
     };
     const sync = () => {
       const { active: match, showRow } = latest();
       const row = match
         ? surface.querySelector<HTMLElement>(`[data-markdown-find-row="${match.row}"]`)
         : null;
-      const ranges = row ? rows.get(row) : undefined;
-      const range = (match && ranges?.[Math.min(match.occurrence, ranges.length - 1)]) ?? null;
-      markActive(range, (ranges?.length ?? 0) <= MAX_PAINTED_PER_ROW);
-      if (!match || !pendingReveal.current) return;
-      if (!row) {
-        if (requestedRow !== match.row) {
-          requestedRow = match.row;
-          showRow?.(match.row);
+      const matches = row ? rows.get(row) : undefined;
+      const index = Math.min(match?.occurrence ?? 0, (matches?.offsets.length ?? 0) - 1);
+      if (!row || !matches || index < 0) clearActive();
+      else if (active?.row !== row || active.index !== index) {
+        clearActive();
+        const range = matchRange(matches, index, query.length);
+        if (range) {
+          active = { row, index, range };
+          highlights?.active.add(range);
         }
+      }
+      // The list finishes one jump before the next reveal, so an old jump cannot move the view
+      // after it. When the jump ends, this runs again for the match that is active by then.
+      if (!match || !pendingReveal.current || jump.current) return;
+      if (!row) {
+        if (requestedRow === match.row) return;
+        requestedRow = match.row;
+        const done = () => {
+          if (jump.current !== request) return;
+          jump.current = null;
+          controller.current?.sync();
+        };
+        const request = Promise.resolve(showRow?.(match.row)).then(done, done);
+        jump.current = request;
         return;
       }
       requestedRow = null;
       // Opening a fold changes the DOM, and the repaint after it comes back here.
-      if (!range || revealFolded(range, surface)) return;
+      if (!active || revealFolded(active.range, surface)) return;
       pendingReveal.current = false;
-      scrollRangeIntoView(range, surface);
+      scrollRangeIntoView(active.range, surface);
     };
     // The first match in view, as a browser's find picks; without one, the row after the mounted rows.
-    const firstInView = (): Match => {
+    const firstInView = (): FindMatch => {
       const top = surface.getBoundingClientRect().top;
       let last = -1;
       for (const row of [...rows.keys()].sort((a, b) => rowIndex(a) - rowIndex(b))) {
         last = rowIndex(row);
         if (row.getBoundingClientRect().bottom <= top) continue;
-        const occurrence = rows
-          .get(row)!
-          .findIndex((range) => range.getBoundingClientRect().bottom > top);
-        if (occurrence !== -1) return { row: last, occurrence };
+        const matches = rows.get(row)!;
+        const occurrence = firstMatchBelow(matches, top, query.length);
+        if (occurrence < matches.offsets.length) return { row: last, occurrence };
       }
       return { row: last + 1, occurrence: 0 };
     };
@@ -245,23 +280,21 @@ export function RenderedMarkdownFind(props: {
       for (const row of rows.keys()) if (!mounted.has(row)) drop(row);
       const changed = new Map<number, number>();
       for (const row of mounted) {
-        let ranges = rows.get(row);
-        if (!ranges) {
-          ranges = collectFindRanges(row, query);
-          rows.set(row, ranges);
-          if (ranges.length <= MAX_PAINTED_PER_ROW) {
-            for (const range of ranges) highlights?.all.add(range);
-          }
+        let matches = rows.get(row);
+        if (!matches) {
+          rows.set(row, (matches = indexRowMatches(row, query)));
+          for (const range of matches.painted) highlights?.all.add(range);
         }
+        const count = matches.offsets.length;
         const index = rowIndex(row);
-        if (reported.get(index) === ranges.length) continue;
-        reported.set(index, ranges.length);
-        changed.set(index, ranges.length);
+        if (reported.get(index) === count) continue;
+        reported.set(index, count);
+        changed.set(index, count);
       }
       if (changed.size > 0) {
         const from = firstInView();
         setSearch((current) =>
-          withActiveMatch(
+          withActiveFindMatch(
             { ...current, measured: new Map([...current.measured, ...changed]) },
             from,
             rowCount,
@@ -325,7 +358,7 @@ export function RenderedMarkdownFind(props: {
       }
       const from = controller.current?.firstInView() ?? { row: 0, occurrence: 0 };
       setSearch((current) =>
-        withActiveMatch({ ...current, indexed: counts }, from, rowCount, true),
+        withActiveFindMatch({ ...current, indexed: counts }, from, rowCount, true),
       );
     })();
     return () => {
@@ -361,13 +394,15 @@ export function RenderedMarkdownFind(props: {
   ]);
 
   const openFind = () => {
+    // A jump of a list that is gone, such as the last file's, never ends.
+    jump.current = null;
     if (document.activeElement !== inputRef.current) previousFocus.current = document.activeElement;
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   };
   const closeFind = () => {
     pendingReveal.current = false;
     setFind((current) => ({ ...current, open: false, query: "" }));
-    setSearch(EMPTY_SEARCH);
+    setSearch(EMPTY_FIND_SEARCH);
     const previous = previousFocus.current;
     previousFocus.current = null;
     const target =
@@ -380,7 +415,7 @@ export function RenderedMarkdownFind(props: {
     pendingReveal.current = true;
     setSearch((current) => ({
       ...current,
-      active: stepMatch(current, direction, rowCount),
+      active: stepFindMatch(current, direction, rowCount),
       revealId: current.revealId + 1,
     }));
   };
@@ -427,12 +462,12 @@ export function RenderedMarkdownFind(props: {
     closeFind();
   };
 
-  const counting = indexes && search.indexed === null;
+  const counting = loading || (indexes && search.indexed === null);
   let total = 0;
   let activeIndex = 0;
   if (searching) {
     for (let row = 0; row < rowCount; row++) {
-      const count = countAt(search, row);
+      const count = findCountAt(search, row);
       if (search.active && row < search.active.row) activeIndex += count;
       total += count;
     }
@@ -468,7 +503,7 @@ export function RenderedMarkdownFind(props: {
                 const next = event.target.value;
                 pendingReveal.current = true;
                 setFind((current) => ({ ...current, query: next }));
-                setSearch(EMPTY_SEARCH);
+                setSearch(EMPTY_FIND_SEARCH);
               }}
               onKeyDown={(event) => {
                 if (

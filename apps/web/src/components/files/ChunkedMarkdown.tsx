@@ -379,9 +379,10 @@ export function ChunkedMarkdown(props: {
       content={chunks}
       rowCount={items.length}
       rowText={findText}
-      showRow={(row) => {
-        void listRef.current?.scrollToIndex({ index: row, viewPosition: 0, animated: false });
-      }}
+      loading={props.loading === true}
+      showRow={(row) =>
+        listRef.current?.scrollToIndex({ index: row, viewPosition: 0, animated: false })
+      }
     >
       {list}
     </RenderedMarkdownFind>
