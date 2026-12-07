@@ -212,6 +212,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
+  cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
   setComposerDraftAttachmentUpload,
@@ -855,25 +856,33 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(key, "Main five ");
     expect(getComposerDraftSnapshot(key).attachments).toEqual([photo]);
 
-    // Pasting imports the clipboard photo as a fresh copy with its own id and file.
-    const copy = {
-      ...photo,
-      id: "photo-copy",
-      fileUri: "file:///documents/t3-composer-attachments/photo-copy.png",
-      previewUri: "file:///documents/t3-composer-attachments/photo-copy.png",
-    };
-    const record = {
-      ...chip!,
-      contextId: ComposerContextId.make("photo-copy"),
-      attachmentId: copy.id,
-    };
+    // The copied chip names the draft's photo, so the paste reuses it instead of importing a copy.
+    const environmentId = EnvironmentId.make("environment-1");
+    const cut = cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId);
+    expect([...cut]).toEqual([["photo", "photo"]]);
+    const record = { ...chip!, contextId: ComposerContextId.make("pasted") };
     insertComposerDraftContext(key, {
       text: formatComposerContextReference(record),
       context: { version: 1, records: [record] },
-      attachments: [copy],
     });
 
-    expect(getComposerDraftSnapshot(key).attachments).toHaveLength(1);
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([photo]);
+    expect(getComposerDraftSnapshot(key).context?.records).toEqual([record]);
+    // A pasted chip that names this photo by its uploaded id reuses it too.
+    expect(
+      cutComposerDraftImageIds(
+        {
+          ...getComposerDraftSnapshot(key),
+          context: undefined,
+          attachments: [
+            { ...photo, uploadedAttachmentId: "server-photo", uploadEnvironmentId: environmentId },
+          ],
+        },
+        environmentId,
+      ).get("server-photo"),
+    ).toBe("photo");
+    // A photo still referenced by a chip is never reused.
+    expect(cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId).size).toBe(0);
   });
 
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {
