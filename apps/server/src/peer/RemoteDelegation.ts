@@ -957,17 +957,19 @@ const make = Effect.gen(function* () {
     const anotherTasks =
       resultRunId !== undefined &&
       resultRunId !== waited.runId &&
-      (yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-        Effect.map(({ subagents }) =>
-          subagents.some(
-            (other) =>
-              other.id !== taskId &&
-              other.remoteChild?.environmentId === remote.environmentId &&
-              other.remoteChild.threadId === remote.threadId &&
-              other.remoteChild.runId === resultRunId,
+      (yield* threads
+        .getThreadRecords(parentThreadId, ["subagents"])
+        .pipe(
+          Effect.map(({ subagents }) =>
+            subagents.some(
+              (other) =>
+                other.id !== taskId &&
+                other.remoteChild?.environmentId === remote.environmentId &&
+                other.remoteChild.threadId === remote.threadId &&
+                other.remoteChild.runId === resultRunId,
+            ),
           ),
-        ),
-      ));
+        ));
     const resultRun =
       waited.resultRun !== undefined && !anotherTasks
         ? waited.resultRun
