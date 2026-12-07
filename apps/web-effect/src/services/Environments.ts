@@ -61,6 +61,7 @@ import {
   EnvironmentId,
   sessionGrantsScope,
   sessionHasLegacyPermissions,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
@@ -216,9 +217,8 @@ export type MediaAccessError =
   | ClientError
   | Effect.Error<ReturnType<typeof resolveDeviceHubAccess>>;
 
-type RegistryError<
-  K extends "setEnabled" | "remove" | "removeRoute" | "reorderRoutes" | "setLabel",
-> = Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
+type RegistryError<K extends "setEnabled" | "remove" | "removeRoute" | "reorderRoutes"> =
+  Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
 
 export class Environments extends Context.Service<
   Environments,
@@ -280,10 +280,15 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       routeIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, RegistryError<"reorderRoutes">>;
+    /** Renames the environment on its server, so every device shows the new name. */
     readonly setLabel: (
       environmentId: EnvironmentId,
       label: string,
-    ) => Effect.Effect<void, RegistryError<"setLabel">>;
+    ) => Effect.Effect<
+      void,
+      | ClientError
+      | Effect.Error<ReturnType<WsRpcProtocolClient[typeof WS_METHODS.serverUpdateSettings]>>
+    >;
   }
 >()("@t3tools/web-effect/services/Environments") {}
 
@@ -845,7 +850,10 @@ const make = Effect.gen(function* () {
       environmentId: EnvironmentId,
       label: string,
     ) {
-      yield* registry.setLabel(environmentId, label);
+      const client = yield* rpc(environmentId).client;
+      yield* client[WS_METHODS.serverUpdateSettings]({
+        patch: { environmentName: label.trim() },
+      });
     }),
     pullRequestRouting: Stream.zipLatest(catalog, pullRequestRoutingPermissions.changes).pipe(
       Stream.map(

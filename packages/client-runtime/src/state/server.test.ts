@@ -51,6 +51,8 @@ import type { RpcSession } from "../rpc/session.ts";
 import {
   createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
+  hydrateUsageSummary,
+  mergeIncrementalDiagnosticsBuckets,
   type FetchedMachineCatalog,
   isLegacyUpdateHandoffLoss,
   matchesServerUpdateReadyEvent,
@@ -1239,11 +1241,15 @@ describe("shared server lifecycle stream", () => {
             Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-            Layer.succeed(Persistence.EnvironmentCacheStore, {
-              loadServerConfig: () => Effect.succeedNone,
-            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          EnvironmentServers.layer({}).pipe(
+            Layer.provideMerge(
+              Layer.merge(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                Layer.succeed(Persistence.EnvironmentCacheStore, {
+                  loadServerConfig: () => Effect.succeedNone,
+                } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+              ),
+            ),
           ),
         );
         const atoms = createServerEnvironmentAtoms(runtime, {
@@ -1432,11 +1438,15 @@ describe("live host resources", () => {
                 ),
             } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
             const runtime = Atom.runtime(
-              Layer.merge(
-                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-                Layer.succeed(Persistence.EnvironmentCacheStore, {
-                  loadServerConfig: () => Effect.succeedNone,
-                } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+              EnvironmentServers.layer({}).pipe(
+                Layer.provideMerge(
+                  Layer.merge(
+                    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                    Layer.succeed(Persistence.EnvironmentCacheStore, {
+                      loadServerConfig: () => Effect.succeedNone,
+                    } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                  ),
+                ),
               ),
             );
             const atoms = createServerEnvironmentAtoms(runtime, {
@@ -1531,12 +1541,16 @@ describe("MCP gateway and icon query inputs", () => {
             retryNow: () => Effect.void,
           } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
           const runtime = Atom.runtime(
-            Layer.mergeAll(
-              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-              Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
-              Layer.succeed(Persistence.EnvironmentCacheStore, {
-                loadServerConfig: () => Effect.succeedNone,
-              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            EnvironmentServers.layer({}).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                  Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
+                  Layer.succeed(Persistence.EnvironmentCacheStore, {
+                    loadServerConfig: () => Effect.succeedNone,
+                  } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                ),
+              ),
             ),
           );
           const baseConfig = {
@@ -1765,11 +1779,15 @@ describe("resource telemetry history", () => {
                   ),
               } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
               const runtime = Atom.runtime(
-                Layer.merge(
-                  Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-                  Layer.succeed(Persistence.EnvironmentCacheStore, {
-                    loadServerConfig: () => Effect.succeedNone,
-                  } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                EnvironmentServers.layer({}).pipe(
+                  Layer.provideMerge(
+                    Layer.merge(
+                      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                      Layer.succeed(Persistence.EnvironmentCacheStore, {
+                        loadServerConfig: () => Effect.succeedNone,
+                      } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                    ),
+                  ),
                 ),
               );
               const atoms = createServerEnvironmentAtoms(runtime, {
@@ -2018,11 +2036,15 @@ describe("usage summary revision deduplication", () => {
               ),
           } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
           const runtime = Atom.runtime(
-            Layer.merge(
-              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-              Layer.succeed(Persistence.EnvironmentCacheStore, {
-                loadServerConfig: () => Effect.succeedNone,
-              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            EnvironmentServers.layer({}).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                  Layer.succeed(Persistence.EnvironmentCacheStore, {
+                    loadServerConfig: () => Effect.succeedNone,
+                  } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                ),
+              ),
             ),
           );
           const atoms = createServerEnvironmentAtoms(runtime, {
@@ -2204,11 +2226,15 @@ describe("derived server query triggers", () => {
           retryNow: () => Effect.void,
         } as unknown as Environments);
         const runtime = Atom.runtime(
-          Layer.mergeAll(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-            Layer.succeed(Persistence.EnvironmentCacheStore, {
-              loadServerConfig: () => Effect.succeedNone,
-            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          EnvironmentServers.layer({}).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                Layer.succeed(Persistence.EnvironmentCacheStore, {
+                  loadServerConfig: () => Effect.succeedNone,
+                } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+              ),
+            ),
           ),
         );
         const baseConfig = {

@@ -73,6 +73,7 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 import { createThreadVisitTracker } from "./threadVisits.ts";
 
@@ -282,10 +283,14 @@ const makeRpcRuntime = Effect.fn("WireEfficiency.makeRpcRuntime")(function* (
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-      Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
-      Layer.succeed(EnvironmentQueryStore, null),
+    EnvironmentServers.layer({}).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
+          Layer.succeed(EnvironmentQueryStore, null),
+        ),
+      ),
     ),
   );
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>

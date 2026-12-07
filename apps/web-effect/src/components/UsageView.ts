@@ -1081,6 +1081,7 @@ const UsageViewBase = Html.component({
           return {
             environmentId: key,
             label: labelOf(key),
+            pinned: false,
             isPending: checking,
             canReadDiagnostics: false,
             accessRequests: [],
@@ -1096,6 +1097,7 @@ const UsageViewBase = Html.component({
         return {
           environmentId: key,
           label: labelOf(key),
+          pinned: false,
           isPending: answer.loading,
           canReadDiagnostics: true,
           accessRequests: unansweredUsageAccessRequests({

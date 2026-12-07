@@ -9,14 +9,11 @@ import {
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerFeatureFlags,
-  type ServerLifecycleLegacyThreadMigrationPayload,
-  type ServerLifecycleReadyPayload,
-  type ServerLifecycleWelcomePayload,
   type ServerLifecycleStreamReadyEvent,
   ServerSelfUpdateError,
-  type ServerSelfUpdateOutcome,
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
@@ -33,9 +30,11 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -54,7 +53,6 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
-import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -81,8 +79,11 @@ import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision
 
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
+  EMPTY_SERVER_LIFECYCLE_STATE,
+  type EnvironmentServerLifecycleState,
   type FetchedWorkspaceSnapshot,
   makeServerConfigValueResolver,
+  resolveServerWelcomeState,
 } from "./environmentServers.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
@@ -92,6 +93,19 @@ export {
   type ServerConfigSubscriptionOptions,
 } from "./environmentServers.ts";
 export * as EnvironmentServers from "./environmentServers.ts";
+
+function mapLifecycleResult<A, E>(
+  result: AsyncResult.AsyncResult<EnvironmentServerLifecycleState, E>,
+  select: (state: EnvironmentServerLifecycleState) => A | null,
+): AsyncResult.AsyncResult<A, E> {
+  return AsyncResult.flatMap(result, (state): AsyncResult.AsyncResult<A, E> => {
+    const value = select(state);
+    if (value === null) return AsyncResult.initial(result.waiting);
+    return result._tag === "Success"
+      ? AsyncResult.success(value, result)
+      : AsyncResult.success(value, { waiting: result.waiting });
+  });
+}
 
 /** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
 export function hasFeatureFlag(
@@ -987,6 +1001,19 @@ export function createServerEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   };
+  // The runtime provides the service; a command's execute cannot require it.
+  const configSubscription = Effect.map(
+    Effect.serviceOption(EnvironmentServers.EnvironmentServers),
+    Option.match({
+      onNone: (): EnvironmentServers.ServerConfigSubscriptionOptions => ({}),
+      onSome: (servers) => servers.subscription,
+    }),
+  );
+  const requestsKeybindingsOverridesOnly = Effect.map(
+    configSubscription,
+    (subscription) =>
+      subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
+  );
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(
@@ -1224,12 +1251,12 @@ export function createServerEnvironmentAtoms<R, E>(
       .atom(
         Stream.unwrap(
           Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-            servers.welcome(environmentId),
+            servers.lifecycle(environmentId),
           ),
         ),
-        { initialValue: null },
+        { initialValue: EMPTY_SERVER_LIFECYCLE_STATE },
       )
-      .pipe(Atom.withLabel(`environment-data:server:welcome-state:${environmentId}`)),
+      .pipe(Atom.withLabel(`environment-data:server:lifecycle-state:${environmentId}`)),
   );
   const welcomeFamily = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
@@ -1344,10 +1371,10 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
-    execute: (input) => {
-      const requestSparse =
-        input.sparseResult ?? (options.sparseSettings === true ? true : undefined);
-      return requestGuarded(
+    execute: Effect.fnUntraced(function* (input) {
+      const { sparseSettings } = yield* configSubscription;
+      const requestSparse = input.sparseResult ?? (sparseSettings === true ? true : undefined);
+      return yield* requestGuarded(
         WS_METHODS.serverUpdateSettings,
         requestSparse === true
           ? {
@@ -1358,7 +1385,7 @@ export function createServerEnvironmentAtoms<R, E>(
             }
           : input,
       );
-    },
+    }),
   });
 
   return {
@@ -1793,10 +1820,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
-      execute: (input) => {
+      execute: Effect.fnUntraced(function* (input) {
         const requestOverridesOnly =
-          input.overridesOnly ?? (requestKeybindingsOverridesOnly ? true : undefined);
-        return requestGuarded(
+          input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
+        return yield* requestGuarded(
           WS_METHODS.serverUpsertKeybinding,
           requestOverridesOnly === true
             ? {
@@ -1816,17 +1843,17 @@ export function createServerEnvironmentAtoms<R, E>(
               : result,
           ),
         );
-      },
+      }),
     }),
     removeKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-keybinding",
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
-      execute: (input) => {
+      execute: Effect.fnUntraced(function* (input) {
         const requestOverridesOnly =
-          input.overridesOnly ?? (requestKeybindingsOverridesOnly ? true : undefined);
-        return requestGuarded(
+          input.overridesOnly ?? ((yield* requestsKeybindingsOverridesOnly) ? true : undefined);
+        return yield* requestGuarded(
           WS_METHODS.serverRemoveKeybinding,
           requestOverridesOnly === true
             ? {
@@ -1846,7 +1873,7 @@ export function createServerEnvironmentAtoms<R, E>(
               : result,
           ),
         );
-      },
+      }),
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,
