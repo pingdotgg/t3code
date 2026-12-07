@@ -8,7 +8,7 @@ import { AudioLines, Check, Download, Languages, Star, Trash2, Unlink, X } from 
 
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
 import { Badge, Button, LucideIcon } from "../../ui/index.ts";
-import { formatModelSize, languageLabel } from "./voiceModelBrowserLogic.ts";
+import { formatBenchmarkNumber, formatModelSize, languageLabel } from "./voiceModelBrowserLogic.ts";
 
 // apps/web's ModelCard and ModelBenchmarks (VoiceSettingsPanel.tsx, SpeechModelComparison.tsx).
 
@@ -54,7 +54,7 @@ export const modelBenchmarks = <Msg>(
               ? [
                   `${language}: `,
                   strong(score.grade),
-                  ` ${m(msg`(${{ error: score.errorPercent }}% error)`)}`,
+                  ` ${m(msg`(${{ error: formatBenchmarkNumber(score.errorPercent, locale) }}% error)`)}`,
                 ]
               : m(msg`${{ language }}: not benchmarked`),
           );
@@ -68,7 +68,11 @@ export const modelBenchmarks = <Msg>(
                 ? m(msg("Speed: update server for this benchmark"))
                 : seconds === null
                   ? m(msg("Speed: not benchmarked"))
-                  : [`${m(msg("Speed:"))} `, strong(`${Number(seconds.toFixed(2))} s`), " / 30 s"],
+                  : [
+                      `${m(msg("Speed:"))} `,
+                      strong(`${formatBenchmarkNumber(seconds, locale)} s`),
+                      " / 30 s",
+                    ],
             ),
       options.facts.map((fact) => h.span.key(`fact:${fact}`).children(fact)),
     );

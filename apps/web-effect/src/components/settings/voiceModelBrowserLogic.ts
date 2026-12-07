@@ -160,3 +160,7 @@ export function defaultSpeechLanguages(
   const first = preferred.find((code) => supported.has(code));
   return first === undefined ? [] : [first];
 }
+
+/** A benchmark figure in the app language's decimals, as apps/web's SpeechModelComparison. */
+export const formatBenchmarkNumber = (value: number, locale: string) =>
+  new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
