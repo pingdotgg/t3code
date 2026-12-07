@@ -139,6 +139,26 @@ it("searches linked issues and PRs, sorts PRs, and hides open PRs independently 
   await expect.element(merged).toBeVisible();
 
   const search = page.getByRole("searchbox", { name: "Search linked items" });
+  await search.fill("the");
+  await act(() =>
+    useRightPanelStore.getState().openPullRequest(ref, {
+      projectId: PROJECT_ID,
+      repository: "demo/workspace",
+      number: 12,
+      url: "https://github.com/demo/workspace/pull/12",
+    }),
+  );
+  await expect.element(search).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Linked items", exact: true }).click();
+  await expect.element(search).toHaveValue("the");
+  await expect.element(open).not.toBeInTheDocument();
+  await expect.element(draft).toBeVisible();
+  await controls.click();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Title", exact: true }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Escape}");
+
   await search.fill("cafe");
   await expect.element(issue).toBeVisible();
   await expect.element(merged).not.toBeInTheDocument();
