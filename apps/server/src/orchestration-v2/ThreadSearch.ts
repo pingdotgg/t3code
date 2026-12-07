@@ -145,7 +145,8 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
     (prefixes, char) => prefixes.flatMap((prefix) => forms(char).map((form) => prefix + form)),
     [""],
   );
-  return [...new Set(spellings)];
+  // Lowercasing "İ" splits it into "i\u0307", so include NFC forms to match precomposed "İ".
+  return [...new Set(spellings.flatMap((spelling) => [spelling, spelling.normalize("NFC")]))];
 }
 
 // Latin-1 Supplement and Extended-A/B/Additional letters that fold to ASCII,

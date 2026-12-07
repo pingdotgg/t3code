@@ -62,6 +62,22 @@ describe("commandProgramName", () => {
     },
   );
 
+  it.each([
+    ['>"" git status', "git"],
+    ["2>'' git status", "git"],
+    ['nohup >"" git status', "git"],
+    ['command sudo >"" git status', "git"],
+    ["command nohup 2>err git status", "git"],
+    ["command nohup > out git status", "git"],
+    ['command <<<"" -p git status', "git"],
+    ['builtin <<<"" -- echo hi', "echo"],
+  ])(
+    "skips redirections, including empty quoted targets, before the program: %s",
+    (command, program) => {
+      expect(commandProgramName(command)).toBe(program);
+    },
+  );
+
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
