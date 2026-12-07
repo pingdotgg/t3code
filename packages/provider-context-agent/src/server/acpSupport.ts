@@ -118,8 +118,9 @@ export function contextAgentApprovalOptions(
 
 /**
  * The composer commands the engine's bridge acts on. `/goal` starts, pauses, resumes and clears
- * the conversation's Goal; `/execute` approves its Plan; `/chat` leaves Goal mode; `/board` shows
- * and edits the board without a model; `/image` makes an image, asking before the paid run.
+ * the conversation's Goal; `/execute` approves its Plan; `/chat` leaves Goal mode; `/compact`
+ * shrinks what the model reads, and T3 offers it as its own compaction; `/board` shows and edits
+ * the board without a model; `/image` makes an image, asking before the paid run.
  */
 export const CONTEXT_AGENT_SLASH_COMMANDS = [
   {
@@ -129,6 +130,10 @@ export const CONTEXT_AGENT_SLASH_COMMANDS = [
   },
   { name: "execute", description: "Approve the Plan and start the board" },
   { name: "chat", description: "Leave Goal mode" },
+  {
+    name: "compact",
+    description: "Shrink what the model reads of the conversation. Memory is kept",
+  },
   {
     name: "board",
     description: "Show the Goal board and edit its cards and decisions. Calls no model",

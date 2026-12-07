@@ -194,6 +194,9 @@ export function makeContextAgentAcpAdapterFlavor(
     permissionDisposition: () => "ask",
     // The card offers the bridge's choices by its names, as a paid image or a kept consent needs.
     approvalOptions: contextAgentApprovalOptions,
+    // The bridge advertises `/compact` and compacts the conversation on it, so T3's own
+    // compaction sends that command.
+    compactViaAdvertisedCommand: true,
     // The engine's Goal outlives the prompt that set it; the bridge reports how it stands.
     supportsNativeGoals: Effect.succeed(true),
     readGoal: contextAgentReportedGoal,
