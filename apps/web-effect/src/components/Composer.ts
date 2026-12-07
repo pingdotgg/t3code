@@ -8429,6 +8429,7 @@ export const ComposerNoDeps = ComposerDef.make({
         !p.shift &&
         !p.alt &&
         !modKey &&
+        !menuOpen &&
         suggestion !== null
       ) {
         return ComposerMessage.AcceptedPromptSuggestion();
