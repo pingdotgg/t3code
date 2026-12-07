@@ -651,6 +651,12 @@ it.effect(
       yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
       const comment = HtmlLocator.label("Comment on selected text");
       yield* play.type(comment, "Why here?");
+      // Alt+Enter and Mod+Alt+Enter insert a line instead of submitting.
+      yield* play.keydown(comment, "Enter", { alt: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(comment, "Enter", { meta: true, alt: true });
+      yield* play.expectIgnored();
+      assert.strictEqual(sent.length, 0);
       yield* play.keydown(comment, "Enter", { meta: true });
 
       yield* play.expect(HtmlLocator.label("Message Timeline thread")).toExist();

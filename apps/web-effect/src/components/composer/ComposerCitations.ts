@@ -74,7 +74,7 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
       .on(
         "keydown",
         (press) =>
-          press.key === "Enter" && !press.shift && !press.composing
+          press.key === "Enter" && !press.shift && !press.alt && !press.composing
             ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
             : undefined,
         { preventDefault: true },
