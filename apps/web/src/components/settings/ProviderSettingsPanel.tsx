@@ -612,6 +612,9 @@ export function EnvironmentProviderSettings({
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
+  const [retiredTargetInstanceId, setRetiredTargetInstanceId] = useState<ProviderInstanceId | null>(
+    null,
+  );
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
@@ -781,7 +784,9 @@ export function EnvironmentProviderSettings({
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
     // Default-off slots only appear once added, so they delete like any other added instance.
     const isAlwaysShown = isUnconfiguredDefaultInstanceEnabled(defaultInstanceId);
-    if (hasDefaultSlot && (isAlwaysShown || isDirty || defaultInstanceId === targetInstanceId)) {
+    const isTargetedPlaceholder =
+      defaultInstanceId === targetInstanceId && retiredTargetInstanceId !== targetInstanceId;
+    if (hasDefaultSlot && (isAlwaysShown || isDirty || isTargetedPlaceholder)) {
       rows.push({
         instanceId: defaultInstanceId,
         explicitInstance,
@@ -908,6 +913,9 @@ export function EnvironmentProviderSettings({
               : gt`The settings update failed.`,
         });
         return;
+      }
+      if (instanceId === targetInstanceId) {
+        setRetiredTargetInstanceId(instanceId);
       }
 
       if (instance.driver !== ProviderDriverKind.make("acpRegistry")) return;
