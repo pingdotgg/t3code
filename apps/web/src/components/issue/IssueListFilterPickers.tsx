@@ -26,6 +26,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { useDebouncedValue } from "~/state/queries";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -313,13 +314,31 @@ function AssigneeChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const visible = issueFilterAssigneeChoices(known.assignees, props.value, query);
+  const trimmed = query.trim();
+  const debouncedQuery = useDebouncedValue(trimmed, 250);
+  const searched = useIssueFilterCandidates(
+    debouncedQuery.length > 0
+      ? known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: debouncedQuery },
+        }))
+      : [],
+  );
+  const current = trimmed.length > 0 && trimmed === debouncedQuery;
+  const visible = issueFilterAssigneeChoices(
+    known.assignees,
+    props.value,
+    query,
+    current ? searched.assignees : [],
+  );
+  const searching =
+    trimmed.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
   return (
     <>
       <MenuSearchInput
         autoFocus
         render={<MenuPrimitive.Input />}
-        busy={known.isPending}
+        busy={known.isPending || searching}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search people`}
