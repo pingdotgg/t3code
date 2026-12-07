@@ -55,10 +55,6 @@ import {
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
 
-import { OpenAI } from "../Icons";
-import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";
-import { getProviderSummary } from "./providerStatus";
-
 function renderSettingsRow(props: ComponentProps<typeof SettingsRow>) {
   return <SettingsRow {...props} />;
 }
@@ -76,7 +72,6 @@ interface CodexSetupSectionProps {
   readonly onModeChange: (mode: "managed" | "existing") => void;
   readonly autoStart?: boolean;
   readonly onAutoStartConsumed?: () => void;
-  readonly onModeChange: (mode: "managed" | "existing") => void;
   readonly onSignInCancelled?: (() => void) | undefined;
 }
 
