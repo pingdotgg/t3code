@@ -394,7 +394,14 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
         runs.push({ start: at, end });
         rest = rest.slice(end - at);
         at = end;
-        while (at < field.text.length && !field.wordStarts[at]) at++;
+        // "dont" ends in the letters after the apostrophe of "Don't"; a longer query
+        // ("vscodesettings" for "VS Code's settings") goes on at the next word.
+        const endsAfterApostrophe =
+          field.text[at] === "'" &&
+          rest.length <= wordEnd(field, at + 1) - at - 1 &&
+          field.text.startsWith(rest, at + 1);
+        if (endsAfterApostrophe) at++;
+        else while (at < field.text.length && !field.wordStarts[at]) at++;
       } else {
         break;
       }
@@ -726,7 +733,7 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
   return exact
     ? new RegExp(`${escaped.join(`${between}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`, "giu")
     : new RegExp(
-        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}${between}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
         "giu",
       );
 }
@@ -1086,8 +1093,11 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         ? !startsWordAt(text, start) || !endsWordAt(end)
         : needsWordStart && !ownBoundary && !field.wordStarts[start];
       if (skipped || isInteriorHexHit(start, end)) continue;
-      ranges.push({ start, end });
-      lit = end;
+      // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
+      const matchEnd =
+        end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
+      ranges.push({ start, end: matchEnd });
+      lit = matchEnd;
     }
   }
   return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
