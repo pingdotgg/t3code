@@ -43,6 +43,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { hasCommandForKeyDown } from "../../shortcuts/dispatcher";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -739,6 +740,7 @@ export function WorkflowInbox({
     ) {
       return;
     }
+    if (hasCommandForKeyDown(event)) return;
     const escape = event.key === "Escape";
     // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
     // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.

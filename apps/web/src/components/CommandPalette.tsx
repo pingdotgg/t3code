@@ -2026,6 +2026,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
       title: gt`Open workflows`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "workflows.open",
       run: async () => {
         await navigate({ to: "/workflows" });
       },
