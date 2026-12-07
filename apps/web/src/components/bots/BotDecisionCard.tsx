@@ -249,7 +249,7 @@ export function BotDecisionCard({
                         {m(ACTION_KIND_LABELS[decision.actionKind])}
                       </Badge>
                     </div>
-                    <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                    <pre className="max-h-36 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
                       {proposedPreview}
                     </pre>
                   </div>

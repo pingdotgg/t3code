@@ -111,37 +111,26 @@ export function BotSessionPendingFooter({
   readonly threadId: ThreadId;
 }) {
   const match = useBotSessionForThread(environmentId, threadId);
-  if (match === null) return null;
-  const showFreshDivider =
-    match.session.kind === "main" &&
-    match.session.endedAt === null &&
-    match.session.pendingFreshContext === true;
-  const activeThreadId =
-    match.mainSessions.find((candidate) => candidate.endedAt === null)?.threadId ?? threadId;
-
+  if (
+    match === null ||
+    match.session.kind !== "main" ||
+    match.session.endedAt !== null ||
+    match.session.pendingFreshContext !== true
+  ) {
+    return null;
+  }
   return (
-    <>
-      <BotChatInlineDecisions
-        environmentId={environmentId}
-        threadId={threadId}
-        targetThreadId={activeThreadId}
-        bot={match.bot}
-        isActiveSession={match.session.endedAt === null}
-      />
-      {showFreshDivider ? (
-        <div className="messages-timeline-row-frame">
-          <div className="chat-content-lane pt-2">
-            <BotSessionDividerBlock
-              environmentId={environmentId}
-              bot={match.bot}
-              session={match.session}
-              previousSession={null}
-              showFreshNote
-            />
-          </div>
-        </div>
-      ) : null}
-    </>
+    <div className="messages-timeline-row-frame">
+      <div className="chat-content-lane pt-2">
+        <BotSessionDividerBlock
+          environmentId={environmentId}
+          bot={match.bot}
+          session={match.session}
+          previousSession={null}
+          showFreshNote
+        />
+      </div>
+    </div>
   );
 }
 
@@ -181,7 +170,6 @@ export function BotSessionEmptyState({
           targetThreadId={activeThreadId}
           bot={bot}
           isActiveSession={session.endedAt === null}
-          framed={false}
         />
       </div>
     );
@@ -203,7 +191,6 @@ export function BotSessionEmptyState({
           targetThreadId={activeThreadId}
           bot={bot}
           isActiveSession={session.endedAt === null}
-          framed={false}
         />
       </div>
     </div>

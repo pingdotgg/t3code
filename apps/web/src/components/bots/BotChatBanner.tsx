@@ -69,7 +69,7 @@ export function BotChatBanner({
   const ended = session.endedAt !== null;
   const pendingCount = canResolveDecision
     ? selectPendingBotDecisions(pendingDecisionsQuery.data?.decisions ?? [], nowMs).filter(
-        (decision) => !ended || decision.threadId === threadId,
+        (decision) => decision.threadId === threadId || (!ended && decision.threadId === null),
       ).length
     : 0;
 
@@ -80,9 +80,10 @@ export function BotChatBanner({
   };
 
   const scrollToInlineApprovals = () => {
-    document
-      .querySelector('[data-slot="bot-inline-decisions"]')
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const target =
+      document.querySelector('[data-slot="bot-decision-card"][data-state="pending"]') ??
+      document.querySelector('[data-slot="bot-inline-decisions"]');
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
   return (

@@ -247,7 +247,8 @@ const fullTools = [
   },
   {
     name: "bot_state",
-    description: "Read or write this bot's Living Cockpit state entries.",
+    description:
+      "Read, set, or delete structured JSON entries for this bot's Living Cockpit dashboard (delivered live to app/index.html via t3bot:state). Use proactively whenever building or updating a dashboard, KPI tracker, or live board.",
     inputSchema: objectSchema(
       {
         action: { type: "string", enum: ["list", "set", "delete"] },
@@ -286,7 +287,8 @@ const fullTools = [
   },
   {
     name: "bot_trigger",
-    description: "List or manage this bot's closed-loop triggers.",
+    description:
+      "List, create, update, or delete this bot's recurring scheduled or webhook loops. Use proactively when the user asks for periodic checks, daily briefings, or automated routines.",
     inputSchema: objectSchema(
       {
         action: { type: "string", enum: ["list", "create", "update", "delete"] },

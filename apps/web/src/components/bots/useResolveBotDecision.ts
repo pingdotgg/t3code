@@ -26,25 +26,23 @@ import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
 import { toastManager } from "../ui/toast";
 import { useTrackBotUsage } from "./useBotPlatform";
 
-export function useResolveBotDecision({
-  environmentId,
-  botId,
-  botName,
-  targetThreadId,
-  decisions,
-}: {
+export interface ResolveBotDecisionTarget {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly botName: string;
   readonly targetThreadId: ThreadId;
   readonly decisions: ReadonlyArray<BotDecision>;
-}) {
+}
+
+export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
   const gt = useGT();
   const m = useMessages();
   const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
-  const threadShell = useQuietThreadShell(scopeThreadRef(environmentId, targetThreadId));
+  const threadShell = useQuietThreadShell(
+    target === null ? null : scopeThreadRef(target.environmentId, target.targetThreadId),
+  );
   const canResolve = useAtomValue(
-    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
+    botPlatformEnvironment.decisionsResolve.permissionAtom(target?.environmentId ?? null),
   );
   const resolveDecision = useAtomCommand(botPlatformEnvironment.decisionsResolve, {
     reportFailure: false,
@@ -55,7 +53,8 @@ export function useResolveBotDecision({
   const trackUsage = useTrackBotUsage();
 
   const resolve = async (input: BotDecisionResolveInput) => {
-    if (!canResolve || busyDecisionId !== null) return false;
+    if (target === null || !canResolve || busyDecisionId !== null) return false;
+    const { environmentId, botId, botName, targetThreadId, decisions } = target;
     setBusyDecisionId(input.decisionId);
     const result = await resolveDecision({ environmentId, input });
     setBusyDecisionId(null);

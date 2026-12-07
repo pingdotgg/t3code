@@ -510,6 +510,22 @@ const HIGH_RISK_SERVICE_TOOL =
 
 const encodeProposedServiceAction = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+const resolveActiveMainThreadId = (
+  sessions: BotSessionServiceModule.BotSessionService["Service"] | undefined,
+  botId: BotId,
+) =>
+  sessions === undefined
+    ? Effect.succeed<ThreadId | undefined>(undefined)
+    : sessions.getMainConversation({ botId }).pipe(
+        Effect.map((conversation) => {
+          const active = conversation.sessions.find(
+            (session) => session.id === conversation.activeSessionId,
+          );
+          return active?.threadId;
+        }),
+        Effect.orElseSucceed((): ThreadId | undefined => undefined),
+      );
+
 /**
  * Server-side execution gate for external `bot_service_call` tools: safe reads run freely, while
  * sensitive reads and mutating/spending calls require policy approval or a one-time approved grant.
@@ -518,6 +534,7 @@ export const makeAuthorizeServiceCall = (
   decisions: BotDecisionServiceModule.BotDecisionService["Service"],
   options?: {
     readonly registry?: BotRegistryServiceModule.BotRegistryService["Service"] | undefined;
+    readonly sessions?: BotSessionServiceModule.BotSessionService["Service"] | undefined;
     readonly events?: BotPlatformEventBus["Service"] | undefined;
   },
 ) =>
@@ -563,8 +580,10 @@ export const makeAuthorizeServiceCall = (
       toolName,
       ...(toolArgs === undefined ? {} : { arguments: toolArgs }),
     });
+    const activeThreadId = yield* resolveActiveMainThreadId(options?.sessions, botId);
     const created = yield* decisions.proposeDecision({
       botId,
+      ...(activeThreadId === undefined ? {} : { threadId: activeThreadId }),
       actionClass: actionClass as never,
       actionKind: "mcp_tool",
       title: `Run ${serviceKey}.${toolName}` as never,
@@ -689,6 +708,7 @@ export const makeBotSystemMcpRuntime = (input: {
     : {
         authorizeServiceCall: makeAuthorizeServiceCall(input.decisions, {
           registry: input.registry,
+          sessions: input.sessions,
           events: input.events,
         }),
         decisionPropose: Effect.fn("decisionPropose")(function* ({
@@ -701,8 +721,10 @@ export const makeBotSystemMcpRuntime = (input: {
           proposedActionJson,
           risk,
         }) {
+          const activeThreadId = yield* resolveActiveMainThreadId(input.sessions, botId);
           const decision = yield* input.decisions!.proposeDecision({
             botId,
+            ...(activeThreadId === undefined ? {} : { threadId: activeThreadId }),
             actionClass: actionClass as never,
             actionKind: (actionKind ?? "custom") as never,
             title: title as never,

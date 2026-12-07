@@ -112,6 +112,13 @@ import {
   BotSessionTimelineHeader,
 } from "../bots/BotSessionDivider";
 // END LILBOT-HOOK
+// BEGIN LILBOT-HOOK: bot-inline-decisions
+import {
+  BotTimelineAnchoredDecisions,
+  BotTimelineUnanchoredDecisions,
+  useBotTimelineDecisions,
+} from "../bots/BotChatInlineDecisions";
+// END LILBOT-HOOK
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -789,6 +796,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  // BEGIN LILBOT-HOOK: bot-inline-decisions
+  const botTimelineDecisions = useBotTimelineDecisions(citationThreadRef, rows);
+  // END LILBOT-HOOK
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1440,11 +1450,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
+          {/* BEGIN LILBOT-HOOK: bot-inline-decisions */}
+          <BotTimelineAnchoredDecisions rowId={item.id} context={botTimelineDecisions} />
+          {/* END LILBOT-HOOK */}
         </div>
       </div>
     </TimelineRowCtx>
   );
-  const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
+  const listExtraData = {
+    identity: listIdentityKey,
+    rowCount: rows.length,
+    sharedState,
+    // BEGIN LILBOT-HOOK: bot-inline-decisions
+    botTimelineDecisions,
+    // END LILBOT-HOOK
+  };
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
@@ -1458,6 +1478,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
           threadId={citationThreadRef.threadId}
         />
       ) : null}
+      {/* END LILBOT-HOOK */}
+      {/* BEGIN LILBOT-HOOK: bot-inline-decisions */}
+      <BotTimelineUnanchoredDecisions context={botTimelineDecisions} />
       {/* END LILBOT-HOOK */}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>

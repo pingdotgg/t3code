@@ -86,10 +86,10 @@ export function useBotList(environmentId: EnvironmentId | null) {
 }
 
 /** Every recent session in the environment, the lookup that tells bot threads apart. */
-export function useBotSessions(environmentId: EnvironmentId) {
+export function useBotSessions(environmentId: EnvironmentId | null) {
   const supported = useBotPlatformSupport(environmentId) === true;
   return useEnvironmentQuery(
-    supported
+    environmentId !== null && supported
       ? botPlatformEnvironment.sessionsList({
           environmentId,
           input: { includeEnded: true, limit: BOT_SESSION_LOOKUP_LIMIT },
@@ -99,9 +99,13 @@ export function useBotSessions(environmentId: EnvironmentId) {
 }
 
 /** The bot and session behind a thread, or null for an ordinary thread or a server without bots. */
-export function useBotSessionForThread(environmentId: EnvironmentId, threadId: ThreadId) {
+export function useBotSessionForThread(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
+) {
   const sessions = useBotSessions(environmentId);
   const bots = useBotList(environmentId);
+  if (environmentId === null || threadId === null) return null;
   const allSessions = sessions.data?.sessions ?? [];
   const matching = allSessions
     .filter((candidate) => candidate.threadId === threadId)
