@@ -60,6 +60,7 @@ describe("attachTimelineViewport", () => {
     await userEvent.keyboard("{Control>}{Shift>} {/Shift}{/Control}");
 
     button.focus();
+    await userEvent.keyboard(" ");
     await userEvent.keyboard("{Shift>} {/Shift}");
 
     expect(navigations).toEqual([
