@@ -27,6 +27,7 @@ import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
+import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as DesktopHost from "./DesktopHost.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
@@ -58,6 +59,7 @@ export const layer = Layer.mergeAll(
   WorkflowsApi.layer,
   OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
   ReadAloud.layer.pipe(Layer.provide(settingsCore)),
+  BrowserProfileReporter.layer.pipe(Layer.provide(settingsCore)),
   DeviceApi.layer,
   LinkedThreadsApi.layer,
   LinkedThreadViews.layer,
