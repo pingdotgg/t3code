@@ -1342,8 +1342,21 @@ export const AppNoDeps = Html.component({
             }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
           }
           case "rightPanel.toggle": {
-            const write = rightPanelToggle($.model, $.reads);
-            return write === null ? $ : $.run(write);
+            const key = rightPanelKey($.model);
+            if (key === null) return $;
+            if (rightPanelOpenIn(panelStoresOf($.reads), key))
+              return $.run(
+                RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, false)),
+              );
+            return $.evolve({
+              ...ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.Focus() }),
+                }),
+              ),
+            }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
           }
           case "preview.toggle": {
             const key = rightPanelKey($.model);

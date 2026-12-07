@@ -375,6 +375,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   HandledDiffReveal: { seq: Schema.Number },
   ActedOnRequest: { seq: Schema.Number },
   /** The active tab had no control to focus yet; it is tried again after a paint. */
+  /** The user opened the panel. */
+  RequestedFocus: {},
   MissedSurfaceFocus: { id: Schema.String, attempt: Schema.Number },
   PaintedAfterMissedFocus: { id: Schema.String, attempt: Schema.Number },
   ReceivedRelations: { relations: ThreadRelations },
@@ -1004,21 +1006,13 @@ const LAUNCHER_ID = "launcher";
 
 /**
  * apps/web focuses a surface's default control when the user opens the panel or a surface.
- * Opening is a user gesture; a panel restored on load or by a thread switch keeps focus put,
- * so `gesture` asks for one. Answers whether there was nothing left to wait for.
+ * Answers whether there was nothing left to wait for.
  */
 export const FocusSurface = Command.make(
   "t3/panel/FocusSurface",
-  { args: { id: Schema.String, gesture: Schema.Boolean } },
-  ({ id, gesture }) =>
+  { args: { id: Schema.String } },
+  ({ id }) =>
     Effect.gen(function* () {
-      if (
-        gesture &&
-        (navigator.userActivation?.isActive !== true ||
-          document.activeElement?.closest("a[href], [data-sidebar-row]"))
-      ) {
-        return true;
-      }
       const refs = yield* Renderer.Refs;
       const panel = yield* refs.lookup(SurfacePanel.at(id));
       // TestHost nodes are not DOM elements.
@@ -1032,8 +1026,8 @@ export const FocusSurface = Command.make(
 // A lazy surface draws its controls after its chunk loads; about two seconds of paints.
 const FOCUS_ATTEMPTS = 60;
 
-const focusSurface = (id: string, attempt = 0, gesture = false) =>
-  FocusSurface.make({ id, gesture }).pipe(
+const focusSurface = (id: string, attempt = 0) =>
+  FocusSurface.make({ id }).pipe(
     Command.map((done) =>
       done || attempt >= FOCUS_ATTEMPTS
         ? Component.noop
@@ -1135,6 +1129,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
+    Focus: () => DiffViewMessage.RequestedFocus(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
     OpenPullRequest: ({ host, repository, number, projectId, detailTab }) =>
       DiffViewMessage.RequestedOpenPullRequest({
@@ -1186,7 +1181,7 @@ export const DiffViewNoDeps = Html.component({
       surface.id === previewId ? surface : keptFile(surface),
     );
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
-    const step = $.set({
+    return $.set({
       surfaces,
       activeId,
       width: storedWidth.readOr(DEFAULT_WIDTH),
@@ -1219,8 +1214,6 @@ export const DiffViewNoDeps = Html.component({
       shiftPressedId: null,
       renaming: null,
     });
-    // The empty panel's launcher takes focus too, so it can be driven by keys.
-    return step.run(focusSurface(activeId === "" ? LAUNCHER_ID : activeId, 0, true));
   },
   update: {
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
@@ -1445,6 +1438,9 @@ export const DiffViewNoDeps = Html.component({
     HandledDiffReveal: ($, { seq }) =>
       $.model.diffReveal?.seq === seq ? $.evolve({ diffReveal: null }) : $,
     ActedOnRequest: ($, { seq }) => $.emit(DiffViewEvents.HandledRequest({ seq })),
+    // The empty panel's launcher takes focus too, so it can be driven by keys.
+    RequestedFocus: ($) =>
+      $.run(focusSurface($.model.activeId === "" ? LAUNCHER_ID : $.model.activeId)),
     MissedSurfaceFocus: ($, { id, attempt }) =>
       id === $.model.activeId
         ? $.run(

@@ -177,6 +177,7 @@ import {
 } from "./app/appState.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { CopyText } from "./panel/clipboard.ts";
+import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -403,6 +404,8 @@ export const NewThreadModel = Schema.Struct({
       targetLabel: Schema.String,
     }),
   ),
+  /** The right panel's pending ask: focus, once the user opens it. */
+  panelRequest: Schema.NullOr(PanelRequest),
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -477,6 +480,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
+  /** The right panel acted on `panelRequest`. */
+  HandledPanelRequest: { seq: Schema.Number },
   /** A pull request's ask from the right panel, for this draft's composer. */
   RequestedAddToComposer: { handoff: PullRequestHandoff },
   RequestedOpenTerminal: {},
@@ -1350,6 +1355,18 @@ const rightPanelWrite = (key: string | null, reads: PanelStoreReads) =>
         ),
       );
 
+/** Toggles the draft's right panel; opening it asks the panel for focus, as App does a thread's. */
+const toggleRightPanel = (
+  $: { readonly model: NewThreadModel; readonly reads: PanelStoreReads },
+  key: string | null,
+) => {
+  const write = rightPanelWrite(key, $.reads);
+  if (write === null || key === null) return null;
+  if (rightPanelOpenIn(panelStoresOf($.reads), key)) return { patch: {}, write };
+  const seq = ($.model.panelRequest?.seq ?? 0) + 1;
+  return { patch: { panelRequest: { seq, ask: PanelAsk.Focus() } }, write };
+};
+
 /** The panel shortcuts a draft handles itself, as App does a thread's. */
 const DRAFT_PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
   "terminal.toggle",
@@ -2215,6 +2232,7 @@ export const NewThreadViewNoDeps = Html.component({
       heldSend: null,
       addToMachine: null,
       fileCopy: null,
+      panelRequest: null,
     });
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
@@ -2721,16 +2739,21 @@ export const NewThreadViewNoDeps = Html.component({
     },
     PressedToggleRightPanel: ($) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
-      const write = rightPanelWrite(draftPanelKeyOf($.model, project), $.reads);
-      return write === null ? $.model : $.run(write);
+      const toggle = toggleRightPanel($, draftPanelKeyOf($.model, project));
+      return toggle === null ? $.model : $.evolve(toggle.patch).run(toggle.write);
     },
     PressedPanelShortcut: ($, { command }) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       const key = draftPanelKeyOf($.model, project);
-      const write =
-        command === "terminal.toggle" ? terminalWrite(key, $.reads) : rightPanelWrite(key, $.reads);
-      return write === null ? $.model : $.run(write);
+      if (command === "terminal.toggle") {
+        const write = terminalWrite(key, $.reads);
+        return write === null ? $.model : $.run(write);
+      }
+      const toggle = toggleRightPanel($, key);
+      return toggle === null ? $.model : $.evolve(toggle.patch).run(toggle.write);
     },
+    HandledPanelRequest: ($, { seq }) =>
+      $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $.model,
     // apps/web's branch context menu: the desktop app's is the OS one.
     RightClickedBranch: ($, { branch, x, y }) =>
       isElectron
@@ -4825,6 +4848,7 @@ export const NewThreadViewNoDeps = Html.component({
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
             besideComposer: true,
+            request: model.panelRequest,
             // A tab closed here reopens on this draft's page.
             ...(model.draftId === null
               ? {}
@@ -4849,6 +4873,8 @@ export const NewThreadViewNoDeps = Html.component({
                 return NewThreadMessage.PressedToggleDetails();
               case "RequestedAddToComposer":
                 return NewThreadMessage.RequestedAddToComposer(event);
+              case "HandledRequest":
+                return NewThreadMessage.HandledPanelRequest({ seq: event.seq });
               default:
                 return undefined;
             }

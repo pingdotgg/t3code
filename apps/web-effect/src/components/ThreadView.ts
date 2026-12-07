@@ -2890,7 +2890,10 @@ const ThreadViewBase = Html.component({
         $.evolve({ isRenamingTitle: false }).run(
           HtmlCommand.focus(TitleButton, () => Component.noop, { preventScroll: true }),
         ),
-      PressedToggleDiffPanel: ($) => $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      PressedToggleDiffPanel: ($) =>
+        $.props.diffPanelOpen
+          ? $.emit(ThreadViewEvents.RequestedToggleDiffPanel())
+          : askPanel($, PanelAsk.Focus(), false),
       RequestedFloatPreview: ($, { tabId }) =>
         $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),

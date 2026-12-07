@@ -5,13 +5,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import {
-  DiffViewEvents,
-  DiffViewNoDeps,
-  FocusSurface,
-  TrapSheetFocus,
-  trappedFocusTarget,
-} from "./DiffView.ts";
+import { DiffViewEvents, DiffViewNoDeps, TrapSheetFocus, trappedFocusTarget } from "./DiffView.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
 
 const props = {
@@ -83,7 +77,6 @@ describe("DiffView sheet", () => {
       const s = yield* HtmlScene.make(DiffViewNoDeps, props);
       s.keepPending("config")
         .keepPending("diffContext")
-        .resolve(FocusSurface, true)
         .expectMount(resizeDrag)
         .expect(Locator.attr("aria-label", "Toggle thread details panel"))
         .toBeAbsent();

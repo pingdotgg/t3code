@@ -28,27 +28,23 @@ const pendingOf = (s: {
   };
 }) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
 
-it("opening a surface focuses its tab's default control once the tab has drawn it", () => {
+it("focuses the panel only when the user opens it, not when it mounts restored", () => {
   const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
-  // An empty panel focuses its launcher only after a user gesture opened it.
-  assert.deepInclude(pendingOf(s), {
-    name: "t3/panel/FocusSurface",
-    args: { id: "launcher", gesture: true },
-  });
+  // A panel restored on load or by a thread switch leaves focus in the composer.
+  assert.notDeepInclude(
+    pendingOf(s).map(({ name }) => name),
+    "t3/panel/FocusSurface",
+  );
+  s.send(DiffViewMessage.RequestedFocus());
+  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "launcher" } });
   s.resolve(FocusSurface, true).send(DiffViewMessage.PickedAddSurface({ kind: "files" }));
-  assert.deepInclude(pendingOf(s), {
-    name: "t3/panel/FocusSurface",
-    args: { id: "files", gesture: false },
-  });
+  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "files" } });
   s.resolve(PersistStoredValue, Component.noop)
     // The tab's lazy body has not drawn yet: the focus waits for a paint and tries again.
     .resolve(FocusSurface, false)
     .expectExact(HtmlCommand.WaitForPaint)
     .resolve(HtmlCommand.WaitForPaint, undefined);
-  assert.deepInclude(pendingOf(s), {
-    name: "t3/panel/FocusSurface",
-    args: { id: "files", gesture: false },
-  });
+  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "files" } });
   s.resolve(FocusSurface, true).expectNone();
 });
 
@@ -66,7 +62,6 @@ it("a new browser tab whose session arrived first is drawn once", () => {
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.PickedAddSurface({ kind: "browser" }));
   s.resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
@@ -82,7 +77,6 @@ it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.ReceivedDiffToggle({ show: true }));
   assert.strictEqual(s.current.model.activeId, "diff");
   s.resolve(PersistStoredValue, Component.noop)
@@ -100,7 +94,6 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.MarkedLinkOpen({ token: "t:1" }))
     .send(DiffViewMessage.ReceivedCommitLink({ sha, token: "t:1" }));
   assert.strictEqual(s.current.model.activeId, "diff");
@@ -130,7 +123,6 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true);
@@ -178,7 +170,6 @@ it("a linked thread's tab closes once this device connects there, and the thread
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
@@ -204,7 +195,6 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
     Story.start(DiffViewNoDeps, props)
       .keepPending("config")
       .keepPending("diffContext")
-      .resolve(FocusSurface, true)
       .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
       .resolve(PersistStoredValue, Component.noop)
       .resolve(FocusSurface, true);
@@ -234,7 +224,6 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
@@ -258,10 +247,7 @@ const linkedTabId = (target: { readonly environmentId: string; readonly threadId
   "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");
 
 it("a file browsed to replaces the last one's preview tab until that tab is kept", () => {
-  const s = Story.start(DiffViewNoDeps, props)
-    .keepPending("config")
-    .keepPending("diffContext")
-    .resolve(FocusSurface, true);
+  const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
   const tabs = () =>
     s.current.model.surfaces.map((surface) =>
       surface.kind === "file" ? `${surface.path}${surface.tabMode === "preview" ? "*" : ""}` : "",
@@ -314,7 +300,6 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(
       DiffViewMessage.ListedPreviews({
         sessions: [session("other"), session("opener"), session("popup", "opener")],
@@ -343,7 +328,6 @@ it("a pull request opened on Guide keeps the tab it was left on, as apps/web's d
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
     .keepPending("diffContext")
-    .resolve(FocusSurface, true)
     .send(
       DiffViewMessage.RequestedOpenPullRequest({
         host: "github.com",

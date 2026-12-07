@@ -65,6 +65,11 @@ export const PanelAsk = UiSchema.TaggedEnum({
   ToggleDiff: { show: Schema.Boolean },
   /** apps/web's preview.find: Find on page in the preview tab in front. */
   FindInPreview: {},
+  /**
+   * The user opened the panel: focus its tab in front, or the launcher. A panel restored on load
+   * or by a thread switch is not asked, so focus stays put, as apps/web's userActionRevision.
+   */
+  Focus: {},
   /** A preview tab the thread opened or found, such as a file shown in the browser, in front. */
   ShowPreviewTab: { tabId: Schema.String },
   /** A link opened in the in-app browser (e.g. from the terminal): front its preview tab. */
