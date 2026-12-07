@@ -12679,6 +12679,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modellen är inte tillgänglig",
+  "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Hantera dolda modeller",
   "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
@@ -12686,11 +12688,13 @@
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
   "cd31d4062208981f": "Alla leverantörer",
   "fd0e3dabf28f6c06": "Trådinställningar",
-  "172840d0f1bef435": "Stäng trådinställningar",
+  "92482884b20a2264": "Avbryt trådinställningar",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Endast favoriter",
   "c1899370994a56c8": "Leverantör",
   "3810eda57e4cf9bb": "Visa äldre modeller",
+  "6981a79a41fb2188": "Spara",
+  "58ca2fa0558f5710": "Klar",
   "44e006e05711cd76": "Alternativ",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
