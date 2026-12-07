@@ -244,5 +244,5 @@ it("saves a video to the library instead of only offering the share sheet", asyn
   await disposed.promise;
 
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
-  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
+  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/S3 Code", 0);
 });

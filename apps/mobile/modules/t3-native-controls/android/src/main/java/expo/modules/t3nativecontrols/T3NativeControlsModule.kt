@@ -135,7 +135,7 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
     put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
     put(
       MediaStore.MediaColumns.RELATIVE_PATH,
-      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/S3 Code"
     )
     put(MediaStore.MediaColumns.IS_PENDING, 1)
   }
