@@ -27,6 +27,7 @@ import {
 } from "../ui/dialog";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { kanbanImagesToComposerAttachments } from "./kanbanImages";
+import { KANBAN_CARD_KIND_PROMPTS } from "./kanbanCardTemplates";
 import { kanbanProjectKey, type KanbanManualCard, useKanbanStore } from "./kanbanStore";
 
 /**
@@ -44,7 +45,13 @@ export function startKanbanCardThread(
   },
 ): Promise<boolean> {
   const { card, project } = input;
-  const prompt = [card.title, card.notes.trim()].filter(Boolean).join("\n\n");
+  const prompt = [
+    card.kind === null ? "" : KANBAN_CARD_KIND_PROMPTS[card.kind],
+    card.title,
+    card.notes.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   return handleNewThread(scopeProjectRef(project.environmentId, project.id), {
     prompt,
     envMode: "worktree",

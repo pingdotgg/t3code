@@ -99,6 +99,7 @@ describe("buildKanbanBoard", () => {
     images: [],
     createdAt: "2026-12-06T08:00:00.000Z",
     threadKey: null,
+    kind: null,
     trelloUrl: null,
     mergeRequestUrl: null,
   };

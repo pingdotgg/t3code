@@ -7,6 +7,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 import { isKanbanColumnId, type KanbanColumnId } from "./kanbanBoard.logic";
+import { isKanbanCardKind, type KanbanCardKind } from "./kanbanCardTemplates";
 
 /**
  * NoeHarness kanban: cards written by hand (such as a Trello card copied over) and what was
@@ -30,6 +31,8 @@ export interface KanbanManualCard {
   readonly threadKey: string | null;
   readonly trelloUrl: string | null;
   readonly mergeRequestUrl: string | null;
+  /** Set when the card came from a template; it shapes the prompt of the thread it starts. */
+  readonly kind: KanbanCardKind | null;
 }
 
 export interface KanbanCardOverride {
@@ -54,6 +57,7 @@ export interface KanbanCardContent {
   readonly images: ReadonlyArray<KanbanCardImage>;
   readonly trelloUrl: string | null;
   readonly mergeRequestUrl: string | null;
+  readonly kind?: KanbanCardKind | null;
 }
 
 /** The trimmed link when it is an http(s) URL, null when empty, undefined when invalid. */
@@ -182,6 +186,7 @@ function decodeManualCard(value: unknown): KanbanManualCard | null {
     threadKey: card.threadKey,
     trelloUrl: decodeCardUrl(card.trelloUrl),
     mergeRequestUrl: decodeCardUrl(card.mergeRequestUrl),
+    kind: isKanbanCardKind(card.kind) ? card.kind : null,
   };
 }
 
@@ -301,7 +306,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         const id = randomUUID();
         const createdAt = new Date().toISOString();
         set((state) => ({
-          cards: [...state.cards, { id, ...content, createdAt, threadKey: null }],
+          cards: [...state.cards, { id, kind: null, ...content, createdAt, threadKey: null }],
           overrides:
             column === undefined || column === "backlog"
               ? state.overrides

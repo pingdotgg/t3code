@@ -4,7 +4,15 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ArchiveIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore, type DragEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -16,6 +24,7 @@ import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -40,6 +49,7 @@ import { KanbanHistoryControls } from "./KanbanHistoryControls";
 import { compressKanbanImage, imageFilesOf } from "./kanbanImages";
 import { KanbanReviewCard } from "./KanbanReviewCard";
 import { type KanbanReviewEntry, useKanbanReviewRequests } from "./kanbanReviewRequests";
+import { KANBAN_CARD_KINDS, type KanbanCardKind } from "./kanbanCardTemplates";
 import { StartThreadButton } from "./KanbanStartThread";
 import {
   type KanbanCardImage,
@@ -113,7 +123,10 @@ export function KanbanPage() {
   const labels = useColumnLabels();
   const [dropTarget, setDropTarget] = useState<KanbanColumnId | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [composingIn, setComposingIn] = useState<KanbanColumnId | null>(null);
+  const [composing, setComposing] = useState<{
+    readonly column: KanbanColumnId;
+    readonly kind: KanbanCardKind | null;
+  } | null>(null);
 
   const onDrop = (column: KanbanColumnId) => (event: DragEvent) => {
     event.preventDefault();
@@ -144,16 +157,16 @@ export function KanbanPage() {
             </T>
           )}
         </Button>
-        <Button
-          size="sm"
-          onClick={() => {
+        <NewCardMenu
+          trigger={<Button size="sm" />}
+          onPick={(kind) => {
             setShowArchived(false);
-            setComposingIn("backlog");
+            setComposing({ column: "backlog", kind });
           }}
         >
           <PlusIcon />
           <T>New card</T>
-        </Button>
+        </NewCardMenu>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">
         {showArchived ? (
@@ -186,18 +199,27 @@ export function KanbanPage() {
                   />
                   <span className="flex-1 text-foreground">{labels[column]}</span>
                   <span>{board.columns[column].length}</span>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Add a card to ${{ column: labels[column] }}`}
-                    onClick={() => setComposingIn(column)}
+                  <NewCardMenu
+                    trigger={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt`Add a card to ${{ column: labels[column] }}`}
+                      />
+                    }
+                    onPick={(kind) => setComposing({ column, kind })}
                   >
                     <PlusIcon />
-                  </Button>
+                  </NewCardMenu>
                 </header>
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]">
-                  {composingIn === column ? (
-                    <CardEditor column={column} onDone={() => setComposingIn(null)} />
+                  {composing?.column === column ? (
+                    <CardEditor
+                      key={composing.kind ?? "blank"}
+                      column={column}
+                      kind={composing.kind}
+                      onDone={() => setComposing(null)}
+                    />
                   ) : null}
                   {board.columns[column].map((card) =>
                     card.review !== null ? (
@@ -225,16 +247,79 @@ export function KanbanPage() {
   );
 }
 
+/** Blank, or a template whose title and description the editor starts from. */
+function NewCardMenu(props: {
+  readonly trigger: ReactElement;
+  readonly onPick: (kind: KanbanCardKind | null) => void;
+  readonly children: ReactNode;
+}) {
+  const labels = useCardKindLabels();
+  return (
+    <Menu>
+      <MenuTrigger render={props.trigger}>{props.children}</MenuTrigger>
+      <MenuPopup align="end">
+        <MenuItem onClick={() => props.onPick(null)}>
+          <T>Blank card</T>
+        </MenuItem>
+        {KANBAN_CARD_KINDS.map((kind) => (
+          <MenuItem key={kind} onClick={() => props.onPick(kind)}>
+            {labels[kind]}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function useCardKindLabels(): Record<KanbanCardKind, string> {
+  const gt = useGT();
+  return { bug: gt`Bug`, feature: gt`Feature`, review: gt`Review` };
+}
+
+function useCardKindStart(): Record<KanbanCardKind, { title: string; notes: string }> {
+  const gt = useGT();
+  return {
+    bug: {
+      title: gt`Bug: `,
+      notes: gt`## Steps to reproduce
+1. 
+
+## Expected
+
+## Actual
+`,
+    },
+    feature: {
+      title: gt`Feature: `,
+      notes: gt`## Goal
+
+## Acceptance criteria
+- 
+`,
+    },
+    review: {
+      title: gt`Review: `,
+      notes: gt`## Merge request
+
+## What to look at
+`,
+    },
+  };
+}
+
 function CardEditor(props: {
   readonly card?: KanbanManualCard;
   readonly column?: KanbanColumnId;
+  readonly kind?: KanbanCardKind | null;
   readonly onDone: () => void;
 }) {
   const gt = useGT();
+  const kindStart = useCardKindStart();
+  const start = props.kind ? kindStart[props.kind] : null;
   const addCard = useKanbanStore((state) => state.addCard);
   const updateCard = useKanbanStore((state) => state.updateCard);
-  const [title, setTitle] = useState(props.card?.title ?? "");
-  const [notes, setNotes] = useState(props.card?.notes ?? "");
+  const [title, setTitle] = useState(props.card?.title ?? start?.title ?? "");
+  const [notes, setNotes] = useState(props.card?.notes ?? start?.notes ?? "");
   const [images, setImages] = useState<ReadonlyArray<KanbanCardImage>>(props.card?.images ?? []);
   const [pendingImages, setPendingImages] = useState(0);
   const [trelloUrl, setTrelloUrl] = useState(props.card?.trelloUrl ?? "");
@@ -256,7 +341,7 @@ function CardEditor(props: {
       mergeRequestUrl: parsedMergeRequestUrl,
     };
     if (props.card) updateCard(props.card.id, content);
-    else addCard(content, props.column);
+    else addCard({ ...content, kind: props.kind ?? null }, props.column);
     props.onDone();
   };
   const attach = (files: ReadonlyArray<File>) => {
