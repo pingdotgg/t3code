@@ -389,6 +389,13 @@ function buildWholeWordRegex(searchQuery: string): string {
   return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
 }
 
+// git's PCRE has lookaround, so a regex hit's edges are checked as `isWholeWordRange` takes them
+// without taking in the characters next to it, and substring hits do not use up `-m` on a file.
+const PCRE_WORD = String.raw`[\p{L}\p{M}\p{N}_]`;
+function buildWholeWordPcre(query: string): string {
+  return `(?:(?<!${PCRE_WORD})|(?!${PCRE_WORD}))(?:${query})(?:(?!${PCRE_WORD})|(?<!${PCRE_WORD}))`;
+}
+
 // fff cuts `lineContent` at this many bytes, at a character boundary, and reports no ranges past it.
 const FFF_LINE_PREVIEW_BYTES = 512;
 
@@ -1204,8 +1211,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       wholeWord: input.wholeWord && !input.useRegex && BARE_WORD.test(input.query),
     };
     let regexMode = input.useRegex;
+    const pattern =
+      input.useRegex && input.wholeWord ? buildWholeWordPcre(input.query) : input.query;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode });
+    let result = yield* runGitGrep(pattern, { ...options, regexMode });
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
@@ -1220,7 +1229,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     let rangesTruncated = false;
     if (regexMode) {
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
-      const ranges = yield* runGitGrep(input.query, { ...options, regexMode, onlyMatching: true });
+      const ranges = yield* runGitGrep(pattern, { ...options, regexMode, onlyMatching: true });
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();
       rangesTruncated = ranges.value.stdoutTruncated;

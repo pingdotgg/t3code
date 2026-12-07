@@ -300,6 +300,21 @@ it.live("answers content searches with git grep while a slow content index build
       [5, 511, [{ start: 0, end: 5 }]],
     ]);
 
+    // Substring hits must not use up a file's raw lines before its whole-word regex hits.
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src/names.ts"),
+      `${"getUserName\n".repeat(110)}getUser\n`,
+    );
+    expect(
+      (yield* search({
+        query: "get[U]ser",
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: true,
+      })).matches.map((match) => [match.path, match.lineNumber, match.matchRanges]),
+    ).toEqual([["src/names.ts", 111, [{ start: 0, end: 7 }]]]);
+    yield* fileSystem.remove(path.join(cwd, "src/names.ts"));
+
     // Windows cannot name a file with a newline.
     if (HostProcess.Platform.defaultValue() !== "win32") {
       const newlinePath = "src/one\ntwo.txt";
