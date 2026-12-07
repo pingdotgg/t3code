@@ -34,6 +34,7 @@ import { attachComposerContextClipboard } from "../lib/composerContextClipboard"
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
+import { handleObsidianMarkdownLink } from "../lib/openExternalUrl";
 import type { HighlightScheme } from "../lib/highlights";
 import {
   ENRICHED_INLINE_FILE_LINK_REGEX,
@@ -322,6 +323,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   } | null>(null);
   const { fileContextMenu, onFileContextMenuAction } = props;
   const onLinkPress = (url: string) => {
+    if (handleObsidianMarkdownLink(url)) return;
     const model = enrichedModelReference(url, props.models);
     if (model) {
       Dialog.alert(model.label, enrichedModelDetails(model));

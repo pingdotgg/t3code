@@ -111,17 +111,15 @@ describe("ElectronShell", () => {
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);
       const electronShell = yield* ElectronShell.ElectronShell;
-      assert.equal(
-        yield* electronShell.openExternal("obsidian://open?vault=Example&file=notes%2FExample.md"),
-        true,
-      );
+      const href = "obsidian://open?vault=Example&file=notes%2FExample.md";
+      assert.equal(yield* electronShell.openExternal(href), true);
       assert.equal(
         yield* electronShell.openExternal(
           "obsidian://adv-uri?vault=Example&filepath=Example&data=overwrite&mode=overwrite",
         ),
         false,
       );
-      assert.equal(openExternalMock.mock.calls.length, 1);
+      assert.deepEqual(openExternalMock.mock.calls, [[href]]);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
