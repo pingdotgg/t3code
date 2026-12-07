@@ -18,6 +18,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { mergePullRequestLists } from "@t3tools/client-runtime/pull-request-list-merge";
+
 import { restorePullRequestListAnswers } from "../../services/pullRequestListCache.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { PullRequestRefArgs, pullRequestRefKey, toPullRequestRef } from "./pullRequestRef.ts";
@@ -145,50 +147,39 @@ export const restoredList = (
 ): RestoredList | null => {
   if (args.query.length > 0) return null;
   const { environmentId: _environmentId, cursors: _cursors, ...input } = listInput(args, null);
-  const answers = restorePullRequestListAnswers(input, environmentIds);
-  if (answers.length === 0) return null;
-  const seen = new Set<string>();
-  const hosts = new Set<string>();
-  const entries = answers.flatMap(([environmentId, answer]) =>
-    answer.entries.flatMap((entry) => {
+  // apps/web's restorePullRequestList: merged as live answers are, and answers kept before the
+  // projects were reassigned between machines can overlap.
+  const restore = (involvement: PullRequestInvolvement) => {
+    const answers = restorePullRequestListAnswers({ ...input, involvement }, environmentIds);
+    const merged = mergePullRequestLists(answers);
+    if (merged === null) return null;
+    const seen = new Set<string>();
+    const entries = merged.entries.filter((entry) => {
       const key = `${entry.host}:${entry.repository}#${entry.number}`;
-      if (seen.has(key)) return [];
+      if (seen.has(key)) return false;
       seen.add(key);
-      return [{ ...entry, environmentId }];
-    }),
-  );
-  const partition = (involvement: PullRequestInvolvement) => {
-    const kept = restorePullRequestListAnswers({ ...input, involvement }, environmentIds);
-    return kept.length === 0
-      ? null
-      : kept.flatMap(([environmentId, answer]) =>
-          answer.entries.map((entry) => ({ ...entry, environmentId })),
-        );
+      return true;
+    });
+    return { answers, merged, entries };
   };
-  const authored = partition("authored");
-  const reviewing = partition("reviewing");
+  const main = restore(input.involvement ?? args.involvement);
+  if (main === null) return null;
+  const authored = restore("authored");
+  const reviewing = restore("reviewing");
   return {
     page: {
       query: "",
-      entries,
-      viewers: Object.assign({}, ...answers.toReversed().map(([, answer]) => answer.viewers)),
-      providers: answers
-        .flatMap(([, answer]) => answer.providers)
-        .filter((provider) => !hosts.has(provider.host) && hosts.add(provider.host)),
-      refinedProjects: answers.flatMap(([environmentId, answer]) =>
-        answer.providers.flatMap((provider) =>
-          (provider.projectIds ?? []).map((id) =>
-            SourceControlApi.projectRefKey(environmentId, id),
-          ),
-        ),
-      ),
+      entries: main.entries,
+      viewers: Object.assign({}, ...main.answers.toReversed().map(([, answer]) => answer.viewers)),
+      providers: main.merged.providers,
+      refinedProjects: [...main.merged.refinedProjectKeys],
       errors: [],
       nextCursors: {},
-      truncated: answers.some(([, answer]) => answer.truncated),
+      truncated: main.merged.truncated,
     },
     partitions:
       args.involvement === "all" && authored !== null && reviewing !== null
-        ? { authored, reviewing }
+        ? { authored: authored.entries, reviewing: reviewing.entries }
         : null,
   };
 };

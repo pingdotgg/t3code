@@ -255,11 +255,13 @@ export class SourceControlApi extends Context.Service<
   SourceControlApi,
   {
     readonly listPullRequests: Op<ListInput<PullRequestListInput>, PullRequestListAnswer>;
-    /** The machines a list with this input reads now, in the order their answers merge. */
-    readonly listEnvironmentIds: (input: {
-      readonly environmentId?: EnvironmentId | undefined;
-      readonly cursors?: EnvironmentCursors | undefined;
-    }) => Effect.Effect<ReadonlyArray<EnvironmentId>>;
+    /**
+     * The machines a list with this input reads now, in the order their answers merge: each
+     * project's one machine, as apps/web assigns them.
+     */
+    readonly listEnvironmentIds: (
+      input: ListInput<PullRequestListInput>,
+    ) => Effect.Effect<ReadonlyArray<EnvironmentId>>;
     readonly pullRequestListStats: Op<
       { readonly refs: ReadonlyArray<InEnvironment<PullRequestRef>> },
       PullRequestStatsAnswer

@@ -80,15 +80,23 @@ describe("apps/web's pull request list snapshots", () => {
     }).pipe(Effect.scoped, Effect.provide(SourceControlApiFixtures.layerMemory)),
   );
 
-  it.effect("a cold load shows only the machines the list reads now, in their order", () =>
+  it.effect("a cold load shows only the machines the list reads now, merged as apps/web's", () =>
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
       const listed = yield* api.listPullRequests({ state: "open", involvement: "all" });
       const entries = listed.entries.map(({ environmentId: _environmentId, ...entry }) => entry);
-      const answer = (rows: typeof entries) => ({
+      const provider = (projectCount: number) => ({
+        host: "github.com",
+        kind: "github",
+        searchesOnHost: true,
+        projectCount,
+        configured: true,
+        detail: null,
+      });
+      const answer = (rows: typeof entries, projectCount = 1) => ({
         entries: rows,
         viewers: {},
-        providers: [],
+        providers: [provider(projectCount)],
         errors: [],
         nextCursors: {},
         truncated: false,
@@ -102,7 +110,7 @@ describe("apps/web's pull request list snapshots", () => {
           JSON.stringify({
             gone: answer(entries),
             box: answer(entries.slice(0, 1)),
-            laptop: answer(entries.slice(1, 2)),
+            laptop: answer(entries.slice(1, 2), 2),
           }),
         ],
         [scopeOf("authored"), JSON.stringify({ gone: answer(entries.slice(0, 1)) })],
@@ -110,12 +118,18 @@ describe("apps/web's pull request list snapshots", () => {
       ]);
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
       const restored = restoredList(args, machines("laptop", "box"));
+      // apps/web's mergePullRequestLists: newest first, whichever machine answered first.
       assert.deepStrictEqual(
         restored?.page?.entries.map((entry) => [entry.environmentId, entry.number]),
         [
-          ["laptop", entries[1]?.number],
           ["box", entries[0]?.number],
+          ["laptop", entries[1]?.number],
         ],
+      );
+      // A host's providers add up across the machines that read it.
+      assert.deepStrictEqual(
+        restored?.page?.providers.map((entry) => [entry.host, entry.projectCount]),
+        [["github.com", 3]],
       );
       // Only the machine no longer read kept partitions, so none show.
       assert.isNull(restored?.partitions);
