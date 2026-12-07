@@ -203,6 +203,31 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      // memory.max caps only the server; agents use the host's memory beside it.
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps host values when the cgroup has no limits", () =>
     Effect.gen(function* () {
       setup(0.25);

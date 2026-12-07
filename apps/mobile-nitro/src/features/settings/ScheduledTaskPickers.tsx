@@ -260,7 +260,7 @@ export function ScheduledTaskBranchScreen() {
                       fontSize={16}
                       color={theme.foreground}
                       numberOfLines={1}
-                      iosRenderer="core-text"
+                      iosRenderer="label"
                       ellipsizeMode="tail"
                     >
                       {branch.name}
@@ -270,7 +270,7 @@ export function ScheduledTaskBranchScreen() {
                         fontSize={12}
                         color={theme.secondary}
                         numberOfLines={1}
-                        iosRenderer="core-text"
+                        iosRenderer="label"
                       >
                         {subtitle}
                       </Text>

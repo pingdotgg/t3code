@@ -104,7 +104,7 @@ function PickerRow(props: {
           fontWeight="bold"
           color={theme.foreground}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
         >
           {props.title}
         </Text>
@@ -112,7 +112,7 @@ function PickerRow(props: {
           fontSize={12}
           color={theme.muted}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           ellipsizeMode="tail"
         >
           {middleEllipsis(props.subtitle)}
