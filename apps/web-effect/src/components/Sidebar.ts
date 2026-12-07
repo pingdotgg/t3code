@@ -343,6 +343,41 @@ const mainAppPages = Stream.unwrap(
   Stream.map((url) => SidebarMessage.VisitedMainAppPage({ url })),
 );
 
+/** A dropped file's navigation, which carries the drop's marker in its hash. */
+export class NavigateForFileDrop extends Command.Service<NavigateForFileDrop>()(
+  "sidebar/NavigateForFileDrop",
+  { args: { href: Schema.String, replace: Schema.Boolean }, success: Router.Outcome },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ href, replace }) =>
+          router.navigate(href, { replace }),
+    ),
+  );
+}
+
+/**
+ * apps/web's wait for a file drop's own history entry: the first navigation after the drop is
+ * either it (its marker in the hash), or another one, which cancels the drop.
+ */
+export const heldFileDropOutcome = (id: string) =>
+  Stream.unwrap(
+    Effect.map(Router.Router, (router) => {
+      const start = router.location().seq;
+      return router.changes.pipe(
+        Stream.filter((location) => location.hash === `#${id}` || location.seq !== start),
+        Stream.take(1),
+        Stream.map((location) =>
+          location.hash === `#${id}`
+            ? SidebarMessage.ArrivedForFileDrop({ id })
+            : SidebarMessage.LeftHeldFileDrop({ id }),
+        ),
+      );
+    }),
+  );
+
 /** apps/web's footer Back: the last main-app page, or home. */
 export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar/ReturnToMainApp", {
   args: { url: Schema.String },
@@ -1118,18 +1153,35 @@ export const SidebarNoDeps = SidebarDef.make({
         ? $.model
         : sameThreadRef($.props.selectedThread, thread)
           ? $.combine(attachDroppedFiles(thread, files))
-          : // As apps/web: the files go to the composer only once the thread opens, so a drop whose
-            // navigation an unsaved-changes prompt stopped stays cancelled.
-            $.run(
-              Router.push(AppRoute, threadRoute(thread)).pipe(
-                Command.map((outcome) =>
-                  outcome === "navigated"
-                    ? SidebarMessage.ArrivedForFileDrop({ thread, files })
-                    : Component.noop,
-                ),
-              ),
-            ),
-    ArrivedForFileDrop: ($, { thread, files }) => $.combine(attachDroppedFiles(thread, files)),
+          : // As apps/web: the files go to the composer only once this drop's own navigation
+            // commits, so one an unsaved-changes prompt stops waits for Leave, and Stay cancels it.
+            (() => {
+              const count = ($.model.fileDrops ?? 0) + 1;
+              const id = `sidebar-file-drop-${count}`;
+              return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
+                NavigateForFileDrop.make({
+                  href: `${AppRoute.print(threadRoute(thread))}#${id}`,
+                  replace: false,
+                }).pipe(Command.asNoop),
+              );
+            })(),
+    ArrivedForFileDrop: ($, { id }) => {
+      const held = $.model.heldFileDrop;
+      if (held === undefined || held.id !== id) return $.model;
+      return $.combine(
+        ($) =>
+          $.evolve({ heldFileDrop: undefined }).run(
+            // The marker has done its job; the thread's address goes back to its own.
+            NavigateForFileDrop.make({
+              href: AppRoute.print(threadRoute(held.thread)),
+              replace: true,
+            }).pipe(Command.asNoop),
+          ),
+        attachDroppedFiles(held.thread, held.files),
+      );
+    },
+    LeftHeldFileDrop: ($, { id }) =>
+      $.model.heldFileDrop?.id === id ? $.evolve({ heldFileDrop: undefined }) : $.model,
     SucceededAttachFiles: ($, { thread }) =>
       $.evolve({ attaching: (refs) => refs.filter((ref) => !sameThreadRef(ref, thread)) }).emit(
         SidebarEvents.SelectedThread({ thread }),
@@ -1237,7 +1289,10 @@ export const SidebarNoDeps = SidebarDef.make({
       !(model.messageOrder?.query === searched && model.messageOrder.locked) &&
       answered(search) !== null &&
       messageSearchWaiting(search);
+    const heldFileDrop = model.heldFileDrop;
     return [
+      heldFileDrop !== undefined &&
+        Subscription.make("held-file-drop", heldFileDrop.id, heldFileDropOutcome),
       settling &&
         Subscription.make("messageOrderSettle", searched, (query) =>
           Stream.fromEffect(
@@ -2153,5 +2208,6 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),
+  Component.provide(NavigateForFileDrop.layer),
   Component.provide(OpenDroppedFolders.layer),
 );

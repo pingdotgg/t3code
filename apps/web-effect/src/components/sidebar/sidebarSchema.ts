@@ -281,6 +281,19 @@ export const SidebarModel = Schema.Struct({
   snoozeMenuThread: Schema.NullOr(ScopedThreadRef),
   /** Threads with files on their way into the composer draft. */
   attaching: Schema.Array(ScopedThreadRef),
+  /**
+   * Files dropped on another thread's row, waiting for the drop's own navigation to commit, as
+   * apps/web's history-state marker: an unsaved-changes prompt may stop it, then let it through.
+   */
+  heldFileDrop: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      thread: ScopedThreadRef,
+      files: Schema.Array(Schema.instanceOf(File)),
+    }),
+  ),
+  /** Numbers each drop's navigation, so only that navigation hands its files over. */
+  fileDrops: Schema.optional(Schema.Number),
   /** A file drag is over the thread list, which adds dropped folders as projects. */
   folderDropActive: Schema.optional(Schema.Boolean),
   guestShare: Schema.NullOr(
@@ -466,7 +479,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
   DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
-  ArrivedForFileDrop: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  /** The drop's own navigation committed, perhaps after an unsaved-changes prompt let it through. */
+  ArrivedForFileDrop: { id: Schema.String },
+  /** Another navigation came first, so the held drop is cancelled. */
+  LeftHeldFileDrop: { id: Schema.String },
   EnteredFolderDropZone: {},
   LeftFolderDropZone: {},
   DroppedOnThreadList: { files: Schema.Array(Schema.instanceOf(File)) },
