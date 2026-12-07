@@ -611,6 +611,19 @@ export const make = Effect.gen(function* () {
     nameOption: "--repository" | "--name",
     operation: typeof AzureDevOpsRepositoryDecodeOperation.Type,
   ) {
+    const scope = scopeFromRemoteUrl(input.repository.trim());
+    if (scope) {
+      // scopeFromRemoteUrl rejects values starting with `@`, so none of these reads a file.
+      return {
+        args: [
+          `${nameOption}=${scope.repository}`,
+          `--project=${scope.project}`,
+          "--organization",
+          scope.organization,
+        ],
+        stdin: undefined,
+      };
+    }
     const repository = parseRepositorySpecifier(input.repository);
     const name = textOption(nameOption, repository.name);
     if (repository.project === null) return { args: [name.arg], stdin: name.stdin };

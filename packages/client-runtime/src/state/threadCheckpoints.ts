@@ -9,7 +9,31 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { deriveTurnRepositoryChanges, type TurnRepositoryChanges } from "./threadRepositories.ts";
+import {
+  repositoryCheckpointScopeIds,
+  deriveTurnRepositoryChanges,
+  type TurnRepositoryChanges,
+} from "./threadRepositories.ts";
+
+export function findRevertCheckpoint(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | null
+    | undefined,
+  turnCount: number | undefined,
+) {
+  if (projection == null || turnCount === undefined) return undefined;
+  const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
+  return projection.checkpoints.findLast(
+    (checkpoint) =>
+      !repositories.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (checkpoint.appRunOrdinal === turnCount ||
+        (checkpoint.appRunOrdinal === null &&
+          checkpoint.ordinalWithinScope === turnCount &&
+          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;
