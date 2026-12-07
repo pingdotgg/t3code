@@ -926,10 +926,12 @@ function buildTreeRows(
 }
 
 /** apps/web's formatCompactDiffCount: 156376 reads "156k". */
-const compactCount = (value: number): string => {
+export const compactCount = (value: number): string => {
   const scaled = (divisor: number, suffix: string) => {
     const n = value / divisor;
-    return `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}${suffix}`;
+    // Rounded from the integer count, so an exact half-step such as 1250 rounds up.
+    const tenths = Math.round(value / (divisor / 10)) / 10;
+    return `${n < 10 ? tenths : Math.round(n)}${suffix}`;
   };
   if (value < 1000) return String(value);
   if (value < 999_500) return scaled(1000, "k");
