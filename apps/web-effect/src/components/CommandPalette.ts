@@ -2131,6 +2131,8 @@ function PaletteRow(
             onPress: CommandPaletteMessage.PressedPinItem({ paletteItemId: item.id }),
           })
             .attr("tabindex", "-1")
+            // apps/web's pin buttons take no focus from a press, which would leave the menu.
+            .on("mousedown", () => undefined, { preventDefault: "always" })
             .attr("aria-label", pinLabel)
             .attr(
               "title",

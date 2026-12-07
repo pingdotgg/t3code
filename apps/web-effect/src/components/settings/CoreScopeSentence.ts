@@ -177,28 +177,32 @@ const PinToggle = <Msg>(
   const action = pin.pinned
     ? m(msg`Unpin ${{ name: pin.name }}`)
     : m(msg`Pin ${{ name: pin.name }}`);
-  return Button(h, { variant: "ghost-muted", size: "icon-xs", onPress: pin.onToggle })
-    .attr("tabindex", "-1")
-    .attr("aria-label", action)
-    .attr("title", shortcut === null ? action : m(msg`${{ action }} (${{ shortcut }})`))
-    .class(
-      "group/pin shrink-0",
-      pin.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
-    )
-    .children(
-      pin.pinned
-        ? [
-            h.span
-              .key("pin")
-              .class("inline-flex group-hover/pin:hidden")
-              .children(LucideIcon(h, Pin, { size: 14 })),
-            h.span
-              .key("unpin")
-              .class("hidden group-hover/pin:inline-flex")
-              .children(LucideIcon(h, PinOff, { size: 14 })),
-          ]
-        : LucideIcon(h, Pin, { size: 14 }),
-    );
+  return (
+    Button(h, { variant: "ghost-muted", size: "icon-xs", onPress: pin.onToggle })
+      .attr("tabindex", "-1")
+      // apps/web's pin buttons take no focus from a press, which would leave the menu.
+      .on("mousedown", () => undefined, { preventDefault: "always" })
+      .attr("aria-label", action)
+      .attr("title", shortcut === null ? action : m(msg`${{ action }} (${{ shortcut }})`))
+      .class(
+        "group/pin shrink-0",
+        pin.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+      )
+      .children(
+        pin.pinned
+          ? [
+              h.span
+                .key("pin")
+                .class("inline-flex group-hover/pin:hidden")
+                .children(LucideIcon(h, Pin, { size: 14 })),
+              h.span
+                .key("unpin")
+                .class("hidden group-hover/pin:inline-flex")
+                .children(LucideIcon(h, PinOff, { size: 14 })),
+            ]
+          : LucideIcon(h, Pin, { size: 14 }),
+      )
+  );
 };
 
 function ScopeMenu<Msg>(
