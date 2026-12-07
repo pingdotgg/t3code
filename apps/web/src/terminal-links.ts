@@ -315,9 +315,12 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   }));
   const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
     if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
-    const text = trimClosingDelimiters(raw, "path", "");
+    const emphasis = raw.includes("*")
+      ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
+      : "";
+    const text = trimClosingDelimiters(raw, "path", emphasis);
     const uri = new URL(text);
-    const position = /:(\d+)(?::(\d+))?$/u.exec(uri.pathname + uri.search);
+    const position = /:(\d+)(?::(\d+))?$/u.exec(uri.pathname + uri.search + uri.hash);
     const filename = uri.pathname.slice(0, position?.index).replace(/^\/([a-z])%3a\//iu, "/$1:/");
     if (filename === "/" || /%00|^\/(?:\/|%2f|%5c)/iu.test(filename)) return [];
     const hash = position ? `#L${position[1]}${position[2] ? `C${position[2]}` : ""}` : uri.hash;
