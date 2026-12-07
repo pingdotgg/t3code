@@ -350,9 +350,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           } else {
             maxTray + (raw - maxTray) * 0.65f
           }
+          // Finger travel, not the resisted reveal, so the threshold matches iOS.
           val nowArmed = resolvedActions.isNotEmpty() &&
             resolvedActions[0].menu.isEmpty() &&
-            nextReveal >= fullSwipeThresholdPx
+            raw >= fullSwipeThresholdPx
           if (nowArmed != armed) {
             armed = nowArmed
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
