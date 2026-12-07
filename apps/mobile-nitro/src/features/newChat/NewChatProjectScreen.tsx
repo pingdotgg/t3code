@@ -99,10 +99,22 @@ function PickerRow(props: {
         {props.leading}
       </View>
       <View layout={{ flex: 1, gap: 1 }}>
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.title}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          ellipsizeMode="tail"
+        >
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>

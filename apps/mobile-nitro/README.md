@@ -108,9 +108,7 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   CLI writes into its generated app package.
 - `patches/nitro-ui-renderer@0.4.0.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and exports
-  `RootLayoutContext`. Its root controller also defers the iPhone Duo's vertical bar decision to
-  a presented sheet; a plain controller keeps it, and the rail and its clock then stay up over a
-  sheet that asked for horizontal bars. Layout only runs after a React commit, so a native view whose height
+  `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
   changes on its own (the markdown view after an image loads) asks for a pass through it.
 - A view that sizes itself sets `NLSetMeasureCallback` on its `LayoutNode` directly; the
   renderer's measuring initializer is internal.
