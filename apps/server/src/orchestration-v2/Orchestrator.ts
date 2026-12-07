@@ -1624,7 +1624,12 @@ function conversationProviderThread(
 ): OrchestrationV2ProviderThread | undefined {
   const freshScheduleIds = new Set(
     projection.runs
-      .filter((run) => isScheduledFreshRun(run, projection.turnItems))
+      .filter(
+        (run) =>
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run) &&
+          isScheduledFreshRun(run, projection.turnItems),
+      )
       .map((run) => scheduledRunTaskId(run, projection.turnItems)),
   );
   // A fresh-session schedule that launched the thread sent its first run without freshContext.
