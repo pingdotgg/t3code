@@ -226,6 +226,7 @@ function sendPromptWhenIdle<A>(
   turn: { readonly interrupted: boolean; readonly finalized: boolean },
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   superseded: () => boolean = () => false,
+  onRetrySleep?: () => Effect.Effect<void>,
 ): Effect.Effect<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
@@ -233,10 +234,13 @@ function sendPromptWhenIdle<A>(
     Effect.catchIf(
       (error) => isAgentBusyPromptError(error) && !stopped(),
       (error) =>
-        Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
+        (onRetrySleep?.() ?? Effect.void).pipe(
+          Effect.andThen(Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL)),
           Effect.andThen(
             Effect.suspend(() =>
-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
+              stopped()
+                ? Effect.fail(error)
+                : sendPromptWhenIdle(turn, prompt, superseded, onRetrySleep),
             ),
           ),
         ),
@@ -1913,6 +1917,8 @@ export interface AcpAdapterV2Options {
     readonly beforeOutcomeRetry?: () => Effect.Effect<void>;
     readonly onAwaitWakeReplay?: () => Effect.Effect<void>;
     readonly onInterruptBeforeAmbiguousDrain?: () => Effect.Effect<void>;
+    readonly beforeInterruptPermit?: () => Effect.Effect<void>;
+    readonly onBusyPromptRetrySleep?: () => Effect.Effect<void>;
     readonly beforeCommitHiddenOutcomeFailure?: () => Effect.Effect<void>;
     readonly beforePermissionAdmissionPermit?: () => Effect.Effect<void>;
     readonly onSessionUpdateInPermit?: (
@@ -6608,11 +6614,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 !steer.wireRejected &&
                 steer.attemptDispatched !== null &&
                 (yield* Deferred.isDone(steer.attemptDispatched));
-              if (
+              const confirmedCleanReturn =
                 steer.wireSettledCleanly &&
                 !steer.wireRejected &&
-                settledStatus === "completed" &&
+                settledStatus !== "interrupted" &&
                 !context.interrupted &&
+                (settledStatus === "completed" || isSuperseded);
+              if (
+                confirmedCleanReturn &&
                 steer.lastEmittedStatus === "pending" &&
                 !context.pendingPromptSteers.includes(steer)
               ) {
@@ -6671,10 +6680,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               !steer.wireRejected &&
               steer.attemptDispatched !== null &&
               (yield* Deferred.isDone(steer.attemptDispatched));
+            const isSuperseded = steer.sequence !== context.promptSequence;
             const confirmedCompleted =
-              settledStatus === "completed" &&
               inFlight &&
-              (steer.wireSettledCleanly || steer.sequence === context.promptSequence);
+              ((settledStatus === "completed" && (steer.wireSettledCleanly || !isSuperseded)) ||
+                (isSuperseded &&
+                  steer.wireSettledCleanly &&
+                  settledStatus !== "interrupted" &&
+                  !context.interrupted));
             if (confirmedCompleted) {
               const wasPending = steer.lastEmittedStatus === "pending";
               steer.lastEmittedStatus = "completed";
@@ -18893,6 +18906,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* flushSerializedSteerRejection(result.stopReason !== "cancelled");
                   } else if (
                     trackedSteer !== undefined &&
+                    superseded() &&
                     !context.finalized &&
                     !context.interrupted &&
                     trackedSteer.lastEmittedStatus === "pending" &&
@@ -23940,6 +23954,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                     }
                     // The steer prompt carries the turn on, also past a prompt that already settled.
+                    const wasFreshContinuationWithoutReplacement =
+                      context.isContinuationTurn && !context.hasReplacementPrompt;
                     context.turnOutcomeCheck = turnStartOutcomeCheck(
                       context.turnOutcomeCheck,
                       effectiveOutcomeCheck,
@@ -23972,6 +23988,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         capturedSteerOutcomeCheck.baselineUnavailable !== true
                       ) {
                         unwrapOutcomeCheck(capturedSteerOutcomeCheck)?.attachPromptSequence?.({
+                          chain: anchoredSteerChain,
+                          targetEntry: steerSequenceEntry,
+                          targetIndex: steerTargetIndex,
+                          extraCompletionPromptCount:
+                            projectedBeforeSteer.ambiguousCompletionPromptCount,
+                        });
+                      } else if (
+                        capturedReusedFallback &&
+                        wasFreshContinuationWithoutReplacement &&
+                        capturedPreviousCheck !== undefined &&
+                        capturedPreviousCheck.baselineUnavailable !== true &&
+                        capturedPreviousCheck.freshPostSettle === true
+                      ) {
+                        unwrapOutcomeCheck(capturedPreviousCheck)?.attachPromptSequence?.({
                           chain: anchoredSteerChain,
                           targetEntry: steerSequenceEntry,
                           targetIndex: steerTargetIndex,
@@ -24394,6 +24424,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               }),
                             ),
                           superseded,
+                          options.testHooks?.onBusyPromptRetrySleep,
                         );
                       },
                       {
@@ -25038,6 +25069,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       // Native return can precede its callback; drain responses under the permit and check wire settlement before cancel.
                       let settledSoftInterrupt = false;
                       if (softSteerCandidate && interruptContext !== null) {
+                        yield* options.testHooks?.beforeInterruptPermit?.() ?? Effect.void;
                         const promptSettledUnderPermit = yield* runtimeCallbackPermit.withPermit(
                           awaitAdmittedNativeResponses.pipe(
                             Effect.andThen(

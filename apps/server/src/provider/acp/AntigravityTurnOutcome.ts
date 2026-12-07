@@ -1533,6 +1533,7 @@ const isConflictingUnattachedSequence = (
   baseline: PromptBaseline,
   sequence: PromptSequenceContext,
   localIndex?: number,
+  explicitTargetEntry?: PromptSequenceEntry,
 ): boolean => {
   if (sequence.targetEntry !== undefined) return false;
   if (sequence.allowChainCompaction === false) return true;
@@ -1540,16 +1541,22 @@ const isConflictingUnattachedSequence = (
   const baseSlotIndex = sequence.targetIndex - chain.baseIndex;
   if (baseSlotIndex < 0) return true;
   const baseSlotEntry = chain.entries[baseSlotIndex];
+  const baseEntryIsExplicitTarget =
+    explicitTargetEntry !== undefined && baseSlotEntry === explicitTargetEntry;
   if (
-    (sequence.preAdmission === true && baseSlotEntry !== undefined) ||
+    (sequence.preAdmission === true && baseSlotEntry !== undefined && !baseEntryIsExplicitTarget) ||
     entryConflictsWithUnattachedBaseline(baseSlotEntry, baseline.startIndex)
   ) {
     return true;
   }
   if (localIndex !== undefined && localIndex >= 0) {
     const targetSlotEntry = chain.entries[localIndex];
+    const targetEntryIsExplicitTarget =
+      explicitTargetEntry !== undefined && targetSlotEntry === explicitTargetEntry;
     if (
-      (sequence.preAdmission === true && targetSlotEntry !== undefined) ||
+      (sequence.preAdmission === true &&
+        targetSlotEntry !== undefined &&
+        !targetEntryIsExplicitTarget) ||
       entryConflictsWithUnattachedBaseline(targetSlotEntry, baseline.startIndex)
     ) {
       return true;
@@ -1588,7 +1595,7 @@ const resolvePromptSequenceUserInputIndex = (
     }
   | undefined => {
   const { chain } = sequence;
-  if (isConflictingUnattachedSequence(baseline, sequence)) {
+  if (isConflictingUnattachedSequence(baseline, sequence, undefined, targetSequenceEntry)) {
     return UNRESOLVED_SEQUENCE_USER_INPUT;
   }
   const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
@@ -1705,7 +1712,7 @@ const resolvePromptSequenceUserInputIndex = (
     }
   }
   const effectiveExtraCompletion = effectiveSequenceExtraCompletionCount(sequence);
-  if (isConflictingUnattachedSequence(baseline, sequence, effectiveTarget)) {
+  if (isConflictingUnattachedSequence(baseline, sequence, effectiveTarget, targetSequenceEntry)) {
     return UNRESOLVED_SEQUENCE_USER_INPUT;
   }
   const canCompactChain =

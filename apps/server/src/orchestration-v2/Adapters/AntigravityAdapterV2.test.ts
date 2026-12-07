@@ -1819,6 +1819,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly onSessionUpdateInPermit?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => Effect.Effect<void>;
+    readonly onInterruptBeforePermit?: () => Effect.Effect<void>;
+    readonly onBusyPromptRetrySleep?: () => Effect.Effect<void>;
     readonly onUserInputProbe?: (found: boolean) => Effect.Effect<void>;
     readonly onOwnUserInputIndexLookup?: () => Effect.Effect<void>;
     readonly onInitialPrompt?: (input: {
@@ -2140,6 +2142,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.onSessionUpdateInPermit === undefined
               ? {}
               : { onSessionUpdateInPermit: options.onSessionUpdateInPermit }),
+            ...(options?.onInterruptBeforePermit === undefined
+              ? {}
+              : { beforeInterruptPermit: options.onInterruptBeforePermit }),
+            ...(options?.onBusyPromptRetrySleep === undefined
+              ? {}
+              : { onBusyPromptRetrySleep: options.onBusyPromptRetrySleep }),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
@@ -5157,7 +5165,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const steerReject = yield* Deferred.make<void>();
         const permitHeld = yield* Deferred.make<void>();
         const permitRelease = yield* Deferred.make<void>();
+        const stopAtPermit = yield* Deferred.make<void>();
+        const steerWireSettled = yield* Deferred.make<void>();
         let holdNextSessionUpdate = false;
+        let waitForSteerWireSettle = false;
         const opened = yield* openSessionWithRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           undefined,
@@ -5172,6 +5183,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                   Effect.andThen(Deferred.await(permitRelease)),
                 );
               }),
+            onInterruptBeforePermit: () =>
+              Deferred.succeed(stopAtPermit, undefined).pipe(Effect.asVoid),
+            onPromptWireSettled: () =>
+              waitForSteerWireSettle
+                ? Deferred.succeed(steerWireSettled, undefined).pipe(Effect.asVoid)
+                : Effect.void,
             onSteerPrompt: () =>
               Deferred.succeed(steerReached, undefined).pipe(
                 Effect.andThen(Deferred.await(steerReject)),
@@ -5218,14 +5235,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             providerThread: opened.providerThread,
             providerTurnId: turn1Id,
           })
-          .pipe(Effect.forkScoped);
-        for (let i = 0; i < 4; i += 1) {
-          yield* Effect.yieldNow;
-        }
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(stopAtPermit);
+        waitForSteerWireSettle = true;
         yield* Deferred.succeed(steerReject, undefined);
-        for (let i = 0; i < 4; i += 1) {
-          yield* Effect.yieldNow;
-        }
+        yield* Deferred.await(steerWireSettled);
         yield* Deferred.succeed(permitRelease, undefined);
         yield* Fiber.join(holdPermitFiber);
         yield* Fiber.join(stopFiber);
@@ -7382,6 +7396,118 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "attaches the fresh continuation watcher on a locked anchored steer fallback so Prompt A's delayed 502 does not fail Steer B",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, dbPath, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-cont-fresh-fallback-502-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+        );
+        appendStatusSteps([]);
+        const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Deferred.await(steerPromptGate),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Prompt A reply.")],
+        ]);
+        // Soft-interrupt Prompt A while background work continues so a freshPostSettle watcher is captured.
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const interrupted1 = yield* opened.until((event) => event.type === "turn.terminal");
+        const interruptedTerminal = interrupted1.at(-1);
+        assert.equal(
+          interruptedTerminal?.type === "turn.terminal" && interruptedTerminal.status,
+          "interrupted",
+        );
+        // Background work triggers a continuation carrying the freshPostSettle watcher.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        assert.lengthOf(opened.offers, 1);
+        yield* opened.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* opened.startTurn(2, true);
+        const followUp = {
+          toolCallId: "call_cont_fresh_fallback",
+          kind: "execute",
+          title: "vp run check",
+        };
+        yield* opened.send({ sessionUpdate: "tool_call", ...followUp, status: "in_progress" });
+        const contStarted = yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === followUp.toolCallId,
+        );
+        const contTurnId = contStarted.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        const lockConn = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          lockConn.exec("BEGIN EXCLUSIVE");
+          yield* opened.session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-2"),
+            providerThread: opened.providerThread,
+            providerTurnId: contTurnId,
+            message: {
+              messageId: MessageId.make("message-antigravity-cont-fresh-fallback-b"),
+              text: "Steer B on continuation while SQLite locked",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+        } finally {
+          try {
+            lockConn.exec("ROLLBACK");
+          } finally {
+            lockConn.close();
+          }
+        }
+        // Prompt A's delayed 502 lands before Steer B's own USER_INPUT + successful reply.
+        appendStatusSteps([
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("Steer B on continuation while SQLite locked")],
+          [15, 3, Buffer.from("Steer B succeeded on continuation.")],
+        ]);
+        yield* opened.send({ sessionUpdate: "tool_call_update", ...followUp, status: "completed" });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer B succeeded on continuation." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Deferred.succeed(steerPromptGate, { stopReason: "end_turn" });
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const finishedTerminal = finished.at(-1);
+        assert.equal(
+          finishedTerminal?.type === "turn.terminal" && finishedTerminal.status,
+          "completed",
+          "reused fresh continuation watcher must attach to Steer B so Prompt A's delayed 502 is ignored once B's USER_INPUT commits",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "revalidates immediate post-probe settlement when a duplicate prompt commits its error exclusion boundary",
     () =>
       Effect.gen(function* () {
@@ -8771,9 +8897,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect(
-      "marks an unsettled superseded deferred steer completed when it settles cleanly while finalizeTurn awaits executedModel",
-      () =>
+    it.effect.each(["end_turn", "max_tokens", "cancelled"] as const)(
+      "marks an unsettled superseded deferred steer completed when it settles cleanly while finalizeTurn awaits executedModel after C returns %s",
+      (steerCStopReason) =>
         Effect.gen(function* () {
           const steerBStarted = yield* Deferred.make<void>();
           const steerBGate = yield* Deferred.make<
@@ -8788,8 +8914,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           const finalizeReached = yield* Deferred.make<void>();
           const finalizeRelease = yield* Deferred.make<void>();
           const wireSettled = yield* Queue.unbounded<void>();
-          const steerBId = MessageId.make("message-antigravity-execmodel-clean-b");
-          const steerCId = MessageId.make("message-antigravity-execmodel-clean-c");
+          const steerBId = MessageId.make(
+            `message-antigravity-execmodel-clean-${steerCStopReason}-b`,
+          );
+          const steerCId = MessageId.make(
+            `message-antigravity-execmodel-clean-${steerCStopReason}-c`,
+          );
           const opened = yield* openSessionWithRunningCommand(
             {},
             undefined,
@@ -8842,12 +8972,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             runId,
             providerThread,
             providerTurnId,
-            message: makeSteerMessage(steerCId, "Steer C finalizes first"),
+            message: makeSteerMessage(steerCId, `Steer C ends with ${steerCStopReason}`),
           });
           yield* Deferred.await(steerCStarted);
 
-          // C finishes and pauses finalizeTurn inside executedModel after draining pending steers.
-          yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+          // C settles and pauses finalizeTurn inside executedModel after draining pending steers.
+          yield* Deferred.succeed(steerCGate, { stopReason: steerCStopReason });
+          if (steerCStopReason === "cancelled") {
+            yield* TestClock.adjust("5 seconds");
+          }
           yield* Deferred.await(finalizeReached);
           yield* Queue.take(wireSettled);
           assert.equal(yield* Queue.size(wireSettled), 0);
@@ -8859,7 +8992,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* Deferred.succeed(finalizeRelease, undefined);
           const finished = yield* until((event) => event.type === "turn.terminal");
           const terminal = finished.at(-1);
-          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          const expectedTerminalStatus =
+            steerCStopReason === "end_turn"
+              ? "completed"
+              : steerCStopReason === "max_tokens"
+                ? "failed"
+                : "cancelled";
+          assert.equal(
+            terminal?.type === "turn.terminal" && terminal.status,
+            expectedTerminalStatus,
+          );
           const allSteerEvents = steerEvents([...started, ...finished]);
           const steerBStatuses = allSteerEvents
             .filter(([id]) => id === steerBId)
@@ -8870,9 +9012,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.equal(
             steerBStatuses.at(-1),
             "completed",
-            "superseded deferred steer that settles cleanly before turn.terminal must end completed so it is not re-dispatched",
+            `superseded deferred steer that settles cleanly before turn.terminal (${expectedTerminalStatus}) must end completed so it is not re-dispatched`,
           );
-          assert.equal(steerCStatuses.at(-1), "completed");
+          assert.equal(
+            steerCStatuses.at(-1),
+            steerCStopReason === "end_turn" ? "completed" : "pending",
+          );
         }).pipe(Effect.provide(layerSession)),
     );
 
@@ -9619,6 +9764,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             EffectAcpSchema.PromptResponse,
             EffectAcpErrors.AcpError
           >();
+          const busyRetryEntered = yield* Deferred.make<void>();
           const steerBId = MessageId.make("message-antigravity-direct-busy-backoff-b");
           const steerCId = MessageId.make("message-antigravity-direct-busy-backoff-c");
           const opened = yield* openSessionWithRunningCommand(
@@ -9626,6 +9772,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             undefined,
             { agentVersion: "1.5.11", holdsFirstPrompt: false },
             {
+              onBusyPromptRetrySleep: () =>
+                Deferred.succeed(busyRetryEntered, undefined).pipe(Effect.asVoid),
               onSteerPrompt: ({ attempt }) => {
                 if (attempt === 1) {
                   return Deferred.succeed(steerBStarted, undefined).pipe(
@@ -9663,9 +9811,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             steerBGate,
             EffectAcpErrors.AcpRequestError.internalError("Agent is already processing a prompt"),
           );
-          for (let i = 0; i < 6; i += 1) {
-            yield* Effect.yieldNow;
-          }
+          yield* Deferred.await(busyRetryEntered);
 
           // Admit and finish C before the 1-second retry interval elapses.
           yield* session.steerTurn({
@@ -9863,12 +10009,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             EffectAcpSchema.PromptResponse,
             EffectAcpErrors.AcpError
           >();
+          const busyRetryEntered = yield* Deferred.make<void>();
           const steerBId = MessageId.make("message-antigravity-direct-busy-stop-b");
           const opened = yield* openSessionWithRunningCommand(
             { WaitMsBeforeAsync: 10000 },
             undefined,
             { agentVersion: "1.5.11", holdsFirstPrompt: false },
             {
+              onBusyPromptRetrySleep: () =>
+                Deferred.succeed(busyRetryEntered, undefined).pipe(Effect.asVoid),
               onSteerPrompt: () =>
                 Deferred.succeed(steerBStarted, undefined).pipe(
                   Effect.andThen(Deferred.await(steerBGate)),
@@ -9899,9 +10048,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             steerBGate,
             EffectAcpErrors.AcpRequestError.internalError("Agent is already processing a prompt"),
           );
-          for (let i = 0; i < 6; i += 1) {
-            yield* Effect.yieldNow;
-          }
+          yield* Deferred.await(busyRetryEntered);
 
           const stopFiber = yield* session
             .interruptTurn({
