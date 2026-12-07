@@ -1,130 +1,57 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Subscription } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   type ClientSettingsPatch,
-  DesktopCaptureConfigApplied,
-  DesktopCaptureConfigPreview,
   DesktopSnapShotSetupAction,
-  DesktopSnapShotShortcutAvailability,
-  DesktopSnapShotState,
+  type DesktopSnapShotState,
   isModifierPairShortcut,
-  KeybindingShortcut,
   SnapShotShortcut,
 } from "@t3tools/contracts";
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { M } from "gt-i18n";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import { Button, Kbd, Settings, Switch } from "../../../ui/index.ts";
-import {
-  commandLabel,
-  currentPlatform,
-  shortcutToKeybindingInput,
-} from "../../settings/CoreKeybindingsLogic.ts";
+import { Button, Settings, Switch, Toast } from "../../../ui/index.ts";
+import { currentPlatform, shortcutToKeybindingInput } from "../../settings/CoreKeybindingsLogic.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import {
-  configChangeLines,
-  formatSnapShotShortcutLabel,
+  canSaveShortcut,
+  CLOSED_CONFIG,
+  managedShortcut,
+  Message,
+  Model,
+  shortcutChanged,
+  shortcutStatusText,
+  wizardBusy,
+} from "./snapShotModel.ts";
+import {
+  captureSetupAccessReady,
+  CaptureSetupRequest,
+  captureSetupInitialStep,
+  captureSetupShouldDisableOnClose,
+  snapShotAccessibilityUnavailableMessage,
+  snapShotDescription,
+  snapShotFeedbackUnavailableMessage,
+  snapShotSetupButtonLabel,
+  snapShotSetupComplete,
+  snapShotShortcutStatus,
+  snapShotStatus,
+} from "./snapShotSetup.ts";
+import { SnapShotSetupDialog, wizardMacPermissionsReady } from "./SnapShotSetupDialog.ts";
+import { ShortcutRecorder } from "./SnapShotShortcutViews.ts";
+import {
   recorderStep,
   sameSnapShotShortcut,
   snapShotKeybindingConflict,
 } from "./snapShotShortcut.ts";
 
-const RecorderTarget = Schema.Literals(["settings", "config"]);
-type RecorderTarget = typeof RecorderTarget.Type;
-
-const ConfigFailure = Schema.Struct({
-  message: Schema.String,
-  detail: Schema.NullOr(Schema.String),
-});
-
-const ConfigPanel = Schema.Struct({
-  open: Schema.Boolean,
-  preview: Schema.NullOr(DesktopCaptureConfigPreview),
-  result: Schema.NullOr(DesktopCaptureConfigApplied),
-  error: Schema.NullOr(ConfigFailure),
-  working: Schema.NullOr(Schema.Literals(["reading", "writing"])),
-  /** Keys recorded for the config, as the desktop's binding syntax takes them. */
-  keys: Schema.NullOr(Schema.String),
-  customFile: Schema.Boolean,
-});
-type ConfigPanel = typeof ConfigPanel.Type;
-
-const CLOSED_CONFIG: ConfigPanel = {
-  open: false,
-  preview: null,
-  result: null,
-  error: null,
-  working: null,
-  keys: null,
-  customFile: false,
-};
-
-const Message = UiSchema.TaggedEnum({
-  ReceivedSettings: {
-    enabled: Schema.Boolean,
-    includeAccessibility: Schema.Boolean,
-    animations: Schema.Boolean,
-    shortcut: SnapShotShortcut,
-  },
-  ReceivedKeybindings: {
-    keybindings: Schema.Array(
-      Schema.Struct({ command: Schema.String, shortcut: KeybindingShortcut }),
-    ),
-  },
-  ReceivedState: { state: DesktopSnapShotState },
-  ToggledEnabled: {},
-  ToggledAccessibility: {},
-  ToggledAnimations: {},
-  PressedSetup: { action: DesktopSnapShotSetupAction },
-  PressedCheckAgain: {},
-  Settled: { state: Schema.NullOr(DesktopSnapShotState) },
-  Failed: { message: Schema.String },
-  PressedRecord: { target: RecorderTarget },
-  FailedRecording: { message: Schema.String },
-  PressedRecorderKey: {
-    key: Schema.String,
-    code: Schema.String,
-    meta: Schema.Boolean,
-    ctrl: Schema.Boolean,
-    alt: Schema.Boolean,
-    shift: Schema.Boolean,
-    repeat: Schema.Boolean,
-  },
-  ReleasedRecorderKey: { code: Schema.String },
-  BlurredRecorder: {},
-  CheckedShortcut: {
-    shortcut: SnapShotShortcut,
-    availability: DesktopSnapShotShortcutAvailability,
-  },
-  PressedSaveShortcut: {},
-  PressedCancelShortcut: {},
-  ToggledConfig: {},
-  PressedReadConfig: {
-    chooseFile: Schema.Boolean,
-    operation: Schema.Literals(["install", "remove"]),
-  },
-  ReadConfig: { preview: Schema.NullOr(DesktopCaptureConfigPreview) },
-  PressedApplyConfig: {},
-  AppliedConfig: {
-    result: DesktopCaptureConfigApplied,
-    state: Schema.NullOr(DesktopSnapShotState),
-  },
-  FailedConfig: { failure: ConfigFailure },
-  PressedDismissPreview: {},
-  PressedCopyBinding: {},
-});
-type Message = typeof Message.Type;
-
-class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSettings", {
+export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSettings", {
   args: {
     enabled: Schema.optional(Schema.Boolean),
     includeAccessibility: Schema.optional(Schema.Boolean),
@@ -132,6 +59,8 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
     shortcut: Schema.optional(SnapShotShortcut),
     /** Asks the OS for the permissions the capture needs before turning it on. */
     requestPermissions: Schema.Boolean,
+    /** Setup's step this save belongs to: finishing it, or closing it. */
+    after: Schema.optional(Schema.Literals(["finish-setup", "close-setup"])),
   },
   success: Message,
 }) {
@@ -139,7 +68,7 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const snapShots = yield* SnapShots.SnapShots;
-      return ({ enabled, includeAccessibility, animations, shortcut, requestPermissions }) =>
+      return ({ enabled, includeAccessibility, animations, shortcut, requestPermissions, after }) =>
         Effect.gen(function* () {
           if (requestPermissions) {
             yield* snapShots.requestPermissions(includeAccessibility === true);
@@ -153,7 +82,12 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
             ...(shortcut === undefined ? {} : { snapShotShortcut: shortcut }),
           };
           yield* core.updateClientSettings(patch);
-          return Message.Settled({ state: yield* snapShots.read });
+          const state = yield* snapShots.read;
+          return after === "finish-setup"
+            ? Message.SavedSetupShortcut({ state })
+            : after === "close-setup"
+              ? Message.ClosedSetup({ state })
+              : Message.Settled({ state });
         }).pipe(
           Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
         );
@@ -161,7 +95,7 @@ class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/SaveSett
   );
 }
 
-class RunSetup extends Command.Service<RunSetup>()("t3/snapShot/RunSetup", {
+export class RunSetup extends Command.Service<RunSetup>()("t3/snapShot/RunSetup", {
   args: { action: Schema.NullOr(DesktopSnapShotSetupAction) },
   success: Message,
 }) {
@@ -172,6 +106,111 @@ class RunSetup extends Command.Service<RunSetup>()("t3/snapShot/RunSetup", {
         Effect.gen(function* () {
           if (action !== null) yield* snapShots.setup(action);
           return Message.Settled({ state: yield* snapShots.read });
+        }).pipe(
+          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web's openSetup: reads the capture state, and turns capture on first when setup would
+ * skip straight past Access, so Finish later can turn it back off.
+ */
+export class PrepareSetup extends Command.Service<PrepareSetup>()("t3/snapShot/PrepareSetup", {
+  args: { requested: CaptureSetupRequest, enabled: Schema.Boolean },
+  success: Message,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const snapShots = yield* SnapShots.SnapShots;
+      return ({ requested, enabled }) =>
+        Effect.gen(function* () {
+          const current = yield* snapShots.read;
+          const wanted: CaptureSetupRequest = current.macPermissions ? "access" : requested;
+          if (enabled || captureSetupInitialStep(current, wanted) === "access") {
+            return Message.OpenedSetup({
+              step: captureSetupInitialStep(current, wanted),
+              wasEnabled: enabled,
+              state: current,
+              error: null,
+            });
+          }
+          yield* core.updateClientSettings({ snapShotEnabled: true });
+          return yield* snapShots.read.pipe(
+            Effect.map((state) =>
+              Message.OpenedSetup({
+                step: captureSetupInitialStep(state, wanted),
+                wasEnabled: false,
+                state,
+                error: null,
+              }),
+            ),
+            // Settings may save before checking fails; Finish later can still turn capture off.
+            Effect.catch((error) =>
+              Effect.succeed(
+                Message.OpenedSetup({
+                  step: "access",
+                  wasEnabled: false,
+                  state: null,
+                  error: error.message,
+                }),
+              ),
+            ),
+          );
+        }).pipe(
+          Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
+        );
+    }),
+  );
+}
+
+export class CheckSetupAccess extends Command.Service<CheckSetupAccess>()(
+  "t3/snapShot/CheckSetupAccess",
+  { args: {}, success: Message },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const snapShots = yield* SnapShots.SnapShots;
+      return () =>
+        snapShots.read.pipe(
+          Effect.match({
+            onSuccess: (state) => Message.CheckedSetupAccess({ state, error: null }),
+            onFailure: (error) => Message.CheckedSetupAccess({ state: null, error: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web's enableForSetup: on macOS takes a discarded test capture (which asks macOS to let
+ * T3 Code skip its window picker), asks for permissions, turns capture on, and checks access.
+ */
+export class EnableForSetup extends Command.Service<EnableForSetup>()(
+  "t3/snapShot/EnableForSetup",
+  {
+    args: {
+      testMacCapture: Schema.Boolean,
+      requestPermissions: Schema.Boolean,
+      includeAccessibility: Schema.Boolean,
+      turnOn: Schema.Boolean,
+    },
+    success: Message,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const snapShots = yield* SnapShots.SnapShots;
+      return ({ testMacCapture, requestPermissions, includeAccessibility, turnOn }) =>
+        Effect.gen(function* () {
+          if (testMacCapture) yield* snapShots.setup("test-mac-capture");
+          if (requestPermissions) yield* snapShots.requestPermissions(includeAccessibility);
+          if (turnOn) yield* core.updateClientSettings({ snapShotEnabled: true });
+          const state = yield* snapShots.read;
+          return Message.EnabledForSetup({ state, verified: captureSetupAccessReady(state) });
         }).pipe(
           Effect.catch((error) => Effect.succeed(Message.Failed({ message: error.message }))),
         );
@@ -202,7 +241,7 @@ class CheckShortcut extends Command.Service<CheckShortcut>()("t3/snapShot/CheckS
   );
 }
 
-class ConfigCommands extends Command.Service<ConfigCommands>()("t3/snapShot/Config", {
+export class ConfigCommands extends Command.Service<ConfigCommands>()("t3/snapShot/Config", {
   args: {
     step: Schema.Union([
       Schema.Struct({
@@ -303,198 +342,73 @@ const holdShortcut = Stream.unwrap(
   ),
 );
 
-/** apps/web's snapShotStatus, for the states the desktop reports on every platform. */
-function statusText(state: DesktopSnapShotState | null, enabled: boolean, m: M): string {
-  if (!state) return m(msg("Checking snapshots…"));
-  if (state.mode === "unavailable")
-    return state.message ?? m(msg("Not supported on this platform."));
-  if (!enabled) return m(msg("Turn this on to set up snapshots."));
-  if (state.message) return m(msg("Capture needs attention"));
-  if (state.shortcutPending) return m(msg("Waiting for shortcut permission"));
-  if (state.shortcutVerified) return m(msg("Ready to capture"));
-  if (state.shortcutRegistered)
-    return state.shortcutLabel ? m(msg("Ready to capture")) : m(msg("Shortcut saved"));
-  return m(msg("Finish shortcut setup"));
-}
-
-/** apps/web's snapShotShortcutStatus. */
-function shortcutStatus(state: DesktopSnapShotState | null, m: M): string | null {
-  if (!state) return null;
-  if (state.linuxBackend === "hyprland") return state.shortcutMessage;
-  if (state.shortcutPending) return m(msg("Approve the shortcut permission prompt to continue."));
-  if (state.shortcutRegistered) return state.mode === "portal" ? null : m(msg("Shortcut saved."));
-  return state.shortcutMessage;
-}
-
-/** apps/web's captureSetupBackend, for the Linux helpers. */
-function linuxHelperBackend(state: DesktopSnapShotState): "gnome" | "kde" | "hyprland" | null {
-  if (state.mode !== "portal") return null;
-  if (state.linuxBackend === "kde") return "kde";
-  if (state.linuxBackend === "hyprland") return "hyprland";
-  if (state.linuxBackend === "picker" && state.gnomeExtension?.status === "unsupported") {
-    return null;
-  }
-  if (state.linuxBackend === "gnome-extension" || state.gnomeExtension) return "gnome";
-  return null;
-}
-
-const GNOME_ACCESS_COPY = {
-  "not-installed": {
-    title: msg("Install the extension"),
-    description: msg(
-      "The T3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
-    ),
-  },
-  "restart-required": {
-    title: msg("Extension installed"),
-    description: msg("Save your work, then sign out and back in. Your setup will be waiting here."),
-  },
-  "update-required": {
-    title: msg("Update the extension"),
-    description: msg("Install the update, then sign out and back in."),
-  },
-  "extensions-disabled": {
-    title: msg("Allow GNOME extensions"),
-    description: msg("Open GNOME Extensions and turn on extensions, then check again."),
-  },
-  disabled: {
-    title: msg("Enable the extension"),
-    description: msg("Enable T3 Code SnapShots to start capturing windows."),
-  },
-  enabled: {
-    title: msg("Capture is ready"),
-    description: msg("Next, choose your shortcut."),
-  },
-  unsupported: {
-    title: msg("Automatic capture isn't available"),
-    description: msg("Use Take snapshot from the command palette to choose a window."),
-  },
-  error: {
-    title: msg("Couldn't set up the extension"),
-    description: msg("Check T3 Code SnapShots in GNOME Extensions, then try again."),
-  },
-};
-
-const MODEL = Schema.Struct({
-  enabled: Schema.Boolean,
-  includeAccessibility: Schema.Boolean,
-  animations: Schema.Boolean,
-  savedShortcut: Schema.NullOr(SnapShotShortcut),
-  keybindings: Schema.Array(
-    Schema.Struct({ command: Schema.String, shortcut: KeybindingShortcut }),
-  ),
-  state: Schema.NullOr(DesktopSnapShotState),
-  busy: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-  /** A shortcut recorded but not saved yet. */
-  candidate: Schema.NullOr(SnapShotShortcut),
-  recording: Schema.NullOr(RecorderTarget),
-  heldCodes: Schema.Array(Schema.String),
-  /** The desktop's answer for `candidate`; `availability` is null while it checks. */
-  check: Schema.NullOr(
-    Schema.Struct({
-      shortcut: SnapShotShortcut,
-      availability: Schema.NullOr(DesktopSnapShotShortcutAvailability),
-    }),
-  ),
-  config: ConfigPanel,
-});
-type Model = typeof MODEL.Type;
-
-const DEFAULT_CONFIG_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2");
-
-function shortcutChanged(model: Model): boolean {
-  return (
-    model.candidate !== null &&
-    (model.savedShortcut === null ||
-      !sameSnapShotShortcut(model.candidate, model.savedShortcut, currentPlatform()))
-  );
-}
-
-function candidateConflict(model: Model): string | null {
-  return model.candidate !== null && shortcutChanged(model)
-    ? snapShotKeybindingConflict(model.candidate, model.keybindings, currentPlatform())
-    : null;
-}
-
-function managedShortcut(state: DesktopSnapShotState | null): boolean {
-  return state?.linuxBackend === "niri" || state?.linuxBackend === "hyprland";
-}
-
-type H = Html.H<Message>;
-
-/** apps/web's useSnapShotShortcutRecorder button. */
-function ShortcutRecorder(
-  h: H,
-  m: M,
-  model: Model,
-  options: {
-    readonly target: RecorderTarget;
-    readonly shown: SnapShotShortcut | null;
-    /** The desktop's own label for the registered shortcut, shown as is. */
-    readonly label: string | null;
-    readonly disabled: boolean;
-    readonly allowModifierPairs: boolean;
-  },
-) {
-  const { target, shown, label, disabled, allowModifierPairs } = options;
-  const platform = currentPlatform();
-  const recording = model.recording === target;
-  const text = recording
-    ? m(msg("Press shortcut…"))
-    : label !== null
-      ? label
-      : shown === null
-        ? m(msg("Change shortcut"))
-        : !allowModifierPairs && isModifierPairShortcut(shown)
-          ? m(msg("Choose shortcut"))
-          : formatSnapShotShortcutLabel(shown, platform);
-  // Pressing the button focuses it, so the keys that follow arrive here.
-  return Button(h, {
-    size: "xs",
-    variant: recording ? "secondary" : "outline",
-    disabled,
-    onPress: Message.PressedRecord({ target }),
-  })
-    .key(`${target}-recorder`)
-    .attr("data-keybinding-capture", "")
-    .attr("aria-pressed", recording ? "true" : "false")
-    .attr(
-      "aria-label",
-      shown === null
-        ? m(msg("Change snapshot shortcut"))
-        : m(
-            msg`Record snapshot shortcut, currently ${{ shortcut: label ?? formatSnapShotShortcutLabel(shown, platform) }}`,
-          ),
-    )
-    .on(
-      "keydown",
-      (press) =>
-        Message.PressedRecorderKey({
-          key: press.key,
-          code: press.code,
-          meta: press.meta,
-          ctrl: press.ctrl,
-          alt: press.alt,
-          shift: press.shift,
-          repeat: press.repeat,
-        }),
-      { preventDefault: recording },
-    )
-    .on("keyup", (press) => Message.ReleasedRecorderKey({ code: press.code }))
-    .on("blur", Message.BlurredRecorder())
-    .children(text);
-}
+const PERMISSION_POLL = "1500 millis";
 
 /**
- * apps/web's SnapShot settings in the desktop app: turn capture on, grant macOS its permissions,
- * set up the Linux capture helpers, and record the capture shortcut (or, on Niri and Hyprland,
- * write it into the desktop's own config after a review).
+ * apps/web's usePermissionStatus: while setup's Access step waits on macOS, the capture state is
+ * re-read now and every poll, so a permission granted in System Settings shows up. A hidden
+ * window skips its polls.
+ */
+const permissionPolls = Stream.unwrap(
+  Effect.map(SnapShots.SnapShots, (snapShots) =>
+    Stream.concat(Stream.succeed(0), Stream.tick(PERMISSION_POLL)).pipe(
+      Stream.filter(() => typeof document === "undefined" || document.visibilityState !== "hidden"),
+      Stream.mapEffect(() =>
+        snapShots.read.pipe(
+          Effect.match({
+            onSuccess: (state) => Message.PolledPermissions({ state }),
+            onFailure: () => Message.PolledPermissions({ state: null }),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+type Update = Component.Update<Model, Message, never, Record<string, never>>;
+
+/** apps/web's openSetup, from the page: stops any recording and starts setup fresh. */
+const openSetup = ($: Update, requested: CaptureSetupRequest) =>
+  $.model.state === null || $.model.busy
+    ? $.model
+    : $.evolve({
+        recording: null,
+        heldCodes: [],
+        candidate: null,
+        check: null,
+        error: null,
+        busy: true,
+      }).run(PrepareSetup.make({ requested, enabled: $.model.enabled }));
+
+/** What apps/web's closeSetup resets once any save it needed is done. */
+const CLOSED_SETUP = {
+  wizard: null,
+  recording: null,
+  heldCodes: [],
+  error: null,
+  config: CLOSED_CONFIG,
+} as const;
+
+const closeSetup = ($: Update, completed: boolean) => {
+  const wizard = $.model.wizard;
+  if (wizard === null || $.model.busy) return $.model;
+  if ($.model.enabled && captureSetupShouldDisableOnClose(wizard.wasEnabled, completed)) {
+    return $.evolve({ busy: true }).run(
+      SaveSettings.make({ enabled: false, requestPermissions: false, after: "close-setup" }),
+    );
+  }
+  return $.evolve(CLOSED_SETUP);
+};
+
+/**
+ * apps/web's SnapShot settings in the desktop app: turn capture on, pick app text, sound-free
+ * feedback and the capture shortcut, and set capture up through the setup wizard (macOS
+ * permissions, the Linux extension or helper, the shortcut or the desktop's own config).
  */
 export const SnapShotDesktopSettings = Html.component({
   name: "SnapShotDesktopSettings",
   props: Schema.Struct({}),
-  model: MODEL,
+  model: Model,
   message: Message,
   reads: { i18n: I18n },
 })
@@ -513,6 +427,7 @@ export const SnapShotDesktopSettings = Html.component({
       heldCodes: [],
       check: null,
       config: CLOSED_CONFIG,
+      wizard: null,
     }),
     update: {
       ReceivedSettings: ($, { enabled, includeAccessibility, animations, shortcut }) => {
@@ -530,15 +445,13 @@ export const SnapShotDesktopSettings = Html.component({
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
       ReceivedState: ($, { state }) => $.evolve({ state }),
       ToggledEnabled: ($) => {
-        const enabled = !$.model.enabled;
-        return $.evolve({ busy: true, error: null }).run(
-          SaveSettings.make({
-            enabled,
-            includeAccessibility: $.model.includeAccessibility,
-            // Turning it on asks macOS for Screen Recording, as apps/web's setup does.
-            requestPermissions: enabled && $.model.state?.mode === "direct",
-          }),
-        );
+        const checked = !($.model.enabled || $.model.wizard !== null);
+        if (!checked || $.model.state?.windows) {
+          return $.evolve({ busy: true, error: null }).run(
+            SaveSettings.make({ enabled: checked, requestPermissions: false }),
+          );
+        }
+        return openSetup($, "resume");
       },
       ToggledAccessibility: ($) => {
         const includeAccessibility = !$.model.includeAccessibility;
@@ -554,9 +467,9 @@ export const SnapShotDesktopSettings = Html.component({
           SaveSettings.make({ animations: !$.model.animations, requestPermissions: false }),
         ),
       PressedSetup: ($, { action }) =>
-        $.evolve({ busy: true, error: null }).run(RunSetup.make({ action })),
-      PressedCheckAgain: ($) =>
-        $.evolve({ busy: true, error: null }).run(RunSetup.make({ action: null })),
+        $.model.busy
+          ? $.model
+          : $.evolve({ busy: true, error: null }).run(RunSetup.make({ action })),
       Settled: ($, { state }) => $.evolve({ busy: false, ...(state === null ? {} : { state }) }),
       Failed: ($, { message }) => $.evolve({ busy: false, error: message }),
       PressedRecord: ($, { target }) =>
@@ -651,28 +564,14 @@ export const SnapShotDesktopSettings = Html.component({
         return $.evolve({ check: { shortcut, availability } });
       },
       PressedSaveShortcut: ($) => {
-        const { candidate, check, busy } = $.model;
-        if (
-          busy ||
-          candidate === null ||
-          !shortcutChanged($.model) ||
-          candidateConflict($.model) !== null ||
-          check?.availability?.available !== true
-        ) {
-          return $.model;
-        }
+        const { candidate, busy } = $.model;
+        if (busy || candidate === null || !canSaveShortcut($.model)) return $.model;
         return $.evolve({ busy: true, error: null }).run(
           SaveSettings.make({ shortcut: candidate, requestPermissions: false }),
         );
       },
       PressedCancelShortcut: ($) =>
         $.evolve({ candidate: null, check: null, recording: null, heldCodes: [] }),
-      ToggledConfig: ($) =>
-        $.model.config.working !== null
-          ? $.model
-          : $.evolve({
-              config: $.model.config.open ? CLOSED_CONFIG : { ...CLOSED_CONFIG, open: true },
-            }),
       PressedReadConfig: ($, { chooseFile, operation }) => {
         const config = $.model.config;
         if (config.working !== null || $.model.recording !== null || $.model.busy) return $.model;
@@ -704,11 +603,24 @@ export const SnapShotDesktopSettings = Html.component({
           }),
         );
       },
-      AppliedConfig: ($, { result, state }) =>
-        $.evolve({
-          config: { ...$.model.config, working: null, result },
-          ...(state === null ? {} : { state }),
-        }),
+      AppliedConfig: ($, { result, state }) => {
+        const preview = $.model.config.preview;
+        const known = state === null ? {} : { state };
+        // A clean install finishes setup, as apps/web's CaptureShortcutConfig `onComplete`.
+        if (result.warning || preview?.operation !== "install" || $.model.wizard === null) {
+          return $.evolve({ config: { ...$.model.config, working: null, result }, ...known });
+        }
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({ ...CLOSED_SETUP, ...known }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "snap-shot-shortcut-saved",
+            variant: "success",
+            title: m(msg("Shortcut saved")),
+            description: m(msg`Use ${{ shortcut: preview.shortcut }} from another app.`),
+          }),
+        );
+      },
       FailedConfig: ($, { failure }) =>
         $.evolve({
           config: {
@@ -724,9 +636,113 @@ export const SnapShotDesktopSettings = Html.component({
         const binding = $.model.state?.shortcutBinding;
         return binding ? $.run(CopyBinding.make({ text: binding })) : $.model;
       },
+      PressedOpenSetup: ($, { requested }) => openSetup($, requested),
+      OpenedSetup: ($, { step, wasEnabled, state, error }) =>
+        $.evolve({
+          busy: false,
+          error,
+          ...(state === null ? {} : { state }),
+          config: CLOSED_CONFIG,
+          wizard: {
+            step,
+            wasEnabled,
+            checking: false,
+            checked: false,
+            permissionCheckFailed: false,
+          },
+        }),
+      PressedSetupStep: ($, { step }) => {
+        const wizard = $.model.wizard;
+        if (wizard === null || wizardBusy($.model) || wizard.step === step) return $.model;
+        // Only steps already reached can be revisited.
+        if (step === "shortcut") return $.model;
+        return $.evolve({
+          wizard: { ...wizard, step, checked: false },
+          recording: null,
+          heldCodes: [],
+        });
+      },
+      PressedSetupCheckAgain: ($) => {
+        const wizard = $.model.wizard;
+        if (wizard === null || wizardBusy($.model)) return $.model;
+        return $.evolve({ wizard: { ...wizard, checking: true, checked: false } }).run(
+          CheckSetupAccess.make({}),
+        );
+      },
+      CheckedSetupAccess: ($, { state, error }) => {
+        const wizard = $.model.wizard;
+        return $.evolve({
+          ...(state === null ? {} : { state }),
+          ...(error === null ? {} : { error }),
+          ...(wizard === null
+            ? {}
+            : { wizard: { ...wizard, checking: false, checked: state !== null } }),
+        });
+      },
+      PolledPermissions: ($, { state }) => {
+        const wizard = $.model.wizard;
+        if (wizard === null) return state === null ? $.model : $.evolve({ state });
+        return state === null
+          ? $.evolve({ wizard: { ...wizard, permissionCheckFailed: true } })
+          : $.evolve({ state, wizard: { ...wizard, permissionCheckFailed: false } });
+      },
+      PressedSetupContinue: ($) => {
+        const { wizard, state } = $.model;
+        if (
+          wizard === null ||
+          state === null ||
+          wizardBusy($.model) ||
+          !wizardMacPermissionsReady($.model, wizard)
+        )
+          return $.model;
+        return $.evolve({ busy: true, error: null }).run(
+          EnableForSetup.make({
+            testMacCapture: state.macPermissions !== undefined,
+            requestPermissions: state.mode === "direct",
+            includeAccessibility: $.model.includeAccessibility,
+            turnOn: !$.model.enabled || Boolean(state.message),
+          }),
+        );
+      },
+      EnabledForSetup: ($, { state, verified }) => {
+        const wizard = $.model.wizard;
+        const settled = $.evolve({ busy: false, state });
+        return verified && wizard !== null
+          ? settled.evolve({
+              wizard: { ...wizard, step: "shortcut", checked: false },
+              recording: null,
+              heldCodes: [],
+            })
+          : settled;
+      },
+      PressedSetupFinish: ($) => {
+        const { wizard, candidate } = $.model;
+        if (wizard === null || wizardBusy($.model)) return $.model;
+        if (!shortcutChanged($.model)) return closeSetup($, true);
+        if (candidate === null || !canSaveShortcut($.model)) return $.model;
+        return $.evolve({ busy: true }).run(
+          SaveSettings.make({
+            shortcut: candidate,
+            requestPermissions: false,
+            after: "finish-setup",
+          }),
+        );
+      },
+      // A finished setup never turns capture off, so closing it needs no save.
+      SavedSetupShortcut: ($, { state }) =>
+        state.shortcutRegistered || state.shortcutPending === true
+          ? $.evolve({ ...CLOSED_SETUP, busy: false, state })
+          : $.evolve({ busy: false, state }),
+      PressedCloseSetup: ($, { completed }) => closeSetup($, completed),
+      ClosedSetup: ($, { state }) =>
+        $.evolve({ ...CLOSED_SETUP, busy: false, ...(state === null ? {} : { state }) }),
     },
     subscriptions: ({ model }) => [
       model.recording !== null && Subscription.make("snap-shot-hold-shortcut", holdShortcut),
+      model.wizard?.step === "access" &&
+        model.state?.macPermissions !== undefined &&
+        !wizardBusy(model) &&
+        Subscription.make("snap-shot-permissions", permissionPolls),
       Subscription.make(
         "snap-shot-settings",
         Stream.unwrap(
@@ -779,163 +795,12 @@ export const SnapShotDesktopSettings = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const state = model.state;
       const available = state !== null && state.mode !== "unavailable";
-      const permissions = state?.macPermissions;
-      // Linux portals without the capture helper draw no overlay to animate.
-      const feedbackUnavailable = state?.mode === "portal" && !state.linuxFeedbackAvailable;
-
-      const permissionRow = (
-        id: string,
-        title: string,
-        description: string,
-        granted: boolean,
-        action: DesktopSnapShotSetupAction,
-      ) =>
-        Settings.Row(h, {
-          id,
-          title,
-          description,
-          control: granted
-            ? h.span
-                .class("text-xs text-muted-foreground")
-                .children(m(msg({ context: "permission status" })`Allowed`))
-            : Button(h, {
-                size: "xs",
-                variant: "outline",
-                disabled: model.busy,
-                onPress: Message.PressedSetup({ action }),
-              }).children(m(msg({ context: "verb, grant a permission" })`Allow`)),
-        });
-
-      const helperRow = (current: DesktopSnapShotState) => {
-        const backend = linuxHelperBackend(current);
-        if (backend === null) return null;
-        if (backend === "gnome") {
-          const extension = current.gnomeExtension;
-          if (!extension) return null;
-          const copy = GNOME_ACCESS_COPY[extension.status];
-          const install =
-            extension.status === "not-installed" || extension.status === "update-required";
-          const enable = extension.status === "disabled";
-          return Settings.Row(h, {
-            id: "snap-shot-capture-helper",
-            title: m(copy.title),
-            description: m(copy.description),
-            status:
-              extension.status === "error" || extension.status === "unsupported"
-                ? extension.message
-                : undefined,
-            control:
-              extension.status === "enabled"
-                ? Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    disabled: model.busy,
-                    onPress: Message.PressedSetup({ action: "disable-extension" }),
-                  }).children(m(msg("Disable extension")))
-                : Button(h, {
-                    size: "xs",
-                    variant: "outline",
-                    disabled: model.busy,
-                    onPress: install
-                      ? Message.PressedSetup({ action: "install-extension" })
-                      : enable
-                        ? Message.PressedSetup({ action: "enable-extension" })
-                        : Message.PressedCheckAgain(),
-                  }).children(
-                    model.busy
-                      ? install
-                        ? m(msg("Installing…"))
-                        : enable
-                          ? m(msg("Enabling…"))
-                          : m(msg("Working…"))
-                      : install
-                        ? extension.status === "update-required"
-                          ? m(msg("Update extension"))
-                          : m(msg("Install extension"))
-                        : enable
-                          ? m(msg("Enable extension"))
-                          : m(msg("Check again")),
-                  ),
-          });
-        }
-        const helper = backend === "hyprland" ? current.hyprlandHelper : current.kdeHelper;
-        const installHelper =
-          backend === "hyprland" ? "install-hyprland-helper" : "install-kde-helper";
-        const removeHelper =
-          backend === "hyprland" ? "remove-hyprland-helper" : "remove-kde-helper";
-        const ready = helper?.status === "ready";
-        return Settings.Row(h, {
-          id: "snap-shot-capture-helper",
-          title: ready
-            ? m(msg("Capture is ready"))
-            : helper?.status === "error"
-              ? m(msg("Let's fix capture access"))
-              : helper?.status === "update-required"
-                ? m(msg("Update the capture helper"))
-                : m(msg("Allow snapshots")),
-          description:
-            helper?.status === "error"
-              ? m(msg("Try reinstalling the capture helper, then check again."))
-              : m(
-                  msg(
-                    "T3 Code's capture helper lets you capture other apps and return to your draft. It's included with T3 Code.",
-                  ),
-                ),
-          status: helper?.status === "error" ? helper.message : undefined,
-          control: h.div.class("flex items-center gap-2").children(
-            helper !== undefined && helper.status !== "not-installed"
-              ? Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  disabled: model.busy,
-                  onPress: Message.PressedSetup({ action: removeHelper }),
-                }).children(m(msg("Remove capture helper")))
-              : null,
-            ready
-              ? null
-              : Button(h, {
-                  size: "xs",
-                  variant: "outline",
-                  disabled: model.busy,
-                  onPress: Message.PressedSetup({ action: installHelper }),
-                }).children(
-                  model.busy
-                    ? m(msg("Installing…"))
-                    : helper?.status === "error"
-                      ? m(msg("Reinstall helper"))
-                      : helper?.status === "update-required"
-                        ? m(msg("Update helper"))
-                        : m(msg("Install helper")),
-                ),
-          ),
-        });
-      };
+      const feedbackUnavailable = snapShotFeedbackUnavailableMessage(state, m);
+      const accessibilityUnavailable = snapShotAccessibilityUnavailableMessage(state, m);
 
       const shortcutRow = (current: DesktopSnapShotState) => {
         const managed = managedShortcut(current);
-        const changed = !managed && shortcutChanged(model);
-        const conflict = changed ? candidateConflict(model) : null;
-        const check = model.check;
-        const display = changed ? model.candidate : (current.shortcut ?? model.savedShortcut);
-        const canSave =
-          changed && conflict === null && check?.availability?.available === true && !model.busy;
-        const status =
-          model.recording === "settings"
-            ? m(msg("Press your shortcut. Esc cancels."))
-            : conflict !== null
-              ? m(msg`T3 Code already uses this for "${{ command: commandLabel(conflict, m) }}".`)
-              : check !== null && check.availability === null
-                ? m(msg("Checking shortcut…"))
-                : check?.availability
-                  ? check.availability.available
-                    ? m(msg("Ready to save."))
-                    : check.availability.message
-                  : current.mode === "portal" &&
-                      !current.shortcutLabel &&
-                      display !== null &&
-                      isModifierPairShortcut(display)
-                    ? m(msg("Try a shortcut such as Ctrl+Shift+2."))
-                    : shortcutStatus(current, m);
+        const changed = shortcutChanged(model);
         return Settings.Row(h, {
           id: "snap-shot-shortcut",
           title: m(msg("Capture shortcut")),
@@ -943,23 +808,21 @@ export const SnapShotDesktopSettings = Html.component({
             current.linuxBackend === "picker"
               ? m(msg("Choose a window to capture from any app."))
               : m(msg("Capture the window you're using without switching apps.")),
-          status: managed ? (shortcutStatus(current, m) ?? undefined) : (status ?? undefined),
+          status: managed
+            ? undefined
+            : (shortcutStatusText(model, current, snapShotShortcutStatus(current, m), m) ??
+              undefined),
           control: managed
-            ? h.div.class("flex items-center gap-2").children(
-                current.shortcutLabel
-                  ? Kbd(h, { variant: "outline" }).children(current.shortcutLabel)
-                  : null,
-                Button(h, {
-                  size: "xs",
-                  variant: "outline",
-                  disabled: model.busy || model.config.working !== null,
-                  onPress: Message.ToggledConfig(),
-                }).children(m(msg("Change shortcut"))),
-              )
+            ? Button(h, {
+                size: "xs",
+                variant: "outline",
+                disabled: model.busy,
+                onPress: Message.PressedOpenSetup({ requested: "shortcut" }),
+              }).children(m(msg("Change shortcut")))
             : h.div.class("flex items-center gap-2").children(
                 ShortcutRecorder(h, m, model, {
                   target: "settings",
-                  shown: display,
+                  shown: changed ? model.candidate : (current.shortcut ?? model.savedShortcut),
                   label: changed ? null : (current.shortcutLabel ?? null),
                   disabled: model.busy,
                   allowModifierPairs: current.mode !== "portal",
@@ -968,7 +831,7 @@ export const SnapShotDesktopSettings = Html.component({
                   ? [
                       Button(h, {
                         size: "xs",
-                        disabled: !canSave,
+                        disabled: !canSaveShortcut(model) || model.busy,
                         onPress: Message.PressedSaveShortcut(),
                       }).children(model.busy ? m(msg("Saving…")) : m(msg("Save"))),
                       Button(h, {
@@ -988,19 +851,8 @@ export const SnapShotDesktopSettings = Html.component({
                         disabled: model.busy || current.shortcutPending === true,
                         onPress: Message.PressedSetup({ action: "retry-shortcut" }),
                       }).children(m(msg("Shortcut permissions")))
-                    : !current.shortcutRegistered &&
-                        !current.shortcutPending &&
-                        current.shortcutCanRetry !== false
-                      ? Button(h, {
-                          size: "xs",
-                          variant: "ghost",
-                          disabled: model.busy,
-                          onPress: Message.PressedSetup({ action: "retry-shortcut" }),
-                        }).children(m(msg("Try again")))
-                      : null,
+                    : null,
               ),
-          children:
-            managed && model.config.open ? [CaptureShortcutConfig(h, m, model, current)] : [],
         });
       };
 
@@ -1013,39 +865,30 @@ export const SnapShotDesktopSettings = Html.component({
             Settings.Row(h, {
               id: "snap-shot-enabled",
               title: m(msg("SnapShots")),
-              description:
-                state?.mode === "portal" && state.linuxBackend === "picker"
-                  ? m(msg("Automatic capture isn't available here. Choose a window instead."))
-                  : m(msg("Capture a window and attach it to your current draft.")),
-              status: model.error ?? statusText(state, model.enabled, m),
-              control: Switch(h, {
-                checked: model.enabled,
-                disabled: !available || model.busy,
-                label: m(msg("Enable snapshots")),
-                onToggle: Message.ToggledEnabled(),
-              }),
+              description: snapShotDescription(state, m),
+              status:
+                model.busy && model.wizard === null
+                  ? m(msg("Updating capture settings…"))
+                  : model.wizard === null && model.error !== null
+                    ? model.error
+                    : snapShotStatus(state, model.enabled, m),
+              control: h.div.class("flex items-center gap-2").children(
+                model.enabled && !snapShotSetupComplete(state, model.includeAccessibility)
+                  ? Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      disabled: model.busy,
+                      onPress: Message.PressedOpenSetup({ requested: "resume" }),
+                    }).children(snapShotSetupButtonLabel(state, m))
+                  : null,
+                Switch(h, {
+                  checked: model.enabled || model.wizard !== null,
+                  disabled: !available || model.busy,
+                  label: m(msg("Enable snapshots")),
+                  onToggle: Message.ToggledEnabled(),
+                }),
+              ),
             }),
-            model.enabled && permissions
-              ? permissionRow(
-                  "snap-shot-screen-recording",
-                  m(msg("Screen Recording")),
-                  m(msg("Capture the window you're using.")),
-                  permissions.screenRecording,
-                  "allow-screen-recording",
-                )
-              : null,
-            model.enabled && permissions
-              ? permissionRow(
-                  "snap-shot-accessibility-permission",
-                  m(msg("Accessibility")),
-                  model.includeAccessibility
-                    ? m(msg("Include text and controls from the captured app."))
-                    : m(msg("Optional. Include text and controls from the captured app.")),
-                  permissions.accessibility,
-                  "allow-accessibility",
-                )
-              : null,
-            model.enabled && available && state ? helperRow(state) : null,
             model.enabled && available
               ? Settings.Row(h, {
                   id: "snap-shot-accessibility",
@@ -1053,9 +896,10 @@ export const SnapShotDesktopSettings = Html.component({
                   description: m(
                     msg("Include text and controls when the app makes them available."),
                   ),
+                  status: accessibilityUnavailable,
                   control: Switch(h, {
-                    checked: model.includeAccessibility,
-                    disabled: model.busy,
+                    checked: accessibilityUnavailable === undefined && model.includeAccessibility,
+                    disabled: model.busy || accessibilityUnavailable !== undefined,
                     label: m(msg("Include app text in snapshots")),
                     onToggle: Message.ToggledAccessibility(),
                   }),
@@ -1067,12 +911,10 @@ export const SnapShotDesktopSettings = Html.component({
                   id: "snap-shot-animations",
                   title: m(msg("Capture animations")),
                   description: m(msg("Animate captured windows into your draft.")),
-                  status: feedbackUnavailable
-                    ? m(msg("Capture effects aren't available on this desktop."))
-                    : undefined,
+                  status: feedbackUnavailable,
                   control: Switch(h, {
-                    checked: model.animations && !feedbackUnavailable,
-                    disabled: model.busy || feedbackUnavailable,
+                    checked: model.animations && feedbackUnavailable === undefined,
+                    disabled: model.busy || feedbackUnavailable !== undefined,
                     label: m(msg("Animate snapshots")),
                     onToggle: Message.ToggledAnimations(),
                   }),
@@ -1080,6 +922,9 @@ export const SnapShotDesktopSettings = Html.component({
               : null,
           ],
         }),
+        model.wizard !== null && state !== null
+          ? SnapShotSetupDialog(h, m, model, model.wizard, state)
+          : null,
       );
     },
   })
@@ -1088,261 +933,12 @@ export const SnapShotDesktopSettings = Html.component({
       Layer.mergeAll(
         SaveSettings.layer,
         RunSetup.layer,
+        PrepareSetup.layer,
+        CheckSetupAccess.layer,
+        EnableForSetup.layer,
         CheckShortcut.layer,
         ConfigCommands.layer,
         CopyBinding.layer,
       ),
     ),
   );
-
-/**
- * apps/web's CaptureShortcutConfig: on Niri and Hyprland the shortcut lives in the desktop's own
- * config file, so T3 Code previews the edit, and writes it (with a backup) only once reviewed.
- */
-function CaptureShortcutConfig(h: H, m: M, model: Model, state: DesktopSnapShotState) {
-  const { preview, result, error, working, keys } = model.config;
-  const busy = model.busy || working !== null;
-  const actionBusy = busy || model.recording !== null;
-  const changed = preview !== null && preview.before !== preview.after;
-  const niri = state.linuxBackend === "niri";
-  const desktop = niri ? "Niri" : "Hyprland";
-  const shortcutKeys = (keys ?? preview?.shortcut)?.trim();
-  const shown =
-    (shortcutKeys ? parseKeybindingShortcut(shortcutKeys.replace(/super/gi, "meta")) : null) ??
-    DEFAULT_CONFIG_SHORTCUT;
-  const text = (className: string, content: string) => h.p.class(className).children(content);
-  const muted = "text-muted-foreground";
-  return h.div.class("space-y-4 pt-2 pb-3 text-sm").children(
-    result === null
-      ? h.div.class("flex items-center justify-between gap-3").children(
-          h.span.children(m(msg("Shortcut"))),
-          ShortcutRecorder(h, m, model, {
-            target: "config",
-            shown,
-            label: null,
-            disabled: busy,
-            allowModifierPairs: false,
-          }),
-        )
-      : null,
-    model.recording === "config"
-      ? text("text-xs text-muted-foreground", m(msg("Press your shortcut. Esc cancels."))).attr(
-          "role",
-          "status",
-        )
-      : null,
-    result !== null
-      ? text(
-          "",
-          result.warning
-            ? m(msg("Saved, but the shortcut needs attention. Check Advanced for help."))
-            : preview?.operation === "remove"
-              ? m(msg("Shortcut removed."))
-              : m(
-                  msg`Use ${{ shortcut: preview?.shortcut ?? "" }} from another app to capture a window.`,
-                ),
-        ).attr("role", "status")
-      : preview !== null
-        ? h.div.class("space-y-3").children(
-            text(
-              muted,
-              changed
-                ? preview.operation === "remove"
-                  ? m(msg("Review the change below to remove your shortcut."))
-                  : m(msg("Review the change below, then save your shortcut."))
-                : preview.operation === "remove"
-                  ? m(msg("There's no capture shortcut to remove."))
-                  : m(msg("This shortcut is already set up.")),
-            ),
-            changed
-              ? h.pre
-                  .class("max-h-80 overflow-auto rounded-lg border p-2 font-mono text-xs")
-                  .attr("aria-label", m(msg("Shortcut changes")))
-                  .children(
-                    configChangeLines(preview.before, preview.after).map((line, index) =>
-                      h.div
-                        .key(`${index}`)
-                        .class(
-                          "whitespace-pre-wrap break-all",
-                          line.kind === "added"
-                            ? "bg-success/10 text-success-foreground"
-                            : line.kind === "removed"
-                              ? "bg-destructive/10 text-destructive-foreground"
-                              : "text-muted-foreground",
-                        )
-                        .children(
-                          `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`,
-                        ),
-                    ),
-                  )
-              : null,
-            changed
-              ? text(
-                  "text-xs text-muted-foreground",
-                  m(msg("Only these changes will be saved. We'll keep a backup.")),
-                )
-              : null,
-            h.div.class("flex gap-2").children(
-              changed || preview.operation === "install"
-                ? Button(h, {
-                    size: "sm",
-                    disabled:
-                      actionBusy ||
-                      (preview.operation === "install" && state.shortcutActionRegistered === false),
-                    onPress: Message.PressedApplyConfig(),
-                  }).children(
-                    working === "writing"
-                      ? m(msg("Saving…"))
-                      : changed
-                        ? preview.operation === "install"
-                          ? m(msg("Save shortcut"))
-                          : m(msg("Remove shortcut"))
-                        : m(msg("Done")),
-                  )
-                : null,
-              Button(h, {
-                size: "sm",
-                variant: "ghost",
-                disabled: actionBusy,
-                onPress: Message.PressedDismissPreview(),
-              }).children(m(msg("Cancel"))),
-            ),
-          )
-        : h.div.class("space-y-3").children(
-            text(
-              muted,
-              m(
-                msg(
-                  "Allow T3 Code to read your desktop settings. You'll review any changes here before saving.",
-                ),
-              ),
-            ),
-            Button(h, {
-              size: "sm",
-              disabled: actionBusy,
-              onPress: Message.PressedReadConfig({
-                chooseFile: model.config.customFile,
-                operation: "install",
-              }),
-            }).children(
-              working === "reading" ? m(msg("Preparing changes…")) : m(msg("Review changes")),
-            ),
-          ),
-    error !== null ? text("text-destructive", error.message).attr("role", "alert") : null,
-    state.shortcutActionRegistered === false && state.shortcutMessage
-      ? text(
-          muted,
-          state.shortcutPending
-            ? m(msg("Connecting to your desktop…"))
-            : m(msg("Restart T3 Code to finish connecting your shortcut.")),
-        ).attr("role", "status")
-      : null,
-    h.details.class("text-xs text-muted-foreground").children(
-      h.summary.class("cursor-pointer").children(m(msg("Advanced"))),
-      h.div.class("mt-3 space-y-3").children(
-        error?.detail || result?.warning
-          ? h.div
-              .class("space-y-1")
-              .children(
-                text("font-medium text-foreground", m(msg("Troubleshooting"))),
-                text("break-words", error?.detail ?? result?.warning ?? ""),
-              )
-          : null,
-        h.div
-          .class("space-y-1")
-          .children(
-            text("font-medium text-foreground", m(msg("Settings file"))),
-            text(
-              "break-all font-mono",
-              preview?.path ??
-                state.shortcutConfigPath ??
-                (niri ? "~/.config/niri/config.kdl" : "~/.config/hypr/hyprland.conf"),
-            ),
-            niri ? text("", m(msg("T3 Code also reads any files included by this file."))) : null,
-            preview !== null && preview.resolvedPath !== preview.path
-              ? text(
-                  "break-all",
-                  m(msg`Linked to ${{ path: preview.resolvedPath }}. The link will be kept.`),
-                )
-              : null,
-          ),
-        h.div.class("flex flex-wrap gap-2").children(
-          Button(h, {
-            size: "sm",
-            variant: "outline",
-            disabled: actionBusy,
-            onPress: Message.PressedReadConfig({ chooseFile: true, operation: "install" }),
-          }).children(m(msg("Choose a different file…"))),
-          Button(h, {
-            size: "sm",
-            variant: "ghost",
-            disabled: actionBusy,
-            onPress: Message.PressedReadConfig({
-              chooseFile: model.config.customFile,
-              operation: "remove",
-            }),
-          }).children(m(msg("Remove shortcut…"))),
-          result !== null
-            ? Button(h, {
-                size: "sm",
-                variant: "outline",
-                disabled: actionBusy,
-                onPress: Message.PressedReadConfig({
-                  chooseFile: model.config.customFile,
-                  operation: "install",
-                }),
-              }).children(m(msg("Review changes")))
-            : null,
-        ),
-        text(
-          "",
-          niri
-            ? m(
-                msg(
-                  "Use your desktop's shortcut settings file. A custom --config or NIRI_CONFIG can change its location.",
-                ),
-              )
-            : m(
-                msg(
-                  "Use your desktop's shortcut settings file. On Omarchy, use your own bindings file, not its defaults.",
-                ),
-              ),
-        ),
-        result?.backupPath
-          ? text("break-all", m(msg`Backup: ${{ path: result.backupPath }}`))
-          : null,
-        text("font-medium text-foreground", m(msg("Manual setup"))),
-        text(
-          "",
-          niri
-            ? m(
-                msg`Paste this inside ${{ block: "binds { … }" }} in your Niri config, then save. Change the keys if needed.`,
-              )
-            : m(
-                msg(
-                  "Add this binding to your Hyprland config, then save. Change the keys if needed.",
-                ),
-              ),
-        ),
-        h.pre
-          .class("max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3")
-          .children(state.shortcutBinding ?? ""),
-        Button(h, {
-          size: "sm",
-          variant: "outline",
-          disabled: actionBusy || !state.shortcutBinding,
-          onPress: Message.PressedCopyBinding(),
-        }).children(m(msg("Copy shortcut"))),
-        text(
-          "",
-          m(
-            msg`Turn capture off in T3 Code to stop it. Remove the shortcut from ${{ desktop }} to free up the keys.`,
-          ),
-        ),
-        state.shortcutActionRegistered === false && state.shortcutMessage
-          ? text("", state.shortcutMessage).attr("role", "status")
-          : null,
-      ),
-    ),
-  );
-}

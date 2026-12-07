@@ -64,6 +64,7 @@ export { TabStrip, type TabStripSize, type TabStripTab } from "./TabStrip.ts";
 export { Textarea } from "./Textarea.ts";
 export { SegmentedControl, type SegmentedOption } from "./ToggleGroup.ts";
 export { Toggle, toggleClass, type ToggleSize, type ToggleVariant } from "./Toggle.ts";
+export { WizardSteps } from "./WizardSteps.ts";
 
 export * as Autocomplete from "./Autocomplete.ts";
 export * as Breadcrumb from "./Breadcrumb.ts";
