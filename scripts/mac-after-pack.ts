@@ -53,7 +53,7 @@ export default async function afterPack(context: AfterPackContext): Promise<void
   }
 }
 
-export async function findElectronExecutables(
+async function findElectronExecutables(
   appOutDir: string,
   productFilename: string,
 ): Promise<string[]> {
@@ -69,7 +69,7 @@ export async function findElectronExecutables(
 }
 
 /** Returns a copy with each slice's UUID derived from the seed and its CPU type. */
-export function assignMachOUuids(original: Buffer, seed: string): Buffer {
+function assignMachOUuids(original: Buffer, seed: string): Buffer {
   const binary = Buffer.from(original);
   for (const slice of readSlices(binary)) {
     const { cpu, subtype, uuid } = readSliceUuid(slice);
