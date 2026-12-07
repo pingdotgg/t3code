@@ -237,6 +237,9 @@ vi.mock("@legendapp/list/keyboard", () => ({
       createElement("div", { key: item.id }, props.renderItem({ item, index })),
     ),
 }));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardController: { dismiss: vi.fn() },
+}));
 vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
     useEffect(() => callback({ sizeVisible: 1 }), [callback]),

@@ -572,11 +572,12 @@ const make = Effect.gen(function* () {
     const real = (target: string) =>
       fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const resolved = yield* gitDirPointer(checkout.worktreePath);
+    if (resolved === null) return null;
+    const realResolved = yield* real(resolved);
     if (
-      resolved === null ||
       !isWithinRoot(
         path,
-        yield* real(resolved),
+        realResolved,
         path.join(yield* real(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
       )
     )
@@ -586,7 +587,8 @@ const make = Effect.gen(function* () {
       .readFileString(path.join(resolved, "gitdir"))
       .pipe(Effect.orElseSucceed(() => ""))).trim();
     return registered !== "" &&
-      (yield* real(path.dirname(registered))) === (yield* real(checkout.worktreePath))
+      (yield* real(path.dirname(path.resolve(realResolved, registered)))) ===
+        (yield* real(checkout.worktreePath))
       ? resolved
       : null;
   });
