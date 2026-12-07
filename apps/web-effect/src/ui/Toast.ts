@@ -1,7 +1,7 @@
 import { Command, Subscription, UiSchema, type View } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { mFallback, msg } from "gt-i18n";
@@ -34,6 +34,11 @@ export interface ToastInput {
   /** Milliseconds; `0` keeps it until closed. Loading toasts never time out. */
   readonly timeout?: number | undefined;
   readonly priority?: "low" | "high" | undefined;
+  /**
+   * apps/web's dismissAfterVisibleMs, for scoped toasts: closes it once it has been on screen,
+   * with the page visible and focused, this long.
+   */
+  readonly dismissAfterVisibleMs?: number | undefined;
 }
 
 /** The request that shows a toast, for `$.send(Toast.Owner, ...)`. */
@@ -73,24 +78,58 @@ export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
 const DEFAULT_TIMEOUT = 5000;
 
 const ScopedMessage = UiSchema.TaggedEnum({
-  RequestedScopedAdd: { scope: Schema.String, toast: ToastData },
+  RequestedScopedAdd: {
+    scope: Schema.String,
+    toast: ToastData,
+    dismissAfterVisibleMs: Schema.optional(Schema.Number),
+  },
   RequestedScopedClose: { id: Schema.String },
   ChangedScope: { scope: Schema.NullOr(Schema.String), at: Schema.Number },
   StampedPosted: { id: Schema.String, at: Schema.Number },
+  FocusedWindow: {},
+  BlurredWindow: {},
+  ChangedVisibility: { visible: Schema.Boolean },
+  StampedAttention: { at: Schema.Number },
+  ElapsedVisibleTime: { id: Schema.String },
 });
 
-/** `closesAt`: when its timer, started when it was posted, closes it; null for none (yet). */
+/**
+ * `closesAt`: when its timer, started when it was posted, closes it; null for none (yet).
+ * `visibleLeft`: apps/web's dismissAfterVisibleMs, the time it must still be seen before it
+ * closes, null for none; `visibleSince`: when that time last started counting.
+ */
 const ScopedEntry = Schema.Struct({
   scope: Schema.String,
   toast: ToastData,
   closesAt: Schema.NullOr(Schema.Number),
+  visibleLeft: Schema.NullOr(Schema.Number),
+  visibleSince: Schema.NullOr(Schema.Number),
 });
 type ScopedEntry = typeof ScopedEntry.Type;
+
+const ScopedModel = Schema.Struct({
+  waiting: Schema.Array(ScopedEntry),
+  shown: Schema.Array(ScopedEntry),
+  windowFocused: Schema.Boolean,
+  pageVisible: Schema.Boolean,
+});
+type ScopedModel = typeof ScopedModel.Type;
 
 const StampPosted = Command.make(
   "t3/ui/StampScopedToast",
   { args: { id: Schema.String } },
   ({ id }) => Effect.map(Clock.currentTimeMillis, (at) => ({ id, at })),
+);
+
+const StampAttention = Command.make("t3/ui/StampToastAttention", {}, () =>
+  Effect.map(Clock.currentTimeMillis, (at) => ScopedMessage.StampedAttention({ at })),
+);
+
+// One wait per toast: a new one replaces it, and a pause interrupts it.
+const WaitVisibleTime = Command.make(
+  "t3/ui/WaitVisibleToastTime",
+  { args: { id: Schema.String, ms: Schema.Number }, mode: "switch", group: ["id"] },
+  ({ id, ms }) => Effect.as(Effect.sleep(ms), ScopedMessage.ElapsedVisibleTime({ id })),
 );
 
 /** The toast shown again at `at`, with the time its timer has left, or null once it ran out. */
@@ -100,9 +139,51 @@ const reshown = (entry: ScopedEntry, at: number): ScopedEntry | null => {
   return left <= 0 ? null : { ...entry, toast: { ...entry.toast, timeout: left } };
 };
 
+const pauseVisible = (entry: ScopedEntry, at: number): ScopedEntry =>
+  entry.visibleLeft === null || entry.visibleSince === null
+    ? entry
+    : {
+        ...entry,
+        visibleLeft: Math.max(0, entry.visibleLeft - (at - entry.visibleSince)),
+        visibleSince: null,
+      };
+
+/**
+ * apps/web's ThreadToastVisibleAutoDismiss: a toast's visible time counts while it is drawn and
+ * the page is visible and focused, and pauses otherwise. Returns the entries at `at` and the
+ * waits to start or stop.
+ */
+const countVisible = (
+  model: Pick<ScopedModel, "waiting" | "shown" | "windowFocused" | "pageVisible">,
+  at: number,
+) => {
+  const onScreen = model.windowFocused && model.pageVisible;
+  const commands: Array<
+    ReturnType<typeof WaitVisibleTime.make> | ReturnType<typeof Command.interrupt>
+  > = [];
+  const pause = (entry: ScopedEntry) => {
+    if (entry.visibleSince !== null) {
+      commands.push(Command.interrupt(WaitVisibleTime, { id: entry.toast.id }));
+    }
+    return pauseVisible(entry, at);
+  };
+  const shown = model.shown.map((entry) => {
+    if (!onScreen) return pause(entry);
+    if (entry.visibleLeft === null || entry.visibleSince !== null) return entry;
+    commands.push(WaitVisibleTime.make({ id: entry.toast.id, ms: entry.visibleLeft }));
+    return { ...entry, visibleSince: at };
+  });
+  return { fields: { shown, waiting: model.waiting.map(pause) }, commands };
+};
+
 /** Shows `toast` only while `scope` (e.g. a thread key) is the open one. */
 export const addScoped = (scope: string, toast: ToastInput) =>
-  ({ _tag: "RequestedScopedAdd", scope, toast: add(toast).toast }) as const;
+  ({
+    _tag: "RequestedScopedAdd",
+    scope,
+    toast: add(toast).toast,
+    dismissAfterVisibleMs: toast.dismissAfterVisibleMs,
+  }) as const;
 
 /** Closes a scoped toast, shown or waiting. */
 export const closeScoped = (id: string) => ({ _tag: "RequestedScopedClose", id }) as const;
@@ -117,17 +198,26 @@ export const ScopedOwner = Html.component({
     scope: Schema.NullOr(Schema.String),
     toasts: Schema.optional(Schema.Array(Schema.String)),
   }),
-  model: Schema.Struct({ waiting: Schema.Array(ScopedEntry), shown: Schema.Array(ScopedEntry) }),
+  model: ScopedModel,
   message: ScopedMessage,
   shares: { value: () => ({}), receives: ["RequestedScopedAdd", "RequestedScopedClose"] },
   restore: false,
 }).make({
-  init: () => ({ waiting: [], shown: [] }),
+  init: () => ({ waiting: [], shown: [], windowFocused: true, pageVisible: true }),
   update: {
-    RequestedScopedAdd: ($, { scope, toast }) => {
+    RequestedScopedAdd: ($, { scope, toast, dismissAfterVisibleMs }) => {
       const others = (entries: ReadonlyArray<ScopedEntry>) =>
         entries.filter((entry) => entry.toast.id !== toast.id);
-      const entry = { scope, toast, closesAt: null };
+      const entry: ScopedEntry = {
+        scope,
+        toast,
+        closesAt: null,
+        visibleLeft:
+          dismissAfterVisibleMs === undefined || dismissAfterVisibleMs <= 0
+            ? null
+            : dismissAfterVisibleMs,
+        visibleSince: null,
+      };
       // apps/web's manager starts the timer when the toast is posted, shown or not.
       return (
         scope === $.props.scope
@@ -137,6 +227,7 @@ export const ScopedOwner = Html.component({
             }).send(Owner, { _tag: "RequestedAdd", toast })
           : $.evolve({ waiting: [...others($.model.waiting), entry] })
       ).run(
+        Command.interrupt(WaitVisibleTime, { id: toast.id }),
         StampPosted.make({ id: toast.id }).pipe(
           Command.map((stamped) => ScopedMessage.StampedPosted(stamped)),
         ),
@@ -152,15 +243,36 @@ export const ScopedOwner = Html.component({
           ? entry
           : { ...entry, closesAt: at + timeout };
       };
-      return $.evolve({ shown: $.model.shown.map(stamp), waiting: $.model.waiting.map(stamp) });
+      const { fields, commands } = countVisible(
+        { ...$.model, shown: $.model.shown.map(stamp), waiting: $.model.waiting.map(stamp) },
+        at,
+      );
+      return $.evolve(fields).run(...commands);
     },
     RequestedScopedClose: ($, { id }) => {
       const wasShown = $.model.shown.some((entry) => entry.toast.id === id);
       const step = $.evolve({
         shown: $.model.shown.filter((entry) => entry.toast.id !== id),
         waiting: $.model.waiting.filter((entry) => entry.toast.id !== id),
-      });
+      }).run(Command.interrupt(WaitVisibleTime, { id }));
       return wasShown ? step.send(Owner, close(id)) : step;
+    },
+    // apps/web closes it with the manager once it has been seen for long enough.
+    ElapsedVisibleTime: ($, { id }) => {
+      if (!$.model.shown.some((entry) => entry.toast.id === id && entry.visibleSince !== null)) {
+        return $.model;
+      }
+      return $.evolve({
+        shown: $.model.shown.filter((entry) => entry.toast.id !== id),
+      }).send(Owner, close(id));
+    },
+    FocusedWindow: ($) => $.evolve({ windowFocused: true }).run(StampAttention.make({})),
+    BlurredWindow: ($) => $.evolve({ windowFocused: false }).run(StampAttention.make({})),
+    ChangedVisibility: ($, { visible }) =>
+      $.evolve({ pageVisible: visible }).run(StampAttention.make({})),
+    StampedAttention: ($, { at }) => {
+      const { fields, commands } = countVisible($.model, at);
+      return $.evolve(fields).run(...commands);
     },
     // Leaving a scope hides its toasts until it opens again; opening one shows its toasts.
     ChangedScope: ($, { scope, at }) => {
@@ -178,15 +290,27 @@ export const ScopedOwner = Html.component({
         ...leaving.map((entry) => close(entry.toast.id)),
         ...coming.map((entry) => ({ _tag: "RequestedAdd", toast: entry.toast }) as const),
       ];
-      const next = $.evolve({
-        shown: [...$.model.shown.filter((entry) => entry.scope === scope), ...coming],
-        waiting: [
-          ...$.model.waiting.filter(
-            (entry) => entry.scope !== scope && reshown(entry, at) !== null,
-          ),
-          ...kept,
-        ],
-      });
+      const { fields, commands } = countVisible(
+        {
+          ...$.model,
+          shown: [...$.model.shown.filter((entry) => entry.scope === scope), ...coming],
+          waiting: [
+            ...$.model.waiting.filter(
+              (entry) => entry.scope !== scope && reshown(entry, at) !== null,
+            ),
+            ...kept.map((entry) => pauseVisible(entry, at)),
+          ],
+        },
+        at,
+      );
+      const next = $.evolve(fields).run(
+        ...leaving.flatMap((entry) =>
+          entry.visibleSince === null
+            ? []
+            : [Command.interrupt(WaitVisibleTime, { id: entry.toast.id })],
+        ),
+        ...commands,
+      );
       const [head, ...rest] = requests;
       if (head === undefined) return next;
       let step = next.send(Owner, head);
@@ -200,6 +324,10 @@ export const ScopedOwner = Html.component({
         Effect.map(Clock.currentTimeMillis, (at) => ScopedMessage.ChangedScope({ scope, at })),
       ),
     ),
+    // apps/web counts visible time only while the page is visible and focused.
+    HtmlSubscription.onWindow("focus", ScopedMessage.FocusedWindow()),
+    HtmlSubscription.onWindow("blur", ScopedMessage.BlurredWindow()),
+    HtmlSubscription.onVisibility((visible) => ScopedMessage.ChangedVisibility({ visible })),
   ],
 });
 

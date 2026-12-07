@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 import * as Toast from "./Toast.ts";
 
-const SenderMessage = UiSchema.TaggedEnum({ PressedNotify: {} });
+const SenderMessage = UiSchema.TaggedEnum({ PressedNotify: {}, PressedNotifyUntilSeen: {} });
 
 // A thread's work posting its toast, wherever the user is.
 const Sender = Html.component({ name: "Sender", model: Schema.Null, message: SenderMessage }).make({
@@ -17,8 +17,24 @@ const Sender = Html.component({ name: "Sender", model: Schema.Null, message: Sen
   update: {
     PressedNotify: ($) =>
       $.send(Toast.ScopedOwner, Toast.addScoped("thread-b", { id: "pushed", title: "Pushed" })),
+    PressedNotifyUntilSeen: ($) =>
+      $.send(
+        Toast.ScopedOwner,
+        Toast.addScoped("thread-b", {
+          id: "seen",
+          title: "Seen",
+          timeout: 0,
+          dismissAfterVisibleMs: 10_000,
+        }),
+      ),
   },
-  view: (h) => h.button.on("click", () => SenderMessage.PressedNotify()).children("Notify"),
+  view: (h) =>
+    h.div(
+      h.button.on("click", () => SenderMessage.PressedNotify()).children("Notify"),
+      h.button
+        .on("click", () => SenderMessage.PressedNotifyUntilSeen())
+        .children("Notify until seen"),
+    ),
 });
 
 const HarnessMessage = UiSchema.TaggedEnum({ Opened: { scope: Schema.String } });
@@ -89,6 +105,25 @@ it.effect("a thread's toast the user closed does not come back with the thread",
     yield* play.expect(shownToast).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "A" }));
     yield* play.click(HtmlLocator.role("button", { name: "B" }));
+    yield* play.expect(shownToast).toBeAbsent();
+  }).pipe(Effect.provide(TestHost.layer())),
+);
+
+it.effect("a thread's toast with a visible time closes once seen that long, as apps/web's", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Harness, {});
+    yield* play.click(HtmlLocator.role("button", { name: "B" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Notify until seen" }));
+    yield* play.expect(shownToast).toHaveText(/Seen/);
+    yield* TestClock.adjust("4 seconds");
+    // Away from its thread, the time does not count.
+    yield* play.click(HtmlLocator.role("button", { name: "A" }));
+    yield* TestClock.adjust("1 minute");
+    yield* play.click(HtmlLocator.role("button", { name: "B" }));
+    yield* play.expect(shownToast).toHaveText(/Seen/);
+    yield* TestClock.adjust("5 seconds");
+    yield* play.expect(shownToast).toHaveText(/Seen/);
+    yield* TestClock.adjust("1 second");
     yield* play.expect(shownToast).toBeAbsent();
   }).pipe(Effect.provide(TestHost.layer())),
 );
