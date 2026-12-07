@@ -10569,6 +10569,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Tarefa delegada falhou · ", ["title"]],
+  "9db8ec1ad87ac3da": "Tarefa delegada falhou",
+  "f4a9391f4930cdc1": ["Tarefa delegada interrompida · ", ["title"]],
+  "f7a877edf1ebd0f3": "Tarefa delegada interrompida",
+  "a28834997b85532c": ["Tarefa delegada concluída · ", ["title"]],
+  "5edd8733aed992d3": "Tarefa delegada concluída",
+  "3db187bc59545006": ["Subagente falhou · ", ["title"]],
+  "f852c4e299412e40": "Subagente falhou",
+  "ae3bbf936d2ba870": ["Subagente interrompido · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagente interrompido",
+  "c99926e909650425": ["Subagente concluído · ", ["title"]],
+  "30516258a60a34f6": "Subagente concluído",
   "cd25d2883864d845": ["Pensou por ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

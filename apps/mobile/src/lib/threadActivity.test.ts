@@ -3596,3 +3596,133 @@ describe("plain-language turn summaries", () => {
     });
   });
 });
+
+describe("background work notification rows", () => {
+  const longTitle =
+    "Fix Halo usage limits full-screen modal and stop chat scroll bounce on short phones";
+  const notificationRow = (
+    source: Extract<OrchestrationV2TurnItem, { type: "notification" }>["source"],
+    outcome: Extract<OrchestrationV2TurnItem, { type: "notification" }>["outcome"],
+    summary: string,
+  ) => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("wake", "2026-06-20T00:00:02.000Z", 1),
+      type: "notification",
+      source,
+      outcome,
+      summary,
+    };
+    const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0];
+    return { summary: activity?.summary, icon: activity?.icon };
+  };
+  const delegated = { kind: "delegated_task" as const, taskIds: [NodeId.make("task-1")] };
+  const subagent = { kind: "subagent" as const };
+
+  it.each([
+    ["completed", "finished", `Delegated task finished · ${longTitle}`, "check"],
+    ["unknown", "finished", `Delegated task finished · ${longTitle}`, "check"],
+    ["failed", "failed", `Delegated task failed · ${longTitle}`, "alert"],
+    ["cancelled", "stopped", `Delegated task stopped · ${longTitle}`, "stop"],
+  ] as const)("leads a %s delegated task with its outcome", (outcome, verb, summary, icon) => {
+    expect(notificationRow(delegated, outcome, `Delegated task "${longTitle}" ${verb}`)).toEqual({
+      summary,
+      icon,
+    });
+  });
+
+  it("leads an untitled delegated task with its outcome", () => {
+    expect(notificationRow(delegated, "completed", "Delegated task finished")).toEqual({
+      summary: "Delegated task finished",
+      icon: "check",
+    });
+    expect(notificationRow(delegated, "failed", "Delegated task failed").summary).toBe(
+      "Delegated task failed",
+    );
+    expect(notificationRow(delegated, "cancelled", "Delegated task stopped").summary).toBe(
+      "Delegated task stopped",
+    );
+  });
+
+  it("keeps a title that holds quotes whole", () => {
+    expect(
+      notificationRow(delegated, "completed", 'Delegated task "Rename "foo" to "bar"" finished')
+        .summary,
+    ).toBe('Delegated task finished · Rename "foo" to "bar"');
+  });
+
+  it("leaves summaries that already lead with the outcome as sent", () => {
+    expect(
+      notificationRow(delegated, "completed", "2 delegated tasks finished: Alpha, Beta"),
+    ).toEqual({ summary: "2 delegated tasks finished: Alpha, Beta", icon: "check" });
+    expect(
+      notificationRow(delegated, "failed", "2 of 3 delegated tasks failed: Alpha, Beta"),
+    ).toEqual({ summary: "2 of 3 delegated tasks failed: Alpha, Beta", icon: "alert" });
+  });
+
+  it("keeps a delegated task question as sent with a work icon", () => {
+    expect(
+      notificationRow(delegated, "updated", 'Delegated task "Research the sources" has a question'),
+    ).toEqual({ summary: 'Delegated task "Research the sources" has a question', icon: "hammer" });
+  });
+
+  it.each([
+    ["completed", "finished", `Subagent finished · ${longTitle}`, "check"],
+    ["failed", "failed", `Subagent failed · ${longTitle}`, "alert"],
+    ["cancelled", "was stopped", `Subagent stopped · ${longTitle}`, "stop"],
+  ] as const)("leads a %s subagent with its outcome", (outcome, verb, summary, icon) => {
+    expect(notificationRow(subagent, outcome, `Subagent "${longTitle}" ${verb}`)).toEqual({
+      summary,
+      icon,
+    });
+  });
+
+  it("leaves multi-subagent summaries as sent", () => {
+    expect(
+      notificationRow(subagent, "completed", 'Subagent "Agent A" and subagent "Agent B" finished'),
+    ).toEqual({
+      summary: 'Subagent "Agent A" and subagent "Agent B" finished',
+      icon: "check",
+    });
+    expect(
+      notificationRow(
+        subagent,
+        "failed",
+        'Subagent "Agent A" finished and subagent "Agent B" failed',
+      ),
+    ).toEqual({
+      summary: 'Subagent "Agent A" finished and subagent "Agent B" failed',
+      icon: "alert",
+    });
+    expect(
+      notificationRow(
+        subagent,
+        "completed",
+        'Subagent "Agent A", subagent "Agent B" and subagent "Agent C" finished',
+      ),
+    ).toEqual({
+      summary: 'Subagent "Agent A", subagent "Agent B" and subagent "Agent C" finished',
+      icon: "check",
+    });
+    expect(
+      notificationRow(
+        subagent,
+        "cancelled",
+        'Subagent "Agent A" and subagent "Agent B" were stopped',
+      ),
+    ).toEqual({
+      summary: 'Subagent "Agent A" and subagent "Agent B" were stopped',
+      icon: "stop",
+    });
+  });
+
+  it("leaves other notification kinds as sent", () => {
+    expect(
+      notificationRow({ kind: "command" }, "completed", 'Command "Sleep 60 seconds" finished'),
+    ).toEqual({ summary: 'Command "Sleep 60 seconds" finished', icon: "command" });
+    expect(
+      notificationRow({ kind: "background_task" }, "completed", "Background task finished"),
+    ).toEqual({ summary: "Background task finished", icon: "zap" });
+  });
+});

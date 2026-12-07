@@ -587,13 +587,29 @@ function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntr
   }
 }
 
+function backgroundWorkOutcomeIcon(
+  outcome: Extract<OrchestrationV2TurnItem, { type: "notification" }>["outcome"],
+): ThreadFeedActivity["icon"] {
+  switch (outcome) {
+    case "failed":
+      return "alert";
+    case "cancelled":
+      return "stop";
+    case "completed":
+    case "unknown":
+      return "check";
+    case "updated":
+      return "hammer";
+  }
+}
+
 function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
   if (item.type === "notification") {
     const source = item.source;
     switch (source.kind) {
       case "subagent":
       case "delegated_task":
-        return "hammer";
+        return backgroundWorkOutcomeIcon(item.outcome);
       case "command":
         return "command";
       case "monitor":
@@ -689,12 +705,63 @@ function itemToolPresentation(
   );
 }
 
+const SINGLE_DELEGATED_TASK_SUMMARY = /^Delegated task(?: "(.+)")? (finished|failed|stopped)$/s;
+const SINGLE_SUBAGENT_SUMMARY = /^Subagent(?: "(.+)")? (finished|failed|was stopped|stopped)$/s;
+// Multi-subagent notifications join reports with `" and subagent` / `", subagent` inside the quotes.
+const MULTI_SUBAGENT_SEPARATOR =
+  /"(?: (?:finished|failed|was stopped|updated))?(?:, | and )subagent(?: |$)/;
+
+// The server puts the outcome last, which a one-line row truncates away; lead with it instead.
+function formatNotificationSummary(
+  item: Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+  resolve: MessageResolver,
+): string {
+  if (item.source.kind === "delegated_task" && item.source.taskIds.length > 1) {
+    return item.summary;
+  }
+  const pattern =
+    item.source.kind === "delegated_task"
+      ? SINGLE_DELEGATED_TASK_SUMMARY
+      : item.source.kind === "subagent"
+        ? SINGLE_SUBAGENT_SUMMARY
+        : null;
+  const match = pattern?.exec(item.summary);
+  if (!match) return item.summary;
+  const title = match[1];
+  const verb = match[2];
+  if (item.source.kind === "subagent" && title && MULTI_SUBAGENT_SEPARATOR.test(title)) {
+    return item.summary;
+  }
+  if (item.source.kind === "delegated_task") {
+    if (verb === "failed") {
+      return title
+        ? resolve(msg`Delegated task failed · ${{ title }}`)
+        : resolve(msg("Delegated task failed"));
+    }
+    if (verb === "stopped") {
+      return title
+        ? resolve(msg`Delegated task stopped · ${{ title }}`)
+        : resolve(msg("Delegated task stopped"));
+    }
+    return title
+      ? resolve(msg`Delegated task finished · ${{ title }}`)
+      : resolve(msg("Delegated task finished"));
+  }
+  if (verb === "failed") {
+    return title ? resolve(msg`Subagent failed · ${{ title }}`) : resolve(msg("Subagent failed"));
+  }
+  if (verb === "was stopped" || verb === "stopped") {
+    return title ? resolve(msg`Subagent stopped · ${{ title }}`) : resolve(msg("Subagent stopped"));
+  }
+  return title ? resolve(msg`Subagent finished · ${{ title }}`) : resolve(msg("Subagent finished"));
+}
+
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
   resolve: MessageResolver,
 ): string {
-  if (item.type === "notification") return item.summary;
+  if (item.type === "notification") return formatNotificationSummary(item, resolve);
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
   const title =

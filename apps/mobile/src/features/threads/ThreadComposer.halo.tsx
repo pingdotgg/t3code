@@ -50,6 +50,7 @@ import { readEnvironmentScopeDenied } from "../../state/session";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { dispatchHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useComposerPopoverHost } from "./ComposerPopoverHost";
+import { resolveComposerEditorLineLimit } from "./composerEditorLineLimit.halo";
 import {
   ModelPresetRail,
   resolveAndroidPresetRailBounds,
@@ -116,7 +117,7 @@ export function useHaloComposerEditorFocus(input: {
     compactEditorOptions: {
       // Open or closed, the composer keeps one shape: editor above, model and controls below.
       keepExpanded: hasRoomForExpandedEditor,
-      lineLimit: input.isFocused ? focusedLineLimit : 1,
+      lineLimit: resolveComposerEditorLineLimit(input.isFocused, focusedLineLimit),
       collapsed: !input.isFocused,
     },
     onFocus: () => {

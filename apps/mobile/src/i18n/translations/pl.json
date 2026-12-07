@@ -11352,6 +11352,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Delegowane zadanie nie powiodło się · ", ["title"]],
+  "9db8ec1ad87ac3da": "Delegowane zadanie nie powiodło się",
+  "f4a9391f4930cdc1": ["Delegowane zadanie zatrzymane · ", ["title"]],
+  "f7a877edf1ebd0f3": "Delegowane zadanie zatrzymane",
+  "a28834997b85532c": ["Delegowane zadanie ukończone · ", ["title"]],
+  "5edd8733aed992d3": "Delegowane zadanie ukończone",
+  "3db187bc59545006": ["Subagent nie powiódł się · ", ["title"]],
+  "f852c4e299412e40": "Subagent nie powiódł się",
+  "ae3bbf936d2ba870": ["Subagent zatrzymany · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagent zatrzymany",
+  "c99926e909650425": ["Subagent ukończony · ", ["title"]],
+  "30516258a60a34f6": "Subagent ukończony",
   "cd25d2883864d845": ["Myślał przez ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

@@ -10394,6 +10394,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Delegated task failed · ", ["title"]],
+  "9db8ec1ad87ac3da": "Delegated task failed",
+  "f4a9391f4930cdc1": ["Delegated task stopped · ", ["title"]],
+  "f7a877edf1ebd0f3": "Delegated task stopped",
+  "a28834997b85532c": ["Delegated task finished · ", ["title"]],
+  "5edd8733aed992d3": "Delegated task finished",
+  "3db187bc59545006": ["Subagent failed · ", ["title"]],
+  "f852c4e299412e40": "Subagent failed",
+  "ae3bbf936d2ba870": ["Subagent stopped · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagent stopped",
+  "c99926e909650425": ["Subagent finished · ", ["title"]],
+  "30516258a60a34f6": "Subagent finished",
   "cd25d2883864d845": ["Thought for ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

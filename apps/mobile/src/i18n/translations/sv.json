@@ -10504,6 +10504,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Delegerad uppgift misslyckades · ", ["title"]],
+  "9db8ec1ad87ac3da": "Delegerad uppgift misslyckades",
+  "f4a9391f4930cdc1": ["Delegerad uppgift stoppad · ", ["title"]],
+  "f7a877edf1ebd0f3": "Delegerad uppgift stoppad",
+  "a28834997b85532c": ["Delegerad uppgift klar · ", ["title"]],
+  "5edd8733aed992d3": "Delegerad uppgift klar",
+  "3db187bc59545006": ["Subagent misslyckades · ", ["title"]],
+  "f852c4e299412e40": "Subagent misslyckades",
+  "ae3bbf936d2ba870": ["Subagent stoppad · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagent stoppad",
+  "c99926e909650425": ["Subagent klar · ", ["title"]],
+  "30516258a60a34f6": "Subagent klar",
   "cd25d2883864d845": ["Tänkte i ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

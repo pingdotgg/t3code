@@ -10636,6 +10636,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Tâche déléguée échouée · ", ["title"]],
+  "9db8ec1ad87ac3da": "Tâche déléguée échouée",
+  "f4a9391f4930cdc1": ["Tâche déléguée arrêtée · ", ["title"]],
+  "f7a877edf1ebd0f3": "Tâche déléguée arrêtée",
+  "a28834997b85532c": ["Tâche déléguée terminée · ", ["title"]],
+  "5edd8733aed992d3": "Tâche déléguée terminée",
+  "3db187bc59545006": ["Sous-agent en échec · ", ["title"]],
+  "f852c4e299412e40": "Sous-agent en échec",
+  "ae3bbf936d2ba870": ["Sous-agent arrêté · ", ["title"]],
+  "72a8acfb89c2dfbd": "Sous-agent arrêté",
+  "c99926e909650425": ["Sous-agent terminé · ", ["title"]],
+  "30516258a60a34f6": "Sous-agent terminé",
   "cd25d2883864d845": ["A réfléchi pendant ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

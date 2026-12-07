@@ -10612,6 +10612,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Delegierte Aufgabe fehlgeschlagen · ", ["title"]],
+  "9db8ec1ad87ac3da": "Delegierte Aufgabe fehlgeschlagen",
+  "f4a9391f4930cdc1": ["Delegierte Aufgabe gestoppt · ", ["title"]],
+  "f7a877edf1ebd0f3": "Delegierte Aufgabe gestoppt",
+  "a28834997b85532c": ["Delegierte Aufgabe abgeschlossen · ", ["title"]],
+  "5edd8733aed992d3": "Delegierte Aufgabe abgeschlossen",
+  "3db187bc59545006": ["Subagent fehlgeschlagen · ", ["title"]],
+  "f852c4e299412e40": "Subagent fehlgeschlagen",
+  "ae3bbf936d2ba870": ["Subagent gestoppt · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagent gestoppt",
+  "c99926e909650425": ["Subagent abgeschlossen · ", ["title"]],
+  "30516258a60a34f6": "Subagent abgeschlossen",
   "cd25d2883864d845": ["Nachgedacht für ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],

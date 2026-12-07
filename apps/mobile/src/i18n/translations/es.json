@@ -10583,6 +10583,18 @@
       }
     ]
   ],
+  "b69bac78ed9cab4c": ["Tarea delegada fallida · ", ["title"]],
+  "9db8ec1ad87ac3da": "Tarea delegada fallida",
+  "f4a9391f4930cdc1": ["Tarea delegada detenida · ", ["title"]],
+  "f7a877edf1ebd0f3": "Tarea delegada detenida",
+  "a28834997b85532c": ["Tarea delegada terminada · ", ["title"]],
+  "5edd8733aed992d3": "Tarea delegada terminada",
+  "3db187bc59545006": ["Subagente fallido · ", ["title"]],
+  "f852c4e299412e40": "Subagente fallido",
+  "ae3bbf936d2ba870": ["Subagente detenido · ", ["title"]],
+  "72a8acfb89c2dfbd": "Subagente detenido",
+  "c99926e909650425": ["Subagente terminado · ", ["title"]],
+  "30516258a60a34f6": "Subagente terminado",
   "cd25d2883864d845": ["Pensó durante ", ["duration"]],
   "096719718dab91ad": [
     ["worked"],
