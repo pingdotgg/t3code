@@ -13329,11 +13329,6 @@
   "58616fde92206082": "Par heure",
   "1aba15d288267a0f": "Par jour",
   "ccf4f8cd85bccec5": "Cumulé",
-  "d1237235d811dd36": "Tokens par fournisseur",
-  "ae6f96577c1dd20c": "Abonnement par fournisseur",
-  "57b99107e2b36cce": "Coût API par fournisseur",
-  "5f9ec6ba58ea8715": "Aucun paiement saisi pour cette période.",
-  "803e7d08114bfd12": "Abonnement par modèle",
   "66032ecf727d69fb": "Aucune utilisation attribuable",
   "808c9b0a602e6e89": "Dernières 24 heures",
   "dffc5fdf9ef947ab": "7 derniers jours",
@@ -13347,7 +13342,6 @@
   "ce252445ae0cc578": "Utilisation à jour",
   "a271445be61b4592": "Filtrer les environnements d’utilisation",
   "0473a22515dc4e3b": "Calcul de l’utilisation",
-  "8ce91d45d2526780": "Rapport d’utilisation",
   "f1c45cccbcfd7a51": "Coût par heure",
   "68fe54fc4a6d82fb": "Tokens traités par heure",
   "49d64133cd934a93": "Coût par jour",
@@ -14033,5 +14027,34 @@
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]]
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "91c6a1eb8637ddb5": [["share"], " de l’abonnement · ", ["paid"], " payés"],
+  "2162669e0751fc8c": [
+    ["share"],
+    " de l’abonnement · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "7a6778d019bdc8f5": [
+    "Non renseigné · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "ea6d169ae2757566": [["rate"], " pour 1 M de tokens"]
 }

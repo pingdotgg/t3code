@@ -13323,11 +13323,6 @@
   "58616fde92206082": "Stündlich",
   "1aba15d288267a0f": "Täglich",
   "ccf4f8cd85bccec5": "Kumuliert",
-  "d1237235d811dd36": "Tokens nach Anbieter",
-  "ae6f96577c1dd20c": "Abonnement nach Anbieter",
-  "57b99107e2b36cce": "API-Kosten nach Anbieter",
-  "5f9ec6ba58ea8715": "Für diesen Zeitraum wurden keine Zahlungen erfasst.",
-  "803e7d08114bfd12": "Abonnement nach Modell",
   "66032ecf727d69fb": "Keine zuordenbare Nutzung",
   "808c9b0a602e6e89": "Letzte 24 Stunden",
   "dffc5fdf9ef947ab": "Letzte 7 Tage",
@@ -13341,7 +13336,6 @@
   "ce252445ae0cc578": "Nutzung ist aktuell",
   "a271445be61b4592": "Nutzungsumgebungen filtern",
   "0473a22515dc4e3b": "Nutzungsberechnung",
-  "8ce91d45d2526780": "Nutzungsbericht",
   "f1c45cccbcfd7a51": "Kosten pro Stunde",
   "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
   "49d64133cd934a93": "Kosten pro Tag",
@@ -14026,5 +14020,34 @@
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
-  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"]
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "91c6a1eb8637ddb5": [["share"], " des Abonnements · ", ["paid"], " bezahlt"],
+  "2162669e0751fc8c": [
+    ["share"],
+    " des Abonnements · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "Token",
+        "other": "Tokens"
+      }
+    ]
+  ],
+  "7a6778d019bdc8f5": [
+    "Nicht erfasst · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "Token",
+        "other": "Tokens"
+      }
+    ]
+  ],
+  "ea6d169ae2757566": [["rate"], " pro 1 Mio. Tokens"]
 }

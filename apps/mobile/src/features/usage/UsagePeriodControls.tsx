@@ -12,13 +12,12 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { Action } from "./UsageReport";
+import { Action } from "./UsageSubscription";
 
 export function UsagePeriodControls(props: {
   readonly period: UsagePeriodSelection;
   readonly window: UsageSummaryInput;
   readonly options: readonly { value: number; label: string; accessibilityLabel: string }[];
-  readonly report: boolean;
   readonly firstDay?: string | undefined;
   readonly selectPreset: (period: Exclude<UsagePeriodSelection, "custom">) => void;
   readonly selectRange: (window: UsageSummaryInput) => void;
@@ -64,7 +63,7 @@ export function UsagePeriodControls(props: {
       {open && (
         <UsageDateRange
           window={window}
-          firstDay={props.report ? props.firstDay : undefined}
+          firstDay={props.firstDay}
           close={() => setOpen(false)}
           apply={(window) => {
             props.selectRange(window);
