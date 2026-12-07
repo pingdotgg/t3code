@@ -419,11 +419,11 @@ export function formatSearchToolLabel(
   if (glob && target) {
     return `Searched files ${glob} in ${target}`;
   }
-  if (glob) {
-    return `Searched files ${glob}`;
-  }
   if (query) {
     return `Searched ${query}`;
+  }
+  if (glob) {
+    return `Searched files ${glob}`;
   }
   if (target) {
     return `Searched in ${target}`;
