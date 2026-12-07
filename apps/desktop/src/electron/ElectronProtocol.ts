@@ -14,13 +14,15 @@ import * as Electron from "electron";
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
+import {
+  DESKTOP_DEVELOPMENT_SCHEME,
+  DESKTOP_PRODUCTION_SCHEME,
+  desktopScheme,
+} from "@t3tools/shared/desktopScheme";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t3code";
-const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
-
 export function getDesktopScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+  return desktopScheme(isDevelopment);
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {
