@@ -111,7 +111,13 @@ const make = Effect.gen(function* () {
         const input = { environmentId: linkedEnvironmentId, threadId };
         let last = previous ?? emptyLinkedThreadView;
         return followLinkedThread({
-          items: rpc.follow((client) => client[WS_METHODS.peerLinksSubscribeThread](input)),
+          items: rpc.follow((client) =>
+            client[WS_METHODS.peerLinksSubscribeThread]({
+              ...input,
+              acceptCompactTurnItems: true,
+              acceptDedupedBodies: true,
+            }),
+          ),
           historyPage: (cursor) =>
             Effect.flatMap(rpc.client, (client) =>
               client[WS_METHODS.peerLinksThreadHistoryPage]({ ...input, cursor }),

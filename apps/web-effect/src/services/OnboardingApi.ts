@@ -654,27 +654,33 @@ const make = Effect.gen(function* () {
 
   const guestStream = (shareId: GuestShareId): Stream.Stream<GuestFrame> => {
     const connect = Stream.unwrap(
-      http.execute(HttpClientRequest.get(guestUrl("stream", shareId))).pipe(
-        Effect.map((response) =>
-          response.stream.pipe(
-            Stream.decodeText,
-            Stream.splitLines,
-            // An event is its `data:` lines up to a blank line.
-            Stream.mapAccum(
-              () => [] as ReadonlyArray<string>,
-              (lines, line): readonly [ReadonlyArray<string>, ReadonlyArray<string>] =>
-                line === ""
-                  ? [[], lines.length === 0 ? [] : [lines.join("\n")]]
-                  : line.startsWith("data:")
-                    ? [[...lines, line.slice(5).replace(/^ /, "")], []]
-                    : [lines, []],
+      http
+        .execute(
+          HttpClientRequest.get(
+            guestUrl("stream", shareId, "&compactTurnItems=1&dedupeBodies=1&compactIds=1"),
+          ),
+        )
+        .pipe(
+          Effect.map((response) =>
+            response.stream.pipe(
+              Stream.decodeText,
+              Stream.splitLines,
+              // An event is its `data:` lines up to a blank line.
+              Stream.mapAccum(
+                () => [] as ReadonlyArray<string>,
+                (lines, line): readonly [ReadonlyArray<string>, ReadonlyArray<string>] =>
+                  line === ""
+                    ? [[], lines.length === 0 ? [] : [lines.join("\n")]]
+                    : line.startsWith("data:")
+                      ? [[...lines, line.slice(5).replace(/^ /, "")], []]
+                      : [lines, []],
+              ),
+              Stream.map((data) => decodeGuestEvent(data)),
+              Stream.filter(Option.isSome),
+              Stream.map((event): GuestFrame => ({ _tag: "event", event: event.value })),
             ),
-            Stream.map((data) => decodeGuestEvent(data)),
-            Stream.filter(Option.isSome),
-            Stream.map((event): GuestFrame => ({ _tag: "event", event: event.value })),
           ),
         ),
-      ),
     );
     // A refused session is a status the server sends; anything else is the network. As an
     // EventSource, a response that ends cleanly reconnects too, until a refusal or "ended".
@@ -729,7 +735,7 @@ const make = Effect.gen(function* () {
       const response = yield* http
         .execute(
           HttpClientRequest.get(
-            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}`,
+            `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(input.shareId)}&cursor=${encodeURIComponent(input.cursor)}&compactIds=1`,
           ),
         )
         .pipe(Effect.catchTags({ HttpClientError: (error) => guestFailure("history", error) }));
