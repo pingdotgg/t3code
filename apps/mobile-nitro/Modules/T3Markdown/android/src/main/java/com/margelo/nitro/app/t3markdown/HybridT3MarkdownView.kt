@@ -241,8 +241,9 @@ private constructor(
     }
   }
 
-  // Every view waiting for the image is told. Only one that still shows a placeholder draws again,
-  // and the first to do so leaves the finished document in the cache for the others.
+  // Every view waiting for the image is told. Only one that still shows a placeholder draws again:
+  // a render with placeholders is never reused by a view that can wait (see renderCached), so no
+  // cache entry has to be evicted, whichever render asked for the image.
   private fun onImageBitmapLoaded() {
     if (!showsPlaceholder) return
     applyRenderedMarkdown(false)
@@ -1144,23 +1145,34 @@ private constructor(
             sb.setSpan(LeadingMarginSpan.Standard(itemIndent, itemMargin), itemStart, sb.length, EXCLUSIVE)
             itemStart = -1
           }
+          var itemBreak = false
+          // An indented line continues the item above it.
+          fun continuesItem(at: Int): Boolean {
+            val next = lines.getOrNull(at) ?: return false
+            return next.isNotBlank() &&
+              next.startsWith("  ") &&
+              !UL_RE.matches(next) &&
+              !OL_RE.matches(next) &&
+              !startsBlock(next.trim())
+          }
           while (i < lines.size) {
             val cur = lines[i]
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             if (u == null && o == null) {
-              // An indented line continues the item above it.
-              val continuation = cur.trim()
-              if (
-                itemStart < 0 ||
-                  continuation.isEmpty() ||
-                  !cur.startsWith("  ") ||
-                  startsBlock(continuation)
-              ) {
-                break
+              if (itemStart < 0 || !continuesItem(i)) break
+              if (itemBreak || context.softBreaks) {
+                // The line after a break is a paragraph of its own, which hangs at the item's text.
+                closeItem()
+                sb.append('\n')
+                itemStart = sb.length
+                itemIndent = itemMargin
+              } else {
+                sb.append(' ')
               }
-              sb.append(' ')
-              appendInline(sb, continuation, context, false)
+              val drawn = markdownLine(cur, continuesItem(i + 1))
+              itemBreak = drawn.hardBreak
+              appendInline(sb, drawn.text, context, false)
               i++
               continue
             }
@@ -1197,7 +1209,9 @@ private constructor(
               itemStart + marker.length,
               EXCLUSIVE,
             )
-            appendInline(sb, body.trimEnd(), context)
+            val drawn = markdownLine(body, continuesItem(i + 1))
+            itemBreak = drawn.hardBreak
+            appendInline(sb, drawn.text, context)
             i++
           }
           closeItem()
@@ -1244,12 +1258,17 @@ private constructor(
             break
           }
           if (sb.length > paraStart) sb.append(if (hardBreak || context.softBreaks) '\n' else ' ')
-          val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
-          val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
-          hardBreak = backslash || cur.endsWith("  ")
+          val next = lines.getOrNull(i + 1)
+          val continues = next != null &&
+            next.isNotBlank() &&
+            !startsBlock(next.trim()) &&
+            !UL_RE.matches(next) &&
+            !OL_RE.matches(next)
+          val drawn = markdownLine(cur, continues)
+          hardBreak = drawn.hardBreak
           // An image that is all there is to its paragraph fills the line; beside text it is an icon.
           val alone = sb.length == paraStart && !continues
-          appendInline(sb, if (backslash) curTrim.dropLast(1) else curTrim, context, alone)
+          appendInline(sb, drawn.text, context, alone)
           i++
         }
         if (sb.length > paraStart) {
