@@ -790,7 +790,7 @@ function UsageOverview({
             >
               {metric === "cost"
                 ? formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens)}
+                : formatTokens(merged.totalTokens, locale)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Tooltip>
@@ -887,7 +887,7 @@ function UsageOverview({
                       ? "-"
                       : metric === "cost"
                         ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0)}
+                        : formatTokens(totals?.totalTokens ?? 0, locale)}
                   </dd>
                 </dl>
                 {}
@@ -909,8 +909,8 @@ function UsageOverview({
                         ? gt`${plural(
                             { n: Math.round(totals?.totalTokens ?? 0) },
                             {
-                              one: part`${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} token`,
-                              other: part`${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} tokens`,
+                              one: part`${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} token`,
+                              other: part`${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} tokens`,
                             },
                           )}`
                         : formatUsd(totals?.costUsd ?? 0, locale)}
@@ -961,22 +961,22 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label={gt`Processed tokens`}
-            value={formatTokens(merged.totalTokens)}
+            value={formatTokens(merged.totalTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt`Cached input`}
-            value={formatTokens(merged.cachedInputTokens)}
+            value={formatTokens(merged.cachedInputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt`Uncached input`}
-            value={formatTokens(merged.uncachedInputTokens)}
+            value={formatTokens(merged.uncachedInputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt({ context: "output tokens" })`Output`}
-            value={formatTokens(merged.outputTokens)}
+            value={formatTokens(merged.outputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
@@ -994,7 +994,7 @@ function UsageOverview({
             <UsageShareBar
               label={gt`Tokens by type`}
               segments={tokenTypeSegments(merged)}
-              format={formatTokens}
+              format={(value) => formatTokens(value, locale)}
             />
           ) : (
             <>
@@ -1127,7 +1127,7 @@ function UsageOverview({
                       <td
                         className={cn("text-right text-muted-foreground tabular-nums", rowFigures)}
                       >
-                        {formatTokens(model.totalTokens)}
+                        {formatTokens(model.totalTokens, locale)}
                       </td>
                     </tr>
                   );
@@ -1214,7 +1214,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatTokens(period.totalTokens)}
+                        {formatTokens(period.totalTokens, locale)}
                       </td>
                     </tr>
                   ))

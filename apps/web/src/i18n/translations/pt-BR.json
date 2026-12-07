@@ -13243,16 +13243,6 @@
   "df94c015517e1027": "Configurar um agente",
   "1f8486f9b5a75976": "Não foi possível salvar o acesso ao uso",
   "76b95046237ec3d3": ["Não foi possível verificar os projetos. ", ["error"]],
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importar ", ["count"], " projeto e suas threads"],
-        "other": ["Importar ", ["count"], " projetos e suas threads"]
-      }
-    ]
-  ],
   "c58ba8b3cb30b7ea": "Importar projetos e suas threads",
   "acb2dde56f6e0bf1": "Ocultar",
   "cd12ee95288b3b73": [
@@ -24055,5 +24045,16 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
   "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
-  "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites."
+  "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
+  "5ecf4ad2b003c0c6": "Manter aberta",
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importar ", ["count"], " projeto e suas threads"],
+        "other": ["Importar ", ["count"], " projetos e suas threads"]
+      }
+    ]
+  ]
 }

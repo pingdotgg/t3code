@@ -14275,18 +14275,6 @@
   "df94c015517e1027": "Skonfiguruj agenta",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "76b95046237ec3d3": ["Nie udało się sprawdzić projektów. ", ["error"]],
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Zaimportuj ", ["count"], " projekty i ich wątki"],
-        "many": ["Zaimportuj ", ["count"], " projektów i ich wątki"],
-        "one": ["Zaimportuj ", ["count"], " projekt i jego wątki"],
-        "other": ["Zaimportuj ", ["count"], " projektów i ich wątki"]
-      }
-    ]
-  ],
   "c58ba8b3cb30b7ea": "Zaimportuj projekty i ich wątki",
   "acb2dde56f6e0bf1": "Ukryj",
   "cd12ee95288b3b73": [
@@ -25765,5 +25753,18 @@
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
-  "642b2fc0473884a4": "Odczytuje historię konwersacji oraz dane logowania, aby zapytać Google o Twoje limity."
+  "642b2fc0473884a4": "Odczytuje historię konwersacji oraz dane logowania, aby zapytać Google o Twoje limity.",
+  "5ecf4ad2b003c0c6": "Pozostaw otwartą",
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaimportuj ", ["count"], " projekty i ich wątki"],
+        "many": ["Zaimportuj ", ["count"], " projektów i ich wątki"],
+        "one": ["Zaimportuj ", ["count"], " projekt i jego wątki"],
+        "other": ["Zaimportuj ", ["count"], " projektów i ich wątki"]
+      }
+    ]
+  ]
 }
