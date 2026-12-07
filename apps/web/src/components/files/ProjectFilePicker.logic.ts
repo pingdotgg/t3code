@@ -10,10 +10,11 @@ export interface ProjectFilePickerMatch {
   readonly pathMatchIndices: ReadonlyArray<number>;
 }
 
-const COMBINING_MARKS = /\p{M}/gu;
+// Accents only: Indic and Thai vowel signs are letters and still have to match.
+const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
 
 function foldCharacter(char: string) {
-  return char.normalize("NFD").replace(COMBINING_MARKS, "");
+  return char.normalize("NFD").replace(COMBINING_ACCENTS, "");
 }
 
 function fileName(path: string): string {
@@ -22,7 +23,7 @@ function fileName(path: string): string {
 
 /** Return null for unmatched subsequences; server-matched entries still render without highlights. */
 function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
-  // Accents and normalization form never block a match, mirroring the server index.
+  // Accents and normalization form never block a highlight.
   const queryChars = rawQueryChars.map(foldCharacter).filter((char) => char.length > 0);
   if (queryChars.length === 0) return [];
 
@@ -49,7 +50,7 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
     const [start, end] = sourceSpans[offset] ?? [offset, offset + char.length];
     offset += char.length;
 
-    // A combining mark has no match of its own; it joins the highlight of the letter before it.
+    // An accent has no match of its own; it joins the highlight of the letter before it.
     if (folded.length > 0 && queryIndex === queryChars.length) break;
     if (folded.length === 0 ? highlighting : folded === queryChars[queryIndex]) {
       for (let i = Math.max(start, (indices.at(-1) ?? -1) + 1); i < end; i += 1) indices.push(i);
