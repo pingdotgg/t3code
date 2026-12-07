@@ -12,14 +12,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { isCompatibleUsageContractVersion, mergeUsage } from "@t3tools/shared/usageMerge";
+import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
-  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
+  USAGE_ACCESS_REQUEST_VOLUME_ID,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -1677,7 +1677,19 @@ describe("UsageService", () => {
         const service = yield* UsageService.make;
         const asked = yield* service.readSummary(WINDOW);
         assert.isFalse(asked.buckets.some((bucket) => bucket.provider === "claude"));
-        assert.isFalse(asked.sources.some((source) => source.fingerprint.provider === "claude"));
+        // Clients that predate accessRequests show this message instead of an unexplained $0.
+        assert.deepStrictEqual(
+          asked.sources
+            .filter((source) => source.fingerprint.provider === "claude")
+            .map((source) => [source.status, source.fingerprint.volumeId, source.message]),
+          [
+            [
+              "failed",
+              USAGE_ACCESS_REQUEST_VOLUME_ID,
+              "Claude usage is off until you allow it in Settings → Providers → Usage access.",
+            ],
+          ],
+        );
         assert.deepStrictEqual(asked.accessRequests, [
           {
             instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -1686,19 +1698,16 @@ describe("UsageService", () => {
             paths: [NodePath.join(home, "claude", "projects")],
           },
         ]);
-        // Clients that cannot ask would show the omitted history as $0, so they must reject this summary.
-        assert.isFalse(
-          isCompatibleUsageContractVersion(
-            asked.contractVersion,
-            USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
-          ),
-        );
 
         yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
         const allowed = yield* service.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(allowed), 5);
         assert.deepStrictEqual(allowed.accessRequests, []);
-        assert.strictEqual(allowed.contractVersion, USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS);
+        assert.isFalse(
+          allowed.sources.some(
+            (source) => source.fingerprint.volumeId === USAGE_ACCESS_REQUEST_VOLUME_ID,
+          ),
+        );
 
         // Denying stops counting history already scanned, and a denied agent is not asked again.
         yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });

@@ -12,7 +12,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
@@ -98,20 +98,10 @@ export function UsageScreen() {
   const isFocused = useIsFocused();
   const showingLimits = view === "limits";
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = [
-    ...merged.contractMismatches.map((mismatch) =>
-      formatUsageContractMismatch(
-        environments.find((environment) => environment.environmentId === mismatch.environmentId)
-          ?.label ?? "",
-        mismatch,
-        m,
-      ),
-    ),
-    ...usageSourceMessages(
-      selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-      m,
-    ),
-  ];
+  const sourceMessages = usageSourceMessages(
+    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+    m,
+  );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );

@@ -6,9 +6,10 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
+  PROVIDER_DISPLAY_NAMES,
   type UsageAccessRequest,
+  USAGE_ACCESS_REQUEST_VOLUME_ID,
   USAGE_CONTRACT_VERSION,
-  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
   type UsageSource,
@@ -2272,17 +2273,29 @@ export const make = Effect.gen(function* () {
     const revision = computeUsageSummaryRevision(input, aggregated.buckets);
 
     const summary = {
-      // Clients without the access question would show omitted providers as empty history.
-      contractVersion:
-        pendingAccessRequests.length > 0
-          ? USAGE_CONTRACT_VERSION
-          : USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
+      contractVersion: USAGE_CONTRACT_VERSION,
       readAt: DateTime.formatIso(readAt),
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
-      sources,
+      sources: [
+        ...sources,
+        ...pendingAccessRequests.map((request): UsageSource => ({
+          fingerprint: {
+            hostId,
+            provider: request.provider,
+            resolvedHomePath: request.paths[0] ?? request.instanceId,
+            volumeId: USAGE_ACCESS_REQUEST_VOLUME_ID,
+          },
+          status: "failed",
+          scannedFiles: 0,
+          skippedFiles: 0,
+          malformedRecords: 0,
+          distinctSessions: 0,
+          message: `${PROVIDER_DISPLAY_NAMES[request.driver] ?? request.provider} usage is off until you allow it in Settings → Providers → Usage access.`,
+        })),
+      ],
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),

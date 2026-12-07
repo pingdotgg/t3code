@@ -27,7 +27,6 @@ import {
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
-  USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS,
   UsageSummary,
   type UsageSummaryInput,
   type WorkflowRunsSnapshot,
@@ -1238,8 +1237,7 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
             Effect.map(
               Option.filter(
                 (summary) =>
-                  summary.contractVersion >= USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS &&
-                  summary.contractVersion <= USAGE_CONTRACT_VERSION &&
+                  summary.contractVersion === USAGE_CONTRACT_VERSION &&
                   summary.notModified !== true,
               ),
             ),

@@ -5,6 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Atom } from "effect/reactivity";
 import {
+  USAGE_ACCESS_REQUEST_VOLUME_ID,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageProviderKind,
@@ -674,7 +675,9 @@ function UsageOverview({
     selectedEnvironments.flatMap(
       (environment) =>
         environment.summary?.sources.filter(
-          (source) => !hiddenProviders.has(source.fingerprint.provider),
+          (source) =>
+            !hiddenProviders.has(source.fingerprint.provider) &&
+            source.fingerprint.volumeId !== USAGE_ACCESS_REQUEST_VOLUME_ID,
         ) ?? [],
     ),
     m,

@@ -9,10 +9,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
-export const USAGE_CONTRACT_VERSION = 7 as const;
-
-/** Summaries with no pending `accessRequests` keep this version so clients that cannot ask still read them. */
-export const USAGE_CONTRACT_VERSION_WITHOUT_ACCESS_REQUESTS = 6 as const;
+export const USAGE_CONTRACT_VERSION = 6 as const;
 
 export const USAGE_MERGE_COMPATIBLE_SINCE = 4 as const;
 
@@ -170,6 +167,12 @@ export const UsageAccessRequest = Schema.Struct({
   paths: Schema.Array(TrimmedNonEmptyString),
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
+
+/**
+ * `volumeId` of the `failed` source a server adds per access request, so clients that predate
+ * `accessRequests` explain the missing usage. Clients that show the question skip these sources.
+ */
+export const USAGE_ACCESS_REQUEST_VOLUME_ID = "usage-access-request";
 
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
