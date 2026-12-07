@@ -9873,14 +9873,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
-        const initialRollbackGeneration =
-          pendingInitialRollback === undefined
-            ? undefined
-            : yield* Ref.get(runtimeCallbackGeneration);
         const initialStart = yield* Effect.result(
           pendingInitialRollback === undefined
             ? startAcpRuntime(input.threadId, initialNativeThreadId)
             : Effect.gen(function* () {
+                if (runtimeScope !== undefined) {
+                  yield* advanceRuntimeCallbackGeneration;
+                  yield* runtimeCallbackPermit.withPermit(awaitAdmittedNativeResponses);
+                  yield* Scope.close(runtimeScope, Exit.void);
+                  runtimeScope = undefined;
+                }
                 yield* Ref.set(runtimeRestartRequired, false);
                 prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
                 return yield* startAcpRuntime(input.threadId);
@@ -9906,6 +9908,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
               return yield* startAcpRuntime(input.threadId);
             });
+        const initialRollbackGeneration =
+          pendingInitialRollback === undefined
+            ? undefined
+            : yield* Ref.get(runtimeCallbackGeneration);
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(loadingSessionId, null);
         yield* setActiveSessionSetup(started);
