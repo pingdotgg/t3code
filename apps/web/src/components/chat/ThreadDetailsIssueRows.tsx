@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   threadIssueKeyOf,
@@ -9,6 +10,8 @@ import { ArrowUpRightIcon, MessageSquareIcon } from "lucide-react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useServerConfigs } from "~/state/entities";
@@ -231,7 +234,14 @@ function LinkedIssueListRow({
         <MenuItem
           onClick={(event) => {
             anchorProps.onClick(event);
-            if (!event.defaultPrevented) void openLink(link.url, { event });
+            if (event.defaultPrevented) return;
+            void openLink(link.url, { event }).catch((error: unknown) =>
+              toastManager.add({
+                type: "error",
+                title: gt`Unable to open link`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              }),
+            );
           }}
         >
           <ArrowUpRightIcon className="size-3.5" />
