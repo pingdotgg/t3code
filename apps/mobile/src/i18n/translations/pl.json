@@ -14756,6 +14756,6 @@
   ],
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
-  "d89bb839b681b82c": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo zaloguj się do Codex CLI za pomocą konta ChatGPT, aby zobaczyć limity tutaj.",
-  "62df47dc1779d031": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo zaloguj się do Codex CLI za pomocą konta ChatGPT, aby zobaczyć limity tutaj."
+  "cb2e445cb2814525": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo wybierz „Użyj istniejącego CLI” w ustawieniach dostawcy połączenia i zaloguj się do tego CLI kontem ChatGPT w połączonym środowisku, aby zobaczyć limity tutaj.",
+  "0fa84e8960643523": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo wybierz „Użyj istniejącego CLI” w ustawieniach dostawcy połączenia i zaloguj się do tego CLI kontem ChatGPT w połączonym środowisku, aby zobaczyć limity tutaj."
 }

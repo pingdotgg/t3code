@@ -13559,6 +13559,6 @@
   ],
   "172bd168010e1783": "Ingen talmodell matchar.",
   "15cf1e5f6faf65ee": "Ingen röst matchar.",
-  "d89bb839b681b82c": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT eller logga in i Codex CLI med ditt ChatGPT-konto för att se gränser här.",
-  "62df47dc1779d031": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT eller logga in i Codex CLI med ditt ChatGPT-konto för att se gränser här."
+  "cb2e445cb2814525": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT, eller välj ”Använd befintligt CLI” i anslutningens leverantörsinställningar och logga in i det CLI:t med ditt ChatGPT-konto på den anslutna miljön för att se gränser här.",
+  "0fa84e8960643523": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT, eller välj ”Använd befintligt CLI” i anslutningens leverantörsinställningar och logga in i det CLI:t med ditt ChatGPT-konto på den anslutna miljön för att se gränser här."
 }
