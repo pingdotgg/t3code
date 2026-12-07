@@ -345,7 +345,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   AnsweredMessageSearch: {},
   /** The pointer moved over a search result, which takes the highlight. */
   HighlightedSearchResult: { thread: ScopedThreadRef },
-  ChangedRowLease: { row: Schema.String, near: Schema.Boolean },
+  ChangedRowLeases: { rows: Schema.Array(Schema.String) },
   EnteredSearchResultFileDrop: { thread: ScopedThreadRef },
   LeftSearchResultFileDrop: { thread: ScopedThreadRef },
   /** The settle window passed while a machine was still answering `query`. */

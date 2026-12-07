@@ -17,8 +17,11 @@ import {
 } from "../../queries/SearchThreadMessages.ts";
 import { searchEnvironmentLabels } from "./sidebarDerive.ts";
 import { sidebarThreadOf } from "./sidebarLogic.ts";
-import { leasedPullRequestArgs } from "./sidebarRowLease.ts";
-import { LivePullRequestSummary } from "../../queries/LivePullRequestSummary.ts";
+import { finalsOf, leasedPullRequestArgs } from "./sidebarRowLease.ts";
+import {
+  FinalPullRequestSummaries,
+  LivePullRequestSummary,
+} from "../../queries/LivePullRequestSummary.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AsyncResult } from "effect/reactivity";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
@@ -95,6 +98,12 @@ export const SidebarDef = Html.component({
         return args.length > 1 ? args : [];
       },
     },
+    // Merged summaries, which apps/web stops refreshing.
+    finalPullRequests: {
+      query: FinalPullRequestSummaries,
+      args: () => ({}),
+      restore: false,
+    },
     // apps/web's row lease: only rows near the list's visible part read their pull request live.
     livePullRequests: {
       queryMany: LivePullRequestSummary,
@@ -111,6 +120,7 @@ export const SidebarDef = Html.component({
           leased,
           search: model.search,
           configs: queries.configs,
+          finals: finalsOf(queries.finalPullRequests),
         });
       },
       restore: false,

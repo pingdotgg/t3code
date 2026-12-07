@@ -1,13 +1,19 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId, PullRequestRef, PullRequestSummary } from "@t3tools/contracts";
+import type { PullRequestSummary } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Mount } from "effect/ui";
 import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { watchedValue } from "../../lib/watchedValue.ts";
+import {
+  type LivePullRequestArgs,
+  livePullRequestKey,
+} from "../../queries/LivePullRequestSummary.ts";
 import { pullRequestMatchesSearchQuery, type SidebarThread } from "./sidebarLogic.ts";
 
 // apps/web's SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX: each live read retains detail and a server
@@ -15,26 +21,61 @@ import { pullRequestMatchesSearchQuery, type SidebarThread } from "./sidebarLogi
 const ROW_OVERSCAN_PX = 160;
 
 /**
- * apps/web's useSidebarRowSubscriptionLease: whether the row is within its scroller's visible part
- * and the overscan. Without IntersectionObserver every row holds its lease.
+ * The rows holding apps/web's lease, by `threadKey`. A row adds itself while near the list's
+ * visible part and removes itself when it leaves or unmounts, so a row the list dropped holds
+ * nothing. Counted, since a row's card and its search result can overlap while the list swaps.
+ */
+export const SidebarRowLeases = Context.Reference("sidebar/SidebarRowLeases", {
+  defaultValue: () => {
+    const counts = new Map<string, number>();
+    const rows = watchedValue<ReadonlyArray<string>>([]);
+    const publish = () => rows.set([...counts.keys()]);
+    return {
+      hold: (row: string) => {
+        counts.set(row, (counts.get(row) ?? 0) + 1);
+        publish();
+      },
+      release: (row: string) => {
+        const count = (counts.get(row) ?? 0) - 1;
+        if (count > 0) counts.set(row, count);
+        else counts.delete(row);
+        publish();
+      },
+      changes: rows.changes,
+    };
+  },
+});
+
+/**
+ * apps/web's useSidebarRowSubscriptionLease: the row holds its lease while within its scroller's
+ * visible part and the overscan, and releases it when it unmounts. Without IntersectionObserver
+ * every row holds its lease.
  */
 export const LeaseRowNearViewport = Mount.makeStream(
   "LeaseRowNearViewport",
-  { args: {} },
-  (node: HTMLElement) =>
-    Stream.callback<boolean>(
-      Effect.fnUntraced(function* (queue) {
+  { args: { row: Schema.String } },
+  (node: HTMLElement, { row }) =>
+    Stream.callback<never>(
+      Effect.fnUntraced(function* () {
+        const leases = yield* SidebarRowLeases;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
+            let held = false;
+            const hold = (near: boolean) => {
+              if (near === held) return;
+              held = near;
+              if (near) leases.hold(row);
+              else leases.release(row);
+            };
             if (typeof IntersectionObserver === "undefined") {
-              Queue.offerUnsafe(queue, true);
-              return () => {};
+              hold(true);
+              return () => hold(false);
             }
             // The overscan has to apply to the sidebar's own scroller; a viewport-rooted margin is
             // still clipped by it.
             const observer = new IntersectionObserver(
               (entries) => {
-                for (const entry of entries) Queue.offerUnsafe(queue, entry.isIntersecting);
+                for (const entry of entries) hold(entry.isIntersecting);
               },
               {
                 root: node.closest('[data-slot="scroll-area-viewport"]'),
@@ -42,15 +83,16 @@ export const LeaseRowNearViewport = Mount.makeStream(
               },
             );
             observer.observe(node);
-            return () => observer.disconnect();
+            return () => {
+              observer.disconnect();
+              hold(false);
+            };
           }),
           (stop) => Effect.sync(stop),
         );
       }),
     ),
 );
-
-export type LivePullRequestArgs = PullRequestRef & { readonly environmentId: EnvironmentId };
 
 /**
  * apps/web's useLinkedThreadPullRequest: a thread's current link reads its synced snapshot; with no
@@ -78,11 +120,6 @@ export function livePullRequestArgs(
   };
 }
 
-const argsKey = (args: LivePullRequestArgs) =>
-  [args.environmentId, args.projectId, args.host ?? "", args.repository, args.number].join(
-    "\u0000",
-  );
-
 type ConfigResults = ReadonlyArray<{
   readonly args: { readonly environmentId: string };
   readonly result: AsyncResult.AsyncResult<unknown, unknown>;
@@ -103,6 +140,8 @@ export function leasedPullRequestArgs(input: {
   readonly leased: ReadonlySet<string>;
   readonly search: string;
   readonly configs: ConfigResults;
+  /** Merged summaries, which are final and not asked again. */
+  readonly finals: Readonly<Record<string, PullRequestSummary>>;
 }): ReadonlyArray<LivePullRequestArgs> {
   const supportsLinks = supportsLinksIn(input.configs);
   const searching = input.search.trim().length > 0;
@@ -111,7 +150,9 @@ export function leasedPullRequestArgs(input: {
     if (!input.leased.has(threadKey(thread.ref))) continue;
     if (searching && !pullRequestMatchesSearchQuery(thread, input.search)) continue;
     const args = livePullRequestArgs(thread, supportsLinks(thread.ref.environmentId));
-    if (args !== null) byKey.set(argsKey(args), args);
+    if (args === null) continue;
+    const key = livePullRequestKey(args);
+    if (input.finals[key] === undefined) byKey.set(key, args);
   }
   return [...byKey.values()];
 }
@@ -119,20 +160,30 @@ export function leasedPullRequestArgs(input: {
 /** Each thread's live pull request summary among the answered reads. */
 export function livePullRequestLookup(
   configs: ConfigResults,
+  finals: Readonly<Record<string, PullRequestSummary>>,
   reads: ReadonlyArray<{
     readonly args: LivePullRequestArgs;
     readonly result: AsyncResult.AsyncResult<PullRequestSummary, unknown>;
   }>,
 ): (thread: SidebarThread) => PullRequestSummary | null {
-  if (reads.length === 0) return () => null;
+  if (reads.length === 0 && Object.keys(finals).length === 0) return () => null;
   const supportsLinks = supportsLinksIn(configs);
   const answers = new Map(
     reads.flatMap(({ args, result }) =>
-      AsyncResult.isSuccess(result) ? [[argsKey(args), result.value] as const] : [],
+      AsyncResult.isSuccess(result) ? [[livePullRequestKey(args), result.value] as const] : [],
     ),
   );
   return (thread) => {
     const args = livePullRequestArgs(thread, supportsLinks(thread.ref.environmentId));
-    return args === null ? null : (answers.get(argsKey(args)) ?? null);
+    if (args === null) return null;
+    const key = livePullRequestKey(args);
+    return finals[key] ?? answers.get(key) ?? null;
   };
 }
+
+const NO_FINALS: Readonly<Record<string, PullRequestSummary>> = {};
+
+/** The final summaries the query holds so far. */
+export const finalsOf = (
+  result: AsyncResult.AsyncResult<Readonly<Record<string, PullRequestSummary>>, unknown>,
+) => (AsyncResult.isSuccess(result) ? result.value : NO_FINALS);

@@ -1378,7 +1378,7 @@ export const rememberSearch = SidebarDef.update(($) => {
 });
 
 export const clearSearch = SidebarDef.update(($) =>
-  $.combine(rememberSearch).evolve({ search: "", searchHighlight: null, leasedRows: [] }),
+  $.combine(rememberSearch).evolve({ search: "", searchHighlight: null }),
 );
 
 export const pickedSearchHistory = (value: string) =>

@@ -123,7 +123,8 @@ const story = () =>
     .shared(StoredWorkingShelf, false)
     .shared(StoredSearchHistory, searchHistoryFile([]))
     .keepPending("config")
-    .keepPending("configs");
+    .keepPending("configs")
+    .keepPending("finalPullRequests");
 
 type SearchArgs = {
   readonly environmentId: EnvironmentId;
@@ -703,6 +704,7 @@ describe("Sidebar", () => {
       .shared(StoredSearchHistory, searchHistoryFile([]))
       .keepPending("config")
       .keepPending("configs")
+      .keepPending("finalPullRequests")
       .send(SidebarMessage.UpdatedSearch({ value: "zebra" }));
     const asked = searchArgs(s);
     assert.deepStrictEqual(
@@ -749,6 +751,7 @@ describe("Sidebar", () => {
         .shared(StoredSearchHistory, searchHistoryFile([]))
         .keepPending("config")
         .keepPending("configs")
+        .keepPending("finalPullRequests")
         .send(SidebarMessage.UpdatedSearch({ value: "zebra" }))
         // This machine is still answering while the user moves through the results.
         .keepPending("messageSearchAcross");
@@ -837,6 +840,7 @@ describe("Sidebar", () => {
         serverConfig({ scratchWorkspaceRoot: "/srv/scratch" }),
       )
       .keepPending("configs")
+      .keepPending("finalPullRequests")
       .send(
         SidebarMessage.ChangedEnvironmentLabels({
           labels: { [memoryEnvironmentId]: "Studio", [remote]: "Build box" },

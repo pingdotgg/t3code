@@ -7,7 +7,7 @@ import {
   type SidebarRowToken,
   type StoredSidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { Mount, type View } from "effect/ui";
+import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -1211,7 +1211,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
   const pinned = thread.pinned === true;
   const prBadge = pullRequestBadge(thread, m, view.livePullRequest);
   const row = trackRowFocus(h.li, threadKey(thread.ref));
-  const lease = rowLease(thread);
+  const lease = rowLease(thread, view.livePullRequest);
   return (lease === null ? row : row.onMount(lease))
     .key(threadKey(thread.ref))
     .attr("data-thread-item", threadKey(thread.ref))
@@ -1287,12 +1287,11 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
  * A row whose pull request may be read live holds apps/web's lease while near the list's visible
  * part, so only rows the user can reach read it.
  */
-const rowLease = (thread: SidebarThread) =>
-  thread.pullRequest == null
+const rowLease = (thread: SidebarThread, live: PullRequestSummary | null) =>
+  // A merged pull request is final, so its row has nothing left to read.
+  thread.pullRequest == null || live?.state === "merged"
     ? null
-    : LeaseRowNearViewport({}).pipe(
-        Mount.map((near) => SidebarMessage.ChangedRowLease({ row: threadKey(thread.ref), near })),
-      );
+    : LeaseRowNearViewport({ row: threadKey(thread.ref) });
 
 /** The one-line row for working, snoozed and settled rows. */
 export function SlimRow(
@@ -1800,7 +1799,7 @@ export function SearchResultRow(
             .children(SearchMatchExcerpt(h, m, options.match)),
       ),
     );
-  const lease = rowLease(thread);
+  const lease = rowLease(thread, view.livePullRequest);
   return (lease === null ? h.li : h.li.onMount(lease))
     .key(`search:${key}`)
     .attr("role", "presentation")

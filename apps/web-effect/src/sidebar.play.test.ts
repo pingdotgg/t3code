@@ -4,6 +4,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   type PullRequestRef,
+  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import { Router } from "effect/ui";
@@ -19,6 +20,8 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
 import { threadPreviewTriggerId } from "./components/sidebar/SidebarRows.ts";
+import { SidebarRowLeases } from "./components/sidebar/sidebarRowLease.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -699,8 +702,8 @@ it.effect("search results are apps/web's result rows: options with the PR, age a
   ),
 );
 
-/** The memory SidebarApi, whose host answers every pull request as merged, recording each read. */
-const answersMerged = (asked: Array<PullRequestRef>) =>
+/** The memory SidebarApi, whose host answers every pull request in `state`, recording each read. */
+const answersPullRequests = (asked: Array<PullRequestRef>, state: "open" | "merged" = "merged") =>
   Layer.effect(
     SidebarApi.SidebarApi,
     Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
@@ -710,13 +713,13 @@ const answersMerged = (asked: Array<PullRequestRef>) =>
           Effect.sync(() => {
             asked.push(ref);
             return {
-              provider: "github" as const,
+              provider: SourceControlProviderKind.make("github"),
               projectId: ref.projectId,
               repository: ref.repository,
               number: ref.number,
               title: "Port the sidebar",
               url: `https://github.com/${ref.repository}/pull/${ref.number}`,
-              state: "merged" as const,
+              state,
               headBranch: GitRefName.make("t3code/port-the-sidebar"),
               baseBranch: GitRefName.make("main"),
               updatedAt: "2026-11-26T03:00:00.000Z",
@@ -764,7 +767,90 @@ it.effect("a row's branch pull request shows its live status from the host, as a
             },
           },
           url: "/threads/thread-1",
-          sidebarApi: answersMerged(asked),
+          sidebarApi: answersPullRequests(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+const branchPullRequestThread = (id: string, title: string, number: number) => ({
+  ...thread(id, title, "2026-11-26T02:00:00.000Z"),
+  pullRequest: {
+    number,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    projectId: ProjectId.make("proj-1"),
+    repository: "pingdotgg/t3code",
+    source: "branch" as const,
+  },
+});
+
+it.effect("a merged pull request is final: its row stops asking the host, as apps/web", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #143 - Merged/ })).toExist();
+    assert.strictEqual(asked.length, 1);
+    // apps/web polls an open one every minute; a merged one never again, and still shows merged.
+    yield* TestClock.adjust("5 minutes");
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #143 - Merged/ })).toExist();
+    assert.strictEqual(asked.length, 1);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [branchPullRequestThread("thread-1", "Try Effect UI", 143)],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersPullRequests(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("a row that leaves the list stops asking the host for its pull request", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const leases = yield* SidebarRowLeases;
+    const row = threadKey({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-2"),
+    });
+    // As the row's visibility mount does while the row is listed near the visible part.
+    leases.hold(row);
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #144 - Open/ })).toExist();
+    yield* TestClock.adjust("60 seconds");
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #144 - Open/ })).toExist();
+    assert.strictEqual(asked.length, 2, "a listed open pull request is polled every minute");
+    // The list drops the row: its mount's finalizer releases the lease.
+    leases.release(row);
+    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+    yield* TestClock.adjust("5 minutes");
+    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+    assert.strictEqual(asked.length, 2);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [
+                thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+                branchPullRequestThread("thread-2", "Port the sidebar", 144),
+              ],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersPullRequests(asked, "open"),
         },
         TestGlobalEvents.layer,
       ),

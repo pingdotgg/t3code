@@ -167,8 +167,11 @@ import {
 } from "./sidebar/sidebarStored.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
-import { LivePullRequestSummary } from "../queries/LivePullRequestSummary.ts";
-import { livePullRequestLookup } from "./sidebar/sidebarRowLease.ts";
+import {
+  FinalPullRequestSummaries,
+  LivePullRequestSummary,
+} from "../queries/LivePullRequestSummary.ts";
+import { finalsOf, livePullRequestLookup, SidebarRowLeases } from "./sidebar/sidebarRowLease.ts";
 import {
   archiveThread,
   clickedThread,
@@ -919,21 +922,8 @@ export const SidebarNoDeps = SidebarDef.make({
   },
   update: {
     // The message search follows `search` through the `messageSearch` query.
-    // Search swaps the list's rows; the new ones take their own leases as they mount.
-    UpdatedSearch: ($, { value }) =>
-      $.evolve({
-        search: value,
-        searchHighlight: null,
-        ...((value.trim() === "") === ($.model.search.trim() === "") ? {} : { leasedRows: [] }),
-      }),
-    ChangedRowLease: ($, { row, near }) =>
-      near === $.model.leasedRows.includes(row)
-        ? $.model
-        : $.evolve({
-            leasedRows: near
-              ? [...$.model.leasedRows, row]
-              : $.model.leasedRows.filter((leased) => leased !== row),
-          }),
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: null }),
+    ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
     HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
@@ -1456,6 +1446,15 @@ export const SidebarNoDeps = SidebarDef.make({
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
       Subscription.make("environmentLabels", environmentLabels),
+      // The rows holding a lease, which they release as they leave the list or unmount.
+      Subscription.make(
+        "rowLeases",
+        Stream.unwrap(
+          Effect.map(SidebarRowLeases, (leases) =>
+            leases.changes.pipe(Stream.map((rows) => SidebarMessage.ChangedRowLeases({ rows }))),
+          ),
+        ),
+      ),
       Subscription.make("mainAppPages", mainAppPages),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
       Subscription.make(
@@ -1596,7 +1595,11 @@ export const SidebarNoDeps = SidebarDef.make({
       derived,
       nowMs: Date.parse(derived.now),
       m,
-      livePullRequestOf: livePullRequestLookup(h.queries.configs, h.queries.livePullRequests),
+      livePullRequestOf: livePullRequestLookup(
+        h.queries.configs,
+        finalsOf(h.queries.finalPullRequests),
+        h.queries.livePullRequests,
+      ),
     };
     const { partition } = derived;
     // Visible rows are the rows' own refs, so identity finds each row's place.
@@ -2283,6 +2286,7 @@ export const Sidebar = SidebarNoDeps.pipe(
   // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LivePullRequestSummary.layer),
+  Component.provide(FinalPullRequestSummaries.layer),
   Component.provide(LiveServerConfig.layer),
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
