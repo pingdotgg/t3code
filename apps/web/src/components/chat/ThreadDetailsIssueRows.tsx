@@ -4,7 +4,8 @@ import { ArrowUpRightIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon } fro
 import { useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { toastManager } from "~/components/ui/toast";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useServerConfigs } from "~/state/entities";
@@ -204,6 +205,14 @@ function LinkedIssueListRow({
   const gt = useGT();
   const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
   const openLink = useOpenLink(threadRef);
+  const { copyToClipboard } = useCopyToClipboard({
+    target: {
+      target: "link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying link."),
+      failureMessage: msg("Failed to copy link to the clipboard."),
+    },
+    onError: (error) => toastManager.add({ type: "error", title: error.message }),
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const menuAnchor = menuPosition
@@ -261,15 +270,7 @@ function LinkedIssueListRow({
             side="bottom"
             sideOffset={menuPosition ? 0 : 4}
           >
-            <MenuItem
-              onClick={() =>
-                void writeTextToClipboard(link.url, {
-                  target: "link",
-                  unavailableMessage: msg("Clipboard API is unavailable while copying link."),
-                  failureMessage: msg("Failed to copy link to the clipboard."),
-                })
-              }
-            >
+            <MenuItem onClick={() => copyToClipboard(link.url, undefined)}>
               <LinkIcon className="size-3.5" />
               <T>Copy link</T>
             </MenuItem>
