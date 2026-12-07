@@ -142,7 +142,8 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       scope = { all: false, runIds: new Set() };
       scopes.set(request.threadId, scope);
     }
-    if (scope.all) continue;
+    const isInitialAll = request.all && !scope.all;
+    if (scope.all && !request.all) continue;
 
     const newRunIds = new Set<RunId>();
     const availableRunIds = new Set(records.runs.map((run) => run.id));
@@ -156,7 +157,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         if (availableRunIds.has(runId) && !scope.runIds.has(runId)) newRunIds.add(runId);
       }
     }
-    if (newRunIds.size === 0 && !request.all) continue;
+    if (newRunIds.size === 0 && !isInitialAll) continue;
 
     const loadedRunIds = new Set(records.runs.map((run) => run.id));
     const runWorklist = [...newRunIds];
@@ -345,6 +346,9 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         runStartsByThread.delete(message.threadId);
         targetRunIndex = buildTargetRunIndex(targetRecords.runs);
         targetRunIndexByThread.set(message.threadId, targetRunIndex);
+        if (scopes.get(message.threadId)?.all) {
+          pending.push({ threadId: message.threadId, all: true, runIds: [] });
+        }
       }
       const targetRun =
         (message.runId !== null ? targetRunIndex.runsById.get(message.runId) : undefined) ??
@@ -527,7 +531,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     const records = recordsByThread.get(threadId);
     const instances = new Set<ProviderInstanceId>();
     for (const run of records?.runs ?? []) {
-      if (!scope.runIds.has(run.id)) continue;
+      if (!scope.all && !scope.runIds.has(run.id)) continue;
       if (
         threadId !== rootThreadId &&
         run.completedAt === null &&
@@ -551,7 +555,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       }
     }
     for (const attempt of records?.attempts ?? []) {
-      if (scope.runIds.has(attempt.runId) && attempt.startedAt !== null) {
+      if ((scope.all || scope.runIds.has(attempt.runId)) && attempt.startedAt !== null) {
         instances.add(attempt.providerInstanceId);
       }
     }

@@ -962,6 +962,108 @@ it.effect("reloads a cached target once when a later send references a newly com
   }),
 );
 
+it.effect("includes a reloaded root run in settlement, instances, and completed runs", () =>
+  Effect.gen(function* () {
+    const root = threadId("reloaded-root");
+    const child = threadId("reloaded-root-child");
+    const task = taskId("reloaded-root-task");
+    const initialRootRun = makeRun(root, "reloaded-root-initial", "reloaded-root-initial", 10, 20, {
+      ordinal: 1,
+    });
+    const childRun = makeRun(child, "reloaded-root-child-run", null, 30, 40, {
+      delegatedTaskId: task,
+    });
+    const runningRootRun = makeRun(
+      root,
+      "reloaded-root-late",
+      "reloaded-root-late-provider",
+      50,
+      null,
+      {
+        ordinal: 2,
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        userMessageId: messageId("reloaded-root-replacement-message"),
+      },
+    );
+    const runScope = (lateRootRun: OrchestrationV2Run) =>
+      Effect.gen(function* () {
+        const fixtures = new Map<ThreadId, Fixture>([
+          [
+            root,
+            {
+              createdAt: 0,
+              runs: [initialRootRun],
+              providerThreads: [
+                makeProviderThread("reloaded-root-initial", "reloaded-root-initial-session", root),
+                {
+                  ...makeProviderThread(
+                    "reloaded-root-late-provider",
+                    "reloaded-root-late-session",
+                    root,
+                  ),
+                  providerInstanceId: ProviderInstanceId.make("claude"),
+                },
+              ],
+              subagents: [makeTask(root, "reloaded-root-task", initialRootRun.id, child)],
+            },
+          ],
+          [child, { runs: [childRun] }],
+        ]);
+        const baseReader = makeReader(
+          fixtures,
+          new Map([
+            [
+              child,
+              [
+                {
+                  threadId: root,
+                  messageId: messageId("reloaded-root-send"),
+                  createdAt: at(35),
+                  runId: lateRootRun.id,
+                },
+              ],
+            ],
+          ]),
+        );
+        let rootReads = 0;
+        const reader: ThreadUsageScopeReader = {
+          ...baseReader,
+          getThreadRecords: (thread, fields, filter) => {
+            if (thread === root && fields.some((field) => field === "runs")) {
+              rootReads += 1;
+              if (rootReads === 2) {
+                fixtures.set(root, {
+                  ...fixtures.get(root),
+                  runs: [initialRootRun, lateRootRun],
+                });
+              }
+            }
+            return baseReader.getThreadRecords(thread, fields, filter);
+          },
+        };
+        const scope = yield* resolveThreadUsageScope(reader, root);
+        expect(rootReads).toBe(2);
+        return scope;
+      });
+
+    const activeScope = yield* runScope(runningRootRun);
+    expect(activeScope.settledAtMs).toBeNull();
+    expect(activeScope.activityMs).toBe(50);
+    expect(activeScope.instancesByThread.get(root)).toEqual(
+      new Set([ProviderInstanceId.make("codex"), ProviderInstanceId.make("claude")]),
+    );
+
+    const completedRootRun = { ...runningRootRun, completedAt: at(80) };
+    const completedScope = yield* runScope(completedRootRun);
+    expect(completedScope.settledAtMs).toBe(80);
+    expect(completedScope.activityMs).toBe(80);
+    expect(completedScope.completedRunIds).toContain(completedRootRun.id);
+    expect(completedScope.instancesByThread.get(root)).toEqual(
+      new Set([ProviderInstanceId.make("codex"), ProviderInstanceId.make("claude")]),
+    );
+  }),
+);
+
 it.effect("excludes an already-active manual run steered or restarted by a managed send", () =>
   Effect.gen(function* () {
     const root = threadId("steer-manual-root");
