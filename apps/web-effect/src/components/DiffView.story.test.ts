@@ -7,6 +7,8 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
+import { RightPanelStore } from "./app/appCommands.ts";
+import { emptyStore, withRightPanelMaximized, withRightPanelOpen } from "./app/appState.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { AppRoute } from "../routes.ts";
@@ -100,6 +102,7 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
   const scope = "commit:0123456789abcdef0123456789abcdef01234567";
   const sha = scope.slice(7);
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -330,4 +333,25 @@ it("each thread's panel keeps its own width in apps/web's key, so both apps open
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("the panel's maximized state is apps/web's, in its right-panel store and shape", () => {
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const store = withRightPanelOpen(emptyStore("rightPanel"), key, true);
+  const maximized = withRightPanelMaximized(store, key, true);
+  // apps/web's setMaximized writes `maximized: true`, and drops the field to restore.
+  assert.include(
+    JSON.stringify(maximized),
+    JSON.stringify({ [key]: { isOpen: true, maximized: true } }),
+  );
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, maximized)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ToggledMaximize());
+  assert.deepStrictEqual(pendingOf(s).at(-1), {
+    name: RightPanelStore.set(store).name,
+    args: RightPanelStore.set(store).args,
+  });
 });

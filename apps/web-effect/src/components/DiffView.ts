@@ -76,6 +76,8 @@ import {
   panelTabsFromAppsWeb,
 } from "./panel/appsWebPanels.ts";
 import { rightPanelStorageKey } from "./panel/panelFront.ts";
+import { RightPanelStore } from "./app/appCommands.ts";
+import { rightPanelMaximizedIn, withRightPanelMaximized } from "./app/appState.ts";
 import { PanelSurface } from "./panel/panelSurface.ts";
 import {
   ClearPanelRestores,
@@ -225,7 +227,6 @@ export const DiffViewModel = Schema.Struct({
   /** What the thread's chat publishes of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
   addMenuOpen: Schema.Boolean,
-  maximized: Schema.Boolean,
   /** The window is 980px or narrower: an unmaximized panel is a modal sheet over the chat. */
   sheet: Schema.Boolean,
   /** The server hosts browser tabs it streams here; web has no local browser runtime. */
@@ -565,6 +566,16 @@ const persistPanel = (props: DiffViewProps, model: Pick<DiffViewModel, "surfaces
     surfaces: model.surfaces.filter((surface) => surface.kind !== "browser-new"),
     activeId: model.activeId,
   });
+
+/** The panel's key in apps/web's right-panel store. */
+const panelKey = (props: DiffViewProps) =>
+  scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
+/** apps/web's setMaximized: the thread's panel stays maximized across reloads and both apps. */
+const toggledMaximize = (store: Readonly<Record<string, unknown>>, props: DiffViewProps) =>
+  RightPanelStore.set(
+    withRightPanelMaximized(store, panelKey(props), !rightPanelMaximizedIn(store, panelKey(props))),
+  );
 
 /** The panel's owner, for the closed views it remembers. */
 const ownerOf = (props: DiffViewProps): ClosedViewOwner =>
@@ -1066,8 +1077,16 @@ const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArra
   shownSurfaces(props, model).length > 0 ? [] : addableKinds(props, model);
 
 /** The panel's tabs and the one in front, which a commit link's lookup must find unchanged. */
-const shownTabs = (model: Pick<DiffViewModel, "surfaces" | "activeId" | "maximized">) =>
-  JSON.stringify([model.activeId, model.maximized, model.surfaces.map((surface) => surface.id)]);
+const shownTabs = (
+  model: Pick<DiffViewModel, "surfaces" | "activeId">,
+  store: Readonly<Record<string, unknown>>,
+  props: DiffViewProps,
+) =>
+  JSON.stringify([
+    model.activeId,
+    rightPanelMaximizedIn(store, panelKey(props)),
+    model.surfaces.map((surface) => surface.id),
+  ]);
 
 /** The message that acts on the thread's pending ask. */
 const requestMessage = (ask: PanelAsk): DiffViewMessage =>
@@ -1106,7 +1125,7 @@ export const DiffViewNoDeps = Html.component({
   model: DiffViewModel,
   message: DiffViewMessage,
   events: DiffViewEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, rightPanelStore: RightPanelStore },
   queries: {
     config: {
       query: LiveServerConfig,
@@ -1144,7 +1163,6 @@ export const DiffViewNoDeps = Html.component({
       explorerOpen: storedExplorerOpen.readOr(true),
       shortcutContext: {},
       addMenuOpen: false,
-      maximized: false,
       sheet: false,
       serverBrowser: false,
       sessions: {},
@@ -1246,7 +1264,7 @@ export const DiffViewNoDeps = Html.component({
     },
     OpenedAddMenu: ($) => $.evolve({ addMenuOpen: true }),
     DismissedAddMenu: ($) => $.evolve({ addMenuOpen: false }),
-    ToggledMaximize: ($) => $.evolve({ maximized: (value) => !value }),
+    ToggledMaximize: ($) => $.run(toggledMaximize($.reads.rightPanelStore, $.props)),
     ChangedSheetLayout: ($, { sheet }) => $.evolve({ sheet }),
     HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
     LeftLauncherRow: ($, { index }) =>
@@ -1369,11 +1387,18 @@ export const DiffViewNoDeps = Html.component({
       openSurface($, DIFF_SURFACE).evolve({
         diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path, scope },
       }),
-    MarkedLinkOpen: ($, { token }) => $.evolve({ linkMark: { token, shown: shownTabs($.model) } }),
+    MarkedLinkOpen: ($, { token }) =>
+      $.evolve({
+        linkMark: { token, shown: shownTabs($.model, $.reads.rightPanelStore, $.props) },
+      }),
     // apps/web: opening, closing or switching tabs while the lookup ran cancels the commit link.
     ReceivedCommitLink: ($, { sha, token }) => {
       const mark = $.model.linkMark ?? null;
-      if (mark !== null && mark.token === token && mark.shown !== shownTabs($.model)) {
+      if (
+        mark !== null &&
+        mark.token === token &&
+        mark.shown !== shownTabs($.model, $.reads.rightPanelStore, $.props)
+      ) {
         return $.evolve({ linkMark: null });
       }
       return openSurface($, DIFF_SURFACE).evolve({
@@ -1520,7 +1545,7 @@ export const DiffViewNoDeps = Html.component({
         case "rightPanel.new":
           return $.evolve({ addMenuOpen: true });
         case "rightPanel.toggleMaximized":
-          return $.evolve({ maximized: (value) => !value });
+          return $.run(toggledMaximize($.reads.rightPanelStore, $.props));
         case "rightPanel.close": {
           // apps/web closes a Shift-click selection together.
           const selected = selectedSurfaceIds($.model);
@@ -1895,7 +1920,11 @@ export const DiffViewNoDeps = Html.component({
     ];
   },
   view: (h, stored) => {
-    const model = withDiffContext(stored, h.queries.diffContext);
+    const model = {
+      ...withDiffContext(stored, h.queries.diffContext),
+      // apps/web's store keeps it, so both apps and a reload show the panel as it was left.
+      maximized: rightPanelMaximizedIn(h.reads.rightPanelStore, panelKey(h.props)),
+    };
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
     const previewContext = {

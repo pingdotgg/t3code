@@ -189,6 +189,36 @@ export function withRightPanelOpen(
   };
 }
 
+/** Whether `threadKey`'s right panel is maximized, as apps/web's store saves it. */
+export const rightPanelMaximizedIn = (
+  store: Readonly<Record<string, unknown>>,
+  threadKey: string,
+): boolean =>
+  fieldOf(fieldOf(fieldOf(store.state, "byThreadKey"), threadKey), "maximized") === true;
+
+/** apps/web's setMaximized: `maximized: true` on the thread's panel, or no field at all. */
+export function withRightPanelMaximized(
+  store: Readonly<Record<string, unknown>>,
+  threadKey: string,
+  maximized: boolean,
+): Readonly<Record<string, unknown>> {
+  const state = recordOf(store.state);
+  const byThreadKey = recordOf(state.byThreadKey);
+  const { maximized: _previous, ...rest } = recordOf(byThreadKey[threadKey]);
+  return {
+    ...store,
+    state: {
+      threadPanelVisibilityByThreadKey: {},
+      ...state,
+      byThreadKey: {
+        ...byThreadKey,
+        [threadKey]: maximized ? { ...rest, maximized: true } : rest,
+      },
+    },
+    version: store.version ?? RIGHT_PANEL_STORE_VERSION,
+  };
+}
+
 /** The terminal UI store with `threadKey`'s drawer open or closed and every other field kept. */
 export function withTerminalOpen(
   store: Readonly<Record<string, unknown>>,
