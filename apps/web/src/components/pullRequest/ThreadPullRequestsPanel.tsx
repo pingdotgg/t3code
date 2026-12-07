@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type {
   PullRequestRef,
@@ -599,14 +599,22 @@ const linkedOpenCountAtom = Atom.family((key: string) => {
   );
 });
 
+// Linked items unmounts while a different right-panel tab is active.
+const linkedItemsViewAtom = Atom.family((_threadKey: string) =>
+  Atom.make<{
+    query: string;
+    sort: LinkedItemsSort;
+    hiddenStatuses: ReadonlySet<LinkedPullRequestStatus>;
+  }>({ query: "", sort: "default", hiddenStatuses: new Set<LinkedPullRequestStatus>() }).pipe(
+    Atom.keepAlive,
+  ),
+);
+
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<LinkedItemsSort>("default");
-  const [hiddenStatuses, setHiddenStatuses] = useState<ReadonlySet<LinkedPullRequestStatus>>(
-    new Set(),
-  );
+  const [view, setView] = useAtom(linkedItemsViewAtom(scopedThreadKey(threadRef)));
+  const { query, sort, hiddenStatuses } = view;
   const listRef = useRef<LegendListRef>(null);
   const thread = useThreadShell(threadRef);
   const allIssues = thread?.issues ?? [];
@@ -614,7 +622,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
-  const { lines, issues } = linkedItemsView(rawLinks, allIssues, { query, sort, hiddenStatuses });
+  const { lines, issues } = linkedItemsView(rawLinks, allIssues, view);
   const visibleCount = lines.length + issues.length;
   const filtered = query.trim() !== "" || hiddenStatuses.size > 0;
 
@@ -622,24 +630,23 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     void listRef.current?.scrollToOffset({ offset: 0, animated: false });
   };
   const search = (value: string) => {
-    setQuery(value);
+    setView((current) => ({ ...current, query: value }));
     scrollToStart();
   };
   const sortItems = (value: LinkedItemsSort) => {
-    setSort(value);
+    setView((current) => ({ ...current, sort: value }));
     scrollToStart();
   };
   const toggleStatus = (status: LinkedPullRequestStatus) => {
-    setHiddenStatuses((current) => {
-      const next = new Set(current);
-      if (!next.delete(status)) next.add(status);
-      return next;
+    setView((current) => {
+      const hiddenStatuses = new Set(current.hiddenStatuses);
+      if (!hiddenStatuses.delete(status)) hiddenStatuses.add(status);
+      return { ...current, hiddenStatuses };
     });
     scrollToStart();
   };
   const clearFilters = () => {
-    setQuery("");
-    setHiddenStatuses(new Set());
+    setView((current) => ({ ...current, query: "", hiddenStatuses: new Set() }));
     scrollToStart();
   };
   const lastSynced = latestSyncedAt(links);
