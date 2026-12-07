@@ -1,0 +1,102 @@
+name: Desktop slop3 macOS
+
+# This fork's own macOS desktop release: builds, signs and notarizes slop3.app with
+# upstream's build script and signing secrets, then publishes it to the generic
+# update feed that installed apps check.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish; must be higher than the live one for installed apps to update
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: slop3 macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 90
+    concurrency:
+      group: desktop-slop3-macos
+      cancel-in-progress: false
+    env:
+      FEED_URL: https://downloads.bpafreereceipts.com/desktop
+      R2_ENDPOINT: https://b5aee1c353221df69792dd8e28af2b1e.r2.cloudflarestorage.com
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Check the version is newer than the live one
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          live="$(curl -fsS "$FEED_URL/latest-mac.yml" | awk '/^version:/{print $2}' || true)"
+          echo "Live: ${live:-none}, publishing: $VERSION"
+          if [ -n "$live" ] && [ "$(printf '%s\n%s\n' "$live" "$VERSION" | sort -V | tail -1)" != "$VERSION" -o "$live" = "$VERSION" ]; then
+            echo "::error::$VERSION is not newer than the live $live; installed apps would not update."
+            exit 1
+          fi
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      # Public client config baked into the build (same values as .env.example).
+      - name: Write client config
+        run: cp .env.example .env
+
+      - name: Build, sign and notarize
+        env:
+          VERSION: ${{ inputs.version }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          T3CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          T3CODE_DESKTOP_APP_ID: com.alexgodfrey.slop3.desktop
+          T3CODE_DESKTOP_PRODUCT_NAME: slop3
+          T3CODE_DESKTOP_UPDATE_URL: ${{ env.FEED_URL }}
+          T3CODE_DESKTOP_OUTPUT_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+          export T3CODE_MACOS_PROVISIONING_PROFILE="$RUNNER_TEMP/slop3.provisionprofile"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$T3CODE_MACOS_PROVISIONING_PROFILE"
+          vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --build-version "$VERSION" --signed --verbose
+
+      - name: Verify notarization
+        run: |
+          app_dir="$(mktemp -d)"
+          ditto -x -k "$RUNNER_TEMP"/release/*-arm64.zip "$app_dir"
+          spctl -a -vv -t exec "$app_dir"/*.app
+          xcrun stapler validate "$app_dir"/*.app
+
+      # Binaries first and the manifest last, so installed apps never see a manifest whose files are missing.
+      - name: Publish to the update feed
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SLOP3_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SLOP3_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_RETRY_MODE: adaptive
+          AWS_MAX_ATTEMPTS: "10"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          put() { aws s3 cp "$1" "s3://slop3-downloads/desktop/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors "${@:3}"; }
+          for f in "$out"/*-arm64.zip "$out"/*-arm64.zip.blockmap "$out"/*-arm64.dmg "$out"/*-arm64.dmg.blockmap; do
+            put "$f" "$(basename "$f")"
+          done
+          put "$out"/*-arm64.dmg slop3-latest-arm64.dmg
+          put "$out/latest-mac.yml" latest-mac.yml --cache-control no-cache --content-type text/yaml
+          echo "### Published slop3 ${{ inputs.version }}: $FEED_URL/slop3-latest-arm64.dmg" >> "$GITHUB_STEP_SUMMARY"
