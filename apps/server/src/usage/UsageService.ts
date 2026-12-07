@@ -6,9 +6,7 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
-  PROVIDER_DISPLAY_NAMES,
   type UsageAccessRequest,
-  USAGE_ACCESS_REQUEST_VOLUME_ID,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
@@ -38,6 +36,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import { usageAccessRequestSource } from "@t3tools/shared/usageMerge";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
@@ -2281,20 +2280,7 @@ export const make = Effect.gen(function* () {
       buckets: aggregated.buckets,
       sources: [
         ...sources,
-        ...pendingAccessRequests.map((request): UsageSource => ({
-          fingerprint: {
-            hostId,
-            provider: request.provider,
-            resolvedHomePath: request.paths[0] ?? request.instanceId,
-            volumeId: USAGE_ACCESS_REQUEST_VOLUME_ID,
-          },
-          status: "failed",
-          scannedFiles: 0,
-          skippedFiles: 0,
-          malformedRecords: 0,
-          distinctSessions: 0,
-          message: `${PROVIDER_DISPLAY_NAMES[request.driver] ?? request.provider} usage is off until you allow it in Settings → Providers → Usage access.`,
-        })),
+        ...pendingAccessRequests.map((request) => usageAccessRequestSource(hostId, request)),
       ],
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),

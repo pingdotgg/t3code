@@ -1,4 +1,6 @@
 import {
+  ProviderDriverKind,
+  ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
   type EnvironmentId,
@@ -10,7 +12,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageAccessRequestSource, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -97,6 +99,34 @@ describe("mergeUsage", () => {
     expect(merged.sessions).toBe(1);
     expect(merged.duplicateSources).toHaveLength(1);
     expect(merged.contributingEnvironments).toEqual(["env-a"]);
+  });
+
+  it("counts a shared directory once when another instance on it awaits usage access", () => {
+    const projects = "/home/theo/.claude/projects";
+    const shared = { provider: "claude" as const, hostId: "mac", homePath: projects };
+    const pending = summary([bucket({ sourcePath: projects })], [shared]);
+    const merged = mergeUsage(
+      [
+        environment("env-a", summary([bucket({ sourcePath: projects })], [shared])),
+        environment("env-b", {
+          ...pending,
+          sources: [
+            ...pending.sources,
+            usageAccessRequestSource("mac", {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              provider: "claude",
+              paths: [projects],
+            }),
+          ],
+        }),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    expect(merged.costUsd).toBe(10);
+    expect(merged.totalTokens).toBe(1160);
+    expect(merged.sessions).toBe(1);
   });
 
   it("drops only the duplicated provider, keeping the environment's other one", () => {

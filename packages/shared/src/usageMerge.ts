@@ -1,6 +1,9 @@
 import {
+  PROVIDER_DISPLAY_NAMES,
+  USAGE_ACCESS_REQUEST_VOLUME_ID,
   USAGE_MERGE_COMPATIBLE_SINCE,
   type EnvironmentId,
+  type UsageAccessRequest,
   type UsageBucket,
   type UsageProviderKind,
   type UsageSource,
@@ -8,6 +11,28 @@ import {
   type UsageSummary,
   type UsageTokenTotals,
 } from "@t3tools/contracts";
+
+/**
+ * The `failed` source a server adds per access request so clients without the question explain the
+ * gap. Its home path is never a real directory: mergers match buckets by provider and home path,
+ * so a real path would let this source claim another environment's history.
+ */
+export function usageAccessRequestSource(hostId: string, request: UsageAccessRequest): UsageSource {
+  return {
+    fingerprint: {
+      hostId,
+      provider: request.provider,
+      resolvedHomePath: `${USAGE_ACCESS_REQUEST_VOLUME_ID}:${request.instanceId}`,
+      volumeId: USAGE_ACCESS_REQUEST_VOLUME_ID,
+    },
+    status: "failed",
+    scannedFiles: 0,
+    skippedFiles: 0,
+    malformedRecords: 0,
+    distinctSessions: 0,
+    message: `${PROVIDER_DISPLAY_NAMES[request.driver] ?? request.provider} usage is off until you allow it in Settings → Providers → Usage access.`,
+  };
+}
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
