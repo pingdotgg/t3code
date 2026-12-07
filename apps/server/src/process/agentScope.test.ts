@@ -7,10 +7,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -41,7 +44,6 @@ const withFakeSystemd = <A, E>(
     readonly failingVerbs: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
-    readonly restartManager: (refusedRuns: number) => void;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -53,6 +55,7 @@ const withFakeSystemd = <A, E>(
     noScopes = false,
     relativePath = false,
     managerRestartingFor = 0,
+    sessionBus = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -63,11 +66,12 @@ const withFakeSystemd = <A, E>(
     readonly relativePath?: boolean;
     // How many systemd-run calls the manager refuses while it re-executes.
     readonly managerRestartingFor?: number;
+    readonly sessionBus?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent", "sh"]) {
+    for (const name of ["systemd-run", "systemctl", "busctl", "agent", "sh"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
@@ -76,6 +80,7 @@ const withFakeSystemd = <A, E>(
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
     let refusalsLeft = managerRestartingFor;
+    const managerBack = yield* Deferred.make<void>();
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -119,14 +124,18 @@ const withFakeSystemd = <A, E>(
               : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
                   `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
-        }),
+        }).pipe(
+          Effect.tap(() =>
+            refusalsLeft === 0 ? Deferred.succeed(managerBack, undefined) : Effect.void,
+          ),
+        ),
     });
     const fileSystem = yield* FileSystem.FileSystem;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
     }
-    const scope = yield* make.pipe(
+    const made = make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -137,7 +146,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         exists: (path) =>
-          path === "/run/user/1/systemd"
+          path === "/run/user/1/systemd" || (sessionBus && path === "/run/user/1/bus")
             ? Effect.succeed(true)
             : noBinSh && path === "/bin/sh"
               ? Effect.succeed(false)
@@ -152,18 +161,14 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    const restartManager = (refusedRuns: number) => {
-      refusalsLeft = refusedRuns;
-    };
-    return yield* body({
-      scope,
-      units,
-      calls,
-      failingVerbs,
-      stateDir,
-      cgroupRoot,
-      restartManager,
-    }).pipe(
+    const starting = yield* Effect.forkChild(made);
+    if (managerRestartingFor > 0) {
+      // Startup retries wait on the clock until the fake manager answers again.
+      yield* Deferred.await(managerBack);
+      yield* TestClock.adjust("1 second");
+    }
+    const scope = yield* Fiber.join(starting);
+    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -232,7 +237,7 @@ const launchCodex = (
   );
 
 describe("AgentScope service", () => {
-  it.live("keeps agent scopes when the user manager is re-executing at startup", () =>
+  it.effect("keeps agent scopes when the user manager is re-executing at startup", () =>
     withFakeSystemd(
       ({ scope }) =>
         Effect.gen(function* () {
@@ -248,15 +253,25 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.live("waits for a re-executing user manager before launching an agent", () =>
-    withFakeSystemd(({ scope, calls, restartManager }) =>
-      Effect.gen(function* () {
-        restartManager(3);
-        const before = calls.length;
-        const launch = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
-        expect(unitOf(launch)).not.toBe("");
-        expect(calls.slice(before).filter(([, flag]) => flag === "--scope")).toHaveLength(4);
-      }),
+  it.effect("launches through the session bus when there is one", () =>
+    withFakeSystemd(
+      ({ scope }) =>
+        Effect.gen(function* () {
+          const launch = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "t",
+            threadId: "a",
+          });
+          const [, , , , busctl, unit, count, properties] = launch.args;
+          expect(busctl).toMatch(/\/busctl$/);
+          expect(unit).toBe(launch.unit);
+          expect(count).toBe("5");
+          expect(properties).toMatch(
+            /^Slice s app-t3code-agents-[0-9a-f]{12}\.slice TimeoutStopUSec t 10000000 Delegate b true OOMPolicy s stop$/,
+          );
+        }),
+      { sessionBus: true },
     ),
   );
 

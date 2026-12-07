@@ -96,12 +96,55 @@ const SCOPED_LAUNCH_SCRIPT = [
   'exec "$@"',
 ].join("\n");
 
+// A user manager that is re-executing (a NixOS or home-manager switch) refuses calls for a
+// moment. systemd-run cannot be retried once it execs, and its exit code is the agent's, so
+// the launch asks the manager to move this shell into the scope and only execs the agent
+// once /proc shows it there. The properties are our own tokens, without spaces or globs.
+const BUS_SCOPED_LAUNCH_SCRIPT = [
+  RAISE_OOM_SCORE_LINE,
+  ': "${XDG_RUNTIME_DIR:=$1}"',
+  "export XDG_RUNTIME_DIR",
+  "busctl=$2 unit=$3 count=$4 properties=$5",
+  "shift 5",
+  "set -f",
+  'in_scope() { case "$(cat /proc/$$/cgroup 2>/dev/null)" in *"/$unit"*) return 0;; esac; return 1; }',
+  "tries=0",
+  'until error=$("$busctl" --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \\',
+  "  org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \\",
+  '  "$unit" fail "$count" PIDs au 1 $$ $properties 0 2>&1 >/dev/null) || in_scope; do',
+  "  tries=$((tries + 1))",
+  '  if [ "$tries" -ge 30 ]; then',
+  "    printf 'Failed to start transient scope unit: %s\\n' \"$error\" >&2",
+  "    exit 1",
+  "  fi",
+  "  sleep 0.1",
+  "done",
+  "tries=0",
+  "until in_scope; do",
+  "  tries=$((tries + 1))",
+  '  if [ "$tries" -ge 100 ]; then',
+  "    printf 'Agent scope %s did not start\\n' \"$unit\" >&2",
+  "    exit 1",
+  "  fi",
+  "  sleep 0.02",
+  "done",
+  'exec "$@"',
+].join("\n");
+
 export interface AgentSystemdScope {
   readonly systemdRun: string;
   readonly slice: string;
   readonly unit: string;
   readonly runtimeDir: string;
   readonly options: ReadonlyArray<string>;
+  /** Launch through the session bus instead, retrying while the manager re-executes. */
+  readonly bus?:
+    | {
+        readonly busctl: string;
+        /** `StartTransientUnit` properties as name, signature, value triples, Slice included. */
+        readonly properties: ReadonlyArray<readonly [string, string, string]>;
+      }
+    | undefined;
 }
 
 const DEFAULT_SHELL = "/bin/sh";
@@ -126,6 +169,24 @@ export function agentScopeCommand(input: {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
     return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
+  }
+  if (scope.bus !== undefined) {
+    return {
+      command: shell,
+      args: [
+        "-c",
+        BUS_SCOPED_LAUNCH_SCRIPT,
+        "t3-agent",
+        scope.runtimeDir,
+        scope.bus.busctl,
+        scope.unit,
+        String(scope.bus.properties.length + 1),
+        scope.bus.properties.flat().join(" "),
+        command,
+        ...args,
+      ],
+      shell,
+    };
   }
   return {
     command: shell,

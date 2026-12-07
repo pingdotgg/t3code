@@ -94,6 +94,10 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+const SCOPE_PROPERTIES = [
+  ["TimeoutStopUSec", "t", "10000000"],
+  ["Delegate", "b", "true"],
+] as const;
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
@@ -218,11 +222,13 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
-      const managerReady = untilManagerAnswers(
-        probe(supportsOomPolicy ? oomPolicyOptions : SCOPE_OPTIONS).pipe(
-          Effect.map((answered) => answered || undefined),
-        ),
-      );
+      // busctl reaches the manager only through the session bus; without one, launches
+      // keep using systemd-run, which a manager re-exec can still fail.
+      const busctl = (yield* fileSystem
+        .exists(path.join(runtimeDir, "bus"))
+        .pipe(Effect.orElseSucceed(() => false)))
+        ? yield* resolve("busctl", hostEnvironment)
+        : null;
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -288,7 +294,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
-        managerReady,
+        busctl,
       };
     }),
   );
@@ -522,8 +528,6 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
-      // A launch during a manager re-exec would fail before the agent starts.
-      yield* scope.managerReady;
       yield* scope.applyMemoryLimits;
       const unit = `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.scope`;
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
@@ -532,10 +536,11 @@ export const make = Effect.gen(function* () {
       const owned = threadId !== undefined && !continuing;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
+      const slice = survivesRestart === true ? AGENT_SLICE : ownedSlice;
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
-        slice: survivesRestart === true ? AGENT_SLICE : ownedSlice,
+        slice,
         unit,
         // Without an owning thread nothing reads the result, so let systemd
         // unload the unit even when it fails.
@@ -546,6 +551,20 @@ export const make = Effect.gen(function* () {
             : []),
           ...(owned ? [] : ["--collect"]),
         ],
+        bus:
+          scope.busctl === null
+            ? undefined
+            : {
+                busctl: anchor(scope.busctl),
+                properties: [
+                  ["Slice", "s", slice],
+                  ...SCOPE_PROPERTIES,
+                  ...(scope.supportsOomPolicy
+                    ? [["OOMPolicy", "s", continuing ? "continue" : "stop"] as const]
+                    : []),
+                  ...(owned ? [] : [["CollectMode", "s", "inactive-or-failed"] as const]),
+                ],
+              },
       };
       return {
         ...agentScopeCommand({ command: anchor(resolved), args, scope: systemdScope, shell }),

@@ -44,4 +44,62 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("retries scope creation while the user manager re-executes, then execs the agent", () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-bus-"));
+    try {
+      const unit = "t3code-agent-0123abcd.scope";
+      const calls = NodePath.join(directory, "calls");
+      const placed = `[ -f '${calls}' ] && [ "$(wc -l < '${calls}')" -gt 2 ]`;
+      const busctl = NodePath.join(directory, "busctl");
+      NodeFS.writeFileSync(
+        busctl,
+        `#!/bin/sh\necho "$*" >> '${calls}'\n${placed} && exit 0\n` +
+          "echo 'Call failed: Message recipient disconnected from message bus without replying' >&2\nexit 1\n",
+        { mode: 0o700 },
+      );
+      // The launch reads its cgroup with cat; this one shows the scope once the manager answered.
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "cat"),
+        `#!/bin/sh\n${placed} && echo '0::/agents.slice/${unit}' || echo '0::/app.slice'\n`,
+        { mode: 0o700 },
+      );
+      const env = { ...process.env, PATH: `${directory}:${process.env.PATH}` };
+      const launch = (script: string) =>
+        agentScopeCommand({
+          command: "/bin/sh",
+          args: ["-c", script],
+          scope: {
+            systemdRun: "/nonexistent/systemd-run",
+            slice: "agents.slice",
+            unit,
+            runtimeDir: directory,
+            options: [],
+            bus: { busctl, properties: [["Slice", "s", "agents.slice"]] },
+          },
+        });
+
+      const started = launch('echo "$$"');
+      const child = NodeChildProcess.spawnSync(started.command, [...started.args], {
+        encoding: "utf8",
+        env,
+      });
+      expect(child.status).toBe(0);
+      expect(Number(child.stdout.trim())).toBe(child.pid);
+      const attempts = NodeFS.readFileSync(calls, "utf8").trim().split("\n");
+      expect(attempts).toHaveLength(3);
+      expect(attempts[2]).toContain(
+        `StartTransientUnit ssa(sv)a(sa(sv)) ${unit} fail 2 PIDs au 1 ${child.pid} Slice s agents.slice 0`,
+      );
+
+      // An agent's own exit is never mistaken for a refused scope.
+      const failing = launch("exit 1");
+      expect(NodeChildProcess.spawnSync(failing.command, [...failing.args], { env }).status).toBe(
+        1,
+      );
+      expect(NodeFS.readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(4);
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
