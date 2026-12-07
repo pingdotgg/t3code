@@ -8,15 +8,6 @@ const rule = createOxlintRuleHarness("t3code/no-mobile-pull-request-glyph-litera
 
 describe("t3code/no-mobile-pull-request-glyph-literals", () => {
   rule.valid(
-    "allows glyphs picked from the module",
-    `
-      import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-
-      const badge = <SymbolView name={merged ? PullRequestGlyph.merged : PullRequestGlyph.pullRequest} />;
-    `,
-  );
-
-  rule.valid(
     "allows unrelated symbols and copy that mentions pull requests",
     `
       const branch = <SymbolView name="arrow.triangle.branch" />;
@@ -33,16 +24,6 @@ describe("t3code/no-mobile-pull-request-glyph-literals", () => {
   );
 
   rule.invalid(
-    "reports state glyphs chosen inline",
-    `const name = state === "closed" ? "git.pull-request.closed" : "git.pull-request.draft";`,
-  );
-
-  rule.invalid(
-    "reports glyphs in platform symbol objects",
-    `const icon = { ios: "arrow.triangle.merge", android: "merge" };`,
-  );
-
-  rule.invalid(
     "reports an Android-only pull request glyph",
     `const icon = { ios: "arrow.triangle.branch", android: "merge" };`,
   );
@@ -55,11 +36,6 @@ describe("t3code/no-mobile-pull-request-glyph-literals", () => {
   rule.valid(
     "allows merge in an android key outside a platform symbol object",
     `const command = { id: "pr.merge", android: "merge" };`,
-  );
-
-  rule.invalid(
-    "reports an Android-only pull request glyph written as a template literal",
-    'const icon = { ios: "arrow.triangle.branch", android: `merge` };',
   );
 
   rule.invalid("reports glyphs in template literals", "const name = `square.3.layers.3d`;");

@@ -169,6 +169,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     runId: RunId,
     messageId: MessageId,
     status: Schema.Literals(["pending", "completed", "cancelled"]),
+    /** Acceptance arrived before the provider emitted the reply to the steer. */
+    atPromptStart: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -692,6 +694,8 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
+  /** The message that started the run `providerTurnId` belongs to. */
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -759,6 +763,14 @@ export interface ProviderAdapterV2McpSignIn {
     readonly server: string;
     readonly callbackUrl: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
+  /**
+   * Connects a server again in the live session, after T3 signed it in for the gateway. A
+   * provider without it reopens the session instead.
+   */
+  readonly reconnect?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
 }
 
 export type ProviderAdapterV2SubagentOutcome = {
@@ -774,6 +786,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly providerSession: OrchestrationV2ProviderSession;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
+  /** How long an idle session stays open, when the provider does useful work while idle. */
+  readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
@@ -867,6 +881,8 @@ export interface ProviderAdapterV2SessionRuntime {
   }) => Effect.Effect<void | ProviderAdapterV2SubagentOutcome, ProviderAdapterV2Error>;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
+    /** Wait for native unload before another runtime takes over this thread. */
+    readonly awaitClosed?: boolean;
     /** Also hide it from the provider's own clients where it can; resuming it must restore it. */
     readonly archive?: boolean;
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
@@ -902,6 +918,11 @@ export class ProviderAdapterV2 extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /**
+     * Completes once the provider instance behind this adapter is torn down (settings change,
+     * disable, removal). Sessions it opened are dead from then on and must not be reused.
+     */
+    readonly retired?: Effect.Effect<void>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error
@@ -909,6 +930,14 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+    /**
+     * True when `steerTurn` on the provider thread's running turn would decline this text, so
+     * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     */
+    readonly needsOwnTurn?: (input: {
+      readonly text: string;
+      readonly providerThreadId: ProviderThreadId;
+    }) => Effect.Effect<boolean>;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

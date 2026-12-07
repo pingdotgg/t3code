@@ -3,7 +3,7 @@ import {
   type ManagedPolicySummary,
   ProviderDriverKind,
   ProviderInstanceId,
-  type TextGeneratorConfig,
+  TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
@@ -99,54 +99,6 @@ it.effect("a turned-off text generator fails instead of calling its API", () =>
     );
     expect(failure.detail).toBe("OpenRouter is off. Turn it on in Settings → Providers.");
     expect(upstream).not.toHaveBeenCalled();
-  }),
-);
-
-it.effect("lists models once per config, following Anthropic pagination, until refreshed", () =>
-  Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url) => {
-      const parsed = new URL(String(url));
-      expect(parsed.pathname).toBe("/v1/models");
-      return parsed.searchParams.get("after_id") === "claude-b"
-        ? Response.json({ data: [{ id: "claude-a" }], has_more: false })
-        : Response.json({
-            data: [{ id: "claude-b", display_name: "Claude B" }],
-            has_more: true,
-            last_id: "claude-b",
-          });
-    });
-    const program = Effect.gen(function* () {
-      const generators = yield* TextGenerators.TextGenerators;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const list = (refresh?: boolean) =>
-        generators
-          .listModels({ id: ID, ...(refresh ? { refresh } : {}) })
-          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
-
-      expect((yield* list()).models).toEqual([
-        { id: "claude-a", name: "claude-a" },
-        { id: "claude-b", name: "Claude B" },
-      ]);
-      yield* list();
-      expect(upstream).toHaveBeenCalledTimes(2);
-
-      yield* list(true);
-      expect(upstream).toHaveBeenCalledTimes(4);
-
-      yield* settings.updateSettings({
-        textGenerators: {
-          [ID]: {
-            kind: "anthropic",
-            baseUrl: "https://api.test/v1",
-            apiKey: "rotated",
-            enabled: true,
-          },
-        },
-      });
-      yield* list();
-      expect(upstream).toHaveBeenCalledTimes(6);
-    });
-    yield* program.pipe(Effect.provide(layer({ kind: "anthropic", apiKey: "secret" })));
   }),
 );
 

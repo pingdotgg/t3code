@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   NonNegativeInt,
   TrimmedNonEmptyString,
+  trimAsciiWhitespace,
   type SourceControlRepositoryVisibility,
   type VcsError,
   type VcsProcessExitFailureKind,
@@ -23,7 +24,8 @@ import {
 } from "./azureDevOpsPullRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+// Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
+export const AZ_TIMEOUT_MS = 120_000;
 
 const azureDevOpsCommandErrorFields = {
   operation: Schema.Literal("execute"),
@@ -313,7 +315,7 @@ const RawAzureDevOpsProjectSchema = Schema.Struct({
 });
 
 function normalizeDefaultBranch(value: string | null | undefined): string | null {
-  const trimmed = value?.trim().replace(/^refs\/heads\//, "") ?? "";
+  const trimmed = trimAsciiWhitespace(value ?? "").replace(/^refs\/heads\//, "");
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -372,7 +374,8 @@ export function primaryRemoteUrl(output: string) {
   for (const line of output.split("\n")) {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
-    const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/u.exec(trimmed);
+    // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
+    const match = /^(\S+)\t(\S+(?: +\S+)*?) \((fetch|push)\)(?: \[[^[\]]+\])?$/u.exec(trimmed);
     if (!match?.[1] || !match[2]) return null;
     if (match[3] === "fetch" && !remotes.has(match[1])) remotes.set(match[1], match[2]);
   }
@@ -392,7 +395,7 @@ function scopeFromRemoteUrl(remote: string) {
     );
     if (url.search || url.hash) return null;
     const legacy = url.hostname.endsWith(".visualstudio.com");
-    const parts = url.pathname.slice(1).split("/").map(decodeURIComponent);
+    const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
     let organization: string | undefined;
     if (
       url.protocol === "ssh:" &&
@@ -407,6 +410,7 @@ function scopeFromRemoteUrl(remote: string) {
         if (!organization) return null;
         if (parts[0]?.toLowerCase() === "defaultcollection") parts.shift();
       }
+      if (parts.length === 2 && parts[0] === "_git" && parts[1]) parts.unshift(parts[1]);
       if (parts.length !== 3 || parts[1] !== "_git") return null;
       parts.splice(1, 1);
     } else return null;
@@ -552,7 +556,7 @@ export const make = Effect.gen(function* () {
                 GIT_OBJECT_DIRECTORY: undefined,
                 GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
               },
-              timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
               maxOutputBytes: 64 * 1024,
               allowNonZeroExit: true,
             })
@@ -576,7 +580,7 @@ export const make = Effect.gen(function* () {
           ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           classifyFailure: classifyAzFailure,
           notFoundDetail: "Pull request not found.",
-          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         })
         .pipe(
@@ -607,6 +611,19 @@ export const make = Effect.gen(function* () {
     nameOption: "--repository" | "--name",
     operation: typeof AzureDevOpsRepositoryDecodeOperation.Type,
   ) {
+    const scope = scopeFromRemoteUrl(input.repository.trim());
+    if (scope) {
+      // scopeFromRemoteUrl rejects values starting with `@`, so none of these reads a file.
+      return {
+        args: [
+          `${nameOption}=${scope.repository}`,
+          `--project=${scope.project}`,
+          "--organization",
+          scope.organization,
+        ],
+        stdin: undefined,
+      };
+    }
     const repository = parseRepositorySpecifier(input.repository);
     const name = textOption(nameOption, repository.name);
     if (repository.project === null) return { args: [name.arg], stdin: name.stdin };

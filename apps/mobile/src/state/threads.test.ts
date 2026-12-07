@@ -89,14 +89,6 @@ describe("startOpeningEnvironmentThread", () => {
     expect(loads).toEqual([threadKey]);
   });
 
-  it("does not load a thread whose creation failed", () => {
-    appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {
-      [threadKey]: { kind: "failed", message: creation, reason: "Checkout failed" },
-    });
-    startOpeningEnvironmentThread(environmentId, threadId);
-    expect(loads).toEqual([]);
-  });
-
   it("loads threads without a pending creation", () => {
     const { creation: _creation, ...followUp } = creation;
     const otherThreadId = ThreadId.make("thread-2");

@@ -6,7 +6,7 @@ import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview from "./ReadOnlySourcePreview";
 
@@ -18,6 +18,7 @@ const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
  */
 export default function LargeFilePreview(props: {
   readonly src: string;
+  readonly isLocalFile?: boolean;
   readonly name: string;
   /** The first megabyte already read. */
   readonly preview: string;
@@ -29,7 +30,9 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
-  readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
+  readonly onPostRender?:
+    | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
+    | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
@@ -43,9 +46,7 @@ const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 function estimatedLines(preview: string, sizeBytes: number): number {
-  let lines = 1;
-  for (let index = preview.indexOf("\n"); index !== -1; index = preview.indexOf("\n", index + 1))
-    lines += 1;
+  const lines = 1 + countLineBreaks(preview);
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
@@ -63,7 +64,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
         <SourceFilePreview
           name={props.name}
           text={file.text}
-          onPostRender={props.onPostRender}
+          onPostRender={props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
           tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
         />
@@ -100,7 +101,7 @@ function CopyText(props: {
     props.copyContents,
     () => () =>
       text === null
-        ? Promise.reject(new Error(gt("The file is still loading. Try again in a moment.")))
+        ? Promise.reject(new Error(gt`The file is still loading. Try again in a moment.`))
         : Promise.resolve(text),
     [text, gt],
   );
@@ -113,6 +114,8 @@ function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
       <LargeTextViewer
         name={props.name}
         src={props.src}
+        {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
+        isLocalFile={props.isLocalFile === true}
         copyContents={props.copyContents}
         onRetry={props.onRetry}
         delimiter={props.delimiter}

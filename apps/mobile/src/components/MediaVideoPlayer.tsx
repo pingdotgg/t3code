@@ -3,7 +3,7 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
@@ -118,7 +118,7 @@ function LoadedMediaVideo(props: {
           </AppText>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Retry video")}
+            accessibilityLabel={gt`Retry video`}
             onPress={() => setAttempt((value) => value + 1)}
             className="min-h-11 justify-center px-4"
           >
@@ -129,7 +129,7 @@ function LoadedMediaVideo(props: {
         </View>
       ) : loadState === "pending" || status === "loading" ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-          <AppActivityIndicator color="#ffffff" accessibilityLabel={gt("Loading video")} />
+          <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
         </View>
       ) : null}
     </View>
@@ -152,7 +152,155 @@ interface MediaVideoPlayerProps {
   readonly paused?: boolean;
   readonly onPlaybackStart?: () => void;
   readonly actionsSource?: MediaActionsSource;
+  readonly hideMoreActions?: boolean;
   readonly borderRadius?: number;
+}
+
+function VideoActionBar(props: {
+  readonly media: ReturnType<typeof useMediaActions>;
+  readonly hideMoreActions?: boolean;
+  readonly align?: "start" | "end";
+  readonly maxWidth?: number;
+}) {
+  const gt = useGT();
+  const { media } = props;
+  const saveToLibrary = media.actions.find(({ id }) => id === "save-to-library");
+  const shareAction = media.actions.find(({ id }) => id === "save");
+  const hasMoreActions =
+    !props.hideMoreActions &&
+    media.actions.some(({ id }) => id !== "save-to-library" && id !== "save");
+  if (!saveToLibrary && !shareAction && !hasMoreActions) return null;
+
+  const savedAccessibilityLabel =
+    Platform.OS === "ios"
+      ? gt`Saved to Photos`
+      : gt({ context: "confirmation after saving media" })`Saved`;
+
+  return (
+    <View
+      className={
+        props.align === "end"
+          ? "mt-1 flex-row items-center justify-end"
+          : "mt-1 flex-row items-center justify-start"
+      }
+      style={{ width: "100%", maxWidth: props.maxWidth ?? 480 }}
+    >
+      {saveToLibrary ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={media.saved ? savedAccessibilityLabel : saveToLibrary.title}
+          accessibilityState={{
+            disabled: Boolean(saveToLibrary.disabled),
+            busy: media.saving,
+          }}
+          disabled={saveToLibrary.disabled}
+          onPress={saveToLibrary.run}
+          className="mr-1 min-h-[44px] justify-center active:opacity-70 android:min-h-[48px]"
+        >
+          <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-secondary px-3 py-1.5">
+            {media.saving ? (
+              <AppActivityIndicator size="small" colorClassName="accent-secondary-foreground" />
+            ) : (
+              <SymbolView
+                name={media.saved ? "checkmark" : "tray.and.arrow.down"}
+                size={14}
+                tintColorClassName={
+                  saveToLibrary.disabled ? "accent-foreground-muted" : "accent-secondary-foreground"
+                }
+              />
+            )}
+            <AppText
+              numberOfLines={1}
+              className={
+                saveToLibrary.disabled
+                  ? "font-t3-medium text-xs text-foreground-muted"
+                  : "font-t3-medium text-xs text-secondary-foreground"
+              }
+            >
+              {media.saving
+                ? gt`Saving…`
+                : media.saved
+                  ? gt({ context: "confirmation after saving media" })`Saved`
+                  : gt({ context: "verb, saves video to device library" })`Save`}
+            </AppText>
+          </View>
+        </Pressable>
+      ) : shareAction ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={shareAction.title}
+          accessibilityState={{
+            disabled: Boolean(shareAction.disabled),
+            busy: media.sharing,
+          }}
+          disabled={shareAction.disabled}
+          onPress={shareAction.run}
+          className="mr-1 min-h-[44px] justify-center active:opacity-70 android:min-h-[48px]"
+        >
+          <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-secondary px-3 py-1.5">
+            {media.sharing ? (
+              <AppActivityIndicator size="small" colorClassName="accent-secondary-foreground" />
+            ) : (
+              <SymbolView
+                name="square.and.arrow.up"
+                size={14}
+                tintColorClassName={
+                  shareAction.disabled ? "accent-foreground-muted" : "accent-secondary-foreground"
+                }
+              />
+            )}
+            <AppText
+              numberOfLines={1}
+              className={
+                shareAction.disabled
+                  ? "font-t3-medium text-xs text-foreground-muted"
+                  : "font-t3-medium text-xs text-secondary-foreground"
+              }
+            >
+              {shareAction.title}
+            </AppText>
+          </View>
+        </Pressable>
+      ) : null}
+      {saveToLibrary && shareAction ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={shareAction.title}
+          accessibilityState={{
+            disabled: Boolean(shareAction.disabled),
+            busy: media.sharing,
+          }}
+          disabled={shareAction.disabled}
+          onPress={shareAction.run}
+          className="size-[44px] items-center justify-center active:opacity-60 android:size-[48px]"
+        >
+          {media.sharing ? (
+            <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+          ) : (
+            <SymbolView
+              name="square.and.arrow.up"
+              size={16}
+              tintColorClassName={
+                shareAction.disabled ? "accent-icon-subtle" : "accent-foreground-muted"
+              }
+            />
+          )}
+        </Pressable>
+      ) : null}
+      {hasMoreActions ? (
+        <MediaActionsMenu media={media} openOnLongPress={false}>
+          <View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={gt`Media actions`}
+            className="size-[44px] items-center justify-center active:opacity-60 android:size-[48px]"
+          >
+            <SymbolView name="ellipsis" size={16} tintColorClassName="accent-foreground-muted" />
+          </View>
+        </MediaActionsMenu>
+      ) : null}
+    </View>
+  );
 }
 
 function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
@@ -163,8 +311,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
   const unavailableText = props.unavailableDetail
-    ? gt("Video unavailable. {detail}", { detail: props.unavailableDetail })
-    : gt("Video unavailable");
+    ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
+    : gt`Video unavailable`;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
   const sizeSource = props.fitToVideo && isFocused && videoSize === null ? props.uri : null;
@@ -215,10 +363,10 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             accessibilityLabel={
               props.unavailable
                 ? `${props.name}. ${unavailableText}`
-                : gt("Play {name}", { name: props.name })
+                : gt`Play ${{ name: props.name }}`
             }
             accessibilityHint={
-              mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+              mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
             accessibilityState={{ disabled: props.uri === null || props.unavailable === true }}
             // Stays pressable so the long-press menu still opens on a failed or unsigned tile.
@@ -240,7 +388,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             {props.unavailable ? (
               <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
             ) : props.uri === null ? (
-              <AppActivityIndicator color="#ffffff" accessibilityLabel={gt("Loading video")} />
+              <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
             ) : (
               <View className="size-12 items-center justify-center rounded-full bg-black/60">
                 <SymbolView name="play" size={28} tintColor="#ffffff" type="monochrome" />
@@ -259,16 +407,36 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       )}
     </View>
   );
-  if (!props.fitToVideo) return frame;
+  const showActionBar = !props.expanded && mediaActions.actions.length > 0;
+  const actionBar = showActionBar ? (
+    <VideoActionBar
+      media={mediaActions}
+      hideMoreActions={props.hideMoreActions}
+      align={props.fitToVideo ? "end" : "start"}
+    />
+  ) : null;
+  if (!props.fitToVideo) {
+    return actionBar ? (
+      <View style={{ width: "100%", maxWidth: 480 }}>
+        {frame}
+        {actionBar}
+      </View>
+    ) : (
+      frame
+    );
+  }
   return (
-    <View
-      className="flex-1 items-center justify-center self-stretch"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setBounds({ width, height });
-      }}
-    >
-      {frame}
+    <View className="flex-1 items-center justify-center self-stretch">
+      <View
+        className="w-full flex-1 items-center justify-center"
+        onLayout={(event) => {
+          const { width, height } = event.nativeEvent.layout;
+          setBounds({ width, height });
+        }}
+      >
+        {frame}
+      </View>
+      {actionBar}
     </View>
   );
 }

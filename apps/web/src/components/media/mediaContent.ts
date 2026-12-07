@@ -2,6 +2,8 @@ import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
+export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
+
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */
 export function resolveProtocolRelativeMediaUrl(src: string): string {
   if (!src.startsWith("//")) return src;
@@ -29,11 +31,12 @@ function readDataUrlBlob(src: string): Blob {
   // A fragment is never part of the payload; a literal `#` in data must be escaped as `%23`.
   const url = src.split("#", 1)[0] ?? src;
   const comma = url.indexOf(",");
-  const [mimeType = "", ...parameters] = url.slice("data:".length, comma).split(";");
+  const header = url.slice("data:".length, comma);
+  const mimeType = (header.split(";", 1)[0] ?? "").trim();
   const payload = url.slice(comma + 1);
   try {
     if (comma < 0) throw new Error(m(msg("Missing data URL payload.")));
-    const isBase64 = parameters.some((parameter) => parameter.trim().toLowerCase() === "base64");
+    const isBase64 = /;\s*base64\s*$/i.test(header);
     // Base64 text is ASCII, so any escape that is not valid UTF-8 is malformed anyway.
     const bytes = isBase64
       ? Uint8Array.from(atob(decodeURIComponent(payload)), (char) => char.charCodeAt(0))
@@ -56,7 +59,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   }
   const status = native?.status ?? response?.status;
   if (status !== undefined)
-    throw new Error(m(msg("The file could not be fetched (HTTP {status}).", { status })));
+    throw new Error(m(msg`The file could not be fetched (HTTP ${{ status }}).`));
   throw new Error(
     desktop
       ? m(msg("The file could not be fetched. Check the connection and try again."))
@@ -68,7 +71,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   );
 }
 
-async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string): Promise<Blob> {
   if (/^data:/i.test(src)) return readDataUrlBlob(src);
   const blob = await fetchMediaBlob(src);
   if (blob.type.split(";", 1)[0] === "text/html") {
