@@ -63,6 +63,7 @@ import {
   jobPrompt,
   type JobProgressReport,
   jobRunOf,
+  jobRunsOf,
   nextRoundPrompt,
   progressFromThread,
   reportOf,
@@ -649,6 +650,33 @@ export const makeExecutor = Effect.gen(function* () {
   });
 
   /**
+   * What the job's own runs wait on a person for in its thread. A request is the job's when the
+   * thread item that raised it belongs to one of those runs: someone may ask the same thread
+   * something else, and that stays theirs.
+   */
+  const jobRequestsOf = Effect.fn("LanGroupJobs.jobRequestsOf")(function* (
+    threadId: ThreadId,
+    jobId: string,
+  ) {
+    const { runtimeRequests, runs, turnItems } = yield* threads.getThreadRecords(threadId, [
+      "runtimeRequests",
+      "runs",
+      "turnItems",
+    ]);
+    const ours = new Set<string>(jobRunsOf(runs, jobMessageId(jobId)).map((run) => run.id));
+    const itemOf = (requestId: string) =>
+      turnItems.findLast(
+        (entry) =>
+          (entry.type === "approval_request" || entry.type === "user_input_request") &&
+          entry.requestId === requestId,
+      );
+    const pending = runtimeRequests.filter(
+      (request) => isMirrorable(request) && ours.has(itemOf(request.id)?.runId ?? ""),
+    );
+    return { pending, itemOf };
+  });
+
+  /**
    * Mirrors the job thread's pending approvals and questions into the group, and closes the
    * mirrored ones the thread no longer waits on. Run under the lock.
    */
@@ -664,13 +692,16 @@ export const makeExecutor = Effect.gen(function* () {
         ? ThreadId.make(row.thread_id)
         : null;
     if (threadId === null && stored.length === 0) return;
-    const pending =
-      threadId !== null
-        ? yield* threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
-            Effect.map(({ runtimeRequests }) => runtimeRequests.filter(isMirrorable)),
-            Effect.orElseSucceed(() => []),
-          )
-        : [];
+    const read =
+      threadId === null
+        ? Option.some({ pending: [], itemOf: () => undefined })
+        : yield* jobRequestsOf(threadId, jobId).pipe(
+            Effect.asSome,
+            Effect.orElseSucceed(() => Option.none()),
+          );
+    // A thread that could not be read says nothing about what it still waits on.
+    if (Option.isNone(read)) return;
+    const { pending, itemOf } = read.value;
     const at = yield* now;
     // One settled from the group before is not new: the thread just has not caught up yet.
     const known = new Set(all.map((entry) => entry.request_id));
@@ -678,14 +709,8 @@ export const makeExecutor = Effect.gen(function* () {
     if (threadId !== null && fresh.length > 0) {
       const job = yield* decodeJob(row);
       const deciders = yield* decidersOf(job);
-      const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"]);
       for (const request of fresh) {
-        const item = turnItems.findLast(
-          (entry) =>
-            (entry.type === "approval_request" || entry.type === "user_input_request") &&
-            entry.requestId === request.id,
-        );
-        const content = requestContent(request, item);
+        const content = requestContent(request, itemOf(request.id));
         if (content === null) continue;
         yield* saveRequest(row.group_id, {
           jobId: LanGroupJobId.make(jobId),
@@ -703,10 +728,15 @@ export const makeExecutor = Effect.gen(function* () {
       }
     }
     const stillPending = new Set<string>(pending.map((request) => request.id));
+    const deciders = stored.length === 0 ? [] : yield* decidersOf(yield* decodeJob(row));
     for (const entry of stored) {
-      if (stillPending.has(entry.request_id)) continue;
       const request = yield* decodeRequest(entry);
-      yield* saveRequest(entry.group_id, { ...request, status: "closed", updatedAt: at });
+      if (!stillPending.has(entry.request_id)) {
+        yield* saveRequest(entry.group_id, { ...request, status: "closed", updatedAt: at });
+      } else if (request.deciders.join() !== deciders.join()) {
+        // Who may settle it follows the settings as they are now, on the card too.
+        yield* saveRequest(entry.group_id, { ...request, deciders, updatedAt: at });
+      }
     }
     yield* deliverRequests(jobId);
   });
@@ -734,9 +764,14 @@ export const makeExecutor = Effect.gen(function* () {
       yield* deliverRequests(stored.job_id);
       return;
     }
-    // The host checked the same, but who may settle a request is this machine's rule.
+    const row = yield* getRow(answer.jobId);
+    if (row === null || row.thread_id === null) return;
+    // The host checked the same, but who may settle a request is this machine's rule, as its
+    // settings are now: the owner may have stopped the requester settling since it was sent.
+    const deciders = yield* decidersOf(yield* decodeJob(row));
     if (
       !request.deciders.includes(answer.by.memberId) ||
+      !deciders.includes(answer.by.memberId) ||
       (answer.decision === "answer") !== (request.kind === "question")
     ) {
       yield* Effect.logWarning("LAN group answer refused", {
@@ -744,17 +779,14 @@ export const makeExecutor = Effect.gen(function* () {
         requestId: answer.requestId,
         by: answer.by.memberId,
       });
+      yield* syncRequests(row.job_id);
       return;
     }
-    const row = yield* getRow(answer.jobId);
-    if (row === null || row.thread_id === null) return;
     const threadId = ThreadId.make(row.thread_id);
-    const { runtimeRequests, turnItems } = yield* threads.getThreadRecords(threadId, [
-      "runtimeRequests",
-      "turnItems",
-    ]);
-    const runtime = runtimeRequests.find((entry) => entry.id === answer.requestId);
-    if (runtime === undefined || runtime.status !== "pending") {
+    // Checked again here: only a request the job's own runs still wait on takes the answer.
+    const { pending, itemOf } = yield* jobRequestsOf(threadId, row.job_id);
+    const runtime = pending.find((entry) => entry.id === answer.requestId);
+    if (runtime === undefined) {
       yield* syncRequests(row.job_id);
       return;
     }
@@ -779,9 +811,7 @@ export const makeExecutor = Effect.gen(function* () {
         ...(takesFeedback && feedback !== "" ? { feedback } : {}),
       };
     } else {
-      const item = turnItems.findLast(
-        (entry) => entry.type === "user_input_request" && entry.requestId === answer.requestId,
-      );
+      const item = itemOf(answer.requestId);
       const answers =
         item?.type === "user_input_request" ? providerAnswers(item, answer.answers) : null;
       if (answers === null) {

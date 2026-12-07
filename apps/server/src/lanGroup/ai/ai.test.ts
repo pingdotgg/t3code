@@ -202,6 +202,8 @@ function makeWorld() {
     runtimeRequests: new Map<string, Array<Record<string, unknown>>>(),
     turnItems: new Map<string, Array<Record<string, unknown>>>(),
     dispatched: [] as Array<Record<string, unknown>>,
+    /** Reading what a thread waits on fails, as a database hiccup would. */
+    requestsUnreadable: false,
     messages: new Map<string, LanGroupMessage>(),
   };
   const uplink = Layer.mock(LanGroupUplink)({
@@ -372,33 +374,35 @@ function makeWorld() {
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: (threadId) =>
         Effect.sync(() => (world.shells.get(threadId) ?? null) as never),
-      getThreadRecords: (threadId, _fields, filter) =>
-        Effect.sync(() => {
-          const runs = world.runs.get(threadId) ?? [];
-          const messages = runs.flatMap((run) => {
-            const reply = world.replies.get(run.id);
-            return reply === undefined ||
-              (filter?.messageRunIds !== undefined &&
-                !filter.messageRunIds.includes(run.id as never))
-              ? []
-              : [
-                  {
-                    id: `${run.id}-reply`,
-                    runId: run.id,
-                    role: "assistant",
-                    text: reply,
-                    createdAt: DateTime.makeUnsafe(AT),
-                  },
-                ];
-          });
-          return {
-            thread: world.shells.get(threadId),
-            runs,
-            messages,
-            runtimeRequests: world.runtimeRequests.get(threadId) ?? [],
-            turnItems: world.turnItems.get(threadId) ?? [],
-          } as never;
-        }),
+      getThreadRecords: (threadId, fields, filter) =>
+        world.requestsUnreadable && (fields as ReadonlyArray<string>).includes("runtimeRequests")
+          ? Effect.fail(new Error("unreadable") as never)
+          : Effect.sync(() => {
+              const runs = world.runs.get(threadId) ?? [];
+              const messages = runs.flatMap((run) => {
+                const reply = world.replies.get(run.id);
+                return reply === undefined ||
+                  (filter?.messageRunIds !== undefined &&
+                    !filter.messageRunIds.includes(run.id as never))
+                  ? []
+                  : [
+                      {
+                        id: `${run.id}-reply`,
+                        runId: run.id,
+                        role: "assistant",
+                        text: reply,
+                        createdAt: DateTime.makeUnsafe(AT),
+                      },
+                    ];
+              });
+              return {
+                thread: world.shells.get(threadId),
+                runs,
+                messages,
+                runtimeRequests: world.runtimeRequests.get(threadId) ?? [],
+                turnItems: world.turnItems.get(threadId) ?? [],
+              } as never;
+            }),
       dispatch: (command) =>
         Effect.sync(() => {
           world.dispatched.push(command as never);
@@ -1740,6 +1744,14 @@ it.effect("passes the task's images to the thread and names its other files, in 
   ),
 );
 
+/** The thread item that raised a request, in the job's first run unless said otherwise. */
+const approvalItem = (requestId: string, requestKind: string, runId = "thread-1-run-1") => ({
+  type: "approval_request",
+  runId,
+  requestId,
+  requestKind,
+});
+
 const pendingRequest = (id: string, kind: string): Record<string, unknown> => ({
   id,
   kind,
@@ -1768,6 +1780,7 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
       world.turnItems.set("thread-1", [
         {
           type: "approval_request",
+          runId: "thread-1-run-1",
           requestId: "r-cmd",
           requestKind: "command",
           prompt: "pnpm test",
@@ -1829,6 +1842,7 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
       world.runtimeRequests.get("thread-1")!.push(pendingRequest("r-ask", "user_input"));
       world.turnItems.get("thread-1")!.push({
         type: "user_input_request",
+        runId: "thread-1-run-1",
         requestId: "r-ask",
         questions: [
           {
@@ -1870,6 +1884,7 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
 
       // Settled in the thread itself: the group's copy closes.
       world.runtimeRequests.get("thread-1")!.push(pendingRequest("r-edit", "file-change"));
+      world.turnItems.get("thread-1")!.push(approvalItem("r-edit", "file-change"));
       yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
       yield* ai.drain;
       assert.strictEqual(upserted(world).at(-1)?.title, "Change files");
@@ -1881,6 +1896,73 @@ it.effect("mirrors the thread's approvals and questions to the group and answers
         ["r-edit", "closed"],
       );
       assert.strictEqual(world.dispatched.length, 2);
+    }),
+  ),
+);
+
+it.effect("mirrors only the job's own requests, and loses none to a thread it cannot read", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      const settings = {
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+      };
+      yield* ai.personal.update(settings);
+      const job = jobFor();
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job });
+      yield* ai.drain;
+      // 李四 asks the same thread something of his own: that run's approval stays his.
+      world.runs.get("thread-1")!.push({
+        id: "thread-1-run-mine",
+        ordinal: 2,
+        status: "running",
+        userMessageId: "message:lisi-own",
+      });
+      world.runtimeRequests.set("thread-1", [
+        pendingRequest("r-job", "command"),
+        pendingRequest("r-mine", "command"),
+      ]);
+      world.turnItems.set("thread-1", [
+        approvalItem("r-job", "command"),
+        approvalItem("r-mine", "command", "thread-1-run-mine"),
+      ]);
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.deepStrictEqual(
+        upserted(world).map((request) => request.requestId),
+        ["r-job"],
+      );
+
+      // A thread that cannot be read for a moment closes nothing.
+      world.requestsUnreadable = true;
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      world.requestsUnreadable = false;
+      assert.strictEqual(upserted(world).at(-1)?.status, "pending");
+
+      // 李四 stops 张三 settling his AI's requests here: 张三's yes on the card he was sent is
+      // refused, and the card then names only 李四.
+      assert.deepStrictEqual(upserted(world).at(-1)?.deciders, [LISI, OWNER]);
+      yield* ai.personal.update({
+        ...settings,
+        groups: [groupEntry({ requesterMayApprove: false })],
+      });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.answered",
+        answer: {
+          jobId: job.id,
+          requestId: "r-job",
+          decision: "approve",
+          reason: null,
+          answers: {},
+          by: { memberId: OWNER, name: "张三" },
+        },
+      });
+      yield* ai.drain;
+      assert.deepStrictEqual(world.dispatched, []);
+      assert.deepStrictEqual(upserted(world).at(-1)?.deciders, [LISI]);
     }),
   ),
 );
@@ -1898,6 +1980,7 @@ it.effect("leaves the requester out of who settles requests when this group says
       yield* ai.jobs.receive(GROUP, { type: "job.offered", job: jobFor() });
       yield* ai.drain;
       world.runtimeRequests.set("thread-1", [pendingRequest("r-cmd", "command")]);
+      world.turnItems.set("thread-1", [approvalItem("r-cmd", "command")]);
       yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
       yield* ai.drain;
       assert.deepStrictEqual(upserted(world).at(-1)?.deciders, [LISI]);

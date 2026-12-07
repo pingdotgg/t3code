@@ -135,24 +135,28 @@ type JobRun = Pick<
 >;
 
 /**
- * The newest run of a job: the one its own message started, or a continuation of that run. Other
+ * A job's runs, oldest first: the one its own message started and the continuations of it. Other
  * runs in the thread, such as someone asking it something else, are not the job's.
  */
-export function jobRunOf<R extends JobRun>(runs: ReadonlyArray<R>, messageId: string): R | null {
-  const ours = new Set<string>();
-  let newest: R | null = null;
+export function jobRunsOf<R extends JobRun>(runs: ReadonlyArray<R>, messageId: string): Array<R> {
+  const ours: Array<R> = [];
+  const ids = new Set<string>();
   for (const run of runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
     const continues = [
       run.restartContinuationOfRunId,
       run.manualContinuationOfRunId,
       run.usageLimitContinuationOfRunId,
-    ].some((id) => id !== undefined && ours.has(id));
+    ].some((id) => id !== undefined && ids.has(id));
     if (run.userMessageId !== messageId && !continues) continue;
-    ours.add(run.id);
-    newest = run;
+    ids.add(run.id);
+    ours.push(run);
   }
-  return newest;
+  return ours;
 }
+
+/** The newest run of a job. */
+export const jobRunOf = <R extends JobRun>(runs: ReadonlyArray<R>, messageId: string): R | null =>
+  jobRunsOf(runs, messageId).at(-1) ?? null;
 
 export interface JobProgressReport {
   readonly stage: LanGroupJobStage;

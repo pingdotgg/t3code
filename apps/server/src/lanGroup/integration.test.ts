@@ -1233,6 +1233,7 @@ it.live("an approval 李四's thread waits on is settled by 张三 in the group"
       li.turnItems.set(thread, [
         {
           type: "approval_request",
+          runId: `${thread}-run-1`,
           requestId: "r-cmd",
           requestKind: "command",
           prompt: "pnpm test",
