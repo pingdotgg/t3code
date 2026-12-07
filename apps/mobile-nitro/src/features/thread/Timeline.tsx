@@ -555,6 +555,7 @@ const UserMessage = memo(function UserMessage(props: {
                       fontWeight="medium"
                       color={theme.userBubbleForeground}
                       numberOfLines={1}
+                      iosRenderer="label"
                     >
                       {assistantCitationLabel(match.citation)}
                     </Text>
@@ -845,7 +846,13 @@ function WorkingFoldWarningsChip(props: {
       }}
     >
       <Icon name="exclamationmark.circle" size={12} color={theme.warningForeground} />
-      <Text fontSize={11} color={theme.warningForeground} numberOfLines={1} layout={FLEX_SHRINK}>
+      <Text
+        fontSize={11}
+        color={theme.warningForeground}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={FLEX_SHRINK}
+      >
         {label}
       </Text>
     </Pressable>
@@ -892,6 +899,7 @@ const RunFold = memo(function RunFold(props: {
             fontWeight="medium"
             color={theme.muted}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_SHRINK}
           >
             {label}
@@ -935,7 +943,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       }}
     >
       <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1}>
+      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
         {label}
       </Text>
     </View>
@@ -976,6 +984,7 @@ const WorkToggle = memo(function WorkToggle(props: {
           fontSize={14}
           color={entry.shimmer ? theme.working : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
           layout={FLEX_ONE}
         >
           {entry.summary}
@@ -1501,7 +1510,13 @@ function SubagentElapsedLabel(props: {
   );
   if (elapsedMs === null || elapsedMs === 0) return null;
   return (
-    <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 0 }}>
+    <Text
+      fontSize={12}
+      color={theme.muted}
+      numberOfLines={1}
+      iosRenderer="label"
+      layout={{ flexShrink: 0 }}
+    >
       {formatDuration(elapsedMs, m)}
     </Text>
   );
@@ -1624,6 +1639,7 @@ function Subagents(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 ellipsizeMode="tail"
                 layout={{ flexShrink: 1, minWidth: 0 }}
               >
@@ -1634,6 +1650,7 @@ function Subagents(props: {
                   fontSize={12}
                   color={theme.muted}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flexShrink: 0 }}
                 >
                   {m(msg`on ${{ label: remote.label }}`)}
@@ -1645,6 +1662,7 @@ function Subagents(props: {
                 fontSize={12}
                 color={theme.muted}
                 numberOfLines={1}
+                iosRenderer="label"
                 ellipsizeMode="tail"
                 layout={{ flexShrink: 1, maxWidth: 112 }}
               >

@@ -95,7 +95,11 @@ export function followPreviewSessions(
       sessions.map((session) => session.tabId),
       new Set(
         sessions
-          .filter((session) => session.runtime === "server" && session.reveal === false)
+          .filter(
+            (session) =>
+              (session.runtime === "server" && session.reveal === false) ||
+              state.closingTabIds.has(session.tabId),
+          )
           .map((session) => session.tabId),
       ),
       state.serverEpoch,
@@ -148,7 +152,8 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
     if (
       before.sessions !== next.sessions ||
       before.listLoaded !== next.listLoaded ||
-      before.serverEpoch !== next.serverEpoch
+      before.serverEpoch !== next.serverEpoch ||
+      before.closingTabIds !== next.closingTabIds
     ) {
       followPreviewSessions(threadRef, next, before);
     }
