@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveModelSwitchChange,
@@ -48,6 +49,42 @@ describe("pending context handoff", () => {
     ).toBe("second");
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [])).toBeNull();
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
+  });
+
+  it("omits the pending handoff banner when a cached projection lags behind the live shell", () => {
+    const staleProjection = {
+      ...projection,
+      runs: [
+        {
+          ...run("source", 1, from, "source"),
+          status: "completed",
+          contextHandoffId: null,
+          requestedAt: DateTime.makeUnsafe("2026-10-11T00:00:00Z"),
+          startedAt: DateTime.makeUnsafe("2026-10-11T00:00:00Z"),
+          completedAt: DateTime.makeUnsafe("2026-10-11T00:00:01Z"),
+        },
+      ],
+      thread: { id: "thread-1" },
+      turnItems: [],
+      providerSessions: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const shell = {
+      latestRun: {
+        runId: RunId.make("run-6"),
+        status: "completed" as const,
+        requestedAt: "2026-12-06T11:03:50Z",
+        startedAt: "2026-12-06T11:03:50Z",
+        completedAt: "2026-12-06T11:03:54Z",
+        assistantMessageId: null,
+      },
+      modelSelection: { instanceId: to, model: "first" },
+    };
+    expect(
+      resolvePendingHandoff(staleProjection, { instanceId: to, model: "first" }, [], shell),
+    ).toBeNull();
+    expect(
+      resolvePendingHandoff(staleProjection, { instanceId: from, model: "source" }, [], shell),
+    ).toBeNull();
   });
 });
 

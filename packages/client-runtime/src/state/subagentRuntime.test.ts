@@ -13,6 +13,7 @@ import {
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
   resolveWorkflowOpening,
+  settleStaleSubagentStatus,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
@@ -272,5 +273,75 @@ describe("resolveWorkflowOpening", () => {
     expect(
       isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
     ).toBe(false);
+  });
+});
+
+describe("settleStaleSubagentStatus", () => {
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+
+  it("settles a stale active subagent to a stopped or failed status without claiming completed", () => {
+    expect(
+      settleStaleSubagentStatus({
+        status: "running",
+        detailBehindShell: true,
+        providerInstanceId: instanceId,
+        shell: {
+          runtime: null,
+          latestRun: { status: "completed" } as never,
+          runningSubagentCount: 0,
+          pendingBackgroundTasks: [],
+        },
+      }),
+    ).toBe("interrupted");
+    expect(
+      settleStaleSubagentStatus({
+        status: "running",
+        detailBehindShell: true,
+        providerInstanceId: instanceId,
+        shell: {
+          runtime: null,
+          latestRun: { status: "cancelled" } as never,
+          runningSubagentCount: 0,
+          pendingBackgroundTasks: [],
+        },
+      }),
+    ).toBe("cancelled");
+  });
+
+  it("keeps active subagents running when the shell still reports running or background subagents", () => {
+    expect(
+      settleStaleSubagentStatus({
+        status: "running",
+        detailBehindShell: true,
+        providerInstanceId: instanceId,
+        shell: {
+          runtime: null,
+          latestRun: null,
+          runningSubagentCount: 1,
+          pendingBackgroundTasks: [],
+        },
+      }),
+    ).toBe("running");
+
+    expect(
+      settleStaleSubagentStatus({
+        status: "running",
+        detailBehindShell: true,
+        providerInstanceId: instanceId,
+        shell: {
+          runtime: null,
+          latestRun: null,
+          runningSubagentCount: 0,
+          pendingBackgroundTasks: [
+            {
+              kind: "subagent",
+              providerInstanceId: instanceId,
+              itemId: "item-1" as never,
+              label: "Worker",
+            },
+          ],
+        },
+      }),
+    ).toBe("running");
   });
 });

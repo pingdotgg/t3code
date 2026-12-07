@@ -6,10 +6,14 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -97,6 +101,36 @@ export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
 
 export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
+}
+
+/**
+ * Settles a subagent's displayed status when the cached detail projection lags
+ * behind a live idle shell that reports no running or background subagents.
+ */
+export function settleStaleSubagentStatus(input: {
+  readonly status: RuntimeSubagentStatus;
+  readonly detailBehindShell: boolean;
+  readonly shell: Pick<
+    EnvironmentThreadShell,
+    "runtime" | "latestRun" | "runningSubagentCount" | "pendingBackgroundTasks"
+  > | null;
+  readonly providerInstanceId: ProviderInstanceId;
+}): RuntimeSubagentStatus {
+  if (!isActiveSubagentStatus(input.status) || !input.detailBehindShell || input.shell === null) {
+    return input.status;
+  }
+  if (
+    threadRuntimeIsActive(input.shell.runtime) ||
+    (input.shell.runningSubagentCount ?? 0) > 0 ||
+    hasPendingBackgroundSubagent(input.shell.pendingBackgroundTasks, input.providerInstanceId)
+  ) {
+    return input.status;
+  }
+  const runStatus = input.shell.latestRun?.status;
+  if (runStatus === "cancelled" || runStatus === "failed") {
+    return runStatus;
+  }
+  return "interrupted";
 }
 
 export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
