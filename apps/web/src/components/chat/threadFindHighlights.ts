@@ -6,6 +6,8 @@ import { observeResize } from "~/lib/observeResize";
 
 const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
 const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
+/** On a timeline while it paints a query; the find `::highlight` rules match only under it. */
+const THREAD_FIND_MARKER = "data-thread-find-highlights";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
@@ -271,6 +273,16 @@ export function useThreadFindHighlights(input: {
       clearHighlights();
     };
   }, [container, query]);
+
+  // Keyed on having a query, not on the query: a marker rewritten per keystroke would restyle the
+  // whole timeline each time.
+  const painting = query.length > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the timeline DOM node so the find ::highlight rules match it while a query is painted
+  useEffect(() => {
+    if (!container || !painting) return;
+    container.setAttribute(THREAD_FIND_MARKER, "");
+    return () => container.removeAttribute(THREAD_FIND_MARKER);
+  }, [container, painting]);
 
   // onActiveRange is read at paint time: its identity follows the caller's
   // layout inputs, and repainting the active highlight for those is wasted work.
