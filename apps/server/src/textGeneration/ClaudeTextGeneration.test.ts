@@ -360,6 +360,29 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       ),
   );
 
+  it.effect("generates a title when a binary wrapper prints a banner to stdout first", () =>
+    withFakeClaudeEnv(
+      {
+        output: `Tenant X - Claude Code starting...\n\n${JSON.stringify({
+          structured_output: { title: "Fix disabled login button" },
+        })}`,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "The login button stays disabled after a failed password attempt",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            },
+          });
+
+          expect(generated.title).toBe("Fix disabled login button");
+        }),
+    ),
+  );
+
   const apiError = "API Error: 400 Model blocked by guardrail: 4 endpoints excluded";
   const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
   it.effect.each([
