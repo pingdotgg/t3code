@@ -16,6 +16,9 @@ import {
 } from "../../state/use-thread-outbox";
 import { withThreadDismissal } from "./thread-dismissal";
 
+// A repeated Delete tap would read the first confirmation's hold as an editor's and drop it.
+const deletingMessageIds = new Set<string>();
+
 export function usePendingTaskListActions(
   selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void,
 ): {
@@ -71,9 +74,12 @@ export function usePendingTaskListActions(
     // Hold delivery while the confirmation is open so a reconnect cannot send the task the
     // user is deleting. Keep an editor's hold unless removal succeeds.
     const messageId = pendingTask.message.messageId;
+    if (deletingMessageIds.has(messageId)) return;
+    deletingMessageIds.add(messageId);
     const heldByEditor = appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId];
     holdEditingQueuedMessage(messageId);
     const releaseUnlessEditing = () => {
+      deletingMessageIds.delete(messageId);
       if (!heldByEditor) releaseEditingQueuedMessage(messageId);
     };
     Dialog.confirm({
@@ -92,9 +98,11 @@ export function usePendingTaskListActions(
             ? remove()
             : withThreadDismissal(pendingTask.key, remove, (removed) => removed)
         )
-          .then((removed) =>
-            removed ? releaseEditingQueuedMessage(messageId) : releaseUnlessEditing(),
-          )
+          .then((removed) => {
+            if (!removed) return releaseUnlessEditing();
+            deletingMessageIds.delete(messageId);
+            releaseEditingQueuedMessage(messageId);
+          })
           .catch((error) => {
             releaseUnlessEditing();
             Dialog.alert(
