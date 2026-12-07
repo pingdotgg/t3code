@@ -49,7 +49,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "t3coderelay",
           region: { slug: "us-west" },
-          clusterSize: "PS_160",
+          clusterSize: "PS_320",
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: 2,
         }).pipe(RemovalPolicy.retain())
@@ -76,10 +76,11 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 export const RelayHyperdrive = Effect.gen(function* () {
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    origin: runtimeRole.origin,
+    // Through PgBouncer: direct connections cap Hyperdrive at Postgres's max_connections (100).
+    origin: runtimeRole.pooledOrigin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 40,
+    originConnectionLimit: 200,
   });
 });

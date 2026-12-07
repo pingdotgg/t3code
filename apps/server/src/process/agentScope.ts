@@ -58,7 +58,7 @@ export interface ScopeState {
 }
 
 /** Pipes can close before systemd records oom-kill; stopping, empty or OOM-counted scopes remain pending. */
-export function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
+function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
   if (state.result === "oom-kill") return "oom-killed";
   if (
     state.loadState !== "loaded" ||
@@ -173,10 +173,16 @@ export const make = Effect.gen(function* () {
   const systemd = yield* Effect.cached(
     Effect.gen(function* () {
       const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
-      if (runtimeDir === undefined || runtimeDir.length === 0) return undefined;
+      if (runtimeDir === undefined || runtimeDir.length === 0) {
+        yield* Effect.logInfo("Agent scopes are off: XDG_RUNTIME_DIR is not set");
+        return undefined;
+      }
       const systemdRun = yield* resolve("systemd-run", hostEnvironment);
       const systemctl = yield* resolve("systemctl", hostEnvironment);
-      if (systemdRun === null || systemctl === null) return undefined;
+      if (systemdRun === null || systemctl === null) {
+        yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
+        return undefined;
+      }
       yield* stopLeftoverAgents(systemctl);
       const probe = (options: ReadonlyArray<string>) =>
         run(systemdRun, [

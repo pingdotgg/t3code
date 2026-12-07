@@ -1,0 +1,285 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { ProjectId } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  projectAtomOrNone,
+} from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { impactHaptic } from "../../ui/uikit.ts";
+import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
+
+export function MissingWorkspaceCard(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly workspace: MissingWorkspaceState;
+}) {
+  const { thread, workspace } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const canMove =
+    permitted &&
+    thread.archivedAt === null &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    threadCanStartHandoff(thread.handoff);
+
+  return (
+    <View
+      layout={{ gap: 8, padding: 12, borderWidth: 1 }}
+      style={{
+        background: theme.warningBackground,
+        borderColor: theme.warningBorder,
+        cornerRadius: 16,
+      }}
+    >
+      <Text fontSize={14} fontWeight="semibold" color={theme.warningForeground}>
+        {m(msg("Workspace folder missing"))}
+      </Text>
+      <Text fontSize={12} color={theme.warningForeground} numberOfLines={0}>
+        {workspace.path}
+      </Text>
+      {canMove ? (
+        <View layout={{ gap: 8 }}>
+          <Button
+            label={
+              workspace.changeProject ? m(msg("Change project folder")) : m(msg("Choose folder"))
+            }
+            fullWidth
+            onPress={() =>
+              navigation.push("ThreadWorkspaceFolder", {
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+                mode: workspace.changeProject ? "project-directory" : "directory",
+              })
+            }
+          />
+          <Button
+            label={m(msg("Continue without project"))}
+            fullWidth
+            onPress={() =>
+              navigation.push("ThreadWorkspace", {
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+                mode: "scratch",
+              })
+            }
+          />
+        </View>
+      ) : null}
+      <Button
+        label={workspace.checking ? m(msg("Checking…")) : m(msg("Check again"))}
+        disabled={workspace.checking}
+        compact
+        onPress={workspace.check}
+      />
+    </View>
+  );
+}
+
+/** apps/mobile's ThreadWorkspaceSheet: moves a thread to another project or scratch workspace. */
+export function ThreadWorkspaceSheet() {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const focused = useIsFocused();
+  const params = useRoute().params as DetailRoutes["ThreadWorkspace"];
+  const { environmentId, threadId, mode } = params;
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+  const current = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
+  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const projects = allProjects.filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      project.archivedAt == null &&
+      !project.isScratch &&
+      (project.id !== thread?.projectId || thread.worktreePath !== null),
+  );
+  const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const source = thread?.worktreePath ?? current?.workspaceRoot;
+
+  const submit = async () => {
+    const target =
+      mode === "scratch" || selection === "scratch"
+        ? ({ type: "scratch" } as const)
+        : selection === null
+          ? null
+          : ({ type: "project", projectId: selection } as const);
+    if (target === null || pending) return;
+    impactHaptic();
+    setPending(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.moveThreadWorkspace,
+      { environmentId, input: { threadId, target } },
+      { reportFailure: false },
+    );
+    setPending(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      setError(
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          mNow(msg("Could not change the workspace.")),
+      );
+      return;
+    }
+    if (focused) navigation.goBack();
+  };
+
+  return (
+    <ScrollPage
+      gap={16}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      <Text key="intro" fontSize={14} color={theme.secondary} numberOfLines={0}>
+        {mode === "scratch"
+          ? m(msg("This thread will continue in an empty folder. Its conversation stays here."))
+          : m(msg("The conversation stays with the thread. Files stay in their current folder."))}
+      </Text>
+      {mode === "project" && source ? (
+        <View key="source" layout={{ gap: 4 }}>
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {m(msg("Current folder"))}
+          </Text>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+            {source}
+          </Text>
+        </View>
+      ) : null}
+      {mode === "project" ? (
+        <GroupedSection key="choices">
+          {projects.map((project) => {
+            const selected = selection === project.id;
+            return (
+              <Pressable
+                key={project.id}
+                onPress={() => {
+                  if (!pending) setSelection(project.id);
+                }}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  paddingTop: 12,
+                  paddingBottom: 12,
+                }}
+              >
+                <ProjectFavicon
+                  environmentId={project.environmentId}
+                  faviconPath={project.faviconPath}
+                  projectIcon={project.projectIcon}
+                  projectTitle={project.title}
+                  size={20}
+                  workspaceRoot={project.workspaceRoot}
+                />
+                <View layout={{ flex: 1, gap: 2 }}>
+                  <Text
+                    fontSize={15}
+                    fontWeight="medium"
+                    color={theme.foreground}
+                    numberOfLines={1}
+                    iosRenderer="core-text"
+                  >
+                    {project.title}
+                  </Text>
+                  <Text
+                    fontSize={12}
+                    color={theme.secondary}
+                    numberOfLines={1}
+                    iosRenderer="core-text"
+                    ellipsizeMode="tail"
+                  >
+                    {project.workspaceRoot}
+                  </Text>
+                </View>
+                <Icon
+                  name={selected ? "checkmark.circle.fill" : "circle"}
+                  size={20}
+                  color={selected ? theme.primary : theme.iconMuted}
+                />
+              </Pressable>
+            );
+          })}
+          {!current?.isScratch ? (
+            <Pressable
+              key="scratch"
+              onPress={() => {
+                if (!pending) setSelection("scratch");
+              }}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                paddingLeft: 14,
+                paddingRight: 14,
+                paddingTop: 12,
+                paddingBottom: 12,
+              }}
+            >
+              <Icon name="folder" size={20} color={theme.iconMuted} />
+              <Text fontSize={15} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
+                {m(msg("No project"))}
+              </Text>
+              <Icon
+                name={selection === "scratch" ? "checkmark.circle.fill" : "circle"}
+                size={20}
+                color={selection === "scratch" ? theme.primary : theme.iconMuted}
+              />
+            </Pressable>
+          ) : null}
+        </GroupedSection>
+      ) : null}
+      {error === null ? null : (
+        <Text key="error" fontSize={14} color={theme.danger} numberOfLines={0}>
+          {error}
+        </Text>
+      )}
+      <Button
+        key="submit"
+        label={
+          pending
+            ? m(msg("Working…"))
+            : mode === "scratch"
+              ? m(msg("Continue"))
+              : m(msg("Move thread"))
+        }
+        tone="primary"
+        fullWidth
+        disabled={pending || (mode === "project" && selection === null)}
+        onPress={() => void submit()}
+      />
+    </ScrollPage>
+  );
+}

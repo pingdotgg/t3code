@@ -82,6 +82,7 @@ const htmlAttrs = [
   "type",
   "headers",
   "start",
+  "reversed",
   "value",
   "open",
   "width",
@@ -180,6 +181,12 @@ const shortTitle = (value: string) =>
     .trim()
     .slice(0, 120)
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
+
+function navLabelText(node: XmlNode): string {
+  if (node.name === "img")
+    return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+}
 
 async function readXmlText(archive: JSZip, path: string) {
   const bytes = await archive.file(path)?.async("uint8array");
@@ -370,9 +377,11 @@ export async function openEpub(archive: JSZip) {
     const source = resolveSpineSource(attrs.idref);
     if (!source) return [];
     const properties = attrs.properties?.split(/\s+/) ?? [];
+    const href = manifest.get(attrs.idref ?? "")?.href;
     return [
       {
         ...source,
+        spinePath: href ? localPath(archive, rootfile, href) : null,
         linear: attrs.linear !== "no",
         fixed:
           !properties.includes("rendition:layout-reflowable") &&
@@ -388,12 +397,17 @@ export async function openEpub(archive: JSZip) {
   const coverPath = coverReference && localPath(archive, rootfile, coverReference.attrs.href ?? "");
 
   const chapterIndex = new Map<string, number>();
-  for (const [index, chapter] of chapters.entries())
-    if (!chapterIndex.has(chapter.path)) chapterIndex.set(chapter.path, index);
-  function resolve(base: string, href: string): EpubLocation | undefined {
+  for (const key of ["spinePath", "path"] as const)
+    for (const [index, chapter] of chapters.entries()) {
+      const path = chapter[key];
+      if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
+    }
+  function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
     const [path, fragment] = href.trim().split(/#(.*)/s);
-    const target = path && !path.startsWith("?") ? localPath(archive, base, path) : base;
-    const index = target ? chapterIndex.get(target) : undefined;
+    const samePage = !path || path.startsWith("?");
+    const target = samePage ? base : localPath(archive, base, path);
+    const index =
+      samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
     if (index === undefined) return;
     let anchor = fragment;
     if (anchor) {
@@ -410,8 +424,14 @@ export async function openEpub(archive: JSZip) {
   const contents = new Map<string, EpubLocation & { title: string }>();
   function addContents(base: string, href: string | undefined, label: XmlNode | undefined) {
     const location = href && resolve(base, href);
-    const title = label && shortTitle(text(label));
-    if (!location || !title) return;
+    if (!location || !label) return;
+    const title =
+      label.name === "a"
+        ? (shortTitle(label.attrs["aria-label"] ?? "") ??
+          shortTitle(navLabelText(label)) ??
+          shortTitle(label.attrs.title ?? ""))
+        : shortTitle(text(label));
+    if (!title) return;
     const key = `${location.index}:${location.anchor ?? ""}`;
     if (contents.size < 4096 && !contents.has(key)) contents.set(key, { ...location, title });
     chapterTitles[location.index] ??= title;
@@ -697,13 +717,21 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
-    async function addStyle(css: string, base: string, query = "", depth = 0): Promise<void> {
+    // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
+    // condition under an outer query nests as @media blocks around the imported sheet.
+    async function addStyle(
+      css: string,
+      base: string,
+      query = "",
+      depth = 0,
+      nested: readonly string[] = [],
+    ): Promise<void> {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
+        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
         const target = localPath(
@@ -718,19 +746,30 @@ export async function openEpub(archive: JSZip) {
           await addStyle(
             imported,
             target,
-            query && condition ? `${query} and ${condition}` : condition || query,
+            query || condition,
             depth + 1,
+            query && condition ? [...nested, condition] : nested,
           );
           stylePaths.delete(target);
         }
       }
-      if (css.trim())
+      if (css.trim()) {
+        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        const namespaces =
+          /^(?:\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
-          css: (await cssUrls(css, base))
+          css: (
+            namespaces +
+            nested.reduceRight(
+              (inner, condition) => `@media ${condition}{${inner}}`,
+              await cssUrls(css.slice(namespaces.length), base),
+            )
+          )
             .replaceAll(/\bepub\|type\b/g, "epub\\:type")
             .replaceAll(/<(?=\/style)/gi, "\\3c "),
           media: query,
         });
+      }
     }
 
     async function attributes(node: XmlNode, attrs: readonly string[], base: string) {
@@ -850,7 +889,9 @@ export async function openEpub(archive: JSZip) {
       if (tag === "a") {
         const href = node.attrs.href ?? node.attrs["xlink:href"];
         const target = href && linkBase && base === path ? parseUrl(href, linkBase)?.href : href;
-        const location = target ? resolve(base, target) : undefined;
+        const location = target
+          ? resolve(base, target, base === path ? index : undefined)
+          : undefined;
         const external = target && !location ? externalUrl(target) : undefined;
         if (location)
           props +=

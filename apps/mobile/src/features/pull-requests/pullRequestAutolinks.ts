@@ -18,6 +18,7 @@ type MarkdownNode = {
 };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
+const HTML_BLOCK_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
 const UNLINKED_TYPES = new Set([
   "link",
   "linkReference",
@@ -81,11 +82,12 @@ export function nativePullRequestMarkdown(
     } else if (node.children !== undefined) {
       let protectedHtmlDepth = 0;
       for (const child of node.children) {
-        if (child.type === "html") {
+        if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
           const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
-          for (const match of tag.matchAll(/<(\/)?(?:a|code|pre|script|style)(?=[\s>])[^>]*>/giu)) {
+          const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
+          if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }
         } else if (protectedHtmlDepth === 0) visit(child, inLink);
