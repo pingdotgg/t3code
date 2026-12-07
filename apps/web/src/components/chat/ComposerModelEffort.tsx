@@ -98,10 +98,10 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = m,
-): { suffix: ReactNode; detail: string | null } {
-  if (!traits) return { suffix: null, detail: null };
+): { suffix: ReactNode; detail: string | null; hasReasoning: boolean } {
+  if (!traits) return { suffix: null, detail: null, hasReasoning: false };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
-  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  if (!visibility.hasAnyControls) return { suffix: null, detail: null, hasReasoning: false };
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
@@ -122,6 +122,7 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
+  const hasReasoning = reasoning !== null && !visibility.modelIsUnavailable;
   const reasoningValue =
     reasoning?.type === "select"
       ? ultrathink
@@ -155,9 +156,10 @@ export function describeComposerEffort(
       traits.reportedModelSelection,
     );
   if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail: display.label, hasReasoning };
   return {
     detail: display.label,
+    hasReasoning,
     suffix: (
       <span
         className={cn(

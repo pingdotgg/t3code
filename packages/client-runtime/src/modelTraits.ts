@@ -181,24 +181,25 @@ export function buildTraitsTriggerDisplay(
         continue;
       }
     }
-    const label =
-      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
-        ? "Ultrathink"
-        : descriptor.type === "boolean"
-          ? descriptor.currentValue === true
-            ? resolve(msg("{label} On", { label: descriptor.label }))
-            : resolve(msg("{label} Off", { label: descriptor.label }))
-          : (getProviderOptionCurrentLabel(
-              descriptor,
-              input.modelSelection,
-              input.reportedModelSelection,
-            ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
+    const ultrathink =
+      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId;
+    const label = ultrathink
+      ? "Ultrathink"
+      : descriptor.type === "boolean"
+        ? descriptor.currentValue === true
+          ? resolve(msg("{label} On", { label: descriptor.label }))
+          : resolve(msg("{label} Off", { label: descriptor.label }))
+        : (getProviderOptionCurrentLabel(
+            descriptor,
+            input.modelSelection,
+            input.reportedModelSelection,
+          ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
     if (typeof label === "string" && label.length > 0) {
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;
       }
       labels.push(
-        isReasoningSelect(descriptor)
+        isReasoningSelect(descriptor) && !ultrathink
           ? resolveReasoningChoiceLabel(
               getDescriptorStringValue(
                 descriptor,

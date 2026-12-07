@@ -226,7 +226,9 @@ export function ComposerControlsBar(props: {
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
-      quickSettings={traitsInput ? <ComposerQuickReasoningControl input={traitsInput} /> : null}
+      {...(traitsInput && effort.hasReasoning
+        ? { quickSettings: <ComposerQuickReasoningControl input={traitsInput} /> }
+        : {})}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}

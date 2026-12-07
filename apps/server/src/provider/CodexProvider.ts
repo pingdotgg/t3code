@@ -915,7 +915,8 @@ const PLUGIN_ICON_MIME: Readonly<Record<string, string>> = {
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
 };
-const PLUGIN_ICON_MAX_BYTES = 16_384;
+// Inlined into every workspace snapshot over the WebSocket, so only small composer icons qualify.
+const PLUGIN_ICON_MAX_BYTES = 4_096;
 
 const readLocalPluginIcon = Effect.fn("CodexProvider.readLocalPluginIcon")(
   function* (pluginRoot: string, iconPath: string) {

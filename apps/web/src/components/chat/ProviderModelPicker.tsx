@@ -15,6 +15,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -25,6 +26,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -497,6 +499,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       >
         {showQuickSettings ? (
           <div className="flex flex-col gap-2">
+            <QuickSettingsVisibility />
             {props.quickSettings}
             <Button
               variant="ghost"
@@ -559,3 +562,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     </Popover>
   );
 });
+
+function QuickSettingsVisibility() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the quick panel to global keydown handlers like the full picker
+  useLayoutEffect(() => registerModelPickerContent(), []);
+  return null;
+}

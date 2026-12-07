@@ -15,6 +15,7 @@ import {
   ComposerQuickReasoningControl,
   describeComposerEffort,
 } from "./ComposerModelEffort";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
@@ -128,6 +129,20 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
 });
 
+it("offers the quick panel only to models with a reasoning control", () => {
+  const traits = traitsInput([], () => {});
+  expect(describeComposerEffort(traits, "bars", "sm").hasReasoning).toBe(true);
+  const descriptors = models[0]!.capabilities!.optionDescriptors!.filter(
+    (descriptor) => descriptor.id !== "thought_level",
+  );
+  const withoutReasoning = [
+    { ...models[0]!, capabilities: createModelCapabilities({ optionDescriptors: descriptors }) },
+  ];
+  const result = describeComposerEffort({ ...traits, models: withoutReasoning }, "bars", "sm");
+  expect(result.detail).not.toBeNull();
+  expect(result.hasReasoning).toBe(false);
+});
+
 function QuickPicker() {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
   const traits = traitsInput(options, (next) => setOptions(next ?? []));
@@ -154,6 +169,7 @@ it("changes reasoning from the quick panel before handing focus to model search"
   const search = page.getByPlaceholder("Search models...");
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
   await expect.element(search).not.toBeInTheDocument();
+  expect(isModelPickerOpen()).toBe(true);
   await userEvent.tab();
   await expect.element(slider).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");

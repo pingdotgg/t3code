@@ -74,6 +74,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isModelPickerOpen as isAnyModelPickerOpen } from "../../modelPickerVisibility";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { flushSync } from "react-dom";
 import {
@@ -3355,7 +3356,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
-      isModelPickerOpen: () => isComposerModelPickerOpen,
+      isModelPickerOpen: () => isComposerModelPickerOpen || isAnyModelPickerOpen(),
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;

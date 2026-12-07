@@ -34,6 +34,7 @@ import {
 import {
   useFocusEffect,
   useNavigation,
+  useNavigationState,
   useRoute,
   type RouteProp,
   type StaticScreenProps,
@@ -1364,6 +1365,8 @@ function ThreadSettingsModelsScreen() {
   const session = useThreadSettingsSession();
   const presentation = useThreadSettingsPickerPresentation();
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
+  // canGoBack() also counts the thread screen under the sheet; only this stack can go back here.
+  const pushedOverQuickSettings = useNavigationState((state) => state.index > 0);
   const hasCustomCatalogFilter = session.providerFilter !== null || session.showLegacy;
   const commitAndClose = useEffectEvent(() => {
     if (!session.commitPendingModel()) return;
@@ -1393,7 +1396,7 @@ function ThreadSettingsModelsScreen() {
     <>
       <AppBar
         title={gt("Thread settings")}
-        {...(navigation.canGoBack()
+        {...(pushedOverQuickSettings
           ? { onBack: () => navigation.goBack() }
           : {
               onClose: presentation.onClose,
