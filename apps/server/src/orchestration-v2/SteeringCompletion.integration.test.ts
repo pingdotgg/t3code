@@ -3402,13 +3402,17 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       if (mode === "queue") {
         assert.lengthOf(started, 1);
         assert.lengthOf(steered, 1);
-        const waited = yield* threadManagement.waitForThread({
-          projectId: input.projectId,
-          threadId,
-          runId: accepted.run.id,
-          timeoutMs: 1_000,
-          untilDelegatedWorkSettled: true,
-        });
+        const waiting = yield* threadManagement
+          .waitForThread({
+            projectId: input.projectId,
+            threadId,
+            runId: accepted.run.id,
+            timeoutMs: 1_000,
+            untilDelegatedWorkSettled: true,
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        const waited = yield* Fiber.join(waiting);
         assert.equal(waited.run?.status, "completed");
         assert.equal(waited.timedOut, false);
         assert.equal(waited.run?.id, active.runId);
