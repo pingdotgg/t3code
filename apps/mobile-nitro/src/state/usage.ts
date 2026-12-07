@@ -1,0 +1,142 @@
+import { useAtomValue } from "@effect/atom-react";
+import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
+import {
+  AuthDiagnosticsReadScope,
+  USAGE_CONTRACT_VERSION,
+  type EnvironmentId,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t3tools/contracts";
+import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { useMemo } from "react";
+
+import { m as mNow } from "../i18n/messages.ts";
+import { environmentPresentations } from "./environments.ts";
+import { appAtomRegistry } from "./registry.ts";
+import { environmentSession, readEnvironmentScope, serverEnvironment } from "./server.ts";
+
+export interface EnvironmentUsageStatus {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly isPending: boolean;
+  readonly isConnected: boolean;
+  readonly canReadDiagnostics: boolean;
+  readonly error: string | null;
+  readonly summary: UsageSummary | null;
+}
+
+const usageByWindowAtom = Atom.family((windowKey: string) =>
+  Atom.make((get): readonly EnvironmentUsageStatus[] => {
+    const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const statuses: EnvironmentUsageStatus[] = [];
+    for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+      const label = presentation.entry.target.label;
+      const isConnected = presentation.connection.phase === "connected";
+      const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+      const access = resolveUsageAccess({
+        connectionPhase: presentation.connection.phase,
+        session: AsyncResult.getOrElse(sessionResult, () => null),
+        hasSessionError: sessionResult._tag === "Failure",
+      });
+      if (!access.canReadDiagnostics) {
+        statuses.push({ environmentId, label, isConnected, ...access, summary: null });
+        continue;
+      }
+      const result = get(
+        serverEnvironment.usageSummary({
+          environmentId,
+          input: usageSummaryInput(
+            input,
+            get(serverEnvironment.usageModelFilterAtom(environmentId)),
+          ),
+        }),
+      );
+      statuses.push({
+        environmentId,
+        label,
+        isPending: result.waiting,
+        isConnected,
+        canReadDiagnostics: true,
+        error:
+          result._tag === "Failure" ? mNow(msg("This environment could not report usage.")) : null,
+        summary: AsyncResult.getOrElse(result, () => null),
+      });
+    }
+    return statuses;
+  }).pipe(Atom.withLabel(`nitro:usage:window:${windowKey}`)),
+);
+
+export interface UsageView {
+  readonly merged: MergedUsage;
+  readonly environments: readonly EnvironmentUsageStatus[];
+  readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly isPending: boolean;
+  readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
+}
+
+/** Usage for `input` from every selected environment, merged like the other clients. */
+export function useUsage(
+  input: UsageSummaryInput,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+): UsageView {
+  const windowKey = JSON.stringify({
+    sinceDay: input.sinceDay,
+    untilDay: input.untilDay,
+    timeZone: input.timeZone,
+    resolution: input.resolution,
+    sinceTime: input.sinceTime,
+    untilTime: input.untilTime,
+  });
+  const environments = useAtomValue(usageByWindowAtom(windowKey));
+  const selectedEnvironments = useMemo(
+    () =>
+      selectedEnvironmentIds === null
+        ? environments
+        : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
+    [environments, selectedEnvironmentIds],
+  );
+  const merged = useMemo(() => {
+    const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>
+      environment.summary === null
+        ? []
+        : [
+            {
+              environmentId: environment.environmentId,
+              label: environment.label,
+              summary: environment.summary,
+            },
+          ],
+    );
+    return mergeUsage(answered, USAGE_CONTRACT_VERSION);
+  }, [selectedEnvironments]);
+
+  const refresh = (nextInput?: UsageSummaryInput) =>
+    refreshUsage({
+      registry: appAtomRegistry,
+      server: serverEnvironment,
+      presentations: environmentPresentations,
+      environmentIds: selectedEnvironments
+        .filter(
+          (environment) =>
+            environment.canReadDiagnostics &&
+            readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
+        )
+        .map(({ environmentId }) => environmentId),
+      input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
+    });
+
+  const answered = selectedEnvironments.some((environment) => environment.summary !== null);
+  const stillReporting = selectedEnvironments.some(
+    (environment) => environment.summary === null && environment.error === null,
+  );
+  return {
+    merged,
+    environments,
+    selectedEnvironments,
+    isPending: !answered && stillReporting,
+    refresh,
+  };
+}

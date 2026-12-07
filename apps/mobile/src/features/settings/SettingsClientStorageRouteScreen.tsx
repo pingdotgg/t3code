@@ -25,7 +25,7 @@ import { composerDraftsAtom, composerDraftsLoadedAtom } from "../../state/use-co
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 
 export function SettingsClientStorageRouteScreen() {
   const gt = useGT();

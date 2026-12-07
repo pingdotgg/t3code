@@ -129,6 +129,10 @@
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx"],
+    },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
@@ -195,6 +199,19 @@
       // graphqlgen reads its config; the generated operations export every selection's class.
       "entry": ["graphql.config.ts", "scripts/measure-pr-preview.ts"],
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+    },
+    // Halo's mobile app keeps its own thread feed, provider-instance resolver and theme; upstream's
+    // mobile app uses these shared copies.
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      "ignoreIssues": {
+        "src/work-log/threadFeed.ts": ["exports"],
+        "src/state/threadProviderInstance.ts": ["exports"],
+      },
+    },
+    "packages/shared": {
+      "includeEntryExports": true,
+      "ignoreIssues": { "src/mobileTheme.ts": ["exports"] },
     },
   },
 }

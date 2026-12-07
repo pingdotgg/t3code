@@ -133,9 +133,10 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
+
 import { resolveThreadChangeSummary, threadHasWorkingTreeChanges } from "./thread-changes-summary";
 import { useTrackedThreadWorktreeChanges } from "./use-tracked-thread-worktree-changes";
-import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
