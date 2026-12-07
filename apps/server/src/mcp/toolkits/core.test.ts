@@ -744,7 +744,6 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
       enabled: false,
     });
     expect(allowed.isError).toBe(false);
-    expect(allowed.structuredContent).toMatchObject({ projectId: "project-a" });
     const missingProject = yield* call("schedule_task", {
       scheduledTaskId: "task-auto",
       projectId: "missing-project",

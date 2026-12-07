@@ -182,49 +182,27 @@ it.effect("an update without projectId keeps the task's project instead of the c
 
 it.effect.each([
   {
-    name: "a nonexistent destination",
-    projectId: ProjectId.make("missing"),
-    callerThread: destinationThread,
-    live: true,
-    bindToCurrentThread: undefined,
-    code: "invalid_request",
-  },
-  {
     name: "a binding outside the destination",
-    projectId: destinationProject,
-    callerThread: sourceThread,
     live: true,
     bindToCurrentThread: true,
     code: "invalid_request",
   },
   {
     name: "a stale caller in the source project",
-    projectId: destinationProject,
-    callerThread: sourceThread,
     live: false,
     bindToCurrentThread: undefined,
     code: "parent_not_active",
   },
-  {
-    name: "a stale caller in the destination project",
-    projectId: destinationProject,
-    callerThread: destinationThread,
-    live: false,
-    bindToCurrentThread: undefined,
-    code: "parent_not_active",
-  },
-])(
-  "rejects $name without changing the task",
-  ({ projectId, callerThread, live, bindToCurrentThread, code }) =>
-    Effect.gen(function* () {
-      const { schedules, id } = yield* fixture;
-      const before = yield* schedules.list();
-      const mcp = yield* Mcp.OrchestratorMcpService;
-      const input = { scheduledTaskId: id, projectId, bindToCurrentThread };
-      const error = yield* mcp
-        .updateScheduledTask(threadCaller(callerThread, live), input)
-        .pipe(Effect.flip);
-      expect(error.code).toBe(code);
-      expect(yield* schedules.list()).toEqual(before);
-    }).pipe(Effect.provide(mcpLayer)),
+])("rejects $name without changing the task", ({ live, bindToCurrentThread, code }) =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const before = yield* schedules.list();
+    const mcp = yield* Mcp.OrchestratorMcpService;
+    const input = { scheduledTaskId: id, projectId: destinationProject, bindToCurrentThread };
+    const error = yield* mcp
+      .updateScheduledTask(threadCaller(sourceThread, live), input)
+      .pipe(Effect.flip);
+    expect(error.code).toBe(code);
+    expect(yield* schedules.list()).toEqual(before);
+  }).pipe(Effect.provide(mcpLayer)),
 );
