@@ -64,6 +64,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
+  ArrowRight,
   Check,
   CircleAlert,
   ChevronLeft,
@@ -2182,6 +2183,7 @@ function RestingRow(
   props: ComposerProps,
   m: Messages,
   promptText: string,
+  suggestion: string | null,
 ) {
   const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
   const held = model.sendAfterUpload && model.uploading > 0;
@@ -2231,7 +2233,7 @@ function RestingRow(
             ? preview
             : noProvider
               ? m(msg("Enable a provider in Settings"))
-              : m(msg("Ask anything...")),
+              : (suggestion ?? m(msg("Ask anything..."))),
         ),
       (props.isRunning || stopWaiting) && !hasContent && model.replacing === null
         ? h.span
@@ -8570,7 +8572,7 @@ export const ComposerNoDeps = ComposerDef.make({
               )
               .attr("data-chat-composer-mobile-collapsed", resting ? "true" : undefined)
               .children(
-                resting && RestingRow(h, model, props, m, promptText),
+                resting && RestingRow(h, model, props, m, promptText, suggestion),
                 // Keyed: the resting row coming and going would otherwise rebuild the prompt editor.
                 h.div
                   .key("body")
@@ -8666,11 +8668,21 @@ export const ComposerNoDeps = ComposerDef.make({
                                 .attr("tabindex", "-1")
                                 .attr("aria-label", m(msg("Use suggested prompt")))
                                 .class(
-                                  "pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground",
+                                  "pointer-events-auto relative ml-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
                                 )
                                 .on("pointerdown", () => undefined, { preventDefault: "always" })
                                 .on("click", ComposerMessage.AcceptedPromptSuggestion())
-                                .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                                .children(
+                                  h.span
+                                    .class("pointer-coarse:hidden")
+                                    .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                                  h.span
+                                    .attr("aria-hidden", "true")
+                                    .class(
+                                      "hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex",
+                                    )
+                                    .children(LucideIcon(h, ArrowRight, { size: 14 })),
+                                ),
                           ),
                     ),
                     model.citationComment !== null &&

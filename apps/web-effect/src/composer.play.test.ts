@@ -287,6 +287,26 @@ it.effect("on a phone the resting composer is one row that opens on a press", ()
   ),
 );
 
+it.effect("a phone's resting composer shows an offered prompt suggestion (#49796)", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(width < 40rem)", true);
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Expand composer" }))
+      .toHaveText("Run the tests");
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.merge(
+          ComposerApiFixtures.makeMemory({ suggestion: "Run the tests" }),
+          TestMediaQueries.layer,
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {
