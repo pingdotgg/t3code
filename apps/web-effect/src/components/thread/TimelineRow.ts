@@ -1636,6 +1636,29 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
         ),
     );
   }
+  // apps/web ReasoningTraceEntry: settled reasoning arrives as a preview, its full text on opening.
+  if (entry.itemType === "reasoning") {
+    const fetched = entry.fetch === null ? undefined : model.details[entry.id];
+    const text = fetched?.state === "loaded" ? fetched.output : entry.output;
+    return h.div
+      .class("flex flex-col gap-1")
+      .children(
+        text && markdown(h, text, props, { className: "text-[13px] text-muted-foreground" }),
+        entry.fetch !== null &&
+          (fetched === undefined || fetched.state === "loading"
+            ? h.div
+                .class("text-xs italic text-muted-foreground")
+                .children(m(msg("Loading output…")))
+            : fetched.state === "gone"
+              ? h.div
+                  .class("text-xs italic text-muted-foreground")
+                  .children(m(msg("Output is no longer available.")))
+              : fetched.state === "failed" &&
+                h.div
+                  .class("text-xs text-destructive")
+                  .children(m(msg`Couldn't load output: ${{ error: fetched.error }}`))),
+      );
+  }
   // apps/web FetchedToolOutput: a read opens in a code viewer, or names the file it missed.
   const fileRead =
     entry.fetch !== null
@@ -1727,9 +1750,6 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
           ),
       ),
     );
-  }
-  if (entry.itemType === "reasoning") {
-    return markdown(h, entry.output, props, { className: "text-[13px] text-muted-foreground" });
   }
   const read = workEntryReadOutput(entry, props.cwd);
   if (read !== null) return h.pre.class(DETAIL_PRE).children(read);
@@ -4385,7 +4405,7 @@ function entryDetails(
           ? { state: "gone", output: "", error: "", fileRead: null }
           : {
               state: "loaded",
-              output: turnItemOutputText(value) ?? "",
+              output: value.type === "reasoning" ? value.text : (turnItemOutputText(value) ?? ""),
               error: "",
               fileRead: entry.action === "read" ? fileReadView(value, props.cwd) : null,
             },

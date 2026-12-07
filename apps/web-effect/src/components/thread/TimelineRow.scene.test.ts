@@ -551,6 +551,29 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("loads settled reasoning's full text when it opens, as apps/web (#48506)", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("here");
+      const row = workRow({
+        id: "thought-1",
+        type: "reasoning",
+        text: "Checking the clamp",
+        textOmitted: true,
+        streaming: false,
+      });
+      const entry = row.entries[0];
+      if (entry?.fetch == null) throw new Error("no fetch");
+      const s = yield* HtmlScene.make(TimelineRow, { ...base, environmentId, row });
+      s.click(HtmlLocator.role("button", { name: /Checking the clamp/ }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("Loading output…", { exact: true }))
+        .toExist()
+        .loaded("details", { environmentId, ...entry.fetch }, null)
+        .expect(Locator.text("Output is no longer available.", { exact: true }))
+        .toExist();
+    }),
+  );
+
   it.effect("names a missing read's file from the workspace", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
