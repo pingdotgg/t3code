@@ -1817,9 +1817,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (triageOnly &&
       (swipeActions.primary === null || TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary)));
   const canSwipe = canUseMenu && (primaryAction !== null || secondaryAction !== null);
-  const swipeAccessibilityHint =
-    !canSwipe || primaryAction === null
-      ? gt`Opens the thread`
+  const swipeAccessibilityHint = !canSwipe
+    ? gt`Opens the thread`
+    : primaryAction === null
+      ? gt`Opens the thread. Swipe left for snooze options.`
       : secondaryAction === null
         ? primaryAction.swipeHint
         : primaryAction.swipeSnoozeHint;
