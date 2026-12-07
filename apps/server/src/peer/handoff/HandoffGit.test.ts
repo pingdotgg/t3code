@@ -221,6 +221,54 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("does not silently drop an unresolved merge when moving a thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const processes = yield* VcsProcess.VcsProcess;
+        const { root, laptop, box, outDir } = yield* repos;
+        const app = path.join(laptop, "app.ts");
+        yield* sh(laptop, ["checkout", "-qb", "incoming"]);
+        yield* fileSystem.writeFileString(app, "export const version = 2;\n");
+        yield* sh(laptop, ["commit", "-qam", "incoming change"]);
+        yield* sh(laptop, ["checkout", "-qb", "fix/login", "main"]);
+        yield* fileSystem.writeFileString(app, "export const version = 3;\n");
+        yield* sh(laptop, ["commit", "-qam", "local change"]);
+        yield* processes.run({
+          operation: "HandoffGit.test",
+          command: "git",
+          cwd: laptop,
+          args: ["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "incoming"],
+          allowNonZeroExit: true,
+        });
+        const unmerged = yield* sh(laptop, ["ls-files", "--unmerged"]);
+        assert.include(unmerged, "app.ts");
+
+        const handoffId = "unresolved-merge";
+        const packed = yield* Effect.result(handoff.pack({ cwd: laptop, handoffId, outDir }));
+        if (packed._tag === "Failure") {
+          assert.match(packed.failure.message, /conflict|unmerged/i);
+          assert.equal(yield* sh(laptop, ["ls-files", "--unmerged"]), unmerged);
+          return;
+        }
+        const worktreePath = path.join(root, "box-worktree");
+        const { bundlePath, branch, tip, snapshot } = packed.success;
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath,
+          handoffId,
+          bundlePath,
+          branch,
+          tip,
+          snapshot,
+        });
+        assert.equal(yield* sh(worktreePath, ["diff", "--name-only", "--diff-filter=U"]), "app.ts");
+      }),
+    ),
+  );
+
   it.effect("refuses files inside an uninitialized orphan gitlink directory", () =>
     Effect.scoped(
       Effect.gen(function* () {
