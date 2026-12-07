@@ -70,6 +70,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Open or refresh the upstream PR
+        id: publish
         if: steps.prepare.outputs.candidate != '' && !inputs.dry_run
         shell: bash
         env:
@@ -104,3 +105,19 @@ jobs:
           [[ -s "$body" ]] || printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
           gh pr create --base "$HALO_BASE_BRANCH" --head "$BRANCH" \
             --title "chore(sync): merge T3 Code ${UPSTREAM:0:12}" --body-file "$body" >> "$GITHUB_STEP_SUMMARY"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+      - name: Replay CI if it finished before the PR was opened
+        if: steps.publish.outputs.created == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+          CANDIDATE: ${{ steps.prepare.outputs.candidate }}
+        run: |
+          run_id="$(gh api --method GET "repos/$GH_REPO/actions/workflows/halo-ci.yml/runs" \
+            -f event=push -f "branch=$BRANCH" -f "head_sha=$CANDIDATE" --jq '
+              .workflow_runs[0] | select(.conclusion == "success") | .id')"
+          if [[ -n "$run_id" ]]; then
+            gh api --method POST "repos/$GH_REPO/actions/runs/$run_id/rerun" --silent
+          fi

@@ -1,6 +1,6 @@
 <!--
-For Halo PRs, follow AGENTS.md. When explicitly requested, open the PR ready for
-review with auto-merge enabled. Record missing verification or evidence in the body.
+For Halo PRs, follow AGENTS.md. If requested, open the PR ready for review and
+record missing verification or evidence in the body.
 For upstream T3 Code PRs, read CONTRIBUTING.md. Upstream's contribution rules also
 apply to drafts.
 Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".

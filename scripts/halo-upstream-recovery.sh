@@ -46,7 +46,7 @@ retry_runner_failure() {
   [[ "$DRY_RUN" != true ]] || return 0
   local run_id
   run_id="$(gh api --method GET "$api/actions/workflows/halo-ci.yml/runs" \
-    -f event=pull_request -f head_sha="$1" --jq '
+    -f event=push -f "head_sha=$1" -f "branch=$2" --jq '
       .workflow_runs[0] | select(.run_attempt == 1 and
         (.conclusion == "startup_failure" or .conclusion == "timed_out")) | .id')"
   if [[ -n "$run_id" ]]; then
@@ -86,7 +86,7 @@ output="$RUNNER_TEMP/halo-upstream-candidate"
 GITHUB_OUTPUT="$output" bash "$RUNNER_TEMP/halo-upstream-sync.sh" "${args[@]}"
 outcome="$(sed -n 's/^outcome=//p' "$output")"
 if [[ "$outcome" == current-pr ]]; then
-  retry_runner_failure "$expected"
+  retry_runner_failure "$expected" "$branch"
 fi
 record "$outcome" "$(sed -n 's/^blocking=//p' "$output")"
 cat "$output" >> "$GITHUB_OUTPUT"

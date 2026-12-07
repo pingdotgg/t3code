@@ -1,8 +1,9 @@
-name: Halo maintainer auto-merge
+name: Halo upstream auto-merge
 on:
   workflow_run:
     workflows: [Halo]
     types: [completed]
+    branches: ["halo/upstream-sync/**"]
 
 permissions:
   actions: read
@@ -11,17 +12,17 @@ permissions:
 
 jobs:
   merge:
-    name: Merge passing maintainer PRs
+    name: Merge passing upstream sync PRs
     if: >-
       github.repository == 'ColumbusLabs/halo' &&
       toJSON(github.event.repository.private) == 'false' &&
       github.event.workflow_run.path == '.github/workflows/halo-ci.yml' &&
-      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify eligibility and merge the tested commit
+      - name: Verify the sync PR and merge the tested commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,24 +33,14 @@ jobs:
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
           RUN_ACTOR_ID: ${{ github.event.workflow_run.actor.id }}
           RUN_ACTOR_TYPE: ${{ github.event.workflow_run.actor.type }}
           SYNC_BOT_ID: ${{ vars.HALO_SYNC_BOT_ID }}
         run: |
-          # This privileged job reads GitHub metadata and never checks out PR code.
-          is_maintainer() {
-            local role
-            role="$(gh api "repos/$GH_REPO/collaborators/$1/permission" --jq .role_name)" || exit 1
-            [[ "$role" == admin || "$role" == maintain ]]
-          }
-
-          is_sync=false
-          if [[ -n "$SYNC_BOT_ID" && "$RUN_ACTOR_ID" == "$SYNC_BOT_ID" && "$RUN_ACTOR_TYPE" == Bot &&
-                "$HEAD_REPO" == "$GH_REPO" && "$HEAD_REF" =~ ^halo/upstream-sync/[0-9a-f]{40}/[0-9a-f]{40}$ ]]; then
-            is_sync=true
-          elif ! is_maintainer "$RUN_ACTOR"; then
-            echo "The CI run was started by a non-maintainer."
+          # This privileged job reads GitHub metadata and never checks out candidate code.
+          if [[ -z "$SYNC_BOT_ID" || "$RUN_ACTOR_ID" != "$SYNC_BOT_ID" || "$RUN_ACTOR_TYPE" != Bot ||
+                "$HEAD_REPO" != "$GH_REPO" ||
+                ! "$HEAD_REF" =~ ^halo/upstream-sync/[0-9a-f]{40}/[0-9a-f]{40}$ ]]; then
             exit 0
           fi
 
@@ -60,11 +51,8 @@ jobs:
             exit 0
           fi
 
-          numbers="$(jq -r '.workflow_run.pull_requests[]?.number' "$GITHUB_EVENT_PATH")"
-          if [[ -z "$numbers" ]]; then
-            numbers="$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" \
-              --paginate --jq '.[].number')"
-          fi
+          numbers="$(gh api --method GET --paginate "repos/$GH_REPO/pulls" \
+            -f state=open -f "base=$HALO_BASE_BRANCH" -f "head=${GH_REPO%%/*}:$HEAD_REF" --jq '.[].number')"
 
           while IFS= read -r number; do
             [[ -n "$number" ]] || continue
@@ -77,32 +65,24 @@ jobs:
             ' <<< "$pr" > /dev/null; then
               continue
             fi
-            author="$(jq -r .user.login <<< "$pr")"
-            if [[ "$is_sync" == true ]]; then
-              if ! jq -e --arg id "$SYNC_BOT_ID" '.user.type == "Bot" and (.user.id | tostring) == $id' \
-                <<< "$pr" > /dev/null; then
-                continue
-              fi
-              if [[ "$(jq -r .mergeable_state <<< "$pr")" == behind ]]; then
-                echo "Sync PR #$number will be refreshed against the new base."
-                continue
-              fi
-            elif [[ "$author" != "$RUN_ACTOR" ]] && ! is_maintainer "$author"; then
-              echo "PR #$number was opened by a non-maintainer."
+            if ! jq -e --arg id "$SYNC_BOT_ID" '.user.type == "Bot" and (.user.id | tostring) == $id' \
+              <<< "$pr" > /dev/null; then
+              continue
+            fi
+            if [[ "$(jq -r .mergeable_state <<< "$pr")" == behind ]]; then
+              echo "Sync PR #$number will be refreshed against the new base."
               continue
             fi
             gh api --method PUT "repos/$GH_REPO/pulls/$number/merge" \
               -f sha="$HEAD_SHA" -f merge_method=merge | jq -e '.merged == true'
             echo "Merged PR #$number at $HEAD_SHA."
-            if [[ "$is_sync" == true ]]; then
-              ref="refs/heads/$HEAD_REF"
-              url="$GITHUB_SERVER_URL/$GH_REPO.git"
-              if [[ "$(git ls-remote "$url" "$ref" | cut -f1)" == "$HEAD_SHA" ]]; then
-                git init --bare --quiet "$RUNNER_TEMP/halo-branch-cleanup.git"
-                git -C "$RUNNER_TEMP/halo-branch-cleanup.git" \
-                  -c credential.helper= -c credential.helper='!gh auth git-credential' \
-                  push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
-                echo "Deleted the merged sync branch $HEAD_REF."
-              fi
+            ref="refs/heads/$HEAD_REF"
+            url="$GITHUB_SERVER_URL/$GH_REPO.git"
+            if [[ "$(git ls-remote "$url" "$ref" | cut -f1)" == "$HEAD_SHA" ]]; then
+              git init --bare --quiet "$RUNNER_TEMP/halo-branch-cleanup.git"
+              git -C "$RUNNER_TEMP/halo-branch-cleanup.git" \
+                -c credential.helper= -c credential.helper='!gh auth git-credential' \
+                push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
+              echo "Deleted the merged sync branch $HEAD_REF."
             fi
           done <<< "$numbers"

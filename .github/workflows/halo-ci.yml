@@ -1,20 +1,19 @@
 name: Halo
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
   push:
-    branches: ["**"]
+    branches: ["halo/upstream-sync/**", "halo/upstream-resolution/**"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: halo-ci-${{ github.event.pull_request.number || github.ref }}
+  group: halo-ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   EXPO_NO_TELEMETRY: "1"
   VP_REMOTE_CACHE: "off"
+  HALO_BASE_BRANCH: ${{ github.event.repository.default_branch }}
 
 jobs:
   changes:
@@ -22,26 +21,23 @@ jobs:
     if: >-
       github.repository == 'ColumbusLabs/halo' &&
       toJSON(github.event.repository.private) == 'false' &&
-      (github.base_ref || github.ref_name) == github.event.repository.default_branch
+      !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      base: ${{ steps.detect.outputs.base }}
       ios: ${{ steps.detect.outputs.ios }}
     steps:
       - name: Detect iOS changes against the tested base
         id: detect
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git init --quiet
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          git fetch --no-tags --no-recurse-submodules --filter=blob:none --depth=2 origin "$GITHUB_SHA"
-          if ! git cat-file -e "${BASE_SHA}^{commit}"; then
-            echo "Base commit is unavailable. Run the iOS checks."
-            echo "ios=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --name-only --no-renames "$BASE_SHA" FETCH_HEAD -- \
+          git fetch --no-tags --no-recurse-submodules --filter=blob:none origin \
+            "$GITHUB_SHA" "refs/heads/$HALO_BASE_BRANCH:refs/remotes/origin/$HALO_BASE_BRANCH"
+          base_sha="$(git merge-base "$GITHUB_SHA" "refs/remotes/origin/$HALO_BASE_BRANCH")"
+          printf 'base=%s\n' "$base_sha" >> "$GITHUB_OUTPUT"
+          git diff --name-only --no-renames "$base_sha" "$GITHUB_SHA" -- \
             .github/workflows/halo-ci.yml apps/mobile/app.config.ts \
             apps/mobile/package.json apps/mobile/ios apps/mobile/plugins apps/mobile/deps \
             apps/mobile/modules apps/mobile/assets/halo native/libghostty-vt \
@@ -55,15 +51,12 @@ jobs:
 
   linux:
     name: App identity and affected checks
-    if: >-
-      github.repository == 'ColumbusLabs/halo' &&
-      toJSON(github.event.repository.private) == 'false' &&
-      (github.base_ref || github.ref_name) == github.event.repository.default_branch
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - &checkout
-        name: Check out the public PR merge or push commit
+        name: Check out the upstream candidate
         run: |
           # actions/checkout's authentication cleanup walks gitlinks inside the vendored references.
           git init --quiet
@@ -95,16 +88,13 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Check changed code and affected packages
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ needs.changes.outputs.base }}
         run: vp run check:changed "$BASE_SHA" --concurrency 2
 
   ios:
     name: iOS prebuild and Swift syntax
     needs: changes
-    if: >-
-      github.repository == 'ColumbusLabs/halo' &&
-      toJSON(github.event.repository.private) == 'false' &&
-      needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -129,15 +119,9 @@ jobs:
           test "$(plutil -extract EXUpdatesEnabled raw -o - ios/Halo/Supporting/Expo.plist)" = false
 
   required:
-    name: >-
-      ${{ github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
-          && 'Halo CI' || 'Halo CI (branch)' }}
+    name: Halo CI
     needs: [changes, linux, ios]
-    if: >-
-      always() &&
-      github.repository == 'ColumbusLabs/halo' &&
-      toJSON(github.event.repository.private) == 'false' &&
-      (github.base_ref || github.ref_name) == github.event.repository.default_branch
+    if: always() && needs.changes.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

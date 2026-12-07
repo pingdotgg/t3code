@@ -77,7 +77,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Verifying
 
-- GitHub Actions automatically merges ready pull requests from repository admins and maintainers into Halo's default branch once their branch is up to date and `Halo CI` passes. Maintainers can open a draft to hold a pull request while work is in progress.
+- GitHub Actions is reserved for upstream integration. Sync bot PRs auto-merge when `Halo CI` passes for the current head and the branch is up to date. Put manual upstream conflict resolutions on `halo/upstream-resolution/` branches so their pushes run the same check.
 - The Halo upstream sync checks T3 Code daily and opens a PR through the Halo sync GitHub App. It merges translation catalogs by key, keeps Halo's side of conflicting hunks in Halo's docs, and moves new upstream workflows into `.github/upstream-workflows`. When other files conflict, it lands the newest upstream commit that still merges and names the first blocking commit. Use the Halo upstream sync state on the base commit (`conflict <upstream> at <blocking>`) to find unresolved work. The workflow's default dry run previews this without writing that state or opening a PR.
 - Keep Halo's changes out of upstream's way so the sync stays automatic: put Halo behavior in Halo-owned modules with thin hook-ups in upstream files, test it in Halo-owned test files instead of editing upstream tests, and add Halo strings rather than rewording upstream ones.
 - Halo diverges from upstream on purpose in a few places; keep these unless Zach changes them:
@@ -95,7 +95,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
-- When the developer asks for a Halo PR, open it ready for review and enable auto-merge. Their request authorizes merging once the required checks pass.
+- For ordinary Halo changes, run focused checks locally and use the ColumbusLabs account to push to the default branch when the developer authorizes delivery. If the developer asks for a PR, open it ready for review. Halo's hosted CI is reserved for upstream integration.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
