@@ -20,6 +20,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
+  it.each(["pwsh -NoProfile -Command -", "powershell -c -", "powershell.exe -File -"])(
+    "does not take a PowerShell stdin marker for a program: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBeNull();
+    },
+  );
+
   it.each(["if test -f package.json; then vp test; fi"])(
     "falls back for shell syntax and internal control commands: %s",
     (command) => {
@@ -62,6 +69,22 @@ describe("commandProgramName", () => {
     },
   );
 
+  it.each([
+    ['>"" git status', "git"],
+    ["2>'' git status", "git"],
+    ['nohup >"" git status', "git"],
+    ['command sudo >"" git status', "git"],
+    ["command nohup 2>err git status", "git"],
+    ["command nohup > out git status", "git"],
+    ['command <<<"" -p git status', "git"],
+    ['builtin <<<"" -- echo hi', "echo"],
+  ])(
+    "skips redirections, including empty quoted targets, before the program: %s",
+    (command, program) => {
+      expect(commandProgramName(command)).toBe(program);
+    },
+  );
+
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
@@ -95,6 +118,7 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
     ],
     ['cmd.exe /c "npm test"', "npm test"],
+    ["pwsh -NoProfile -Command -", "pwsh -NoProfile -Command -"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });

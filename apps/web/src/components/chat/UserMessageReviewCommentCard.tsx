@@ -17,7 +17,7 @@ import {
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true };
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
 export default function UserMessageReviewCommentCard({
   comment,

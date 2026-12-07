@@ -285,9 +285,27 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.caseSensitive) {
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
-  return input.useRegex
-    ? { searchQuery: `(?i)${input.query}`, regexMode: true }
+  if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
+  return hasNonAsciiCapital(input.query) && !/(?:^|\s)!|[*?{]/.test(input.query)
+    ? { searchQuery: foldAsciiAndCapitals(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
+}
+
+// fff folds ASCII letters only, so a lowered `Ü` or `О` would miss the very text that was typed.
+// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself.
+const hasNonAsciiCapital = (query: string) =>
+  Array.from(query).some((letter) => letter > "\x7f" && letter.toLowerCase() !== letter);
+
+// ASCII letters fold as in plain search; any other capital finds itself or its lowercase form.
+// `Σ` also finds the final `ς`, which lowering the whole query used to produce at a word's end.
+function foldAsciiAndCapitals(query: string): string {
+  return Array.from(query, (letter) => {
+    if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
+    const lower = letter.toLowerCase();
+    if (lower === letter) return escapeRegExp(letter);
+    const forms = letter === "Σ" ? [letter, lower, "ς"] : [letter, lower];
+    return `(?:${forms.map(escapeRegExp).join("|")})`;
+  }).join("");
 }
 
 const ASCII_WORD = /^\w+$/;
@@ -353,12 +371,12 @@ function buildWholeWordPrefilter(
       exact: `${WORD_START}(?${flags}:${input.query})${WORD_END}`,
     };
   }
+  if (!BARE_WORD.test(input.query)) return undefined;
   const { searchQuery } = buildContentSearchQuery(input);
-  if (!BARE_WORD.test(searchQuery)) return undefined;
   // As plain search does: fff folds ASCII letters only, and not at all while an uppercase
   // character is left in the lowercased query.
   const word =
-    input.caseSensitive || /\p{Uppercase}/u.test(searchQuery)
+    input.caseSensitive || hasNonAsciiCapital(input.query) || /\p{Uppercase}/u.test(searchQuery)
       ? searchQuery
       : searchQuery.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
   const pattern = `${WORD_START}${word}${WORD_END}`;
@@ -1819,7 +1837,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const confirmedLines = new Set<string>();
       if (
         input.wholeWord &&
-        regexMode &&
         result.regexFallbackError === undefined &&
         visibleItems.some(
           (match, index) =>
@@ -1827,7 +1844,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             Buffer.byteLength(match.lineContent) > FFF_LINE_PREVIEW_BYTES - 4,
         )
       ) {
-        const confirmationQuery = wholeWordPrefilter?.exact ?? buildWholeWordRegex(searchQuery);
+        // A plain query is checked as the same text, escaped, with the case rule plain search takes.
+        const confirmationQuery =
+          wholeWordPrefilter?.exact ??
+          buildWholeWordRegex(
+            regexMode
+              ? searchQuery
+              : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
+          );
         const confirmation =
           confirmationQuery === searchQuery
             ? result
