@@ -9502,6 +9502,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "failed completion only",
     "notification followed by different completion message",
     "retry notification",
+    "terminal notification without explanation after retry",
+    "terminal notification with new explanation after retry",
+    "terminal notification with different code after retry",
     "missing explanation",
     "different completion code",
     "long explanation",
@@ -9525,35 +9528,37 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             misalignment:
               source === "missing explanation" ? null : { detailedExplanation: explanation },
           };
+          const terminalNotice =
+            source === "terminal notification without explanation after retry"
+              ? { ...error, misalignment: { detailedExplanation: " " } }
+              : source === "terminal notification with new explanation after retry"
+                ? { ...error, misalignment: { detailedExplanation: "New review explanation." } }
+                : source === "terminal notification with different code after retry"
+                  ? { ...error, codexErrorInfo: "other", misalignment: null }
+                  : undefined;
+          const isRetry = source === "retry notification" || terminalNotice !== undefined;
           const completionError =
             source === "notification followed by different completion message"
               ? { ...error, message: "The safety review stopped this turn.", misalignment: null }
               : source === "different completion code"
                 ? { ...error, codexErrorInfo: "other", misalignment: null }
-                : source === "error notification" || source === "retry notification"
+                : source === "error notification" || isRetry
                   ? null
                   : error;
+          const errorNotice = (notice: typeof error, willRetry: boolean) => ({
+            type: "emit_inbound" as const,
+            label: "error",
+            frame: {
+              method: "error",
+              params: { threadId: nativeThreadId, turnId: nativeTurnId, willRetry, error: notice },
+            },
+          });
           const transcript = makeCodexReplayTranscript({
             scenario: "codex-misalignment-stop",
             entries: [
               ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
-              ...(source === "failed completion only"
-                ? []
-                : [
-                    {
-                      type: "emit_inbound" as const,
-                      label: "error",
-                      frame: {
-                        method: "error",
-                        params: {
-                          threadId: nativeThreadId,
-                          turnId: nativeTurnId,
-                          willRetry: source === "retry notification",
-                          error,
-                        },
-                      },
-                    },
-                  ]),
+              ...(source === "failed completion only" ? [] : [errorNotice(error, isRetry)]),
+              ...(terminalNotice === undefined ? [] : [errorNotice(terminalNotice, false)]),
               {
                 type: "emit_inbound",
                 label: "turn/completed",
@@ -9588,15 +9593,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             source === "long explanation"
               ? `${"x".repeat(4095)}…`
               : "Synthetic review explanation. api_key=[REDACTED]";
+          const differentCode =
+            source === "different completion code" ||
+            source === "terminal notification with different code after retry";
           assert.equal(
             terminal.failure.message,
-            source === "missing explanation" || source === "different completion code"
+            source === "missing explanation" || differentCode
               ? message
-              : shownExplanation,
+              : source === "terminal notification with new explanation after retry"
+                ? "New review explanation."
+                : shownExplanation,
           );
           assert.equal(
             terminal.failure.code,
-            source === "different completion code" ? "other" : "misalignmentPolicyViolation",
+            differentCode ? "other" : "misalignmentPolicyViolation",
           );
           assert.equal(terminal.failure.class, "provider_error");
           if (source === "retry notification") {

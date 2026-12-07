@@ -5905,7 +5905,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
-            const misalignmentExplanation = payload.error.misalignment?.detailedExplanation?.trim();
+            const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
+            const previousFailure = payload.willRetry
+              ? previous
+              : (context.latestProviderFailure ?? previous);
+            const misalignmentExplanation =
+              payload.error.misalignment?.detailedExplanation?.trim() ||
+              (notificationCode === "misalignmentPolicyViolation" &&
+              previousFailure?.nativeCode === notificationCode
+                ? previousFailure.misalignmentExplanation
+                : undefined);
             const failureMessage = payload.error.additionalDetails?.trim() || payload.error.message;
             if (!payload.willRetry) {
               context.latestProviderFailure = {
@@ -5939,7 +5948,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
             }
             const updatedAt = yield* DateTime.now;
-            const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
             const progress = parseCodexRetryProgress(payload.error.message);
             const retry: OrchestrationV2ProviderRetry = {
               attempt: progress?.attempt ?? (previous?.retry.attempt ?? 0) + 1,
@@ -5948,12 +5956,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               retryDelayMs: null,
             };
             const additionalDetails = payload.error.additionalDetails?.trim();
-            const retryExplanation =
-              misalignmentExplanation ||
-              (notificationCode === "misalignmentPolicyViolation" &&
-              previous?.nativeCode === notificationCode
-                ? previous.misalignmentExplanation
-                : undefined);
             const failure = withCodexManagedFailure(
               makeProviderFailure({
                 message: failureMessage,
@@ -5976,7 +5978,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(previous?.context === undefined ? {} : { context: previous.context }),
               nativeMessage: payload.error.message,
               nativeCode: notificationCode,
-              ...(retryExplanation ? { misalignmentExplanation: retryExplanation } : {}),
+              ...(misalignmentExplanation ? { misalignmentExplanation } : {}),
               nativeDetails: additionalDetails
                 ? (payload.error.additionalDetails ?? additionalDetails)
                 : payload.error.message,
