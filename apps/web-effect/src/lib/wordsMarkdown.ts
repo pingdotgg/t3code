@@ -1617,6 +1617,8 @@ export const WordsMarkdown = Html.component({
     changeRequest: Schema.optional(ChangeRequest),
     /** The element's `data-image-gallery`: its images open as one lightbox gallery. */
     gallery: Schema.optional(Schema.Boolean),
+    /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
+    lineBreaks: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -1640,6 +1642,7 @@ export const WordsMarkdown = Html.component({
           theme: props.theme,
           locale: h.reads.i18n.locale,
           ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
+          ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
           ...(mentions ? { mentions } : {}),
         }),
       )

@@ -223,6 +223,8 @@ const MarkdownBlock = <Msg>(
       className: "t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]",
       changeRequest,
       gallery,
+      // apps/web PullRequestDetailPanel: hosts that render hard line breaks.
+      lineBreaks: sourceControlClients.find(changeRequest.provider)?.hardLineBreaks ?? false,
     },
   });
 

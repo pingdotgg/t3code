@@ -81,7 +81,8 @@ const Body = Html.component({
     }),
 });
 
-// Each block is a WordsMarkdown child, so model mentions in it chip by the catalog above.
+// Each block is a WordsMarkdown child, so model mentions in it chip by the catalog above; GitHub
+// renders hard line breaks, so each breaks its single newlines, as apps/web's detail panel.
 const markdownBlock = (markdown: string) => {
   const blocks = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
     ...(node.props?.["markdown"] === markdown ? [node] : []),
@@ -90,7 +91,10 @@ const markdownBlock = (markdown: string) => {
   return Locator.make(
     `WordsMarkdown(${JSON.stringify(markdown)})`,
     <N extends Locator.Node>(root: N) =>
-      blocks(root).filter((node): node is N => node.props?.["changeRequest"] !== undefined),
+      blocks(root).filter(
+        (node): node is N =>
+          node.props?.["changeRequest"] !== undefined && node.props["lineBreaks"] === true,
+      ),
   );
 };
 
