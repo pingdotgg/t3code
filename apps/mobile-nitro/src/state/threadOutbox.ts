@@ -16,6 +16,7 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
+  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -57,6 +58,7 @@ const QueuedAttachment = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
   thumbnailPath: Schema.String,
+  source: Schema.optional(PastedTextAttachmentSource),
 });
 
 const QueuedNewChat = Schema.Struct({
