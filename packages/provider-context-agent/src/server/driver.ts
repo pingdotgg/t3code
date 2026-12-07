@@ -15,6 +15,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { type ContextAgentAdapterV2DriverEnv, makeContextAgentAdapterV2Driver } from "./adapter.ts";
 import { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
+import { makeContextAgentAuth } from "./auth.ts";
 import { followEngineModelChanges } from "./engineEvents.ts";
 import {
   ENGINE_MCP_SERVER_NAME,
@@ -155,6 +156,13 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       ).pipe(Effect.forkScoped);
     }
 
+    const auth = yield* makeContextAgentAuth({
+      instanceId,
+      appUrl: effectiveConfig.appUrl,
+      httpClient,
+      onChanged: snapshot.refresh.pipe(Effect.asVoid),
+    });
+
     const orchestrationAdapter = yield* makeContextAgentAdapterV2Driver({
       settings: effectiveConfig,
       httpClient,
@@ -188,6 +196,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       accentColor,
       enabled,
       snapshot,
+      auth,
       orchestrationAdapter,
       textGeneration: makeContextAgentTextGeneration({
         settings: effectiveConfig,

@@ -90,10 +90,9 @@ interface EngineCatalogResponse {
 
 /** `GET /api/auth` answers the sign-in state of the provider the app currently runs on. */
 const EngineAuthStateSchema = Schema.Literals(["signed-out", "pending", "signed-in", "error"]);
-type EngineAuthState = typeof EngineAuthStateSchema.Type;
-const EngineAuthResponseSchema = Schema.fromJsonString(
-  Schema.Struct({ _tag: EngineAuthStateSchema, provider: Schema.String }),
-);
+const EngineAuthSchema = Schema.Struct({ _tag: EngineAuthStateSchema, provider: Schema.String });
+type EngineAuth = typeof EngineAuthSchema.Type;
+const EngineAuthResponseSchema = Schema.fromJsonString(EngineAuthSchema);
 const decodeEngineAuthResponse = Schema.decodeUnknownOption(EngineAuthResponseSchema);
 
 /** The engine selection a T3 model slug maps to, taken from the `/api/models` probe. */
@@ -243,13 +242,14 @@ const fetchEngineVersion = (
 const fetchEngineAuth = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
-): Effect.Effect<Option.Option<EngineAuthState>> =>
+): Effect.Effect<Option.Option<EngineAuth>> =>
   fetchText(httpClient, `${normalizeAppUrl(appUrl)}/api/auth`).pipe(
-    Effect.map((text) => Option.map(decodeEngineAuthResponse(text), (auth) => auth._tag)),
+    Effect.map(decodeEngineAuthResponse),
     Effect.catchCause(() => Effect.succeedNone),
   );
 
-function contextAgentAuth(state: Option.Option<EngineAuthState>): {
+/** Only a subscription account can be signed out; an endpoint is removed from the app's accounts. */
+function contextAgentAuth(state: Option.Option<EngineAuth>): {
   readonly auth: ServerProviderAuth;
   readonly message?: string;
 } {
@@ -259,9 +259,14 @@ function contextAgentAuth(state: Option.Option<EngineAuthState>): {
       message: "The context-agent app's sign-in state could not be determined.",
     };
   }
-  switch (state.value) {
+  switch (state.value._tag) {
     case "signed-in":
-      return { auth: { status: "authenticated" } };
+      return {
+        auth: {
+          status: "authenticated",
+          canLogout: SUBSCRIPTION_PROVIDERS.some((provider) => provider === state.value.provider),
+        },
+      };
     case "signed-out":
       return { auth: { status: "unauthenticated" } };
     case "pending":
@@ -397,7 +402,7 @@ function selectedProfileQuota(
         selected.quota.reason === "credential_expired"
           ? {
               _tag: "unknown",
-              message: `Sign in to ${name} again in the context-agent app to see its usage limits.`,
+              message: `Sign in to ${name} again to see its usage limits.`,
             }
           : unread,
       );
@@ -517,6 +522,8 @@ const snapshot = (
     probe,
   }),
   supportsTextGeneration: true,
+  // Accounts are added and endpoints registered through the provider's sign-in (`auth.ts`).
+  setup: { canAuthenticate: true, canInstall: false },
 });
 
 export const buildInitialContextAgentSnapshot = (

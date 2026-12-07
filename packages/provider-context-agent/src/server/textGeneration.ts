@@ -47,7 +47,7 @@ function refusalDetail(status: number, answer: string): string {
     case "model_selection_required":
       return "Select a model in the context-agent app, or choose one for this text.";
     case "login_required":
-      return "The context-agent app is not signed in to this model's provider. Sign in from the app.";
+      return "The context-agent app is not signed in to this model's provider. Sign in from the provider's settings.";
     case "provider_unavailable":
       return "The context-agent app cannot use this model's provider right now.";
     case "model_unavailable":
