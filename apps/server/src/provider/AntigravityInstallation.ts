@@ -696,6 +696,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             EXTERNAL_PROBE_TIMEOUT_MS,
             processEnvironment,
           );
+          const totalBudgetMs = Math.max(probeTimeoutMs, EXTERNAL_PROBE_TIMEOUT_MS * 2);
           const startedAt = yield* Clock.currentTimeMillis;
           const versionResult = yield* runExternalProbeCommand(
             executablePath,
@@ -714,12 +715,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const version =
             versionResult.output === null ? null : parseAntigravityCliVersion(versionResult.output);
           if (version === null) return null;
-          // Share one override budget across both commands so an overridden PATH probe cannot
-          // outlast the outer health or usage deadline.
-          const acpTimeoutMs =
-            probeTimeoutMs === EXTERNAL_PROBE_TIMEOUT_MS
-              ? EXTERNAL_PROBE_TIMEOUT_MS
-              : Math.max(0, probeTimeoutMs - ((yield* Clock.currentTimeMillis) - startedAt));
+          // Share one budget across both commands (at least the default 10s total) so a small
+          // override cannot shorten a working probe and a large override cannot outlast the outer
+          // health or usage deadline.
+          const elapsedMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAt);
+          const acpTimeoutMs = Math.min(probeTimeoutMs, Math.max(0, totalBudgetMs - elapsedMs));
           if (acpTimeoutMs <= 0) {
             return {
               version,

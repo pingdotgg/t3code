@@ -1074,6 +1074,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const hungSpawned = yield* Deferred.make<void>();
         const slowOverrideSpawned = yield* Deferred.make<void>();
         const sharedBudgetSpawned = yield* Deferred.make<void>();
+        const smallOverrideSpawned = yield* Deferred.make<void>();
         const observedForceKillAfter: Array<unknown> = [];
         const retryingSpawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
@@ -1087,15 +1088,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             const delay =
               timeoutAttempts === 4 || timeoutAttempts === 6
                 ? "8 seconds"
-                : timeoutAttempts === 5 || timeoutAttempts === 7
+                : timeoutAttempts === 5 || timeoutAttempts === 7 || timeoutAttempts === 8
                   ? "4 seconds"
-                  : null;
+                  : timeoutAttempts === 9
+                    ? "3 seconds"
+                    : null;
             if (shouldHang) {
               yield* Deferred.succeed(hungSpawned, undefined);
             } else if (timeoutAttempts === 4) {
               yield* Deferred.succeed(slowOverrideSpawned, undefined);
             } else if (timeoutAttempts === 6) {
               yield* Deferred.succeed(sharedBudgetSpawned, undefined);
+            } else if (timeoutAttempts === 8) {
+              yield* Deferred.succeed(smallOverrideSpawned, undefined);
             }
             const finish = delay === null ? Effect.void : Effect.sleep(delay);
             return ChildProcessSpawner.makeHandle({
@@ -1183,6 +1188,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* TestClock.adjust("8 seconds");
         yield* TestClock.adjust("2 seconds");
         expect(yield* Fiber.join(budgetAttempt)).toMatchObject(unversioned);
+
+        // Small overrides (e.g. 6s) keep the 10s default combined budget so a 4s + 3s probe still passes.
+        const smallOverrideAttempt = yield* retryInstallation
+          .resolve(undefined, {
+            PATH: slowBinDir,
+            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "6000",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(smallOverrideSpawned);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("4 seconds");
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* Fiber.join(smallOverrideAttempt)).toMatchObject({
+          source: "path",
+          executablePath: slowAgy,
+          version: "1.5.18",
+        });
 
         // Launcher shims expire in memory so upgrading the underlying tool does not stay stale.
         const launcherDir = path.join(baseDir, "launcher-ttl-bin");
