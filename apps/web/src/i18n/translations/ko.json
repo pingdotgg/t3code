@@ -3536,7 +3536,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "메모리",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13281,5 +13280,10 @@
   "b7df38b7d8792d78": "가이드 열기",
   "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다",
   "60439afb39b163ab": "루프 실행이 시작되었습니다",
-  "01e8fe355e239ca1": "{name}이(가) 백그라운드에서 이 트리거를 실행하고 있습니다."
+  "01e8fe355e239ca1": "{name}이(가) 백그라운드에서 이 트리거를 실행하고 있습니다.",
+  "ce19cbab7a347f89": "승인",
+  "fd9130d465678505": "승인",
+  "b5d2658c70cf79b4": "{name}의 대기 중인 승인",
+  "a754e7a1743c4893": "승인을 업데이트할 수 없습니다",
+  "da2955d3e713499f": "대기 중인 작업"
 }

@@ -46,7 +46,7 @@ import {
   makeBotT3AppBridge,
   type BotT3AppBridge,
 } from "./BotT3AppBridge.ts";
-import type { BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
+import { BOT_T3_CODE_SERVICE_KEY, type BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
 
 const BOT_SESSION_ALLOWED_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
@@ -150,6 +150,15 @@ const publish = (events: BotPlatformEventBus["Service"], type: BotPlatformPushEv
   events.publish({ type });
 
 // Webhook keys are trigger credentials; they never cross the RPC boundary in either direction.
+const McpToolProposedActionSchema = Schema.fromJsonString(
+  Schema.Struct({
+    serviceKey: Schema.String,
+    toolName: Schema.String,
+    arguments: Schema.optional(Schema.Unknown),
+  }),
+);
+const decodeMcpToolProposedAction = Schema.decodeUnknownOption(McpToolProposedActionSchema);
+
 const redactTriggerKey = (trigger: BotTrigger): BotTrigger => ({ ...trigger, webhookKey: null });
 
 export class BotPlatformServer extends Context.Service<
@@ -888,28 +897,67 @@ export const layer = Layer.effect(
         ),
       decisionsResolve: (input) =>
         mapRpcError(
-          decisions.resolveDecision(input).pipe(
-            Effect.tap(() => decisionsChanged),
-            Effect.tap(() => botsChanged),
-            Effect.tap((result) =>
-              trackUsage({
-                surface: "server",
-                category: "decision",
-                eventType: "decision.resolved",
-                botId: result.decision.botId,
-                ...(result.decision.threadId === null
-                  ? {}
-                  : { threadId: result.decision.threadId }),
-                payload: {
-                  resolution: input.resolution,
-                  state: result.decision.state,
-                  promotedActionClass: result.promotedActionClass,
-                  risk: result.decision.risk,
-                  actionKind: result.decision.actionKind,
-                },
-              }),
-            ),
-          ),
+          Effect.gen(function* () {
+            const result = yield* decisions.resolveDecision(input);
+            yield* decisionsChanged;
+            yield* botsChanged;
+            yield* trackUsage({
+              surface: "server",
+              category: "decision",
+              eventType: "decision.resolved",
+              botId: result.decision.botId,
+              ...(result.decision.threadId === null ? {} : { threadId: result.decision.threadId }),
+              payload: {
+                resolution: input.resolution,
+                state: result.decision.state,
+                promotedActionClass: result.promotedActionClass,
+                risk: result.decision.risk,
+                actionKind: result.decision.actionKind,
+              },
+            });
+            // When the user approves a gated external MCP tool call, execute it immediately once.
+            if (
+              (input.resolution === "approve" || input.resolution === "approve_auto") &&
+              result.decision.actionKind === "mcp_tool"
+            ) {
+              const parsed = decodeMcpToolProposedAction(result.decision.proposedActionJson);
+              if (
+                parsed._tag === "Some" &&
+                parsed.value.serviceKey.trim().length > 0 &&
+                parsed.value.serviceKey !== BOT_T3_CODE_SERVICE_KEY &&
+                parsed.value.toolName.trim().length > 0
+              ) {
+                const claimed = yield* decisions
+                  .markExecuted({ decisionId: result.decision.id })
+                  .pipe(Effect.orElseSucceed(() => false));
+                if (claimed) {
+                  const callResult = yield* Effect.result(
+                    connections.callToolForBot({
+                      botId: result.decision.botId,
+                      serviceKey: parsed.value.serviceKey,
+                      toolName: parsed.value.toolName,
+                      arguments: parsed.value.arguments,
+                    }),
+                  );
+                  yield* trackUsage({
+                    surface: "server",
+                    category: "decision",
+                    eventType: "decision.executed",
+                    botId: result.decision.botId,
+                    ...(result.decision.threadId === null
+                      ? {}
+                      : { threadId: result.decision.threadId }),
+                    outcome: callResult._tag === "Success" ? "ok" : "error",
+                    payload: {
+                      serviceKey: parsed.value.serviceKey,
+                      toolName: parsed.value.toolName,
+                    },
+                  });
+                }
+              }
+            }
+            return result;
+          }),
         ),
       autonomyGetPolicy: (input) =>
         mapRpcError(decisions.getAutonomyPolicy(input).pipe(Effect.map((policy) => ({ policy })))),

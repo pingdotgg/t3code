@@ -7,15 +7,13 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   BotTriggerId,
-  type BotDecisionId,
-  type BotDecisionResolveInput,
   type BotProfile,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { newMessageId } from "~/lib/utils";
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -32,6 +30,7 @@ import {
   useMarkBotReadWhenUnread,
   useTrackBotUsage,
 } from "./useBotPlatform";
+import { useResolveBotDecision } from "./useResolveBotDecision";
 
 const COCKPIT_DECISIONS_LIMIT = 100;
 
@@ -46,7 +45,6 @@ function ConnectedBotCockpit({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
 
   useMarkBotReadWhenUnread(environmentId, bot);
 
@@ -64,14 +62,18 @@ function ConnectedBotCockpit({
     botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
   );
 
-  const canResolveDecision = useAtomValue(
-    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
-  );
   const canRunTrigger = useAtomValue(
     botPlatformEnvironment.triggersRunNow.permissionAtom(environmentId),
   );
 
-  const resolveDecision = useAtomCommand(botPlatformEnvironment.decisionsResolve);
+  const decisions = decisionsQuery.data?.decisions ?? [];
+  const { busyDecisionId, resolve: handleResolveDecision } = useResolveBotDecision({
+    environmentId,
+    botId: bot.id,
+    botName: bot.name,
+    targetThreadId,
+    decisions,
+  });
   const runTrigger = useAtomCommand(botPlatformEnvironment.triggersRunNow);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
@@ -131,13 +133,6 @@ function ConnectedBotCockpit({
     }
   };
 
-  const handleResolveDecision = async (input: BotDecisionResolveInput) => {
-    if (!canResolveDecision || busyDecisionId !== null) return;
-    setBusyDecisionId(input.decisionId);
-    await resolveDecision({ environmentId, input });
-    setBusyDecisionId(null);
-  };
-
   const handleTriggerRun = async (triggerId?: string) => {
     if (!canRunTrigger) return;
     const trimmedTriggerId = triggerId?.trim() ?? "";
@@ -182,7 +177,7 @@ function ConnectedBotCockpit({
     <BotCockpitPanel
       bot={bot}
       snapshot={cockpitQuery.data}
-      decisions={decisionsQuery.data?.decisions ?? []}
+      decisions={decisions}
       loading={cockpitQuery.isPending}
       onRefresh={handleRefresh}
       onSendPrompt={(prompt) => void handleSendPrompt(prompt)}

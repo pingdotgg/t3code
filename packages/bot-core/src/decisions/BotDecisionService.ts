@@ -21,6 +21,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -208,6 +209,19 @@ export class BotDecisionService extends Context.Service<
     readonly expireStaleDecisions: (
       nowIso: string,
     ) => Effect.Effect<number, BotDecisionServiceError>;
+    readonly findPendingByActionClass: (input: {
+      readonly botId: BotId;
+      readonly actionClass: string;
+    }) => Effect.Effect<Option.Option<BotDecision>, BotDecisionServiceError>;
+    readonly consumeApprovedGrant: (input: {
+      readonly botId: BotId;
+      readonly actionClass: string;
+      readonly nowIso?: string | undefined;
+    }) => Effect.Effect<Option.Option<BotDecisionId>, BotDecisionServiceError>;
+    readonly markExecuted: (input: {
+      readonly decisionId: BotDecisionId;
+      readonly nowIso?: string | undefined;
+    }) => Effect.Effect<boolean, BotDecisionServiceError>;
   }
 >()("@t3tools/bot-core/decisions/BotDecisionService") {}
 
@@ -618,6 +632,71 @@ const make = Effect.gen(function* () {
     return rows.length;
   });
 
+  const findPendingByActionClass: BotDecisionService["Service"]["findPendingByActionClass"] =
+    Effect.fn("BotDecisionService.findPendingByActionClass")(function* (input) {
+      const normalized = normalizeActionClass(input.actionClass);
+      if (normalized.length === 0) return Option.none();
+      const now = yield* currentIso;
+      const rows = yield* sql<DecisionRow>`
+        SELECT * FROM bot_decisions
+        WHERE bot_id = ${input.botId}
+          AND state = 'pending'
+          AND lower(trim(action_class)) = ${normalized}
+          AND (expires_at IS NULL OR expires_at > ${now})
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row === undefined ? Option.none() : Option.some(yield* rowToDecision(row));
+    });
+
+  const consumeApprovedGrant: BotDecisionService["Service"]["consumeApprovedGrant"] = Effect.fn(
+    "BotDecisionService.consumeApprovedGrant",
+  )(function* (input) {
+    const normalized = normalizeActionClass(input.actionClass);
+    if (normalized.length === 0) return Option.none();
+    const now = input.nowIso ?? (yield* currentIso);
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const candidates = yield* sql<{ readonly id: string }>`
+          SELECT id FROM bot_decisions
+          WHERE bot_id = ${input.botId}
+            AND state IN ('approved', 'approved_auto')
+            AND executed_at IS NULL
+            AND lower(trim(action_class)) = ${normalized}
+          ORDER BY resolved_at DESC, id DESC
+          LIMIT 1
+        `;
+        const candidate = candidates[0];
+        if (candidate === undefined) return Option.none();
+        const claimed = yield* sql<{ readonly id: string }>`
+          UPDATE bot_decisions
+          SET executed_at = ${now}
+          WHERE id = ${candidate.id} AND executed_at IS NULL
+          RETURNING id
+        `;
+        return claimed[0] === undefined
+          ? Option.none()
+          : Option.some(claimed[0].id as BotDecisionId);
+      }),
+    );
+  });
+
+  const markExecuted: BotDecisionService["Service"]["markExecuted"] = Effect.fn(
+    "BotDecisionService.markExecuted",
+  )(function* (input) {
+    const now = input.nowIso ?? (yield* currentIso);
+    const claimed = yield* sql<{ readonly id: string }>`
+      UPDATE bot_decisions
+      SET executed_at = ${now}
+      WHERE id = ${input.decisionId}
+        AND state IN ('approved', 'approved_auto')
+        AND executed_at IS NULL
+      RETURNING id
+    `;
+    return claimed.length === 1;
+  });
+
   return BotDecisionService.of({
     getAutonomyPolicy,
     setAutonomyPolicy,
@@ -626,6 +705,9 @@ const make = Effect.gen(function* () {
     listDecisions,
     resolveDecision,
     expireStaleDecisions,
+    findPendingByActionClass,
+    consumeApprovedGrant,
+    markExecuted,
   });
 });
 

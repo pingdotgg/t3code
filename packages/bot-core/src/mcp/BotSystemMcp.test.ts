@@ -297,9 +297,17 @@ describe("BotSystemMcp", () => {
         requireVerificationBeforeShip: true,
         updatedAt: "2026-01-05T09:00:00.000Z",
       });
+      const proposed: Array<string> = [];
       const decisionsStub = (p: BotAutonomyPolicy) =>
         ({
           getAutonomyPolicy: () => Effect.succeed(p),
+          consumeApprovedGrant: () => Effect.succeedNone,
+          findPendingByActionClass: () => Effect.succeedNone,
+          proposeDecision: (input: { actionClass: string }) =>
+            Effect.sync(() => {
+              proposed.push(input.actionClass);
+              return { id: `dec-${proposed.length}` };
+            }),
         }) as unknown as BotDecisionServiceModule.BotDecisionService["Service"];
       const serviceCalls: Array<string> = [];
       const gatedConnections = {
@@ -331,7 +339,7 @@ describe("BotSystemMcp", () => {
         (reply.body as { result: { structuredContent: { status: string } } }).result
           .structuredContent.status;
 
-      // Mutating calls are blocked under co-build and co-pilot and never reach the service.
+      // Mutating calls are blocked under co-build and co-pilot, auto-open a pending gate, and never reach the service.
       const coBuild = yield* callService(policy("co-build"), "update_page");
       assert.strictEqual(structuredStatus(coBuild), "approval_required");
       const coPilot = yield* callService(policy("co-pilot"), "update_page");
@@ -339,19 +347,20 @@ describe("BotSystemMcp", () => {
       assert.deepStrictEqual(serviceCalls, []);
       const blockedText = (coPilot.body as { result: { content: Array<{ text: string }> } }).result
         .content[0]!.text;
-      assert.include(blockedText, "bot_decision");
-      const blockedNextStep = (
+      assert.include(blockedText, "Approval gate opened");
+      const blockedDecisionId = (
         coPilot.body as {
-          result: { structuredContent: { nextStep: { action: string; actionClass: string } } };
+          result: { structuredContent: { decisionId?: string } };
         }
-      ).result.structuredContent.nextStep;
-      assert.strictEqual(blockedNextStep.action, "propose");
-      assert.strictEqual(blockedNextStep.actionClass, "mcp:notion:update_page");
+      ).result.structuredContent.decisionId;
+      assert.isString(blockedDecisionId);
 
-      // Read-only lookup tools are auto-allowed even under co-build.
+      // Safe read-only lookups (including billing reads) are auto-allowed without nagging.
       const readOnly = yield* callService(policy("co-build"), "get_page");
       assert.strictEqual(structuredStatus(readOnly), "ok");
-      assert.deepStrictEqual(serviceCalls, ["get_page"]);
+      const billingRead = yield* callService(policy("co-build"), "get_invoices", "billing");
+      assert.strictEqual(structuredStatus(billingRead), "ok");
+      assert.deepStrictEqual(serviceCalls, ["get_page", "get_invoices"]);
 
       // Autopilot blocks medium-risk mutating tools outside auto-allowed classes.
       const autopilotBlocked = yield* callService(policy("autopilot"), "update_page");
@@ -362,17 +371,25 @@ describe("BotSystemMcp", () => {
       );
       assert.strictEqual(structuredStatus(autopilotAllowed), "ok");
 
-      // High-risk tools always require approval, even when the class is auto-allowed.
+      // High-risk and financial-spend tools always require approval, even when auto-allowed.
       const highRisk = yield* callService(
         policy("autopilot", ["mcp:notion:delete_page"]),
         "delete_page",
       );
       assert.strictEqual(structuredStatus(highRisk), "approval_required");
+      const spendMoney = yield* callService(
+        policy("autopilot", ["mcp:billing:charge_card"]),
+        "charge_card",
+        "billing",
+      );
+      assert.strictEqual(structuredStatus(spendMoney), "approval_required");
 
-      // Protected domains like billing gate even read-only tools under autopilot.
-      const protectedRead = yield* callService(policy("autopilot"), "get_invoices", "billing");
-      assert.strictEqual(structuredStatus(protectedRead), "approval_required");
-      assert.deepStrictEqual(serviceCalls, ["get_page", "update_page"]);
+      // Sensitive secret/credential reads stay gated even when read-only.
+      const secretRead = yield* callService(policy("autopilot"), "get_credentials", "auth");
+      assert.strictEqual(structuredStatus(secretRead), "approval_required");
+      assert.deepStrictEqual(serviceCalls, ["get_page", "get_invoices", "update_page"]);
+      assert.include(proposed, "mcp:billing:charge_card");
+      assert.include(proposed, "mcp:auth:get_credentials");
     }),
   );
 

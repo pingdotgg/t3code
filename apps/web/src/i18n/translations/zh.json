@@ -3541,7 +3541,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "内存",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13362,5 +13361,10 @@
   "b7df38b7d8792d78": "打开导览",
   "9e91e9a77b664e4e": "无法开始生成审查导览",
   "60439afb39b163ab": "循环运行已开始",
-  "01e8fe355e239ca1": "{name} 正在后台运行此触发器。"
+  "01e8fe355e239ca1": "{name} 正在后台运行此触发器。",
+  "ce19cbab7a347f89": "审批",
+  "fd9130d465678505": "审批",
+  "b5d2658c70cf79b4": "{name} 的待处理审批",
+  "a754e7a1743c4893": "无法更新审批状态",
+  "da2955d3e713499f": "待执行操作"
 }

@@ -3538,7 +3538,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "Arbeitsspeicher",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13348,5 +13347,10 @@
   "b7df38b7d8792d78": "Leitfaden öffnen",
   "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
   "60439afb39b163ab": "Schleifenlauf gestartet",
-  "01e8fe355e239ca1": "{name} führt diesen Auslöser im Hintergrund aus."
+  "01e8fe355e239ca1": "{name} führt diesen Auslöser im Hintergrund aus.",
+  "ce19cbab7a347f89": "Freigaben",
+  "fd9130d465678505": "Freigaben",
+  "b5d2658c70cf79b4": "Ausstehende Freigaben für {name}",
+  "a754e7a1743c4893": "Freigabe konnte nicht aktualisiert werden",
+  "da2955d3e713499f": "ausstehende Aktion"
 }

@@ -3537,7 +3537,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "Mémoire",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13348,5 +13347,10 @@
   "b7df38b7d8792d78": "Ouvrir le guide",
   "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
   "60439afb39b163ab": "Exécution de la boucle démarrée",
-  "01e8fe355e239ca1": "{name} exécute ce déclencheur en arrière-plan."
+  "01e8fe355e239ca1": "{name} exécute ce déclencheur en arrière-plan.",
+  "ce19cbab7a347f89": "Approbations",
+  "fd9130d465678505": "Approbations",
+  "b5d2658c70cf79b4": "Approbations en attente pour {name}",
+  "a754e7a1743c4893": "Impossible de mettre à jour l'approbation",
+  "da2955d3e713499f": "action en attente"
 }

@@ -7,6 +7,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { TimelineSystemDivider } from "../chat/TimelineSystemDivider";
 import { BotAvatar } from "./BotAvatar";
+import { BotChatInlineDecisions } from "./BotChatInlineDecisions";
 import { useBotSessionForThread, useOpenBotConversation } from "./useBotPlatform";
 
 function BotSessionDividerBlock({
@@ -110,26 +111,37 @@ export function BotSessionPendingFooter({
   readonly threadId: ThreadId;
 }) {
   const match = useBotSessionForThread(environmentId, threadId);
-  if (
-    match === null ||
-    match.session.kind !== "main" ||
-    match.session.endedAt !== null ||
-    match.session.pendingFreshContext !== true
-  ) {
-    return null;
-  }
+  if (match === null) return null;
+  const showFreshDivider =
+    match.session.kind === "main" &&
+    match.session.endedAt === null &&
+    match.session.pendingFreshContext === true;
+  const activeThreadId =
+    match.mainSessions.find((candidate) => candidate.endedAt === null)?.threadId ?? threadId;
+
   return (
-    <div className="messages-timeline-row-frame">
-      <div className="chat-content-lane pt-2">
-        <BotSessionDividerBlock
-          environmentId={environmentId}
-          bot={match.bot}
-          session={match.session}
-          previousSession={null}
-          showFreshNote
-        />
-      </div>
-    </div>
+    <>
+      <BotChatInlineDecisions
+        environmentId={environmentId}
+        threadId={threadId}
+        targetThreadId={activeThreadId}
+        bot={match.bot}
+        isActiveSession={match.session.endedAt === null}
+      />
+      {showFreshDivider ? (
+        <div className="messages-timeline-row-frame">
+          <div className="chat-content-lane pt-2">
+            <BotSessionDividerBlock
+              environmentId={environmentId}
+              bot={match.bot}
+              session={match.session}
+              previousSession={null}
+              showFreshNote
+            />
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -150,6 +162,8 @@ export function BotSessionEmptyState({
   const match = useBotSessionForThread(environmentId, threadId);
   if (match === null) return <>{fallback}</>;
   const { bot, session, previousSession } = match;
+  const activeThreadId =
+    match.mainSessions.find((candidate) => candidate.endedAt === null)?.threadId ?? threadId;
 
   if (previousSession !== null || session.pendingFreshContext === true) {
     return (
@@ -161,17 +175,37 @@ export function BotSessionEmptyState({
           previousSession={previousSession}
           showFreshNote
         />
+        <BotChatInlineDecisions
+          environmentId={environmentId}
+          threadId={threadId}
+          targetThreadId={activeThreadId}
+          bot={bot}
+          isActiveSession={session.endedAt === null}
+          framed={false}
+        />
       </div>
     );
   }
 
   return (
-    <div className="flex max-w-sm flex-col items-center gap-2 px-4 text-center">
-      <BotAvatar avatar={bot.avatar} size="md" primary={bot.isPrimary} />
-      <p className="text-sm font-medium text-foreground">{bot.name}</p>
-      <p className="text-xs text-muted-foreground">
-        {bot.description.trim() || gt("Send a message to start chatting.")}
-      </p>
+    <div className="flex w-full max-w-xl flex-col items-center gap-3 px-4">
+      <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+        <BotAvatar avatar={bot.avatar} size="md" primary={bot.isPrimary} />
+        <p className="text-sm font-medium text-foreground">{bot.name}</p>
+        <p className="text-xs text-muted-foreground">
+          {bot.description.trim() || gt("Send a message to start chatting.")}
+        </p>
+      </div>
+      <div className="w-full">
+        <BotChatInlineDecisions
+          environmentId={environmentId}
+          threadId={threadId}
+          targetThreadId={activeThreadId}
+          bot={bot}
+          isActiveSession={session.endedAt === null}
+          framed={false}
+        />
+      </div>
     </div>
   );
 }

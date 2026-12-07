@@ -1,13 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { LayoutDashboardIcon, PlusIcon } from "lucide-react";
+import { LayoutDashboardIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 import { botPlatformEnvironment } from "~/state/botPlatform";
+import { useEnvironmentQuery } from "~/state/query";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -19,6 +21,8 @@ import {
   useOpenBotConversation,
   useTrackBotUsage,
 } from "./useBotPlatform";
+
+const BANNER_PENDING_DECISIONS_LIMIT = 20;
 
 /**
  * The bot a thread talks to, in the chat header. Each bot session is its own thread, so this is
@@ -42,17 +46,43 @@ export function BotChatBanner({
   const canStart = useAtomValue(
     botPlatformEnvironment.sessionsStartNewSession.permissionAtom(environmentId),
   );
+  const canResolveDecision = useAtomValue(
+    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
+  );
+  const pendingDecisionsQuery = useEnvironmentQuery(
+    match === null || !canResolveDecision
+      ? null
+      : botPlatformEnvironment.decisionsList({
+          environmentId,
+          input: {
+            botId: match.bot.id,
+            state: "pending",
+            limit: BANNER_PENDING_DECISIONS_LIMIT,
+          },
+        }),
+  );
   const { openConversation, startSession } = useOpenBotConversation();
   const trackUsage = useTrackBotUsage();
   useMarkBotReadWhenUnread(environmentId, match?.bot ?? null);
   if (match === null) return null;
   const { bot, session } = match;
   const ended = session.endedAt !== null;
+  const pendingCount = canResolveDecision
+    ? selectPendingBotDecisions(pendingDecisionsQuery.data?.decisions ?? [], nowMs).filter(
+        (decision) => !ended || decision.threadId === threadId,
+      ).length
+    : 0;
 
   const run = async (action: () => Promise<boolean>) => {
     setBusy(true);
     await action();
     setBusy(false);
+  };
+
+  const scrollToInlineApprovals = () => {
+    document
+      .querySelector('[data-slot="bot-inline-decisions"]')
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
   return (
@@ -100,6 +130,15 @@ export function BotChatBanner({
         <LayoutDashboardIcon />
         <T>Cockpit</T>
       </Button>
+      {pendingCount > 0 ? (
+        <Button size="xs" variant="ghost" onClick={scrollToInlineApprovals}>
+          <ShieldCheckIcon />
+          <T>Approvals</T>
+          <Badge variant="warning" size="sm">
+            {pendingCount}
+          </Badge>
+        </Button>
+      ) : null}
       {ended ? (
         <>
           <Badge variant="secondary" size="sm">

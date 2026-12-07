@@ -504,22 +504,32 @@ const memoryScope = (value: string | undefined) =>
 
 const READ_ONLY_SERVICE_TOOL =
   /^(get|list|read|search|fetch|query|describe|inspect|find|check)[_-]/i;
+const SENSITIVE_READ_DOMAIN = /(secret|credential|key|token|password|auth|pii)/i;
 const HIGH_RISK_SERVICE_TOOL =
-  /(delete|remove|drop|refund|charge|pay|transfer|send|publish|merge|deploy|revoke)/i;
+  /(delete|remove|drop|destroy|refund|charge|pay|purchase|buy|spend|transfer|wire|payout|invoice|bill|subscribe|cancel[_-]?subscription|send|publish|post|tweet|email|broadcast|merge|deploy|release|revoke|grant)/i;
+
+const encodeProposedServiceAction = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /**
- * Server-side autonomy gate for external `bot_service_call` tools. Read-only lookup tools are
- * auto-allowed so bots can observe metrics and data freely unless the action class lands inside
- * a protected domain; everything else is a mutating side effect evaluated against the bot's
- * autonomy policy.
+ * Server-side execution gate for external `bot_service_call` tools: safe reads run freely, while
+ * sensitive reads and mutating/spending calls require policy approval or a one-time approved grant.
  */
 export const makeAuthorizeServiceCall = (
   decisions: BotDecisionServiceModule.BotDecisionService["Service"],
-): NonNullable<BotSystemMcpRuntime["authorizeServiceCall"]> =>
-  Effect.fn("BotPlatform.authorizeServiceCall")(function* ({ botId, serviceKey, toolName }) {
+  options?: {
+    readonly registry?: BotRegistryServiceModule.BotRegistryService["Service"] | undefined;
+    readonly events?: BotPlatformEventBus["Service"] | undefined;
+  },
+) =>
+  Effect.fn("BotPlatform.authorizeServiceCall")(function* ({
+    botId,
+    serviceKey,
+    toolName,
+    arguments: toolArgs,
+  }: Parameters<NonNullable<BotSystemMcpRuntime["authorizeServiceCall"]>>[0]) {
     const actionClass = `mcp:${serviceKey}:${toolName}`.toLowerCase();
     const readOnly = READ_ONLY_SERVICE_TOOL.test(toolName);
-    if (readOnly && !BotDecisionServiceModule.matchesProtectedDomain(actionClass, [])) {
+    if (readOnly && !SENSITIVE_READ_DOMAIN.test(actionClass)) {
       return { allowed: true as const };
     }
     const policy = yield* decisions.getAutonomyPolicy({ botId });
@@ -533,9 +543,50 @@ export const makeAuthorizeServiceCall = (
       actionClass,
       risk,
     });
-    return evaluation.autoExecute
-      ? { allowed: true as const }
-      : { allowed: false as const, reason: evaluation.reason };
+    if (evaluation.autoExecute) {
+      return { allowed: true as const };
+    }
+    const approvedGrant = yield* decisions.consumeApprovedGrant({ botId, actionClass });
+    if (Option.isSome(approvedGrant)) {
+      return { allowed: true as const };
+    }
+    const existingPending = yield* decisions.findPendingByActionClass({ botId, actionClass });
+    if (Option.isSome(existingPending)) {
+      return {
+        allowed: false as const,
+        reason: evaluation.reason,
+        decisionId: existingPending.value.id,
+      };
+    }
+    const proposedActionJson = encodeProposedServiceAction({
+      serviceKey,
+      toolName,
+      ...(toolArgs === undefined ? {} : { arguments: toolArgs }),
+    });
+    const created = yield* decisions.proposeDecision({
+      botId,
+      actionClass: actionClass as never,
+      actionKind: "mcp_tool",
+      title: `Run ${serviceKey}.${toolName}` as never,
+      summary: evaluation.reason,
+      evidence: [`Service: ${serviceKey}`, `Tool: ${toolName}`],
+      proposedActionJson,
+      risk,
+    });
+    if (options?.events !== undefined) {
+      yield* options.events.publish({ type: "decisionsChanged" });
+    }
+    if (options?.registry !== undefined) {
+      yield* options.registry.setUnread({ botId, unread: true }).pipe(Effect.ignore);
+      if (options.events !== undefined) {
+        yield* options.events.publish({ type: "botsChanged" });
+      }
+    }
+    return {
+      allowed: false as const,
+      reason: evaluation.reason,
+      decisionId: created.id,
+    };
   });
 
 export const makeBotSystemMcpRuntime = (input: {
@@ -636,7 +687,10 @@ export const makeBotSystemMcpRuntime = (input: {
   ...(input.decisions === undefined
     ? {}
     : {
-        authorizeServiceCall: makeAuthorizeServiceCall(input.decisions),
+        authorizeServiceCall: makeAuthorizeServiceCall(input.decisions, {
+          registry: input.registry,
+          events: input.events,
+        }),
         decisionPropose: Effect.fn("decisionPropose")(function* ({
           botId,
           actionClass,

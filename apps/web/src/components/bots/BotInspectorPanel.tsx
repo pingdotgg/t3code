@@ -5,8 +5,6 @@ import {
 } from "@t3tools/client-runtime/state/bot-platform";
 import type {
   BotAutonomyPolicySetInput,
-  BotDecisionId,
-  BotDecisionResolveInput,
   BotProfile,
   EnvironmentId,
   ScopedThreadRef,
@@ -31,6 +29,7 @@ import { BotMemoryAddFact } from "./BotMemoryAddFact";
 import { BotMemoryFactRow } from "./BotMemoryFactRow";
 import { BotServiceRow } from "./BotServiceRow";
 import { useBotSessionForThread } from "./useBotPlatform";
+import { useResolveBotDecision } from "./useResolveBotDecision";
 
 const INSPECTOR_MEMORY_LIMIT = 100;
 const INSPECTOR_DECISIONS_LIMIT = 50;
@@ -138,11 +137,12 @@ function BotInspectorServices({
 function BotInspectorDecisions({
   environmentId,
   bot,
+  targetThreadId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
+  readonly targetThreadId: ThreadId;
 }) {
-  const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
   const decisionsQuery = useEnvironmentQuery(
     botPlatformEnvironment.decisionsList({
       environmentId,
@@ -152,22 +152,19 @@ function BotInspectorDecisions({
   const policyQuery = useEnvironmentQuery(
     botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
   );
-  const canResolve = useAtomValue(
-    botPlatformEnvironment.decisionsResolve.permissionAtom(environmentId),
-  );
-  const resolveDecision = useAtomCommand(botPlatformEnvironment.decisionsResolve);
-
-  const handleResolve = async (input: BotDecisionResolveInput) => {
-    if (!canResolve || busyDecisionId !== null) return;
-    setBusyDecisionId(input.decisionId);
-    await resolveDecision({ environmentId, input });
-    setBusyDecisionId(null);
-  };
+  const decisions = decisionsQuery.data?.decisions ?? [];
+  const { busyDecisionId, resolve } = useResolveBotDecision({
+    environmentId,
+    botId: bot.id,
+    botName: bot.name,
+    targetThreadId,
+    decisions,
+  });
 
   return (
     <BotDecisionQueue
-      decisions={decisionsQuery.data?.decisions ?? []}
-      onResolve={(input) => void handleResolve(input)}
+      decisions={decisions}
+      onResolve={(input) => void resolve(input)}
       busyDecisionId={busyDecisionId}
       showEmptyState
       {...(policyQuery.data !== null
@@ -241,6 +238,8 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
     );
   }
   const { bot } = match;
+  const activeThreadId =
+    match.mainSessions.find((candidate) => candidate.endedAt === null)?.threadId ?? threadId;
   const settingsSearch = { machine: environmentId };
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-slot="bot-inspector">
@@ -259,8 +258,12 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
       >
         <BotInspectorIdentity environmentId={environmentId} bot={bot} />
       </InspectorSection>
-      <InspectorSection title={gt("Decisions")}>
-        <BotInspectorDecisions environmentId={environmentId} bot={bot} />
+      <InspectorSection title={gt("Approvals")}>
+        <BotInspectorDecisions
+          environmentId={environmentId}
+          bot={bot}
+          targetThreadId={activeThreadId}
+        />
       </InspectorSection>
       <InspectorSection title={gt("Autonomy & loops")}>
         <BotInspectorAutonomy environmentId={environmentId} bot={bot} />

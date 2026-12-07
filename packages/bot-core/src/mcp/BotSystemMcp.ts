@@ -155,8 +155,14 @@ export interface BotSystemMcpRuntime {
     readonly botId: BotId;
     readonly serviceKey: string;
     readonly toolName: string;
+    readonly arguments?: unknown;
   }) => Effect.Effect<
-    { readonly allowed: true } | { readonly allowed: false; readonly reason: string },
+    | { readonly allowed: true }
+    | {
+        readonly allowed: false;
+        readonly reason: string;
+        readonly decisionId?: string | undefined;
+      },
     unknown,
     never
   >;
@@ -255,7 +261,7 @@ const fullTools = [
   {
     name: "bot_decision",
     description:
-      "Propose an action for user approval, or list this bot's decision cards. Resolution stays with the user.",
+      "Open an execution approval gate right before a concrete high-stakes side effect (spending money, billing mutations, external publishing/messaging, destructive or production actions, or autonomous background actions), or list existing approvals. Never use for normal discussion, brainstorming, or strategic questions; discuss those directly in chat. Resolution stays with the user.",
     inputSchema: objectSchema(
       {
         action: { type: "string", enum: ["propose", "list"] },
@@ -458,13 +464,18 @@ const approvalRequiredPayload = (input: {
   readonly serviceKey: string;
   readonly toolName: string;
   readonly reason: string;
+  readonly decisionId?: string | undefined;
 }) => {
   const actionClass = `mcp:${input.serviceKey}:${input.toolName}`;
+  const text =
+    input.decisionId !== undefined
+      ? `Approval gate opened (${input.decisionId}) before running ${input.serviceKey}.${input.toolName}: ${input.reason} Tell the user briefly what is queued and wait for their approval or tweak. Do not propose a duplicate decision.`
+      : `This side effect needs user approval before it can run: ${input.reason} Propose it with bot_decision (action "propose", actionKind "mcp_tool", actionClass "${actionClass}") so the user can approve or tweak it.`;
   return {
     content: [
       {
         type: "text",
-        text: `This side effect needs user approval before it can run: ${input.reason} Propose it with bot_decision (action "propose", actionKind "mcp_tool", actionClass "${actionClass}") so the user can approve or tweak it.`,
+        text,
       },
     ],
     structuredContent: {
@@ -472,12 +483,16 @@ const approvalRequiredPayload = (input: {
       serviceKey: input.serviceKey,
       toolName: input.toolName,
       reason: input.reason,
-      nextStep: {
-        tool: "bot_decision",
-        action: "propose",
-        actionKind: "mcp_tool",
-        actionClass,
-      },
+      ...(input.decisionId === undefined
+        ? {
+            nextStep: {
+              tool: "bot_decision",
+              action: "propose",
+              actionKind: "mcp_tool",
+              actionClass,
+            },
+          }
+        : { decisionId: input.decisionId }),
     },
     isError: false,
   };
@@ -962,6 +977,7 @@ const dispatchBotMcpToolCall = Effect.fn("BotSystemMcp.dispatchToolCall")(functi
             botId: bot,
             serviceKey,
             toolName: serviceToolName,
+            arguments: args.arguments,
           }),
         );
         if (Result.isFailure(authorization)) {
@@ -974,6 +990,7 @@ const dispatchBotMcpToolCall = Effect.fn("BotSystemMcp.dispatchToolCall")(functi
               serviceKey,
               toolName: serviceToolName,
               reason: authorization.success.reason,
+              decisionId: authorization.success.decisionId,
             }),
           );
         }

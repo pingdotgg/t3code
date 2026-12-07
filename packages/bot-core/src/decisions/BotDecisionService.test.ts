@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import type {
   BotAutonomyPolicy,
@@ -15,6 +16,7 @@ import {
   layer as botDecisionLayer,
   BotDecisionService,
 } from "./BotDecisionService.ts";
+import { makeAuthorizeServiceCall } from "../server/BotPlatformShared.ts";
 
 const botA = "bot-a" as BotId;
 const botB = "bot-b" as BotId;
@@ -420,6 +422,80 @@ describe("BotDecisionService", () => {
 
         const policyAfter = yield* decisions.getAutonomyPolicy({ botId: botA });
         assert.deepEqual(policyAfter.autoAllowedClasses, []);
+      }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect(
+    "auto-opens a single pending execution gate for spending tools and consumes one-time approval grants atomically",
+    () =>
+      Effect.gen(function* () {
+        const decisions = yield* BotDecisionService;
+        const authorize = makeAuthorizeServiceCall(decisions);
+
+        const readOnlyBilling = yield* authorize({
+          botId: botA,
+          serviceKey: "stripe",
+          toolName: "list_invoices",
+        });
+        assert.deepEqual(readOnlyBilling, { allowed: true });
+
+        const readSecret = yield* authorize({
+          botId: botA,
+          serviceKey: "vault",
+          toolName: "get_secret",
+        });
+        assert.strictEqual(readSecret.allowed, false);
+
+        const spendFirst = yield* authorize({
+          botId: botA,
+          serviceKey: "stripe",
+          toolName: "charge_card",
+          arguments: { amountUsd: 50 },
+        });
+        if (spendFirst.allowed) assert.fail("expected spendFirst to require approval");
+        assert.isString(spendFirst.decisionId);
+
+        const spendSecond = yield* authorize({
+          botId: botA,
+          serviceKey: "stripe",
+          toolName: "charge_card",
+          arguments: { amountUsd: 50 },
+        });
+        if (spendSecond.allowed) assert.fail("expected spendSecond to reuse pending gate");
+        assert.strictEqual(spendSecond.decisionId, spendFirst.decisionId);
+
+        const pending = yield* decisions.findPendingByActionClass({
+          botId: botA,
+          actionClass: "mcp:stripe:charge_card",
+        });
+        assert.isTrue(Option.isSome(pending));
+
+        yield* decisions.resolveDecision({
+          decisionId: spendFirst.decisionId as never,
+          resolution: "approve",
+        });
+
+        const allowedOnce = yield* authorize({
+          botId: botA,
+          serviceKey: "stripe",
+          toolName: "charge_card",
+          arguments: { amountUsd: 50 },
+        });
+        assert.deepEqual(allowedOnce, { allowed: true });
+
+        const blockedAgain = yield* authorize({
+          botId: botA,
+          serviceKey: "stripe",
+          toolName: "charge_card",
+          arguments: { amountUsd: 50 },
+        });
+        if (blockedAgain.allowed) assert.fail("expected blockedAgain to open a fresh gate");
+        assert.notStrictEqual(blockedAgain.decisionId, spendFirst.decisionId);
+
+        const alreadyMarked = yield* decisions.markExecuted({
+          decisionId: spendFirst.decisionId as never,
+        });
+        assert.strictEqual(alreadyMarked, false);
       }).pipe(Effect.provide(testLayer())),
   );
 });

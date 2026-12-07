@@ -3535,7 +3535,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "メモリ",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13284,5 +13283,10 @@
   "b7df38b7d8792d78": "ガイドを開く",
   "9e91e9a77b664e4e": "レビューガイドを開始できませんでした",
   "60439afb39b163ab": "ループ実行を開始しました",
-  "01e8fe355e239ca1": "{name} がバックグラウンドでこのトリガーを実行しています。"
+  "01e8fe355e239ca1": "{name} がバックグラウンドでこのトリガーを実行しています。",
+  "ce19cbab7a347f89": "承認",
+  "fd9130d465678505": "承認",
+  "b5d2658c70cf79b4": "{name} の保留中の承認",
+  "a754e7a1743c4893": "承認を更新できませんでした",
+  "da2955d3e713499f": "保留中のアクション"
 }

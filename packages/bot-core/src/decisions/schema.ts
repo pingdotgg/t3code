@@ -1,5 +1,16 @@
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+
+const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();
+const migrationLockFor = (sql: SqlClient.SqlClient) => {
+  let lock = migrationLocks.get(sql);
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1);
+    migrationLocks.set(sql, lock);
+  }
+  return lock;
+};
 
 const statements = [
   `CREATE TABLE IF NOT EXISTS bot_autonomy_policies (
@@ -29,7 +40,8 @@ const statements = [
     resolution_note TEXT,
     created_at TEXT NOT NULL,
     expires_at TEXT,
-    resolved_at TEXT
+    resolved_at TEXT,
+    executed_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS bot_decisions_bot_state_idx
     ON bot_decisions (bot_id, state, created_at)`,
@@ -37,10 +49,26 @@ const statements = [
     ON bot_decisions (state, expires_at)`,
 ] as const;
 
+const addColumnIfMissing = Effect.fn("BotDecisions.addColumnIfMissing")(function* (
+  table: string,
+  column: string,
+  definition: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql.unsafe<{ readonly name: string }>(`PRAGMA table_info(${table})`);
+  if (rows.some((row) => row.name === column)) return;
+  yield* sql.unsafe(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+});
+
 /** Creates the autonomy policy and decision tables. Safe to run at every service construction and after restarts. */
 export const ensureBotDecisionsSchema = Effect.fn("BotDecisions.ensureSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  for (const statement of statements) {
-    yield* sql.unsafe(statement);
-  }
+  yield* migrationLockFor(sql).withPermits(1)(
+    Effect.gen(function* () {
+      for (const statement of statements) {
+        yield* sql.unsafe(statement);
+      }
+      yield* addColumnIfMissing("bot_decisions", "executed_at", "TEXT");
+    }),
+  );
 });

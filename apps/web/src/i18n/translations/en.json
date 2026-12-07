@@ -3537,7 +3537,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "Memory",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13356,5 +13355,10 @@
   "b7df38b7d8792d78": "Open guide",
   "9e91e9a77b664e4e": "Could not start a review guide",
   "60439afb39b163ab": "Loop run started",
-  "01e8fe355e239ca1": "{name} is running this trigger in the background."
+  "01e8fe355e239ca1": "{name} is running this trigger in the background.",
+  "ce19cbab7a347f89": "Approvals",
+  "fd9130d465678505": "Approvals",
+  "b5d2658c70cf79b4": "Pending approvals for {name}",
+  "a754e7a1743c4893": "Couldn't update approval",
+  "da2955d3e713499f": "pending action"
 }

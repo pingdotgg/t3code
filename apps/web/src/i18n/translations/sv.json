@@ -3537,7 +3537,6 @@
   "e769aabaf5cb4533": "No services added yet.",
   "27c5f8dd4ed9072e": "Loading autonomy policy…",
   "5ca8eec36f3ada3b": "Autonomy policy unavailable.",
-  "00a6d0354a69334e": "Decisions",
   "951f16e8d8c6805b": "Autonomy & loops",
   "2f890e1e55af5ae5": "Minne",
   "8a3ebfe5eefa1f3a": "Services",
@@ -13355,5 +13354,10 @@
   "b7df38b7d8792d78": "Öppna guiden",
   "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
   "60439afb39b163ab": "Loopkörning startad",
-  "01e8fe355e239ca1": "{name} kör den här utlösaren i bakgrunden."
+  "01e8fe355e239ca1": "{name} kör den här utlösaren i bakgrunden.",
+  "ce19cbab7a347f89": "Godkännanden",
+  "fd9130d465678505": "Godkännanden",
+  "b5d2658c70cf79b4": "Väntande godkännanden för {name}",
+  "a754e7a1743c4893": "Kunde inte uppdatera godkännandet",
+  "da2955d3e713499f": "väntande åtgärd"
 }
