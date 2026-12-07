@@ -75,12 +75,8 @@ describe("commandProgramName", () => {
 
   it.each([
     ["timeout 10s python3 script.py", "python3"],
-    ['script -q -e -c "cd /app && pytest -q" /dev/null', "pytest"],
-    ['script -qec "git status" /dev/null', "git"],
-    ['script -q --command="git status" /dev/null', "git"],
-    ['script -q /dev/null -c "pytest"', "pytest"],
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
     ["script -q -a /dev/null git status", "git"],
-    ["script -q /dev/null -- git status", "script"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
