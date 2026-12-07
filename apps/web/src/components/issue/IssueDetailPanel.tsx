@@ -32,6 +32,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  KanbanIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
@@ -45,6 +46,7 @@ import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfa
 import { m } from "~/i18n/messages";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -61,6 +63,7 @@ import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
+import { reportBoardFailure } from "../board/boardFailure";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -439,6 +442,56 @@ function IssueEventText({
 
 const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 
+function IssueAddToBoardButton({
+  environmentId,
+  detail,
+}: {
+  environmentId: EnvironmentId;
+  detail: IssueDetail;
+}) {
+  const gt = useGT();
+  const canOperate = useAtomValue(serverEnvironment.boardAddCard.permissionAtom(environmentId));
+  const addCard = useAtomCommand(serverEnvironment.boardAddCard, { reportFailure: false });
+  const [adding, setAdding] = useState(false);
+  if (!canOperate) return null;
+
+  const add = async () => {
+    setAdding(true);
+    const result = await addCard({
+      environmentId,
+      input: {
+        projectId: detail.projectId,
+        tracker: detail.tracker,
+        host: detail.host,
+        scope: detail.scope,
+        key: detail.key,
+        displayKey: detail.displayKey,
+        title: detail.title,
+        url: detail.url,
+      },
+    });
+    setAdding(false);
+    if (result._tag === "Success") {
+      toastManager.add({ type: "success", title: gt`Added to the board` });
+      return;
+    }
+    reportBoardFailure(result, gt`Could not add the issue`);
+  };
+
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      aria-label={gt`Add to board`}
+      title={gt`Add to board`}
+      disabled={adding}
+      onClick={() => void add()}
+    >
+      <KanbanIcon aria-hidden />
+    </Button>
+  );
+}
+
 export function IssueDetailPanel({
   environmentId,
   reference,
@@ -708,6 +761,7 @@ export function IssueDetailPanel({
             </InlineButton>
             <span className="flex-1" />
             {stateControl}
+            <IssueAddToBoardButton environmentId={environmentId} detail={detail} />
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}
               environmentId={environmentId}

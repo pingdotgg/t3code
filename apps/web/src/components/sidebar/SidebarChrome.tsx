@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  KanbanIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -15,6 +21,8 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { useQuietThreadShell } from "../../state/entities";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -236,6 +244,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const routeTarget = useThreadRouteTarget();
+  const routeThread = useQuietThreadShell(
+    routeTarget?.kind === "server" ? routeTarget.threadRef : null,
+  );
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -252,6 +264,15 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
+  };
+  const handleBoardClick = () => {
+    closeMobileSidebar();
+    void navigate({
+      to: "/board",
+      search: routeThread
+        ? { environmentId: routeThread.environmentId, projectId: routeThread.projectId }
+        : {},
+    });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -300,6 +321,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
+            />
+          ) : null}
+          {issuesSupported ? (
+            <SidebarUtilityItem
+              icon={<KanbanIcon />}
+              label={gt`Board`}
+              onClick={handleBoardClick}
             />
           ) : null}
           {!hiddenEntries.includes("usage") ? (
