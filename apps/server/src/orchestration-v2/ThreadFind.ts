@@ -116,6 +116,7 @@ function parseText(key: TextKey): readonly string[] {
       ) ?? []);
 }
 
+// Mirrors what the client timeline hides (compaction dividers, `turnItemIsWithdrawnReply`).
 function isHiddenTimelineItem(item: OrchestrationV2TurnItem): boolean {
   return (
     (item.type === "user_message" &&
