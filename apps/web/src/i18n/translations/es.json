@@ -7715,6 +7715,7 @@
   "875970433cb2726c": "Nombre de la pestaña del dispositivo",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Abrir en la vista principal",
+  "5ecf4ad2b003c0c6": "Mantener abierta",
   "c8f1a564df775b96": "Cambiar nombre",
   "59ae8adc37d6edc8": "Duplicar",
   "0d1065ad89bd06ba": "Cerrar las pestañas seleccionadas",
@@ -13080,7 +13081,7 @@
   "df94c015517e1027": "Configurar un agente",
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
   "76b95046237ec3d3": ["No se pudieron comprobar los proyectos. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",

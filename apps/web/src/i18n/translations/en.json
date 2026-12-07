@@ -7576,6 +7576,7 @@
   "875970433cb2726c": "Device tab name",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Open in main view",
+  "5ecf4ad2b003c0c6": "Keep open",
   "c8f1a564df775b96": "Rename",
   "59ae8adc37d6edc8": "Duplicate",
   "0d1065ad89bd06ba": "Close selected tabs",
@@ -12872,12 +12873,12 @@
   "df94c015517e1027": "Set up an agent",
   "1f8486f9b5a75976": "Could not save usage access",
   "76b95046237ec3d3": ["Could not check projects. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
       {
-        "one": ["Import ", ["count"], " project and their threads"],
+        "one": ["Import ", ["count"], " project and its threads"],
         "other": ["Import ", ["count"], " projects and their threads"]
       }
     ]

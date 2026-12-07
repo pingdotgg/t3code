@@ -8483,6 +8483,7 @@
   "875970433cb2726c": "Nazwa karty urządzenia",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Otwórz w widoku głównym",
+  "5ecf4ad2b003c0c6": "Pozostaw otwartą",
   "c8f1a564df775b96": "Zmień nazwę",
   "59ae8adc37d6edc8": "Duplikuj",
   "0d1065ad89bd06ba": "Zamknij wybrane karty",
@@ -14172,7 +14173,7 @@
   "df94c015517e1027": "Skonfiguruj agenta",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "76b95046237ec3d3": ["Nie udało się sprawdzić projektów. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
