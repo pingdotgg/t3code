@@ -718,6 +718,7 @@ export default function PdfViewer(props: {
           role="region"
           aria-label={props.title}
           tabIndex={0}
+          aria-keyshortcuts="Space Shift+Space"
           data-workspace-focus-default
           className={cn(
             "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",
