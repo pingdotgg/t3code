@@ -164,6 +164,7 @@ export const makeMemory = (options?: {
         mcpUpdateModelContext: () => Effect.fail(new Environments.RpcUnavailableError()),
         mcpSignInStart: () => Effect.fail(new Environments.RpcUnavailableError()),
         mcpSignInComplete: () => Effect.fail(new Environments.RpcUnavailableError()),
+        mcpSignedInAt: () => Stream.make(null),
         searchThread: () =>
           options?.search
             ? Effect.succeed(options.search)

@@ -5,6 +5,7 @@ import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 
 import { PersistStoredValue } from "../lib/storage.ts";
+import { RememberClosedViews } from "./panel/closedViews.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { AppRoute } from "../routes.ts";
 import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
@@ -219,6 +220,8 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ConnectedLinkedThread({ id, stayed: true }))
     .resolve(PersistStoredValue, Component.noop)
+    // The closed tab is remembered for Reopen Closed Tab, as apps/web's.
+    .resolve(RememberClosedViews, Component.noop)
     .expectNone();
   assert.deepStrictEqual(
     behind.current.model.surfaces.map((surface) => surface.kind),

@@ -1,4 +1,9 @@
 import { trimMessageText } from "@t3tools/shared/model";
+import {
+  mediaFileReference,
+  mediaReferenceFileName,
+} from "@t3tools/client-runtime/media-reference";
+import { videoMimeType } from "@t3tools/shared/video";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
@@ -18,8 +23,11 @@ import {
   ScheduledTaskId,
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItemStatus,
+  type ToolActivityIcon,
+  type ToolActivityNativeAppReference,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
+import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
   resolveSubagentMetadata,
   subagentCardDetail,
@@ -61,6 +69,7 @@ import {
   CircleDashed,
   CircleStop,
   CircleX,
+  Code2,
   Download,
   Eye,
   GitFork,
@@ -187,6 +196,7 @@ import {
   workEntryThreadRead,
   workGroupSummary,
   type WorkEntry,
+  type WorkIconName,
 } from "../../domain/thread/timeline.ts";
 import { FileReadResult } from "./FileReadResult.ts";
 import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
@@ -194,6 +204,7 @@ import { AgentElapsed } from "./AgentElapsed.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
+import { GetNativeAppIconUrl } from "../../queries/GetNativeAppIconUrl.ts";
 import { LiveThreadTitle } from "../../queries/LiveThreadTitle.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import {
@@ -212,9 +223,15 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { copyWithContext } from "../../services/SidebarApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
+import { LiveMcpServerIcons } from "../../queries/LiveMcpServerIcons.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
 import type { MarkdownContextChip } from "../../lib/markdown/contextChips.ts";
 import { ReadAloudButton, ReadAloudRoot, readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
+import {
+  escapeAsterisksOutsideMath,
+  MountThoughtPreview,
+  thoughtPreviewSource,
+} from "../../lib/markdown/thoughtPreview.ts";
 
 // Opened only from a plan card's menu; it loads on first use.
 const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
@@ -259,6 +276,41 @@ export const TimelineRowProps = Schema.Struct({
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
+
+/**
+ * apps/web's buildAttachmentVideoAsset: a sent video's asset, which its media actions mint afresh.
+ * The guest page has no environment to mint it from.
+ */
+const videoAssetOf = (
+  props: Pick<TimelineRowProps, "environmentId" | "guestShareId" | "row">,
+  attachmentId: string,
+  name: string,
+) => {
+  if (props.environmentId === undefined || props.guestShareId !== null) return {};
+  const file =
+    props.row._tag === "UserMessage"
+      ? props.row.attachments.find((entry) => entry.attachmentId === attachmentId)
+      : undefined;
+  const mimeType =
+    file === undefined
+      ? undefined
+      : (videoMimeType({ name: file.name, mimeType: file.mimeType }) ?? file.mimeType);
+  return {
+    videoAsset: {
+      environmentId: props.environmentId,
+      resource: {
+        _tag: "attachment" as const,
+        attachmentId,
+        fileName: name,
+        ...(mimeType ? { mimeType } : {}),
+      },
+    },
+  };
+};
+
+/** apps/web's timeline media: what the lightbox's Add to chat attaches to, for an owner who acts. */
+const attachToOf = (props: Pick<TimelineRowProps, "threadId" | "readOnly" | "guestShareId">) =>
+  !props.readOnly && props.guestShareId === null ? { attachTo: props.threadId } : {};
 
 const ApprovalDecision = ProviderApprovalDecision;
 
@@ -314,6 +366,8 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   ClosedChipPopover: {},
   ChangedAppFullscreen: { fullscreen: Schema.Boolean },
   PressedViewedImage: LightboxGallery.fields,
+  LoadedToolIcon: { src: Schema.String },
+  FailedToolIcon: { src: Schema.String },
 });
 type TimelineRowMessage = typeof TimelineRowMessage.Type;
 
@@ -447,10 +501,16 @@ type Model = typeof TimelineRowModel.Type & {
   readonly viewedImageUrls: Readonly<Record<string, string | null>>;
   /** A subagent row's provider branding, by member id, from its machine's providers. */
   readonly subagentBrands: Readonly<Record<string, SubagentBrand>>;
+  /** The environment's MCP server icons by lowercased name, for tools whose provider sent none. */
+  readonly mcpIcons: Readonly<Record<string, string>>;
+  /** Minted URLs of the app icons the row's tools drove, by `nativeAppKey`; null when unavailable. */
+  readonly nativeAppIconUrls: Readonly<Record<string, string | null>>;
 };
 
 const TimelineRowModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** Tool icons whose image loaded or failed, by src: a loading one shows its glyph. */
+  toolIconLoads: Schema.Record(Schema.String, Schema.Literals(["loaded", "failed"])),
   copiedId: Schema.NullOr(Schema.String),
   confirmingRewind: Schema.Boolean,
   planMenuOpen: Schema.Boolean,
@@ -522,7 +582,13 @@ function markdown(
   source: string,
   row: Pick<
     TimelineRowProps,
-    "theme" | "cwd" | "threadId" | "readOnly" | "guestShareId" | "canOpenInBrowser"
+    | "theme"
+    | "cwd"
+    | "threadId"
+    | "readOnly"
+    | "guestShareId"
+    | "canOpenInBrowser"
+    | "environmentId"
   >,
   options: {
     readonly className?: string;
@@ -530,6 +596,8 @@ function markdown(
     readonly userMessage?: boolean;
     readonly contextChips?: ReadonlyArray<MarkdownContextChip>;
     readonly insights?: boolean;
+    /** apps/web passes a plan card no skills, and a workflow script no thread. */
+    readonly mentionKinds?: "models" | "none";
   } = {},
 ) {
   // Guests and read-only viewers get the copy items only; nothing reaches the host.
@@ -544,16 +612,25 @@ function markdown(
       findText: options.findText ?? false,
       actions,
       ...(actions ? { threadId: row.threadId } : {}),
+      ...(actions && row.environmentId !== undefined ? { environmentId: row.environmentId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
       ...(options.insights === true ? { insights: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
         ? { contextChips: options.contextChips }
         : {}),
+      ...(options.mentionKinds ? { mentionKinds: options.mentionKinds } : {}),
     },
     onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
   });
 }
+
+/**
+ * apps/web's collapsed thought: its Markdown as one inline line, formulas drawn; `text` shows
+ * until the mount draws it.
+ */
+const thoughtPreview = (h: H, markdown: string, fallback: string, text: string) =>
+  h.span.onMount(MountThoughtPreview({ markdown, fallback })).children(text);
 
 /** The text a selection can cite, as apps/web's AssistantCitationSource marks it. */
 const citationSource = (h: H, messageId: string, content: ReturnType<typeof markdown>) =>
@@ -633,6 +710,7 @@ function annotationPopover(
   chip: ContextChip,
   anchorId: string,
   guestShareId: GuestShareId | null,
+  attach: ReturnType<typeof attachToOf>,
 ) {
   return Popover.Root<TimelineRowMessage, Component.Requirements<typeof AttachmentImage>>(h, {
     key: `annotation:${anchorId}`,
@@ -666,7 +744,12 @@ function annotationPopover(
                           .children(
                             AttachmentImage(h, {
                               key: chip.screenshot.attachmentId,
-                              props: { ...chip.screenshot, guestShareId, fit: "contain" },
+                              props: {
+                                ...chip.screenshot,
+                                guestShareId,
+                                fit: "contain",
+                                ...attach,
+                              },
                             }),
                           ),
                     h.div
@@ -1096,6 +1179,7 @@ function renderUserMessage(
                         : "cover",
                   gallery: images,
                   sentIn,
+                  ...attachToOf(props),
                 },
                 onEmit: (event) =>
                   TimelineRowMessage.ResolvedImageUrl({
@@ -1115,7 +1199,13 @@ function renderUserMessage(
             .children(
               AttachmentImage(h, {
                 key: file.attachmentId,
-                props: { ...file, guestShareId: props.guestShareId, media: "video", fit: "cover" },
+                props: {
+                  ...file,
+                  guestShareId: props.guestShareId,
+                  media: "video",
+                  fit: "cover",
+                  ...attachToOf(props),
+                },
               }),
             ),
         ),
@@ -1499,7 +1589,14 @@ function renderUserMessage(
         ),
       popoverChip?.kind === "preview-annotation" &&
         model.chipPopover !== null &&
-        annotationPopover(h, m, popoverChip, model.chipPopover.anchorId, props.guestShareId),
+        annotationPopover(
+          h,
+          m,
+          popoverChip,
+          model.chipPopover.anchorId,
+          props.guestShareId,
+          attachToOf(props),
+        ),
       popoverChip !== undefined &&
         popoverReview !== null &&
         model.chipPopover !== null &&
@@ -1637,12 +1734,198 @@ function renderAssistantMessage(
 const readAloudThreadKey = (props: Pick<TimelineRowProps, "environmentId" | "threadId">) =>
   `${props.environmentId ?? ""}:${props.threadId}`;
 
-function entryIcon(h: H, entry: WorkEntry) {
+// apps/web loadedToolActivityIconSrcs: icons this page has loaded, so a row the timeline mounts
+// again shows its icon at once rather than its glyph until the image loads.
+const loadedToolIconSrcs = new Set<string>();
+
+export const RememberToolIcon = Command.make(
+  "t3/thread/RememberToolIcon",
+  { args: { src: Schema.String, loaded: Schema.Boolean } },
+  ({ src, loaded }) =>
+    Effect.sync(() => {
+      if (loaded) loadedToolIconSrcs.add(src);
+      else loadedToolIconSrcs.delete(src);
+      return Component.noop;
+    }),
+);
+
+type IconModel = Pick<Model, "mcpIcons" | "nativeAppIconUrls" | "toolIconLoads">;
+
+const nativeAppKey = (app: ToolActivityNativeAppReference) => JSON.stringify(app);
+
+/** A row's tool icon: the one its provider sent, else T3's for its MCP server (apps/web's chain). */
+interface RowToolIcon {
+  readonly icon: ToolActivityIcon | undefined;
+  readonly mcpServer: string | undefined;
+}
+
+/** apps/web toolIconAcceptsTint's inverse: the row draws an icon, not a tinted glyph. */
+const hasToolIcon = (icon: RowToolIcon, model: IconModel) =>
+  icon.icon !== undefined ||
+  (icon.mcpServer !== undefined && model.mcpIcons[icon.mcpServer] !== undefined);
+
+/** apps/web ToolActivityIconView: the image an icon shows in `theme`, or null for the glyph. */
+function toolIconSrc(icon: RowToolIcon, theme: "dark" | "light", model: IconModel) {
+  const value = icon.icon;
+  if (value === undefined) {
+    return icon.mcpServer === undefined ? null : (model.mcpIcons[icon.mcpServer] ?? null);
+  }
+  switch (value._tag) {
+    case "website":
+      return toolActivityFaviconUrl(value, theme, 32);
+    case "themed-logo":
+      return theme === "dark" ? (value.logoUrlDark ?? value.logoUrl) : value.logoUrl;
+    case "native-app":
+      return model.nativeAppIconUrls[nativeAppKey(value.app)] ?? null;
+  }
+}
+
+/**
+ * apps/web ToolActivityImageIcon: the glyph until the image loads, which a hidden copy watches
+ * for, then the image; the glyph again if it fails. `muted` dims it as apps/web's does.
+ */
+function toolIconView(
+  h: H,
+  icon: RowToolIcon,
+  props: Pick<TimelineRowProps, "theme">,
+  model: IconModel,
+  glyph: () => ReturnType<typeof glyphIcon>,
+  muted: boolean,
+) {
+  const src = toolIconSrc(icon, props.theme, model);
+  if (src === null) return glyph();
+  const state = model.toolIconLoads[src] ?? (loadedToolIconSrcs.has(src) ? "loaded" : "loading");
+  if (state === "failed") return glyph();
+  const size = icon.icon?._tag === "native-app" ? "size-5" : "size-4";
+  if (state === "loaded") {
+    return h.span
+      .key(`tool-icon:${src}`)
+      .class(
+        "inline-block shrink-0 overflow-hidden rounded-xs bg-background",
+        size,
+        muted ? "dark:opacity-70" : "",
+      )
+      .children(
+        h.img
+          .attr("src", src)
+          .attr("alt", "")
+          .attr("aria-hidden", "true")
+          .attr("decoding", "async")
+          .attr("referrerpolicy", "no-referrer")
+          .class("block size-full object-contain", muted ? "light:brightness-70" : "")
+          .on("error", TimelineRowMessage.FailedToolIcon({ src })),
+      );
+  }
+  return h.span
+    .class("contents")
+    .children(
+      glyph(),
+      h.img
+        .key(`tool-icon-probe:${src}`)
+        .attr("src", src)
+        .attr("alt", "")
+        .attr("aria-hidden", "true")
+        .attr("decoding", "async")
+        .attr("referrerpolicy", "no-referrer")
+        .class("hidden")
+        .on("load", TimelineRowMessage.LoadedToolIcon({ src }))
+        .on("error", TimelineRowMessage.FailedToolIcon({ src })),
+    );
+}
+
+const entryToolIcon = (entry: WorkEntry): RowToolIcon => ({
+  icon: entry.toolIcon,
+  mcpServer: entry.mcpServer,
+});
+
+/** apps/web WorkEntryLogRow's icon: a destructive row keeps its glyph. */
+function entryIcon(
+  h: H,
+  entry: WorkEntry,
+  props: Pick<TimelineRowProps, "theme">,
+  model: IconModel,
+  options: { readonly muted: boolean; readonly own: boolean } = { muted: true, own: true },
+) {
+  if (options.own && entry.destructive === true) return namedGlyph(h, "circle-alert");
+  return toolIconView(
+    h,
+    entryToolIcon(entry),
+    props,
+    model,
+    () => glyphIcon(h, entry),
+    options.muted,
+  );
+}
+
+/** apps/web WorkEntryIcon: the glyph a client-runtime WorkEntryIconName names. */
+function namedGlyph(h: H, name: WorkIconName) {
+  switch (name) {
+    case "pull-request":
+      return LucideIcon(h, GitPullRequest, { size: 16 });
+    case "bot":
+      return ThreadIcons.bot(h, 16);
+    case "brain":
+      return ThreadIcons.brain(h, 16);
+    case "browser":
+    case "computer":
+      return browserAppIcon(h);
+    case "code":
+      return LucideIcon(h, Code2, { size: 16 });
+    case "device":
+      return LucideIcon(h, Smartphone, { size: 16 });
+    case "t3-code":
+      return Icons.wordmark(h, 10);
+    case "check":
+      return LucideIcon(h, Check, { size: 16 });
+    case "list-todo":
+      return ThreadIcons.listTodo(h, 16);
+    case "circle-alert":
+      return LucideIcon(h, CircleAlert, { size: 16 });
+    case "eye":
+      return ThreadIcons.eye(h, 16);
+    case "globe":
+      return ThreadIcons.globe(h, 16);
+    case "hammer":
+      return LucideIcon(h, Hammer, { size: 16 });
+    case "search":
+      return Icons.search(h, 16);
+    case "message-circle":
+      return LucideIcon(h, MessageCircle, { size: 16 });
+    case "square-pen":
+      return Icons.squarePen(h, 16);
+    case "terminal":
+      return Icons.terminal(h, 16);
+    case "wrench":
+      return ThreadIcons.wrench(h, 16);
+    case "x":
+      return LucideIcon(h, X, { size: 16 });
+    case "zap":
+      return LucideIcon(h, Zap, { size: 16 });
+  }
+}
+
+/** apps/web workToneIcon's colour, for a row that isn't a tool call's. */
+function toneIconClass(tone: WorkEntry["tone"]) {
+  switch (tone) {
+    case "thinking":
+      return "text-icon-muted";
+    case "info":
+      return "text-muted-foreground";
+    case "error":
+      return "text-foreground/92";
+    default:
+      return "text-icon-muted";
+  }
+}
+
+function glyphIcon(h: H, entry: WorkEntry) {
+  if (entry.icon !== undefined) return namedGlyph(h, entry.icon);
   if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
   if (entry.itemType === "user_input_request" || entry.itemType === "approval_request") {
     return LucideIcon(h, MessageCircle, { size: 16 });
   }
   if (entry.itemType === "todo_list") return ThreadIcons.listTodo(h, 16);
+  if (entry.surface !== undefined) return browserAppIcon(h);
   switch (entry.action) {
     case "command":
       return Icons.terminal(h, 16);
@@ -1715,14 +1998,36 @@ const WORK_ROW =
   "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 const WORK_ROW_TIGHT = WORK_ROW.replace("py-0.5", "py-0");
 const WORK_LINE = "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed";
-const workIcon = (h: H, icon: ReturnType<typeof entryIcon>, failed = false) =>
+const workIcon = (
+  h: H,
+  icon: ReturnType<typeof entryIcon>,
+  failed: boolean | "destructive" = false,
+  tone: WorkEntry["tone"] = "tool",
+) =>
   h.span
     .class(
       "flex size-6 shrink-0 items-center justify-center",
-      // apps/web failedToolIconClassName.
-      failed ? "text-tool-error-icon/40" : "text-icon-muted",
+      // apps/web's iconWrapperClass: a destructive row in red, a failed one in
+      // failedToolIconClassName, else its tone's colour.
+      failed === "destructive"
+        ? "text-destructive"
+        : failed
+          ? "text-tool-error-icon/40"
+          : toneIconClass(tone),
     )
     .children(icon);
+
+// apps/web BrowserAppIcon, the glyph of a tool that drives a browser or the computer.
+const BROWSER_APP_ICON: LucideIconNode = [
+  [
+    "path",
+    { d: "M8.5 19H7.2C4.4 19 3 17.5 3 14.6V7.4C3 4.5 4.5 3 7.4 3h8.2C18.5 3 20 4.5 20 7.4v2.4" },
+  ],
+  ["circle", { cx: "7.4", cy: "7.2", r: "0.75", fill: "currentColor", stroke: "none" }],
+  ["path", { d: "M11.2 7.2h4.3" }],
+  ["path", { d: "m12.4 11.4 7.5 2.6-3.4 1.6-1.5 3.6z", fill: "currentColor", stroke: "none" }],
+];
+const browserAppIcon = (h: H) => LucideIcon(h, BROWSER_APP_ICON, { size: 16, strokeWidth: 1.9 });
 
 /** apps/web TimelineRowTimestamp: shows while its row is hovered or focused, unless `always`. */
 function rowTimestamp(
@@ -1951,13 +2256,36 @@ function renderEntry(
   const state = toggle(model, `entry:${entry.id}`, false);
   const open = state.open;
   const read = threadReadOf(entry, props, model, false);
-  const name = read === null ? workEntryLabel(entry, m, props.cwd) : threadReadText(m, read);
+  // apps/web: a thought reads as the start of its text while shut, as Thought once open.
+  const thoughtHeading = isThreadActiveStatus(entry.status)
+    ? m(msg("Thinking"))
+    : m(msg("Thought"));
+  const name =
+    entry.itemType === "reasoning"
+      ? open
+        ? thoughtHeading
+        : liveThoughtPreview(entry) || thoughtHeading
+      : read === null
+        ? workEntryLabel(entry, m, props.cwd)
+        : threadReadText(m, read);
   const label = h.span
-    .class("min-w-0 flex-1 truncate text-left text-secondary-label")
+    .class(
+      "min-w-0 flex-1 truncate text-left",
+      // apps/web's headingClass.
+      entry.destructive === true
+        ? "font-medium text-destructive"
+        : entry.toolLike === false
+          ? "text-foreground/80"
+          : "text-secondary-label",
+    )
     .attr("title", name)
     .children(
-      // A row that opens on press cannot hold another control, so its title stays text.
-      read !== null && !hasDetail ? threadReadLabel(h, m, read, props) : name,
+      entry.itemType === "reasoning" && !open
+        ? thoughtPreview(h, thoughtPreviewSource(entry.output), thoughtHeading, name)
+        : // A row that opens on press cannot hold another control, so its title stays text.
+          read !== null && !hasDetail
+          ? threadReadLabel(h, m, read, props)
+          : name,
     );
   const additions =
     entry.itemType === "file_change" &&
@@ -1971,13 +2299,20 @@ function renderEntry(
   // apps/web: an answered question reads "question  answer", the answer in full colour.
   const answer =
     entry.answer.length > 0 &&
-    h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
+    h.span
+      // apps/web: the answer reads in full colour while the row is shut.
+      .class("min-w-0 truncate", open ? "text-muted-foreground" : "text-foreground")
+      .children(entry.answer);
   const content = [
     entry.failed
-      ? workIcon(h, entryIcon(h, entry), true)
+      ? workIcon(
+          h,
+          entryIcon(h, entry, props, model),
+          entry.destructive === true ? "destructive" : true,
+        )
           .attr("role", "img")
           .attr("aria-label", m(msg("Tool call failed")))
-      : workIcon(h, entryIcon(h, entry)),
+      : workIcon(h, entryIcon(h, entry, props, model), false, entry.tone),
     answer ? label.class("flex-none max-w-[60%]") : label,
     answer,
     additions,
@@ -2001,8 +2336,10 @@ function renderEntry(
           "shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )
         .children(m(msg("Open chat"))),
-    // apps/web: a failed tool call ends in a faint X.
+    // apps/web: a failed tool call whose icon can't take the failure's tint ends in a faint X.
     entry.failed &&
+      entry.destructive !== true &&
+      hasToolIcon(entryToolIcon(entry), model) &&
       h.span
         .attr("aria-hidden", "true")
         .class("flex shrink-0 text-tool-error-icon/40")
@@ -2124,9 +2461,30 @@ function viewedImageStrip(
 ) {
   const images = viewedImageAssets(row, props);
   if (images.length === 0) return null;
+  const environmentId = props.environmentId;
   const shown = images.flatMap(({ path, asset }) => {
     const url = model.viewedImageUrls[path];
-    return typeof url === "string" ? [{ src: `${url}${asset.srcFragment}`, name: asset.alt }] : [];
+    if (typeof url !== "string" || environmentId === undefined) return [];
+    const { resource } = asset;
+    // apps/web assetMediaActionsSource: the file's own name, from its path.
+    const filePath =
+      resource._tag === "media-file"
+        ? resource.path
+        : resource._tag === "workspace-file" && props.cwd
+          ? `${props.cwd.replace(/[\\/]+$/, "")}/${resource.path}`
+          : undefined;
+    const fileName =
+      filePath === undefined
+        ? undefined
+        : mediaReferenceFileName(mediaFileReference(filePath, props.cwd || undefined));
+    return [
+      {
+        src: `${url}${asset.srcFragment}`,
+        name: asset.alt,
+        asset: { environmentId, resource },
+        ...(fileName === undefined ? {} : { fileName }),
+      },
+    ];
   });
   return h.div
     .attr("data-image-gallery", "")
@@ -2194,6 +2552,7 @@ function renderWorkGroupBody(
   }
   const state = toggle(model, "group", false);
   const open = state.open;
+  const headerIcon = { icon: row.toolIcon, mcpServer: row.mcpServer };
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")
@@ -2210,15 +2569,29 @@ function renderWorkGroupBody(
         )
         .class(WORK_ROW, "cursor-pointer")
         .children(
-          h.span
-            .class(WORK_LINE)
-            .children(
-              workIcon(h, groupIcon(h, row.kind)),
-              h.span
-                .class("min-w-0 flex-1 truncate text-secondary-label")
-                .children(workGroupSummary(row, m)),
-              first !== undefined && rowTimestamp(h, m, first.createdAt, props, locale),
+          h.span.class(WORK_LINE).children(
+            workIcon(
+              h,
+              toolIconView(
+                h,
+                headerIcon,
+                props,
+                model,
+                // apps/web: the group's surface, else its summary kind, names the glyph.
+                () =>
+                  row.surface !== undefined
+                    ? browserAppIcon(h)
+                    : row.icon !== undefined
+                      ? namedGlyph(h, row.icon)
+                      : groupIcon(h, row.kind),
+                true,
+              ),
             ),
+            h.span
+              .class("min-w-0 flex-1 truncate text-secondary-label")
+              .children(workGroupSummary(row, m)),
+            first !== undefined && rowTimestamp(h, m, first.createdAt, props, locale),
+          ),
         ),
       open &&
         h.div
@@ -2237,33 +2610,44 @@ function liveActivityRow(
   options: {
     readonly icon: () => ReturnType<typeof entryIcon>;
     readonly label: string;
+    /** Drawn in place of `label`, such as a thought's inline Markdown preview. */
+    readonly labelContent?: () => ReturnType<typeof thoughtPreview>;
     readonly active: boolean;
     readonly shimmer: boolean;
+    /** apps/web LiveActivityContent's `failed`: the icon takes the failure's tint. */
+    readonly failed?: boolean;
+    /** A failed step whose icon can't take the tint ends in a faint X instead. */
+    readonly failureMark?: boolean;
   },
 ) {
   // apps/web LiveActivityContent draws a WorkLogRow, padded as a row on its own.
   const line = (highlighted: boolean) =>
-    h.span
-      .class("block", WORK_ROW)
-      .children(
+    h.span.class("block", WORK_ROW).children(
+      h.span.class(WORK_LINE).children(
         h.span
-          .class(WORK_LINE)
-          .children(
-            h.span
-              .class(
-                "flex size-6 shrink-0 items-center justify-center",
-                highlighted ? "text-foreground" : "text-icon-muted",
-              )
-              .children(options.icon()),
-            h.span
-              .class(
-                "block min-w-0 truncate",
-                highlighted ? "text-foreground" : "text-secondary-label",
-                options.active && !options.shimmer ? "live-tool-shine" : "",
-              )
-              .children(options.label),
-          ),
-      );
+          .class(
+            "flex size-6 shrink-0 items-center justify-center",
+            options.failed === true
+              ? "text-tool-error-icon/40"
+              : highlighted
+                ? "text-foreground"
+                : "text-icon-muted",
+          )
+          .children(options.icon()),
+        h.span
+          .class(
+            "block min-w-0 truncate",
+            highlighted ? "text-foreground" : "text-secondary-label",
+            options.active && !options.shimmer ? "live-tool-shine" : "",
+          )
+          .children(options.labelContent?.() ?? options.label),
+        options.failureMark === true &&
+          h.span
+            .attr("aria-hidden", "true")
+            .class("flex shrink-0 text-tool-error-icon/40")
+            .children(LucideIcon(h, X, { size: 12 })),
+      ),
+    );
   // Block, as apps/web's div: an inline box ignores overflow, so the moving shimmer band would
   // spill past the lane and scroll the timeline sideways.
   const holder =
@@ -2322,6 +2706,17 @@ function renderLiveWorkGroup(
   const thoughtIsStatus = thoughtLine !== "" && latest === thought;
   const thinking = active ? m(msg("Thinking")) : m(msg("Thought"));
   const read = latest.itemType === "reasoning" ? null : threadReadOf(latest, props, model, active);
+  // apps/web: a latest thought reads as its inline Markdown preview.
+  const thoughtLabel =
+    !thoughtIsStatus && latest.itemType === "reasoning"
+      ? () =>
+          thoughtPreview(
+            h,
+            thoughtPreviewSource(latest.output),
+            thinking,
+            liveThoughtPreview(latest) || thinking,
+          )
+      : undefined;
   const label = thoughtIsStatus
     ? thinking
     : latest.itemType === "reasoning"
@@ -2355,13 +2750,26 @@ function renderLiveWorkGroup(
               .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed")
               .children(
                 workIcon(h, ThreadIcons.brain(h, 16)),
-                h.span.class("line-clamp-4 min-w-0 text-secondary-label").children(thoughtLine),
+                h.span
+                  .class("line-clamp-4 min-w-0 text-secondary-label")
+                  .children(
+                    thoughtPreview(
+                      h,
+                      escapeAsterisksOutsideMath(thoughtLine),
+                      m(msg("Thought")),
+                      thoughtLine,
+                    ),
+                  ),
               ),
           liveActivityRow(h, {
-            icon: () => entryIcon(h, latest),
+            // apps/web LiveWorkEntryTimelineRow: the step's own icon, even a destructive one's.
+            icon: () => entryIcon(h, latest, props, model, { muted: true, own: false }),
             label,
+            ...(thoughtLabel ? { labelContent: thoughtLabel } : {}),
             active,
             shimmer: false,
+            failed: latest.failed,
+            failureMark: latest.failed && hasToolIcon(entryToolIcon(latest), model),
           }),
         ),
       state.open &&
@@ -2405,7 +2813,8 @@ function renderPlan(
     { value: "download", label: m(msg("Download as markdown")) },
     { value: "save", label: m(msg("Save to workspace")), disabled: !canSave || model.savingPlan },
   ];
-  const body = (source: string) => markdown(h, source, props, { findText: true });
+  const body = (source: string) =>
+    markdown(h, source, props, { findText: true, mentionKinds: "models" });
   return Card.Root(h, { radius: "large" })
     .attr("data-timeline-row", "plan")
     .attr("data-timeline-row-id", row.id)
@@ -3208,7 +3617,12 @@ function renderWorkflowOpening(
               )
               .children(
                 // apps/web renders the script with no cwd: it names no files of the thread's.
-                markdown(h, workflowScriptMarkdown(opening.script), { ...props, cwd: "" }),
+                markdown(
+                  h,
+                  workflowScriptMarkdown(opening.script),
+                  { ...props, cwd: "" },
+                  { mentionKinds: "none" },
+                ),
               ),
           ),
         canFold &&
@@ -3356,26 +3770,44 @@ function renderNotice(
   row: Extract<ThreadRow, { _tag: "Notice" }>,
   props: TimelineRowProps,
 ) {
+  // apps/web McpSignInCard: the sign-in that finishes a server an agent added for the user.
+  if (row.mcpSignIn?.requested === true) {
+    return h.div.attr("data-timeline-row", "notice").children(
+      McpSignIn(h, {
+        key: `mcp-sign-in:${row.id}`,
+        props: {
+          ...row.mcpSignIn,
+          environmentId: props.environmentId,
+          readOnly: props.readOnly,
+        },
+      }),
+    );
+  }
   // apps/web SimpleWorkEntryRow for a system notice, with McpSignInAction when it asks for one.
   if (row.inline && row.tone !== "info") {
     return h.div
       .attr("data-timeline-row", "notice")
       .class(WORK_ROW)
       .children(
-        h.span
-          .class(WORK_LINE)
-          .children(
-            h.span
-              .class("flex size-6 shrink-0 items-center justify-center text-warning")
-              .children(LucideIcon(h, CircleAlert, { size: 14 })),
-            h.span
-              .class("min-w-0 flex-1 truncate text-warning")
-              .attr("title", m(row.message))
-              .children(m(row.message)),
-            row.mcpSignIn !== null &&
-              !props.readOnly &&
-              McpSignIn(h, { key: `mcp-sign-in:${row.id}`, props: row.mcpSignIn }),
-          ),
+        h.span.class(WORK_LINE).children(
+          h.span
+            .class("flex size-6 shrink-0 items-center justify-center text-warning")
+            .children(LucideIcon(h, CircleAlert, { size: 14 })),
+          h.span
+            .class("min-w-0 flex-1 truncate text-warning")
+            .attr("title", m(row.message))
+            .children(m(row.message)),
+          row.mcpSignIn !== null &&
+            !props.readOnly &&
+            McpSignIn(h, {
+              key: `mcp-sign-in:${row.id}`,
+              props: {
+                ...row.mcpSignIn,
+                environmentId: props.environmentId,
+                readOnly: props.readOnly,
+              },
+            }),
+        ),
       );
   }
   if (row.tone === "info" && row.detail.length === 0) {
@@ -4083,6 +4515,26 @@ export const TimelineRow = Html.component({
       restore: false,
     },
     // apps/web useScheduledTaskTitle: only an automation's message reads its task's title.
+    // apps/web McpServerIconsProvider: one read per environment, only for rows that need it.
+    mcpIcons: {
+      query: LiveMcpServerIcons,
+      args: ({ props }) =>
+        props.environmentId !== undefined && namesMcpServer(props.row)
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+    // apps/web NativeAppToolActivityIcon: an app's icon, minted by the thread's environment.
+    nativeAppIcons: {
+      queryMany: GetNativeAppIconUrl,
+      args: ({ props }) => {
+        const environmentId = props.environmentId;
+        return environmentId === undefined
+          ? []
+          : nativeAppsOf(props.row).map((app) => ({ environmentId, app }));
+      },
+      restore: false,
+    },
     taskTitles: {
       query: LiveScheduledTaskTitles,
       args: ({ props }) =>
@@ -4099,6 +4551,7 @@ export const TimelineRow = Html.component({
   .make({
     init: () => ({
       expanded: {},
+      toolIconLoads: {},
       copiedId: null,
       confirmingRewind: false,
       planMenuOpen: false,
@@ -4161,6 +4614,7 @@ export const TimelineRow = Html.component({
                       images: row.images,
                       index,
                       guestShareId: $.props.guestShareId,
+                      ...attachToOf($.props),
                     }),
                   );
             }
@@ -4175,24 +4629,38 @@ export const TimelineRow = Html.component({
                     index: 0,
                     kind: "video",
                     guestShareId: $.props.guestShareId,
+                    ...attachToOf($.props),
+                    ...videoAssetOf($.props, attachmentId, file.name),
                   }),
                 )
-              : $.run(
-                  OpenAttachment.make({
-                    attachmentId,
-                    name: file.name,
-                    download: false,
-                    guestShareId: $.props.guestShareId,
-                  }).pipe(
-                    Command.map((opened) =>
-                      TimelineRowMessage.SettledAttachment({
+              : // apps/web's onFileOpen: a sent file previews in the right panel; the guest page has none.
+                $.props.guestShareId === null
+                ? $.emit(
+                    TimelineRowEvents.RequestedOpenAttachment({
+                      attachment: {
+                        attachmentId,
                         name: file.name,
-                        download: false,
-                        opened,
-                      }),
+                        mimeType: file.mimeType,
+                        sizeBytes: file.sizeBytes,
+                      },
+                    }),
+                  )
+                : $.run(
+                    OpenAttachment.make({
+                      attachmentId,
+                      name: file.name,
+                      download: false,
+                      guestShareId: $.props.guestShareId,
+                    }).pipe(
+                      Command.map((opened) =>
+                        TimelineRowMessage.SettledAttachment({
+                          name: file.name,
+                          download: false,
+                          opened,
+                        }),
+                      ),
                     ),
-                  ),
-                );
+                  );
           }
         }
       },
@@ -4210,7 +4678,16 @@ export const TimelineRow = Html.component({
                 fullscreen: event.fullscreen,
               }),
             ),
-      PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
+      PressedViewedImage: ($, gallery) =>
+        $.run(ShowLightbox.make({ ...gallery, ...attachToOf($.props) })),
+      LoadedToolIcon: ($, { src }) =>
+        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "loaded" as const }) }).run(
+          RememberToolIcon.make({ src, loaded: true }),
+        ),
+      FailedToolIcon: ($, { src }) =>
+        $.evolve({ toolIconLoads: (loads) => ({ ...loads, [src]: "failed" as const }) }).run(
+          RememberToolIcon.make({ src, loaded: false }),
+        ),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
       FailedReadAloud: ($, { id, error }) =>
@@ -4318,7 +4795,14 @@ export const TimelineRow = Html.component({
         const index = images.findIndex((image) => image.attachmentId === attachmentId);
         return index < 0
           ? $
-          : $.run(ExpandImages.make({ images, index, guestShareId: $.props.guestShareId }));
+          : $.run(
+              ExpandImages.make({
+                images,
+                index,
+                guestShareId: $.props.guestShareId,
+                ...attachToOf($.props),
+              }),
+            );
       },
       ResolvedImageUrl: ($, { attachmentId, url }) =>
         $.model.imageUrls[attachmentId] === url
@@ -4331,6 +4815,8 @@ export const TimelineRow = Html.component({
             index: 0,
             kind: "video",
             guestShareId: $.props.guestShareId,
+            ...attachToOf($.props),
+            ...videoAssetOf($.props, attachmentId, name),
           }),
         ),
       PressedAttachment: ($, { attachmentId, name, download }) => {
@@ -4457,6 +4943,8 @@ export const TimelineRow = Html.component({
           threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
           viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
           subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
+          mcpIcons: Option.getOrElse(AsyncResult.value(h.queries.mcpIcons), () => NO_MCP_ICONS),
+          nativeAppIconUrls: nativeAppIconUrlsOf(h.queries.nativeAppIcons),
         },
         h.reads.i18n.locale,
       ) ?? h.div,
@@ -4465,6 +4953,8 @@ export const TimelineRow = Html.component({
     Component.provide([
       GetEntryDetail.layer,
       LiveScheduledTaskTitles.layer,
+      LiveMcpServerIcons.layer,
+      GetNativeAppIconUrl.layer,
       GetTaskFolderProjectIsWorktree.layer,
       LiveThreadTitle.layer,
       LiveServerConfig.layer,
@@ -4485,6 +4975,39 @@ function subagentProviderEnvironments(props: TimelineRowProps): ReadonlyArray<En
     ...new Set(props.row.members.map((member) => member.remote?.environmentId ?? environmentId)),
   ];
 }
+
+const NO_MCP_ICONS: Readonly<Record<string, string>> = {};
+
+/** The distinct apps whose icons the row's tools show. */
+function nativeAppsOf(row: ThreadRow): ReadonlyArray<ToolActivityNativeAppReference> {
+  if (row._tag !== "WorkGroup") return [];
+  const apps = new Map<string, ToolActivityNativeAppReference>();
+  for (const icon of [row.toolIcon, ...row.entries.map((entry) => entry.toolIcon)]) {
+    if (icon?._tag === "native-app") apps.set(nativeAppKey(icon.app), icon.app);
+  }
+  return [...apps.values()];
+}
+
+function nativeAppIconUrlsOf(
+  results: ReadonlyArray<{
+    readonly args: { readonly app: ToolActivityNativeAppReference };
+    readonly result: AsyncResult.AsyncResult<string | null, unknown>;
+  }>,
+): Readonly<Record<string, string | null>> {
+  if (results.length === 0) return NO_NATIVE_APP_ICONS;
+  return Object.fromEntries(
+    results.map(({ args, result }) => [
+      nativeAppKey(args.app),
+      Option.getOrNull(AsyncResult.value(result)),
+    ]),
+  );
+}
+
+const NO_NATIVE_APP_ICONS: Readonly<Record<string, string | null>> = {};
+
+const namesMcpServer = (row: ThreadRow) =>
+  row._tag === "WorkGroup" &&
+  (row.mcpServer !== undefined || row.entries.some((entry) => entry.mcpServer !== undefined));
 
 function subagentBrandsOf(
   props: TimelineRowProps,

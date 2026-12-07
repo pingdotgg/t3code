@@ -5,6 +5,8 @@ import {
   ProjectId,
   ProjectSearchContentsError,
   type ProviderInstanceId,
+  type PullRequestRef,
+  type PullRequestSummary,
   SourceControlProviderKind,
   ScopedThreadRef,
   ThreadId,
@@ -124,10 +126,10 @@ export const ThreadMessageMatch = Schema.Struct({
   source: Schema.Literals(["user", "assistant"]),
   /** The message the snippet is from; older servers omit it. */
   messageId: Schema.optional(Schema.String),
-  /** How well the message matches, as the server rates it; older servers omit it. */
+  /** How well, how often and when the thread's messages match, which rank it; older servers omit them. */
   quality: Schema.optional(Schema.Number),
-  /** How many of the thread's newest messages match; older servers omit it. */
   hits: Schema.optional(Schema.Number),
+  messageCreatedAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
@@ -161,6 +163,7 @@ const SIDEBAR_FAILURES = {
   searchContents: "Content search failed",
   removeWorktree: "Remove worktree failed",
   refreshVcsStatus: "Refresh Git status failed",
+  pullRequestSummary: "Could not load the pull request",
 } as const;
 /* oxlint-enable t3code/no-untranslated-copy */
 
@@ -187,6 +190,7 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "searchContents",
       "removeWorktree",
       "refreshVcsStatus",
+      "pullRequestSummary",
     ]),
     cause: Schema.Defect(),
   },
@@ -311,10 +315,16 @@ export class SidebarApi extends Context.Service<
         /** The shell's older-settled cut; set, the server also ranks the threads below it. */
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        /** The client's name for this machine, which the server's older settled ranking matches. */
+        readonly environmentLabel?: string | undefined;
         /** Older settled titles only, as a thread link picker searches; no message matches. */
         readonly titlesOnly?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadSearchResults, SidebarError>;
+    /** A pull request's live summary from its host, as apps/web's linked pull request detail. */
+    readonly pullRequestSummary: (
+      ref: PullRequestRef,
+    ) => Effect.Effect<PullRequestSummary, SidebarError>;
     readonly copyText: (text: string) => Effect.Effect<void, ClipboardWriteError>;
     /**
      * Copies `text` with T3's context fragment beside it, so pasting into a composer makes a chip,
@@ -596,6 +606,7 @@ const make = Effect.gen(function* () {
       options?: {
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        readonly environmentLabel?: string | undefined;
         readonly titlesOnly?: boolean | undefined;
       },
     ) {
@@ -618,6 +629,9 @@ const make = Effect.gen(function* () {
               ...(options?.projectIds && options.projectIds.length > 0
                 ? { projectIds: options.projectIds }
                 : {}),
+              ...(options?.environmentLabel === undefined
+                ? {}
+                : { environmentLabel: options.environmentLabel }),
               ...(searchMessages ? {} : { titlesOnly: true }),
             }),
       }).pipe(
@@ -650,10 +664,19 @@ const make = Effect.gen(function* () {
           ...(match.messageId === undefined ? {} : { messageId: match.messageId }),
           ...(match.quality === undefined ? {} : { quality: match.quality }),
           ...(match.hits === undefined ? {} : { hits: match.hits }),
+          messageCreatedAt: match.messageCreatedAt,
         })),
         threads,
         ...unlisted,
       };
+    }),
+    pullRequestSummary: Effect.fn("SidebarApi.pullRequestSummary")(function* (ref: PullRequestRef) {
+      const client = yield* rpc.client;
+      return yield* client[WS_METHODS.pullRequestsSummary](ref).pipe(
+        Effect.mapError(
+          (cause) => new SidebarRequestError({ operation: "pullRequestSummary", cause }),
+        ),
+      );
     }),
     copyText: copyToClipboard,
     copyWithContext,

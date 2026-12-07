@@ -302,6 +302,32 @@ export function replaceComposerContextReferences(
   return result + text.slice(cursor);
 }
 
+/**
+ * `replaceComposerContextReferences`, with `caret` moved along: a caret after a reference moves by
+ * the change in its length, and one inside a replaced reference goes to the end of what replaced it,
+ * so text inserted at the caret never lands inside a reference.
+ */
+export function replaceComposerContextReferencesWithCaret(
+  text: string,
+  caret: number,
+  replace: (occurrence: ComposerContextReferenceOccurrence) => string,
+): { readonly text: string; readonly caret: number } {
+  let result = "";
+  let cursor = 0;
+  let mapped = Math.max(0, Math.min(caret, text.length));
+  let delta = 0;
+  for (const occurrence of collectComposerContextReferences(text)) {
+    const replacement = replace(occurrence);
+    result += text.slice(cursor, occurrence.start) + replacement;
+    cursor = occurrence.end;
+    const change = replacement.length - (occurrence.end - occurrence.start);
+    if (caret >= occurrence.end) mapped += change;
+    else if (caret > occurrence.start) mapped = occurrence.start + delta + replacement.length;
+    delta += change;
+  }
+  return { text: result + text.slice(cursor), caret: mapped };
+}
+
 const CONTEXT_ENVELOPE_TAG = "t3_context";
 const CONTEXT_ENTRY_TAG = "context";
 

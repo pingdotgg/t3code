@@ -14,6 +14,7 @@ import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
 import { HiddenNavigationEntries } from "../../domain/settings/CoreSettingsDomain.ts";
 import { OlderSettledCut } from "../../model.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
+import { MessageOrder } from "./messageOrder.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
 
 export const NavigateTarget = Schema.Literals([
@@ -166,10 +167,10 @@ export const ThreadMessageMatch = Schema.Struct({
   source: Schema.optional(Schema.Literals(["user", "assistant"])),
   /** The message the snippet is from, where find opens; older servers omit it. */
   messageId: Schema.optional(Schema.String),
-  /** How well the message matches, as the server rates it; older servers omit it. */
+  /** How well, how often and when the thread's messages match, which rank it; older servers omit them. */
   quality: Schema.optional(Schema.Number),
-  /** How many of the thread's newest messages match; older servers omit it. */
   hits: Schema.optional(Schema.Number),
+  messageCreatedAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
@@ -179,8 +180,20 @@ export const PaletteLinkedThreads = Schema.Array(
 );
 
 export const SidebarModel = Schema.Struct({
+  /** What the shown thread's chat publishes of apps/web's threadShortcutContext. */
+  shortcutContext: Schema.Record(Schema.String, Schema.Boolean),
   search: Schema.String,
-  searchHighlight: Schema.Number,
+  /** The search result Enter opens, by `threadKey`; it follows its thread as rows arrive. */
+  searchHighlight: Schema.NullOr(Schema.String),
+  /** The order message results show in, held once the arrow keys move or every machine answered. */
+  messageOrder: Schema.NullOr(MessageOrder),
+  /**
+   * Rows near the list's visible part, by `threadKey`: apps/web's row lease, which only they hold
+   * for live reads such as their pull request's status.
+   */
+  leasedRows: Schema.Array(Schema.String),
+  /** The search result a file drag is over, by `threadKey`. */
+  searchFileDrop: Schema.NullOr(Schema.String),
   searchHistoryOpen: Schema.Boolean,
   /** The links this device hides from the footer, from its device preferences. */
   hiddenNavigationEntries: HiddenNavigationEntries,
@@ -266,6 +279,8 @@ export const SidebarModel = Schema.Struct({
     Schema.String,
     Schema.Literals(["connecting", "reconnecting", "offline"]),
   ),
+  /** Every saved machine's name by environment id, which search matches when there are several. */
+  environmentLabels: Schema.Record(Schema.String, Schema.String),
   /** Environments that move thread workspaces for this session ("Move to project…"). */
   workspaceMoveEnvironments: Schema.Array(Schema.String),
   /** Connected environments that report host pressure; the footer warning and thread rows read it. */
@@ -285,6 +300,19 @@ export const SidebarModel = Schema.Struct({
   snoozeMenuThread: Schema.NullOr(ScopedThreadRef),
   /** Threads with files on their way into the composer draft. */
   attaching: Schema.Array(ScopedThreadRef),
+  /**
+   * Files dropped on another thread's row, waiting for the drop's own navigation to commit, as
+   * apps/web's history-state wait: an unsaved-changes prompt may stop it, then let it through.
+   */
+  heldFileDrop: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      thread: ScopedThreadRef,
+      files: Schema.Array(Schema.instanceOf(File)),
+    }),
+  ),
+  /** Numbers each drop's navigation, so only that navigation hands its files over. */
+  fileDrops: Schema.optional(Schema.Number),
   /** A file drag is over the thread list, which adds dropped folders as projects. */
   folderDropActive: Schema.optional(Schema.Boolean),
   guestShare: Schema.NullOr(
@@ -317,11 +345,21 @@ export const SidebarModel = Schema.Struct({
 export type SidebarModel = typeof SidebarModel.Type;
 
 export const SidebarMessage = UiSchema.TaggedEnum({
+  ChangedShortcutContext: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** A plain click on a row's pull request badge. */
   PressedPullRequestBadge: { thread: ScopedThreadRef, url: Schema.String },
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
   PressedSearchKey: { key: Schema.String },
+  /** A machine answered the message search. */
+  AnsweredMessageSearch: {},
+  /** The pointer moved over a search result, which takes the highlight. */
+  HighlightedSearchResult: { thread: ScopedThreadRef },
+  ChangedRowLeases: { rows: Schema.Array(Schema.String) },
+  EnteredSearchResultFileDrop: { thread: ScopedThreadRef },
+  LeftSearchResultFileDrop: { thread: ScopedThreadRef },
+  /** The settle window passed while a machine was still answering `query`. */
+  SettledMessageOrder: { query: Schema.String },
   OpenedSearchHistory: {},
   ClosedSearchHistory: {},
   /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */
@@ -435,6 +473,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
   ChangedReadOnlyEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedEnvironmentLabels: { labels: Schema.Record(Schema.String, Schema.String) },
   ChangedEnvironmentConnections: {
     connections: Schema.Record(
       Schema.String,
@@ -467,7 +506,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
   DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
-  ArrivedForFileDrop: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  /** The drop's own navigation committed, perhaps after an unsaved-changes prompt let it through. */
+  ArrivedForFileDrop: { id: Schema.String },
+  /** Another navigation came first, so the held drop is cancelled. */
+  LeftHeldFileDrop: { id: Schema.String },
   EnteredFolderDropZone: {},
   LeftFolderDropZone: {},
   DroppedOnThreadList: { files: Schema.Array(Schema.instanceOf(File)) },

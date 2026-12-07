@@ -2,6 +2,7 @@ import { Command, Component, Mount, Router, Subscription, UiSchema, type View } 
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   DEFAULT_MODEL_BY_PROVIDER,
   managedCapabilityDenial,
@@ -111,6 +112,7 @@ import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
+import { previewFilesOf } from "./preview/PreviewComposerInbox.ts";
 import {
   LiveWorktreeRepositories,
   type WorktreeRepositories,
@@ -405,6 +407,10 @@ export const NewThreadModel = Schema.Struct({
   detailsTall: Schema.Boolean,
   /** The draft session's thread id; null until one is minted. */
   draftThreadId: Schema.NullOr(ThreadId),
+  /** apps/web's canOperateThread on the selected machine, which Add to chat needs; unknown at first. */
+  operateGranted: Schema.optional(
+    Schema.Struct({ environmentId: EnvironmentId, granted: Schema.Boolean }),
+  ),
   /** The branch whose "Copy branch name" menu is open at the pointer, on the web. */
   branchMenu: Schema.NullOr(
     Schema.Struct({ branch: Schema.String, x: Schema.Number, y: Schema.Number }),
@@ -506,6 +512,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   MintedDraft: { draftId: DraftId },
   MintedDraftThread: { threadId: ThreadId },
+  ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
   RequestedOpenTerminal: {},
@@ -2697,6 +2704,8 @@ export const NewThreadViewNoDeps = Html.component({
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
     MintedDraftThread: ($, { threadId }) => $.evolve({ draftThreadId: threadId }),
+    ReceivedOperateAccess: ($, { environmentId, granted }) =>
+      $.evolve({ operateGranted: { environmentId, granted } }),
     PressedToggleTerminal: ($) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads);
@@ -2884,6 +2893,18 @@ export const NewThreadViewNoDeps = Html.component({
     const selectedRefLookup = selectedRefLookupOf(model, project, queries);
     const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
     return [
+      Subscription.make("operate-access", model.selectedEnvironmentId, (environmentId) =>
+        Stream.fromEffect(
+          Environments.sessionGrantsScopeOnceConnected(
+            environmentId,
+            AuthOrchestrationOperateScope,
+          ).pipe(
+            Effect.map((granted) =>
+              NewThreadMessage.ReceivedOperateAccess({ environmentId, granted }),
+            ),
+          ),
+        ).pipe(Stream.catchCause(() => Stream.empty)),
+      ),
       // apps/web's useWorktreeRepositoryChoices: while no tracked folder offers a worktree, the
       // folders are read again when the user comes back, as one may have become a repository or
       // had its first commit; that can offer New worktree to a draft not yet in it.
@@ -4566,6 +4587,27 @@ export const NewThreadViewNoDeps = Html.component({
                           : draftComposerKey(model.draftId),
                       autoFocus: true,
                       request: model.composerRequest,
+                      // apps/web's getShortcutContext on a draft route, shared with its right panel.
+                      ...(model.draftThreadId === null
+                        ? {}
+                        : { shortcutScope: model.draftThreadId }),
+                      chatShortcuts: {
+                        terminalOpen,
+                        rightPanelOpen,
+                        turnRunning: false,
+                        draftThreadRoute: true,
+                      },
+                      ...(model.draftThreadId === null
+                        ? {}
+                        : {
+                            previewFiles: previewFilesOf(
+                              model.draftThreadId,
+                              model.operateGranted?.environmentId === model.selectedEnvironmentId &&
+                                model.operateGranted.granted,
+                              h.queries.config,
+                              true,
+                            ),
+                          }),
                       modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
@@ -4783,6 +4825,17 @@ export const NewThreadViewNoDeps = Html.component({
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
+            // A tab closed here reopens on this draft's page.
+            ...(model.draftId === null
+              ? {}
+              : {
+                  closedViewOwner: {
+                    _tag: "Draft" as const,
+                    draftId: model.draftId,
+                    environmentId: model.selectedEnvironmentId,
+                    threadId: model.draftThreadId,
+                  },
+                }),
           },
           onEmit: (event) => {
             switch (event._tag) {

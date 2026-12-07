@@ -40,6 +40,7 @@ import type { M } from "gt-i18n";
 import {
   type AssetResource,
   AuthFilesystemReadScope,
+  EnvironmentId,
   FileManagerRevealKind,
   ThreadId,
 } from "@t3tools/contracts";
@@ -92,6 +93,12 @@ import {
 } from "./markdown/codexDirectives.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
+  drawMentionChips,
+  MarkdownMentionCatalog,
+  MarkdownMentions,
+  mentionsInMarkdown,
+} from "./markdown/mentions.ts";
+import {
   fileMenuItems,
   withoutTrailingSeparator,
   type FileMenuContext,
@@ -105,6 +112,7 @@ import {
   applyImages,
   audioPath,
   audioSourceRequest,
+  type HostImage,
   imageGallery,
   MintedMedia,
   prepareImages,
@@ -112,6 +120,9 @@ import {
   type ImageRequest,
 } from "./markdown/images.ts";
 import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbox.ts";
+
+/** A gallery image's host file, which its media actions mint afresh. */
+const HostImageSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 
@@ -214,7 +225,7 @@ const MAX_RENDERED_CACHE = 300;
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
  * renders as apps/web's sent messages: raw HTML, math and a single `~` stay text and the
  * spaces typed at a line's start are kept. `insights` opens `★ Insight ───` blocks, as apps/web's
- * assistant messages do.
+ * assistant messages do. `preview` renders as apps/web's thought previews.
  */
 export function renderWordsHtml(
   markdown: string,
@@ -222,15 +233,23 @@ export function renderWordsHtml(
   userMessage = false,
   math = true,
   insights = false,
+  preview = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview ? "\u0004" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, math, insights);
+  const html = renderUncachedWordsHtml(
+    markdown,
+    sourcePositions,
+    userMessage,
+    math,
+    insights,
+    preview,
+  );
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -265,6 +284,7 @@ function renderUncachedWordsHtml(
   userMessage: boolean,
   math: boolean,
   insights: boolean,
+  preview: boolean,
 ): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
@@ -277,11 +297,11 @@ function renderUncachedWordsHtml(
     const openInsights = insights && !userMessage && markdown.includes("★ Insight");
     const directives = CODEX_DIRECTIVE_CANDIDATE.test(markdown);
     // Replies always carry positions, which read aloud matches its highlight to.
-    const options = wordsRenderOptions(
-      sourcePositions || !userMessage || directives,
-      userMessage,
-      math,
-    );
+    const options = {
+      ...wordsRenderOptions(sourcePositions || !userMessage || directives, userMessage, math),
+      // apps/web's thought preview: `\(…\)` math too, and raw HTML dropped.
+      ...(preview ? { texDelimiters: true, skipHtml: true, cjk: true } : {}),
+    };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
     const insight = openInsights ? insightSource(markdown, render) : null;
     let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
@@ -761,6 +781,12 @@ function inlineMarkdown(node: Node): string {
       continue;
     }
     if (!(child instanceof Element) || child.getAttribute("aria-hidden") === "true") continue;
+    // apps/web serializeNode: a chip, such as a mention, copies as the Markdown it was written as.
+    const copy = child.getAttribute("data-markdown-copy");
+    if (copy !== null) {
+      out += copy;
+      continue;
+    }
     const inner = inlineMarkdown(child);
     switch (child.tagName) {
       case "CODE":
@@ -1171,6 +1197,8 @@ const MarkdownArgs = {
   contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
   /** An assistant message: `★ Insight ───` blocks draw as insight callouts, as apps/web's. */
   insights: Schema.optional(Schema.Boolean),
+  /** The models and skills its mentions name, which draw as chips. */
+  mentions: Schema.optional(MarkdownMentions),
 };
 
 interface MarkdownInput {
@@ -1186,6 +1214,7 @@ interface MarkdownInput {
   readonly lineBreaks?: boolean | undefined;
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
   readonly insights?: boolean | undefined;
+  readonly mentions?: MarkdownMentions | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1371,6 +1400,10 @@ function renderMarkdown(
       breakSoftLines(template.content);
     }
     drawContextChips(template.content, input.contextChips ?? []);
+    drawMentionChips(template.content, input.mentions, {
+      locale: input.locale ?? "",
+      canOpen: handlers.openFiles,
+    });
     prepareImages(
       template.content,
       input.cwd,
@@ -1441,12 +1474,23 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
-  sameChips(a.contextChips, b.contextChips);
+  sameChips(a.contextChips, b.contextChips) &&
+  (a.mentions === b.mentions || JSON.stringify(a.mentions) === JSON.stringify(b.mentions));
 
 const sameChips = (
   a: ReadonlyArray<MarkdownContextChip> | undefined,
   b: ReadonlyArray<MarkdownContextChip> | undefined,
 ) => a === b || JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
+const mentionCatalogFor = (
+  catalog: MarkdownMentions | undefined,
+  kinds: "models" | "none" | undefined,
+): MarkdownMentions | undefined =>
+  catalog === undefined || kinds === "none"
+    ? undefined
+    : kinds === "models"
+      ? { models: catalog.models, skills: [] }
+      : catalog;
 
 /** `changes`, plus `null` when the syntax colors change under drawn code blocks. */
 const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
@@ -1459,7 +1503,10 @@ const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
   );
 
 /** A press on a previewable image opens the message's gallery at it. */
-function listenForImagePreview(node: HTMLElement, open: (gallery: LightboxGallery) => void) {
+function listenForImagePreview(
+  node: HTMLElement,
+  open: (gallery: ReturnType<typeof imageGallery>) => void,
+) {
   const press = (event: Event) => {
     const target = event.target;
     if (!(target instanceof HTMLImageElement) || target.dataset.t3Image === undefined) return;
@@ -1522,7 +1569,7 @@ export const MountWordsMarkdown = Mount.make(
       const lightbox = yield* ImageLightbox;
       const runFork = Effect.runForkWith(yield* Effect.context<never>());
       if (typeof window !== "undefined" && "addEventListener" in node) {
-        listenForImagePreview(node, (gallery) => runFork(lightbox.show(gallery)));
+        listenForImagePreview(node, ({ items, index }) => runFork(lightbox.show({ items, index })));
         listenForMarkdownCopy(node);
       }
       yield* Effect.forkScoped(highlighted());
@@ -1537,6 +1584,49 @@ export const MountWordsMarkdown = Mount.make(
     });
   },
 );
+
+/**
+ * `MountWordsMarkdown` in its own element, whose model mentions chip by the catalog above it, as
+ * apps/web's PullRequestMarkdown with an `environmentId` draws them.
+ */
+export const WordsMarkdown = Html.component({
+  name: "WordsMarkdown",
+  props: Schema.Struct({
+    markdown: Schema.String,
+    theme: Schema.Literals(["dark", "light"]),
+    className: Schema.String,
+    changeRequest: Schema.optional(ChangeRequest),
+    /** The element's `data-image-gallery`: its images open as one lightbox gallery. */
+    gallery: Schema.optional(Schema.Boolean),
+  }),
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { i18n: I18n, mentions: { owner: MarkdownMentionCatalog, optional: true } },
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => {
+    const props = h.props;
+    const mentions = mentionsInMarkdown(
+      props.markdown,
+      mentionCatalogFor(h.reads.mentions, "models"),
+    );
+    return h.div
+      .class(props.className)
+      .attr("data-image-gallery", props.gallery === true ? "" : undefined)
+      .onMount(
+        MountWordsMarkdown({
+          markdown: props.markdown,
+          theme: props.theme,
+          locale: h.reads.i18n.locale,
+          ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
+          ...(mentions ? { mentions } : {}),
+        }),
+      )
+      .children(props.markdown);
+  },
+});
 
 const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 const ImageUrls = Schema.Record(Schema.String, MintedMedia);
@@ -1560,8 +1650,12 @@ type DrawEvent =
       /** Minted before, asked again because the agent may have changed the workspace. */
       readonly remint?: boolean;
     }
-  | { readonly _tag: "openAudio"; readonly path: string }
-  | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
+  | { readonly _tag: "openFile"; readonly path: string }
+  | {
+      readonly _tag: "gallery";
+      readonly gallery: LightboxGallery;
+      readonly hosts: ReadonlyArray<HostImage | null>;
+    }
   | { readonly _tag: "changeRequest"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
   | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string };
@@ -1661,7 +1755,9 @@ const DrawChatMarkdown = Mount.makeStream(
       send = (event) => Queue.offerUnsafe(queue, event);
       for (const event of early.splice(0)) send(event);
       if (typeof window !== "undefined" && "addEventListener" in node) {
-        listenForImagePreview(node, (gallery) => offer({ _tag: "gallery", gallery }));
+        listenForImagePreview(node, ({ items, index, hosts }) =>
+          offer({ _tag: "gallery", gallery: { items, index }, hosts }),
+        );
         listenForMarkdownCopy(node);
         // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
         node.addEventListener("requestedretry", (event) => {
@@ -1675,7 +1771,12 @@ const DrawChatMarkdown = Mount.makeStream(
         });
         node.addEventListener("requestedaudioopen", (event) => {
           const path = audioPath(event.target);
-          if (path !== null) offer({ _tag: "openAudio", path });
+          if (path !== null) offer({ _tag: "openFile", path });
+        });
+        // apps/web SkillChipPopover's View instructions opens the skill's file beside the thread.
+        node.addEventListener("requestedskillinstructions", (event) => {
+          const path = event.target instanceof Element ? event.target.getAttribute("path") : null;
+          if (path) offer({ _tag: "openFile", path });
         });
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
@@ -1841,13 +1942,13 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
-  PressedAudioFile: { path: Schema.String },
+  PressedOpenFile: { path: Schema.String },
   RequestedImages: {
     requests: Schema.Array(ImageRequestSchema),
     remint: Schema.optional(Schema.Boolean),
   },
   ResolvedImages: { images: ImageUrls },
-  PressedImage: { gallery: LightboxGallery },
+  PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
 });
 
@@ -2029,24 +2130,50 @@ export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages
   );
 }
 
+/** A timeline's markdown (one that acts for its thread): its media offer Add to chat. */
+const timelineAttachTo = (props: {
+  readonly actions?: boolean | undefined;
+  readonly threadId?: ThreadId | undefined;
+}) => (props.actions === true && props.threadId !== undefined ? { attachTo: props.threadId } : {});
+
 /** apps/web MarkdownFileLink's "Preview media": the file in the lightbox. */
 class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
   args: {
     threadId: ThreadId,
     path: Schema.String,
     kind: Schema.Literals(["image", "video"]),
+    /** The lightbox's `attachTo`, for a timeline's markdown. */
+    attachTo: Schema.optional(ThreadId),
+    /** The thread's environment, which the lightbox's media actions mint the file from. */
+    environmentId: Schema.optional(EnvironmentId),
   },
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       const lightbox = yield* ImageLightbox;
-      return ({ threadId, path, kind }) =>
+      return ({ threadId, path, kind, attachTo, environmentId }) =>
         mediaFileUrl(api, threadId, path, false).pipe(
           Effect.flatMap((src) =>
             lightbox.show({
-              items: [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
+              items: [
+                {
+                  src,
+                  name: path.split(/[\\/]/).at(-1) ?? path,
+                  kind,
+                  remote: false,
+                  ...(environmentId === undefined
+                    ? {}
+                    : {
+                        asset: {
+                          environmentId,
+                          resource: mediaFileResource(threadId, path, false),
+                        },
+                      }),
+                },
+              ],
               index: 0,
+              ...(attachTo === undefined ? {} : { attachTo }),
             }),
           ),
           Effect.as(Component.noop),
@@ -2143,6 +2270,8 @@ export const ChatMarkdown = Html.component({
     actions: Schema.optional(Schema.Boolean),
     /** The message's thread: host images and media previews load through its asset URLs. */
     threadId: Schema.optional(ThreadId),
+    /** The thread's environment, which media actions mint its host files' URLs from afresh. */
+    environmentId: Schema.optional(EnvironmentId),
     /** The host's file manager, which names the Reveal item; the browser's platform otherwise. */
     revealKind: Schema.optional(FileManagerRevealKind),
     environmentLabels: Schema.optional(EnvironmentLabels),
@@ -2157,6 +2286,11 @@ export const ChatMarkdown = Html.component({
     contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
     /** See `MarkdownArgs.insights`. */
     insights: Schema.optional(Schema.Boolean),
+    /**
+     * Which mentions of the catalog above draw as chips: apps/web's ChatMarkdown without `skills`
+     * draws model mentions alone, and without a thread none.
+     */
+    mentionKinds: Schema.optional(Schema.Literals(["models", "none"])),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -2166,7 +2300,11 @@ export const ChatMarkdown = Html.component({
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
-  reads: { i18n: I18n, workspace: { owner: WorkspaceRevision, optional: true } },
+  reads: {
+    i18n: I18n,
+    workspace: { owner: WorkspaceRevision, optional: true },
+    mentions: { owner: MarkdownMentionCatalog, optional: true },
+  },
 })
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
@@ -2257,6 +2395,10 @@ export const ChatMarkdown = Html.component({
               ? closed
               : closed.run(
                   PreviewMedia.make({
+                    ...timelineAttachTo($.props),
+                    ...($.props.environmentId === undefined
+                      ? {}
+                      : { environmentId: $.props.environmentId }),
                     threadId,
                     path: target.path,
                     kind: target.media,
@@ -2296,7 +2438,7 @@ export const ChatMarkdown = Html.component({
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
         $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
-      PressedAudioFile: ($, { path }) =>
+      PressedOpenFile: ($, { path }) =>
         $.props.actions === true
           ? $.emit(
               ChatMarkdownEvents.RequestedOpenFile({
@@ -2320,7 +2462,26 @@ export const ChatMarkdown = Html.component({
             );
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
-      PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
+      PressedImage: ($, { gallery, hosts }) => {
+        const { environmentId, threadId } = $.props;
+        // apps/web's markdown asset images: their media actions mint the host file afresh.
+        const items =
+          environmentId === undefined || threadId === undefined
+            ? gallery.items
+            : gallery.items.map((item, at) => {
+                const host = hosts[at];
+                return host == null
+                  ? item
+                  : {
+                      ...item,
+                      asset: {
+                        environmentId,
+                        resource: mediaFileResource(threadId, host.path, host.hostOnly),
+                      },
+                    };
+              });
+        return $.run(ShowLightbox.make({ ...gallery, items, ...timelineAttachTo($.props) }));
+      },
       PressedContextChip: ($, { contextId, anchorId }) =>
         $.emit(ChatMarkdownEvents.PressedContextChip({ contextId, anchorId })),
     },
@@ -2331,6 +2492,10 @@ export const ChatMarkdown = Html.component({
       const actions = props.actions === true;
       const menu = model.menu;
       const fileMenu = model.fileMenu;
+      const mentions = mentionsInMarkdown(
+        props.markdown,
+        mentionCatalogFor(h.reads.mentions, props.mentionKinds),
+      );
       const body = h.div
         .class(props.className)
         .attr("data-thread-find-text", props.findText ? "true" : undefined)
@@ -2351,6 +2516,7 @@ export const ChatMarkdown = Html.component({
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
             ...(props.insights === true ? { insights: true } : {}),
+            ...(mentions ? { mentions } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {
@@ -2376,10 +2542,13 @@ export const ChatMarkdown = Html.component({
                     requests: event.requests,
                     ...(event.remint === true ? { remint: true } : {}),
                   });
-                case "openAudio":
-                  return ChatMarkdownMessage.PressedAudioFile({ path: event.path });
+                case "openFile":
+                  return ChatMarkdownMessage.PressedOpenFile({ path: event.path });
                 case "gallery":
-                  return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
+                  return ChatMarkdownMessage.PressedImage({
+                    gallery: event.gallery,
+                    hosts: [...event.hosts],
+                  });
                 case "changeRequest":
                   return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
                 case "context":

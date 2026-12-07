@@ -60,7 +60,12 @@ import {
   ResolveChangeRequestLink,
 } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
-import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
+import { DeliverCitation, previewFilesOf } from "../preview/PreviewComposerInbox.ts";
+import {
+  chatShortcutContext,
+  ShortcutValues,
+  ThreadShortcutContext,
+} from "../threadShortcutContext.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
 import {
   closedFind,
@@ -83,6 +88,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
+import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -122,6 +128,8 @@ const SideChatPaneModel = Schema.Struct({
   fileDragActive: Schema.Boolean,
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** What the side chat's composer publishes of apps/web's getShortcutContext. */
+  shortcutContext: ShortcutValues,
   /** As ThreadView's queue: the message loaded into the composer, and whether all are listed. */
   editingQueuedRunId: Schema.NullOr(RunId),
   showAllQueued: Schema.Boolean,
@@ -176,6 +184,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SucceededDelete: {},
   FailedDelete: { message: Schema.String },
   ReceivedOperateAccess: { granted: Schema.Boolean },
+  ChangedShortcutContext: { values: ShortcutValues },
   PressedCancelQueued: { runId: RunId },
   PressedSendQueuedNow: { runId: RunId },
   PressedEditQueued: { runId: RunId, text: Schema.String },
@@ -485,6 +494,7 @@ const SideChatPaneBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     operateGranted: null,
+    shortcutContext: {},
     editingQueuedRunId: null,
     showAllQueued: false,
     composerRequest: null,
@@ -619,6 +629,7 @@ const SideChatPaneBase = Html.component({
       );
     },
     ReceivedOperateAccess: ($, { granted }) => $.evolve({ operateGranted: granted }),
+    ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     PressedCancelQueued: ($, { runId }) =>
       $.run(
         UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
@@ -788,18 +799,21 @@ const SideChatPaneBase = Html.component({
           threadId: props.threadId,
         }).pipe(Stream.map((thread) => SideChatPaneMessage.ReceivedUnlistedThread({ thread }))),
       ),
+    Subscription.make("shortcut-context", props.threadId, (threadId) =>
+      Stream.unwrap(
+        Effect.map(ThreadShortcutContext, (context) =>
+          context
+            .watch(threadId)
+            .pipe(Stream.map((values) => SideChatPaneMessage.ChangedShortcutContext({ values }))),
+        ),
+      ),
+    ),
     Subscription.make("operate-access", props.environmentId, (environmentId) =>
       Stream.fromEffect(
-        Effect.flatMap(Environments.Environments, (environments) =>
-          environments.sessionGrants(environmentId),
-        ).pipe(
-          Effect.map((grants) =>
-            SideChatPaneMessage.ReceivedOperateAccess({
-              granted:
-                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
-            }),
-          ),
-        ),
+        Environments.sessionGrantsScopeOnceConnected(
+          environmentId,
+          AuthOrchestrationOperateScope,
+        ).pipe(Effect.map((granted) => SideChatPaneMessage.ReceivedOperateAccess({ granted }))),
       ).pipe(Stream.catchCause(() => Stream.empty)),
     ),
   ],
@@ -918,8 +932,13 @@ const SideChatPaneBase = Html.component({
           (press) => {
             if (press.composing) return undefined;
             if (model.findOpen && press.key === "Escape") return SideChatPaneMessage.ClosedFind();
+            // apps/web's side chat is its own ChatView, with no terminal drawer or right panel.
             return resolveShortcutCommand(press, {
               keybindings: keybindingsOf(h.queries.config),
+              context: chatShortcutContext(model.shortcutContext, props.threadId, {
+                turnRunning: isRunning,
+                draftThreadRoute: false,
+              }),
             }) === "chat.find" && findEnabled(h.queries.config)
               ? SideChatPaneMessage.PressedFindShortcut()
               : undefined;
@@ -986,58 +1005,70 @@ const SideChatPaneBase = Html.component({
                 .children(
                   // A side chat starts from its parent's context; apps/web shows no empty-state copy.
                   snapshot.rows.length > 0 &&
-                    ThreadTimeline(h, {
+                    // apps/web's side chat is a ChatView: its messages chip its provider's skills.
+                    MarkdownMentionCatalog(h, {
+                      key: "markdown-mentions",
                       props: {
-                        rows: snapshot.rows,
-                        threadId: props.threadId,
-                        theme: props.theme,
-                        busy: isRunning || isWorking,
-                        findQuery: model.findOpen ? model.findQuery : "",
-                        readOnly: false,
-                        guestShareId: null,
-                        hasEarlier: snapshot.meta.hasEarlier,
-                        loadingEarlier: snapshot.meta.loadingEarlier,
-                        earlierError: snapshot.meta.earlierError,
-                        scrollRequest: model.scrollRequest,
-                        modelNames: modelNamesOf(
+                        mentions: markdownMentionsOf(
                           Option.getOrNull(AsyncResult.value(h.queries.config)),
+                          snapshot.detail.provider,
+                          snapshot.meta.worktreePath ?? props.cwd,
                         ),
-                        ...(Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
-                          .platform.os === "windows"
-                          ? { windowsHost: true }
-                          : {}),
-                        cwd: snapshot.meta.worktreePath ?? props.cwd,
-                        environmentId: props.environmentId,
                       },
-                      onEmit: (event) => {
-                        switch (event._tag) {
-                          case "DecidedApproval":
-                            return SideChatPaneMessage.PressedApprovalDecision({
-                              requestId: event.requestId,
-                              decision: event.decision,
-                            });
-                          case "RequestedLoadEarlier":
-                            return SideChatPaneMessage.PressedLoadEarlier();
-                          case "RequestedSendAppMessage":
-                            return SideChatPaneMessage.RequestedSendAppMessage({
-                              text: event.text,
-                            });
-                          case "RequestedOpenAttachment":
-                            return SideChatPaneMessage.PressedAttachment({
-                              attachment: event.attachment,
-                            });
-                          case "RequestedOpenChangeRequest":
-                            return SideChatPaneMessage.PressedChangeRequestLink({
-                              url: event.url,
-                            });
-                          case "Scrolled":
-                            return SideChatPaneMessage.ScrolledTimeline({
-                              firstRowId: event.firstRowId,
-                            });
-                          default:
-                            return undefined;
-                        }
-                      },
+                      view: () =>
+                        ThreadTimeline(h, {
+                          props: {
+                            rows: snapshot.rows,
+                            threadId: props.threadId,
+                            theme: props.theme,
+                            busy: isRunning || isWorking,
+                            findQuery: model.findOpen ? model.findQuery : "",
+                            readOnly: false,
+                            guestShareId: null,
+                            hasEarlier: snapshot.meta.hasEarlier,
+                            loadingEarlier: snapshot.meta.loadingEarlier,
+                            earlierError: snapshot.meta.earlierError,
+                            scrollRequest: model.scrollRequest,
+                            modelNames: modelNamesOf(
+                              Option.getOrNull(AsyncResult.value(h.queries.config)),
+                            ),
+                            ...(Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
+                              .platform.os === "windows"
+                              ? { windowsHost: true }
+                              : {}),
+                            cwd: snapshot.meta.worktreePath ?? props.cwd,
+                            environmentId: props.environmentId,
+                          },
+                          onEmit: (event) => {
+                            switch (event._tag) {
+                              case "DecidedApproval":
+                                return SideChatPaneMessage.PressedApprovalDecision({
+                                  requestId: event.requestId,
+                                  decision: event.decision,
+                                });
+                              case "RequestedLoadEarlier":
+                                return SideChatPaneMessage.PressedLoadEarlier();
+                              case "RequestedSendAppMessage":
+                                return SideChatPaneMessage.RequestedSendAppMessage({
+                                  text: event.text,
+                                });
+                              case "RequestedOpenAttachment":
+                                return SideChatPaneMessage.PressedAttachment({
+                                  attachment: event.attachment,
+                                });
+                              case "RequestedOpenChangeRequest":
+                                return SideChatPaneMessage.PressedChangeRequestLink({
+                                  url: event.url,
+                                });
+                              case "Scrolled":
+                                return SideChatPaneMessage.ScrolledTimeline({
+                                  firstRowId: event.firstRowId,
+                                });
+                              default:
+                                return undefined;
+                            }
+                          },
+                        }),
                     }),
                   snapshot.meta.queued.length > 0 &&
                     QueuedMessages(h, m, {
@@ -1077,6 +1108,13 @@ const SideChatPaneBase = Html.component({
                 environmentId: props.environmentId,
                 sideChat: true,
                 parentTakesFileDrops: true,
+                // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.
+                previewFiles: previewFilesOf(
+                  props.threadId,
+                  model.operateGranted === true,
+                  h.queries.config,
+                  true,
+                ),
                 ...(props.embedded === true
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),

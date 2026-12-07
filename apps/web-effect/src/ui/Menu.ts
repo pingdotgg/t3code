@@ -1,10 +1,11 @@
-import { Mount, type Component, type View } from "effect/ui";
+import { Component, Mount, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Menu as KitMenu, type MenuEvents } from "effect/ui/kit";
+import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { Icons } from "../components/Icons.ts";
+import { TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
 import { LucideIcon, type LucideIconNode } from "./Lucide.ts";
 import {
   POPUP_SURFACE,
@@ -19,15 +20,80 @@ import {
 // typeahead, placement and ARIA. Draw the trigger with `Button(h, { element: menu.trigger(...) })`
 // and the popup with `Popup` + `Item`; `ContextMenu` parts work with every helper here.
 
-/** ui-kit's `Menu`, 4px from its trigger unless `sideOffset` says otherwise. */
+// The hover closes a trip toward a submenu holds: the kit's own, and the parent highlighting
+// another item. Escape, presses and focus still close it.
+const heldClose = (event: MenuEvents) =>
+  event._tag === "RequestedClose" &&
+  (event.reason === "trigger-hover" || event.reason === "sibling-open");
+
+/**
+ * ui-kit's `Menu`, 4px from its trigger unless `sideOffset` says otherwise. A submenu
+ * (`parentItem`) gets apps/web's hover intent. Its events go straight to the caller: a wrapping
+ * component's extra message step loses a pick to the root menu closing first.
+ */
 export const Root = <Msg, RV = never, RF = never>(
   h: View.HelperBase<Msg, unknown>,
   options: Parameters<typeof KitMenu<Msg, RV, RF>>[1],
-) =>
-  KitMenu<Msg, RV, RF>(h, {
+) => {
+  const props = { ...options.props, sideOffset: options.props.sideOffset ?? POPUP_SIDE_OFFSET };
+  const { onEmit, view } = options;
+  const parentItem = props.parentItem;
+  if (parentItem === undefined || onEmit === undefined) {
+    return KitMenu<Msg, RV, RF>(h, { ...options, props });
+  }
+  const emit = (event: MenuEvents) => {
+    if (typeof onEmit === "function") return onEmit(event);
+    switch (event._tag) {
+      case "RequestedOpen":
+        return onEmit.RequestedOpen(event);
+      case "RequestedClose":
+        return onEmit.RequestedClose(event);
+      case "Picked":
+        return onEmit.Picked(event);
+      case "Highlighted":
+        return onEmit.Highlighted(event);
+      case "RequestedQuery":
+        return onEmit.RequestedQuery(event);
+      case "Settled":
+        return onEmit.Settled(event);
+    }
+  };
+  const submenuKey = `${options.key ?? ""}:${parentItem}`;
+  const traveling = () =>
+    document.querySelector(
+      `${attrSelector("data-hover-intent-submenu", submenuKey)}[data-hover-intent-traveling]`,
+    ) !== null;
+  const closeOnLeave = TrackHoverIntent({
+    trigger: "",
+    group: null,
+    submenu: true,
+    hoverId: null,
+  }).pipe(
+    Mount.map((intent) =>
+      intent._tag === "Left"
+        ? (emit(MenuEvents.RequestedClose({ reason: "trigger-hover" })) ?? Component.noop)
+        : Component.noop,
+    ),
+  );
+  return KitMenu<Msg, RV, RF>(h, {
     ...options,
-    props: { ...options.props, sideOffset: options.props.sideOffset ?? POPUP_SIDE_OFFSET },
+    props,
+    // Read at emit time: the trip starts in the same pointer event as the kit's close request.
+    onEmit: (event) => (props.open && heldClose(event) && traveling() ? undefined : emit(event)),
+    view: (submenu) =>
+      view({
+        ...submenu,
+        popup: View.wrapPart(submenu.popup, <B extends View.PartTarget<"div">>(builder: B) =>
+          submenu.open
+            ? submenu
+                .popup(builder)
+                .attr("data-hover-intent-submenu", submenuKey)
+                .onMount(closeOnLeave)
+            : submenu.popup(builder),
+        ),
+      }),
   });
+};
 
 export type MenuParts = Component.Headless.Parts<typeof KitMenu>;
 

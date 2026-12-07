@@ -35,7 +35,8 @@ const settle = (s: Steps) => {
 
 const drawing = () =>
   Effect.gen(function* () {
-    const s = yield* Story.make(ImageLightboxRelay, {});
+    // Draft images are no host media, so their file access is never read.
+    const s = (yield* Story.make(ImageLightboxRelay, {})).keepPending("hostGrants");
     s.send(Msg.ReceivedGallery({ gallery })).send(Msg.PressedDrawOnImage());
     settle(s);
     s.send(Msg.MeasuredDrawing({ size: { width: 100, height: 50 } }));

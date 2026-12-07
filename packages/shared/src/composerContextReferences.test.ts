@@ -15,6 +15,7 @@ import {
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
+  replaceComposerContextReferencesWithCaret,
   restoreAttachmentOnlyBootstrapPrompt,
   sanitizeComposerContextLabel,
   stripAttachmentOnlyBootstrapPrompt,
@@ -542,5 +543,28 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t1"), "snake_case *notes*"),
       threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
+  });
+});
+
+describe("replaceComposerContextReferencesWithCaret", () => {
+  const pending = "[notes.txt](t3-context://v1/file/file_pending-1)";
+  const landed = "[notes.txt](t3-context://v1/file/file_a-much-longer-server-attachment-id)";
+  const text = `see ${pending} then`;
+  const land = (caret: number) =>
+    replaceComposerContextReferencesWithCaret(text, caret, (occurrence) =>
+      occurrence.source === pending ? landed : occurrence.source,
+    );
+
+  it("moves a caret after a reference by the change in its length", () => {
+    const after = text.indexOf(" then");
+    const result = land(after);
+    expect(result.text).toBe(`see ${landed} then`);
+    expect(result.text.slice(result.caret)).toBe(" then");
+  });
+
+  it("keeps a caret before a reference, and moves one inside it to its end", () => {
+    expect(land(2).caret).toBe(2);
+    const inside = land(text.indexOf("file_pending"));
+    expect(inside.text.slice(0, inside.caret)).toBe(`see ${landed}`);
   });
 });

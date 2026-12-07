@@ -135,6 +135,12 @@ const fieldOf = (value: unknown, name: string): unknown =>
 const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   isRecord(value) ? value : {};
 
+/** Every thread key whose right panel is open, as apps/web's store saves it. */
+export const openRightPanelKeys = (store: Readonly<Record<string, unknown>>): Array<string> =>
+  Object.entries(recordOf(fieldOf(store.state, "byThreadKey"))).flatMap(([key, panel]) =>
+    fieldOf(panel, "isOpen") === true ? [key] : [],
+  );
+
 /** Whether `threadKey`'s right panel is open, as apps/web's store saves it. */
 export const rightPanelOpenIn = (stores: PanelStores, threadKey: string): boolean =>
   fieldOf(fieldOf(fieldOf(stores.rightPanel.state, "byThreadKey"), threadKey), "isOpen") === true;

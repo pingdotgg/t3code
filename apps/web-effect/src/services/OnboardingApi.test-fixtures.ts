@@ -7,10 +7,12 @@ import {
   type ProviderInstallState,
   type ProviderInstanceId,
   type ServerProvider,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -273,7 +275,16 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
           return yield* Effect.succeed(true);
         }),
         importThreads: Effect.fn("OnboardingApiMemory.importThreads")(function* () {
-          return yield* Effect.succeed(12);
+          return yield* Effect.succeed({ importedCount: 12, skippedCount: 0 });
+        }),
+        createProject: Effect.fn("OnboardingApiMemory.createProject")(function* () {
+          yield* Effect.void;
+        }),
+        projectAt: Effect.fn("OnboardingApiMemory.projectAt")(function* () {
+          return yield* Effect.succeed(Option.none<ProjectId>());
+        }),
+        awaitProject: Effect.fn("OnboardingApiMemory.awaitProject")(function* () {
+          return yield* Effect.succeed(true);
         }),
         onboardingCompleted: Ref.get(completedRef),
         completeOnboarding: Ref.set(completedRef, true),

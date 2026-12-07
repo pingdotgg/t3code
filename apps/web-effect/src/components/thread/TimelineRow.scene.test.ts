@@ -1,19 +1,22 @@
 import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { projectThreadSnapshot, ThreadRow } from "../../domain/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
 import type { TurnItemFields } from "../../services/ThreadProjection.test-fixtures.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
+import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import {
   MeasureTallEnoughToFold,
+  RememberToolIcon,
   RevealOnFindMatch,
   TimelineRow,
   TimelineRowEvents,
@@ -78,7 +81,34 @@ const approval = ThreadRow.ApprovalRequest({
   pushHooks: null,
 });
 
+// The chat markdown children whose props restrict the mentions they chip.
+const restrictedMarkdown = (kinds: "models" | "none") => {
+  const find = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
+    ...(node.props?.["mentionKinds"] === kinds ? [node] : []),
+    ...(node.children ?? []).flatMap(find),
+  ];
+  return Locator.make(`ChatMarkdown(mentionKinds: ${kinds})`, <N extends Locator.Node>(root: N) =>
+    find(root).filter((node): node is N => node.props?.["markdown"] !== undefined),
+  );
+};
+
 describe("TimelineRow", () => {
+  it.effect("a plan chips model mentions alone, as apps/web passes it no skills", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.ProposedPlan({
+          id: "plan-1",
+          foldId: null,
+          markdown: "# Plan\n\nAsk model:codex/gpt-6.1 to run $review.",
+          streaming: false,
+          status: "proposed",
+        }),
+      });
+      s.expect(restrictedMarkdown("models")).toHaveCount(1);
+    }),
+  );
+
   it.effect("shimmers a compaction in progress, paused while it is off screen", () =>
     Effect.gen(function* () {
       // apps/web's live-activity-focus: ObserveVisibleAnimation runs the CSS shimmer only on screen.
@@ -245,6 +275,9 @@ describe("TimelineRow", () => {
       });
       s.expect(HtmlLocator.role("region", { name: "Workflow started: Ship it" }))
         .toExist()
+        // apps/web draws the script with no thread: no mention chips.
+        .expect(restrictedMarkdown("none"))
+        .toHaveCount(1)
         .expect(Locator.text("Write and review the change"))
         .toExist()
         .expect(Locator.text("3 agents · 1 working"))
@@ -565,7 +598,8 @@ describe("TimelineRow", () => {
       const entry = row.entries[0];
       if (entry?.fetch == null) throw new Error("no fetch");
       const s = yield* HtmlScene.make(TimelineRow, { ...base, environmentId, row });
-      s.click(HtmlLocator.role("button", { name: /Checking the clamp/ }))
+      s.expectMount(MountThoughtPreview({ markdown: "Checking the clamp", fallback: "Thought" }))
+        .click(HtmlLocator.role("button", { name: /Checking the clamp/ }))
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(Locator.text("Loading output…", { exact: true }))
         .toExist()
@@ -615,6 +649,260 @@ describe("TimelineRow", () => {
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
         .toExist();
+    }),
+  );
+
+  it.effect("previews a thought as inline Markdown, as apps/web's collapsed thoughts", () =>
+    Effect.gen(function* () {
+      const thought: WorkEntry = {
+        id: "t",
+        createdAt: "",
+        itemType: "reasoning",
+        label: "Thinking",
+        detail: "",
+        command: "",
+        status: "completed",
+        failed: false,
+        action: "",
+        output: "Weigh $x^2$ against **the cost**. Then decide.",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "",
+        qa: [],
+        links: [],
+        fetch: null,
+      };
+      const group = (live: boolean) =>
+        ThreadRow.WorkGroup({
+          id: "group:t",
+          foldId: null,
+          summary: "Thought",
+          hasFailure: false,
+          live,
+          kind: "other",
+          entries: [{ ...thought, id: "u", output: "First." }, thought],
+        });
+      // The live line: the thought's opening sentence, emphasis resolved, its math still math.
+      const live = yield* HtmlScene.make(TimelineRow, { ...base, row: group(true) });
+      live
+        .expectMount(
+          MountThoughtPreview({ markdown: "Weigh $x^2$ against the cost.", fallback: "Thought" }),
+        )
+        .expectMount(ObserveVisibleAnimation({}));
+      // Opened, each collapsed thought previews its whole text.
+      const shut = yield* HtmlScene.make(TimelineRow, { ...base, row: group(false) });
+      shut
+        .click(HtmlLocator.role("button", { expanded: false }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expectMount(MountThoughtPreview({ markdown: "First.", fallback: "Thought" }))
+        .expectMount(MountThoughtPreview({ markdown: thought.output, fallback: "Thought" }));
+    }),
+  );
+
+  it.effect("shows T3's icon for an MCP server's tools whose provider sent none, as apps/web", () =>
+    Effect.gen(function* () {
+      const icon = "data:image/png;base64,AA==";
+      const call = (id: string, fields: Partial<WorkEntry> = {}): WorkEntry => ({
+        id,
+        createdAt: "",
+        itemType: "mcp_tool_call",
+        label: `Query ${id}`,
+        detail: "",
+        command: "",
+        status: "completed",
+        failed: false,
+        action: "",
+        output: "",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "",
+        qa: [],
+        links: [],
+        fetch: null,
+        ...fields,
+      });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row: ThreadRow.WorkGroup({
+          id: "group:a",
+          foldId: null,
+          summary: "Called 3 tools",
+          hasFailure: true,
+          live: false,
+          kind: "other",
+          mcpServer: "axiom",
+          entries: [
+            call("a", { mcpServer: "axiom" }),
+            call("b", { mcpServer: "axiom", failed: true, status: "failed" }),
+            call("c", { failed: true, status: "failed" }),
+          ],
+        }),
+      });
+      const image = Locator.and(Locator.tag("img"), Locator.attr("src", icon));
+      // A failed call whose icon can't take the failure's tint ends in an X; a glyph takes it.
+      const failureMark = Locator.and(
+        Locator.className("text-tool-error-icon/40"),
+        Locator.not(Locator.className("size-6")),
+      );
+      s.loaded("mcpIcons", { axiom: icon })
+        // The header's glyph shows while the image loads out of sight.
+        .expect(Locator.and(image, Locator.className("hidden")))
+        .toHaveCount(1)
+        .fire(Locator.and(image, Locator.className("hidden")), "load", {})
+        .expectExact(RememberToolIcon.make({ src: icon, loaded: true }))
+        .resolve(RememberToolIcon, Component.noop)
+        .expect(Locator.and(image, Locator.className("hidden")))
+        .toHaveCount(0)
+        .expect(image)
+        .toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: "Called 3 tools, tool call failed" }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(image)
+        .toHaveCount(3)
+        .expect(failureMark)
+        .toHaveCount(1);
+    }),
+  );
+
+  it.effect("a browser tool shows the browser glyph, and a severe failure the red alert", () =>
+    Effect.gen(function* () {
+      const browserGlyph = Locator.attr("d", /^M8\.5 19H7\.2/);
+      const browser = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "tool-1",
+          type: "dynamic_tool",
+          toolName: "navigate",
+          input: {},
+          output: "ok",
+          toolSurface: "browser",
+        }),
+      });
+      browser.expect(browserGlyph).toHaveCount(1);
+
+      const failure = workRow({
+        id: "tool-2",
+        type: "dynamic_tool",
+        toolName: "navigate",
+        input: {},
+        output: "ok",
+      });
+      const severe = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: {
+          ...failure,
+          entries: failure.entries.map((entry) => ({
+            ...entry,
+            failed: true,
+            destructive: true,
+          })),
+        },
+      });
+      severe
+        // lucide's CircleAlert in place of the tool's glyph.
+        .expect(Locator.and(Locator.tag("circle"), Locator.attr("r", "10")))
+        .toHaveCount(1)
+        .expect(Locator.className("text-destructive"))
+        .toHaveCount(2)
+        .expect(
+          Locator.and(Locator.className("font-medium"), Locator.className("text-destructive")),
+        )
+        .toHaveCount(1)
+        // No faint X: the alert glyph takes the failure's colour.
+        .expect(
+          Locator.and(
+            Locator.className("text-tool-error-icon/40"),
+            Locator.not(Locator.className("size-6")),
+          ),
+        )
+        .toHaveCount(0);
+    }),
+  );
+
+  it.effect("rows pick apps/web's glyph for their tool and colour it by tone", () =>
+    Effect.gen(function* () {
+      // apps/web workEntryIconName: a JavaScript REPL call is code, not the generic wrench.
+      const repl = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "tool-1",
+          type: "dynamic_tool",
+          toolName: "node_repl.js",
+          input: {},
+          output: "ok",
+        }),
+      });
+      repl.expect(Locator.attr("d", "m14.5 4-5 16")).toHaveCount(1);
+
+      // A row that isn't a tool call: its tone's glyph and colours.
+      const tool = workRow({
+        id: "tool-2",
+        type: "dynamic_tool",
+        toolName: "query",
+        input: {},
+        output: "ok",
+      });
+      const info = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: {
+          ...tool,
+          entries: tool.entries.map((entry) => ({
+            ...entry,
+            tone: "info" as const,
+            icon: "check" as const,
+            toolLike: false,
+          })),
+        },
+      });
+      info
+        .expect(Locator.attr("d", "M20 6 9 17l-5-5"))
+        .toHaveCount(1)
+        .expect(
+          Locator.and(Locator.className("size-6"), Locator.className("text-muted-foreground")),
+        )
+        .toHaveCount(1)
+        .expect(Locator.className("text-foreground/80"))
+        .toHaveCount(1);
+    }),
+  );
+
+  it.effect("an icon the provider sent comes before T3's, in the theme's variant", () =>
+    Effect.gen(function* () {
+      const row = workRow({
+        id: "tool-1",
+        type: "dynamic_tool",
+        toolName: "query",
+        input: {},
+        output: "ok",
+        toolSource: { key: "mcp:axiom", name: "axiom", kind: "integration" },
+        toolIcon: {
+          _tag: "themed-logo",
+          logoUrl: "https://axiom.example/light.png",
+          logoUrlDark: "https://axiom.example/dark.png",
+        },
+      });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row,
+      });
+      s.expect(
+        Locator.and(Locator.tag("img"), Locator.attr("src", "https://axiom.example/dark.png")),
+      )
+        .toHaveCount(1)
+        .expect(Locator.attr("src", "https://axiom.example/light.png"))
+        .toHaveCount(0);
     }),
   );
 });

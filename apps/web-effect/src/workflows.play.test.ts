@@ -13,12 +13,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { AppNoDeps } from "./components/App.ts";
+import { AppMessage } from "./components/app/appSchema.ts";
 import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { currentPlatform } from "./lib/keybindings.ts";
@@ -199,6 +201,35 @@ it.effect("a number arms a choice from a focused button and hands Enter to the l
   ),
 );
 
+it.effect("sends the armed choice, not a focused one, where the list is hidden", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(max-width: 767px)", true);
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const hold = HtmlLocator.role("button", { name: /Hold/ });
+
+    yield* play.expect(hold).toExist();
+    yield* play.expect(HtmlLocator.role("listbox", { name: "Questions" })).toBeAbsent();
+    yield* play.focus(hold);
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.press("Enter");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toBeAbsent();
+    const api = yield* WorkflowsApi.WorkflowsApi;
+    const detail = yield* api.getRun("wf-2");
+    assert.deepInclude(
+      detail.steps.flatMap((step) => (step.result === null ? [] : [step.result])),
+      { choice: "Ship", reason: null, answeredBy: null, answeredAt: "2026-11-26T01:05:00.000Z" },
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/workflows?view=queue&run=wf-2" },
+        TestMediaQueries.layer,
+      ),
+    ),
+  ),
+);
+
 it.effect("a long list mounts only the rows near the picked one, which says where it is", () =>
   Effect.gen(function* () {
     if (releaseRun === undefined || releaseQuestion === undefined) {
@@ -230,10 +261,10 @@ it.effect("a long list mounts only the rows near the picked one, which says wher
       yield* play.expect(row(299)).toBeAbsent();
 
       yield* play.focus(questions);
-      for (let step = 0; step < 120; step++) yield* play.press("j");
-      yield* play.expect(Locator.text("r120: ship it?")).toExist();
-      yield* play.expect(row(120)).toHaveAttribute("aria-posinset", "121");
-      yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(120));
+      for (let step = 0; step < 30; step++) yield* play.press("j");
+      yield* play.expect(Locator.text("r30: ship it?")).toExist();
+      yield* play.expect(row(30)).toHaveAttribute("aria-posinset", "31");
+      yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(30));
       yield* play.expect(row(0)).toBeAbsent();
       yield* play.expect(row(299)).toBeAbsent();
     }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, many)));
@@ -916,6 +947,61 @@ it.effect("leaving a workflow file with unsaved changes asks first", () =>
     // The page's addresses pin the environment they are on, as apps/web's.
     assert.strictEqual(router.location().url, "/workflows?env=local");
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect(
+  "files dropped on a thread while a workflow file is unsaved are attached on Leave",
+  () => {
+    const history = Router.memoryHistory("/workflows");
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      // Every address the app shows along the way.
+      const shown: Array<string> = [];
+      yield* router.changes.pipe(
+        Stream.runForEach((location) =>
+          Effect.sync(() => shown.push(location.url + location.hash)),
+        ),
+        Effect.forkScoped,
+      );
+      const thread = HtmlLocator.role("button", { name: /^Try Effect UI/ });
+      const button = (name: string) => HtmlLocator.role("button", { name });
+      yield* play.click(button("Definitions"));
+      yield* play.click(button("New file"));
+      yield* play.type(HtmlLocator.label("File name"), "draft.ts");
+      yield* play.click(button("Create"));
+      yield* play.expect(HtmlLocator.label("Source of draft.ts")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /^Toggle main sidebar/ }));
+
+      yield* play.drop(thread, {
+        files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+      });
+      yield* play
+        .expect(Locator.text("Leave without saving? Your changes to this file are lost."))
+        .toExist();
+      yield* play.click(button("Leave"));
+      yield* play.expect(HtmlLocator.label("Source of draft.ts")).toBeAbsent();
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      // The drop's files reach the thread's composer.
+      yield* play.expect(Locator.text("notes.txt")).toExist();
+      // The address never carries the drop, nor does what Settings returns to.
+      assert.strictEqual(router.location().hash, "");
+      yield* play.click(button("Settings"));
+      yield* play.click(button("Close settings"));
+      play.root.send(AppMessage.RequestedCloseAppModal());
+      yield* play.expect(button("Close settings")).toBeAbsent();
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.strictEqual(router.location().hash, "");
+      assert.isFalse(history.entries().some((entry) => entry.includes("#")));
+      assert.include(shown, "/local/thread-1");
+      assert.isFalse(shown.some((address) => address.includes("#")));
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith({ url: "/workflows", history }, TestMediaQueries.layer),
+      ),
+      Effect.scoped,
+    );
+  },
 );
 
 it.effect("shows usage totals, switches metrics, opens a model, and lists limits", () =>

@@ -1,4 +1,9 @@
 import { Command, Component, Subscription } from "effect/ui";
+import {
+  chatShortcutContext,
+  PAGE_SHORTCUT_CONTEXT,
+  watchShortcutContext,
+} from "../threadShortcutContext.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
@@ -81,6 +86,7 @@ export {
   PullRequestDetailPanelModel,
   PullRequestDetailPanelProps,
 } from "./pullRequestDetailSchema.ts";
+import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
 
 const Msg = PullRequestDetailPanelMessage;
 
@@ -257,6 +263,7 @@ export const PullRequestDetailPanel = Html.component({
   .make({
     init: ($) =>
       $.set({
+        shortcutContext: {},
         threadPicker: null,
         unseenHeadSha: null,
         tab: $.props.initialTab ?? "summary",
@@ -307,6 +314,10 @@ export const PullRequestDetailPanel = Html.component({
         ),
       ),
     subscriptions: ({ props, queries, model }) => [
+      props.shortcutScope !== undefined &&
+        Subscription.make("shortcut-context", props.shortcutScope, (threadId) =>
+          watchShortcutContext(threadId, (values) => Msg.ChangedShortcutContext({ values })),
+        ),
       // As apps/web's useInlineActionConfirm: an armed confirm disarms on Escape, which it takes
       // before the page's own Escape, when the window loses focus, and after 3 seconds.
       model.armed !== null &&
@@ -329,6 +340,10 @@ export const PullRequestDetailPanel = Html.component({
             if (press.defaultPrevented || press.composing || press.repeat) return undefined;
             return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
               keybindings: keybindingsOf(queries.config),
+              context:
+                props.shortcutScope === undefined
+                  ? PAGE_SHORTCUT_CONTEXT
+                  : chatShortcutContext(model.shortcutContext, null, {}),
             }) === null
               ? undefined
               : Msg.PressedCopyNumberShortcut();
@@ -348,6 +363,7 @@ export const PullRequestDetailPanel = Html.component({
       ),
     ],
     update: {
+      ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
       ReceivedPullRequestDetail: ($) => {
         const result = $.queries.detail;
         const queued = $.model.queuedCheckout;
@@ -1334,7 +1350,7 @@ export const PullRequestDetailPanel = Html.component({
                   ),
               );
 
-      return h.div
+      const content = h.div
         .class("relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background")
         .children(
           h.div
@@ -1367,6 +1383,18 @@ export const PullRequestDetailPanel = Html.component({
                 m,
               }),
         );
+      // apps/web's PullRequestMarkdown takes the pull request's environment: its models chip.
+      return MarkdownMentionCatalog(h, {
+        key: "markdown-models",
+        props: {
+          mentions: markdownMentionsOf(
+            Option.getOrNull(AsyncResult.value(h.queries.config)),
+            undefined,
+            "",
+          ),
+        },
+        view: () => content,
+      });
     },
   })
   .pipe(

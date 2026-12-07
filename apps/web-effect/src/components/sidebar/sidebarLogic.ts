@@ -28,6 +28,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  ProjectId,
   RunId,
   type SidebarProjectSortOrder,
   ScopedProjectRef,
@@ -89,6 +90,11 @@ export const SidebarThread = Schema.Struct({
         number: Schema.Number,
         url: Schema.String,
         state: Schema.optional(Schema.String),
+        /** Where the reference is read from, for its live summary; older rows lack them. */
+        projectId: Schema.optional(ProjectId),
+        repository: Schema.optional(Schema.String),
+        /** The thread's own link, or the one found for its branch. */
+        source: Schema.optional(Schema.Literals(["linked", "branch"])),
       }),
     ),
   ),
@@ -562,35 +568,64 @@ export function threadSearchSubjectOf(
   };
 }
 
-/** Ranks threads for the sidebar filter with the palette's thread matcher. */
+/** apps/web's normalizeSearchText: accents dropped, lower case, spaces collapsed. */
+const normalizeSearchText = (value: string) =>
+  value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** apps/web's pullRequestMatchesSearchQuery: every word of `query` is in a linked pull request. */
+export function pullRequestMatchesSearchQuery(thread: SidebarThread, query: string): boolean {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery.length === 0) return false;
+  const haystack = normalizeSearchText(
+    (threadSearchSubjectOf(thread, null).pullRequests ?? [])
+      .flatMap((pullRequest) => [
+        `#${pullRequest.number}`,
+        ...(pullRequest.references ?? []),
+        ...(pullRequest.title ? [pullRequest.title] : []),
+      ])
+      .join(" "),
+  );
+  return normalizedQuery.split(" ").every((token) => haystack.includes(token));
+}
+
+/**
+ * Ranks threads for the sidebar filter with the palette's thread matcher, as client-runtime's
+ * `searchThreadList`: by title, branch, pull request, project (`projectTitleOf`) and machine
+ * (`environmentLabelOf`), at most `limit` of them.
+ */
 export function searchThreads(input: {
   readonly threads: ReadonlyArray<SidebarThread>;
-  readonly projects: ReadonlyArray<SidebarProject>;
   readonly query: string;
   readonly projectScope: ReadonlyArray<ScopedProjectRef>;
   /** Epoch milliseconds that recency is ranked against. */
   readonly now: number;
+  readonly projectTitleOf: (thread: SidebarThread) => string | null;
+  readonly environmentLabelOf: (thread: SidebarThread) => string | null;
+  readonly limit?: number;
 }): ReadonlyArray<SidebarThread> {
   const query = foldSearchQuery(input.query.trim());
   if (query.length === 0) return [];
-  const projectByKey = new Map(input.projects.map((project) => [projectKey(project.ref), project]));
   const candidates = input.threads.filter(
     (thread) =>
       isSearchableThread(thread) && inProjectScope(input.projectScope, thread.groupProject),
   );
   const now = input.now;
-  return rankSearchItems(candidates, (thread, options) =>
+  const ranked = rankSearchItems(candidates, (thread, options) =>
     scoreThreadSearch(
       query,
-      threadSearchSubjectOf(
-        thread,
-        projectByKey.get(projectKey(thread.groupProject))?.title ?? null,
-      ),
+      threadSearchSubjectOf(thread, input.projectTitleOf(thread), input.environmentLabelOf(thread)),
       now,
       // A list filter, as on web: a pick would move rows unexplained.
       { ...options, picks: false },
     ),
   ).map(({ item }) => item);
+  return input.limit === undefined ? ranked : ranked.slice(0, input.limit);
 }
 
 export function resolveAdjacentThread(

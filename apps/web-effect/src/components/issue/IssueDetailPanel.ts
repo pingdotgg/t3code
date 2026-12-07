@@ -25,7 +25,7 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import type { View } from "effect/ui";
 import {
@@ -79,6 +79,7 @@ import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { readableFailure } from "../pullRequest/quickActions.ts";
+import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 
 const BODY_SUBJECT = "__body__";
 
@@ -548,11 +549,14 @@ function Markdown<M>(
   h: Html.H<M>,
   input: { readonly key: string; readonly markdown: string; readonly theme: "dark" | "light" },
 ) {
-  return h.div
-    .key(`${input.key}:${input.theme}`)
-    .class("t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]")
-    .onMount(MountWordsMarkdown({ markdown: input.markdown, theme: input.theme }))
-    .children(input.markdown);
+  return WordsMarkdown(h, {
+    key: `${input.key}:${input.theme}`,
+    props: {
+      markdown: input.markdown,
+      theme: input.theme,
+      className: "t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]",
+    },
+  });
 }
 
 // apps/web's ComposerSurface Shell and Host: the chat composer's glass card, outline included.
@@ -1249,7 +1253,7 @@ export const IssueDetailPanel = Html.component({
       const canSubmit =
         access.comment && pending !== "comment" && model.commentDraft.trim().length > 0;
 
-      return h.div.class("relative flex h-full min-h-0 flex-col bg-background").children(
+      const content = h.div.class("relative flex h-full min-h-0 flex-col bg-background").children(
         h.div
           .class("min-h-0 flex-1 overflow-y-auto", detail.capabilities.comment ? "pb-32" : "")
           .children(
@@ -1693,6 +1697,12 @@ export const IssueDetailPanel = Html.component({
               m,
             }),
       );
+      // apps/web's issue markdown takes the issue's environment: its models chip.
+      return MarkdownMentionScope(h, {
+        key: "markdown-models",
+        props: { environmentId: h.props.reference.environmentId },
+        slots: { content },
+      });
     },
   })
   .pipe(

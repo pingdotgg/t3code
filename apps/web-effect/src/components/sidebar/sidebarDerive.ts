@@ -1,4 +1,6 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
@@ -17,7 +19,9 @@ import {
   type SidebarProject,
   type SidebarThread,
   sidebarThreadOf,
+  threadSearchSubjectOf,
 } from "./sidebarLogic.ts";
+import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import type { SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
 export interface SidebarDerived {
@@ -36,6 +40,8 @@ export interface SidebarDerived {
   readonly shownSnoozed: ReadonlyArray<SidebarThread>;
   readonly searching: boolean;
   readonly searchResults: ReadonlyArray<SidebarThread>;
+  /** The message results' order now, which the sidebar keeps to hold the rows in place. */
+  readonly messageOrder: MessageOrder;
   readonly messageResults: ReadonlyArray<{
     readonly thread: SidebarThread;
     readonly snippet: string;
@@ -93,6 +99,41 @@ export const olderSettledScopes = (props: SidebarProps, model: SidebarModel) =>
       model.projectScope.some((ref) => ref.environmentId === environmentId),
   );
 
+/** apps/web's sidebar caps title matches; message matches past the cap still list. */
+const SEARCH_TITLE_LIMIT = 50;
+
+/** Each machine's scratch "No project" folder by environment id, from its server config. */
+export type ScratchRoots = ReadonlyMap<string, string | null>;
+
+/**
+ * What the sidebar's search matches a thread's project and machine by, as apps/web: the project
+ * unless it is its machine's scratch "No project" home, and the machine's name only when there
+ * are two or more machines.
+ */
+export function searchLabelsOf(
+  model: SidebarModel,
+  props: SidebarProps,
+  scratchRoots: ScratchRoots,
+) {
+  const projectByKey = new Map(props.projects.map((project) => [projectKey(project.ref), project]));
+  const labels = searchEnvironmentLabels(model);
+  return {
+    projectTitleOf: (thread: SidebarThread) => {
+      const project = projectByKey.get(projectKey(thread.groupProject));
+      return project === undefined ||
+        isScratchProject(project, scratchRoots.get(project.environmentId))
+        ? null
+        : project.title;
+    },
+    environmentLabelOf: (thread: SidebarThread) =>
+      labels === null ? null : (labels[thread.ref.environmentId] ?? null),
+  };
+}
+
+/** apps/web's environment names for search: every saved machine's, only when there are several. */
+export const searchEnvironmentLabels = (model: SidebarModel) =>
+  Object.keys(model.environmentLabels).length > 1 ? model.environmentLabels : null;
+
 /**
  * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
  * none (too short, still waiting, or failed).
@@ -107,6 +148,7 @@ export function deriveSidebar(
     readonly snoozedExpanded: boolean;
     readonly workingExpanded: boolean;
   },
+  scratchRoots: ScratchRoots = new Map(),
 ): SidebarDerived {
   const projectRowByKey = new Map(
     props.projects.map((project) => [projectKey(project.ref), project] as const),
@@ -222,21 +264,60 @@ export function deriveSidebar(
       if (!threadByKey.has(key)) threadByKey.set(key, thread);
     }
   }
+  const labels = searchLabelsOf(model, props, scratchRoots);
+  const nowMs = Date.parse(now);
   const searchResults = searching
     ? searchThreads({
         threads: searchedThreads,
-        projects: props.projects,
         query: model.search,
         projectScope: model.projectScope,
-        now: Date.parse(now),
+        now: nowMs,
+        ...labels,
+        limit: SEARCH_TITLE_LIMIT,
       })
     : [];
+  // Ranked across machines as the palette ranks them; rows hold their places once the order
+  // locks (the arrow keys moved, or every machine answered), as apps/web.
+  const matchByKey = new Map<string, ThreadSearchResults["matches"][number]>();
+  for (const match of answer?.matches ?? []) {
+    const key = threadKey(match.thread);
+    const thread = threadByKey.get(key);
+    if (thread && isSearchableThread(thread) && !matchByKey.has(key)) matchByKey.set(key, match);
+  }
+  const rankedKeys = rankMessageKeys(
+    [...matchByKey].flatMap(([key, match]) => {
+      const thread = threadByKey.get(key);
+      return thread === undefined
+        ? []
+        : [
+            {
+              key,
+              match,
+              subject: threadSearchSubjectOf(
+                thread,
+                labels.projectTitleOf(thread),
+                labels.environmentLabelOf(thread),
+              ),
+            },
+          ];
+    }),
+    foldSearchQuery(model.search.trim()),
+    nowMs,
+    // A list filter: a pick would move rows unexplained.
+    { picks: false },
+  );
+  const messageOrder = nextMessageOrder(
+    model.messageOrder,
+    model.search.trim(),
+    rankedKeys,
+    Number.POSITIVE_INFINITY,
+  );
   const listed = new Set(searchResults.map((thread) => threadKey(thread.ref)));
   const messageResults = answer
-    ? answer.matches.flatMap((match) => {
-        const key = threadKey(match.thread);
+    ? messageOrder.keys.flatMap((key) => {
+        const match = matchByKey.get(key);
         const thread = threadByKey.get(key);
-        if (!thread || !isSearchableThread(thread) || listed.has(key)) return [];
+        if (!match || !thread || listed.has(key)) return [];
         listed.add(key);
         return [
           { thread, snippet: match.snippet, source: match.source, messageId: match.messageId },
@@ -283,6 +364,7 @@ export function deriveSidebar(
     searching,
     searchResults,
     messageResults,
+    messageOrder,
     visibleThreads,
     shownWorking,
     shownSnoozed,

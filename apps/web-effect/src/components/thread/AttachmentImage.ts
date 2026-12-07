@@ -1,6 +1,6 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { EnvironmentId, GuestShareId } from "@t3tools/contracts";
+import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -61,6 +61,8 @@ export const AttachmentImage = Html.component({
       Schema.Struct({ environmentId: EnvironmentId, messageId: Schema.String }),
     ),
     gallery: Schema.optional(Schema.Array(ImageRef)),
+    /** The lightbox's `attachTo`: shown from this thread's timeline. */
+    attachTo: Schema.optional(ThreadId),
   }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: AttachmentImageMessage,
@@ -91,6 +93,7 @@ export const AttachmentImage = Html.component({
               gallery.findIndex((image) => image.attachmentId === $.props.attachmentId),
             ),
             guestShareId: $.props.guestShareId,
+            ...($.props.attachTo === undefined ? {} : { attachTo: $.props.attachTo }),
           }),
         );
       },

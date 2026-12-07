@@ -20,6 +20,7 @@ import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
 import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
+import { ClosedView } from "../panel/closedViews.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
@@ -129,6 +130,8 @@ export const AppModel = Schema.Struct({
   /** apps/web's send-and-next: the sidebar's next row after `from`, asked once per `seq`. */
   advanceRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, from: ScopedThreadRef })),
   error: Schema.NullOr(Schema.String),
+  /** What the shown thread's chat publishes of apps/web's shortcut context (its preview). */
+  routeShortcuts: Schema.Record(Schema.String, Schema.Boolean),
   /** Where focus sits, as keybinding `when` clauses read it. */
   focus: Schema.Struct({
     terminalFocus: Schema.Boolean,
@@ -267,6 +270,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
   PressedShortcut: { command: Schema.String },
   ChangedViewport: { narrow: Schema.Boolean },
+  ChangedRouteShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   ChangedFocus: {
     focus: Schema.Struct({
       terminalFocus: Schema.Boolean,
@@ -299,6 +303,10 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** A closed view was reopened, or nothing was: the app shows it where it lives. */
+  ReopenedClosedView: { view: Schema.NullOr(ClosedView) },
+  /** Setup is done: apps/web lands in the imported project's new thread, or else home. */
+  FinishedWelcome: { project: Schema.NullOr(ScopedProjectRef) },
   /** Leaves Settings or Usage for the page that opened it. */
   RequestedCloseAppModal: {},
   /** The empty workspace's "Start without a project": a draft in the scratch project. */

@@ -6347,12 +6347,18 @@
   "4b8bc85206949238": ["Un mensaje puede tener como máximo ", ["max"], " adjuntos."],
   "592397da9be96acd": "Inicia primero un hilo de Codex",
   "bae08e8a0a01c39a": "Envía un mensaje antes de enviar comentarios.",
+  "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
+  "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
+  "b345a9b725d6628f": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
   "6a9c2e98a1163321": "Reintenta o quita las subidas fallidas antes de enviar.",
   "a715ce72da3d53da": "Espera a que terminen de prepararse los adjuntos antes de volver atrás.",
   "980cff31e6185c9d": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje antes de volver atrás.",
   "27642c7640321f3b": "No se pudo abrir el prompt enlazado",
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
+  "5a396eeba2174be7": "No se puede añadir al chat",
+  "42c2b330d1501e1d": "El adjunto no está disponible.",
+  "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "cd4d7b3556bc9fdf": "La imagen pegada aún no ha terminado de copiarse. Vuelve a pegarla en un momento.",
   "61f63d3502263578": ["No se pudo incorporar ", ["name"], " a este mensaje"],
   "57a1ed5a183f619f": [["reason"], " Quita el chip o vuelve a adjuntar el archivo."],
@@ -6784,8 +6790,6 @@
   "3536e53c8aeccfaa": "¿Restaurar los ajustes predeterminados?",
   "921adb918d97c345": ["Se restablecerá: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirmar",
-  "f2bb60b9bb752488": ["No se pudo leer ", ["name"], "."],
-  "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "864ca44018ff0359": "Borrar historial de búsqueda",
   "ec7b0cdfbad3781b": "Búsquedas recientes",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
@@ -7097,6 +7101,11 @@
   "ca238566fb4e2e4a": "Atajos de teclado",
   "d3d4906c67de01ee": "Explorador de archivos",
   "3a046338454e5d36": "Archivos",
+  "b8c60be2df7aa20e": "No se pudo decodificar este contenido en línea.",
+  "314c87d544d027f4": ["No se pudo obtener el archivo (HTTP ", ["status"], ")."],
+  "9fa58f15744d91b3": "No se pudo obtener el archivo. Comprueba la conexión y vuelve a intentarlo.",
+  "e015c4babeb9ea41": "No se pudo obtener el archivo. Puede que el host bloquee el acceso desde el navegador (CORS) o que la conexión no esté disponible.",
+  "da0bbcbc9e959289": "Este enlace devolvió una página web en lugar de contenido multimedia. Abre la URL original.",
   "4052b3c4ad858ac2": "No hay contenido de diff disponible para este archivo.",
   "c17ec346b902dcc0": "No hay ningún parche disponible para este archivo.",
   "62c207851d05f9f0": [
@@ -7291,6 +7300,9 @@
   "ad422c0ee1a91555": "Color del trazo",
   "c9d86f68f5e2e61f": "Deshacer",
   "e1f48e1e3fde408a": "No se pudo guardar el dibujo. Inténtalo de nuevo o cancela.",
+  "d78cfeb7477ba03b": "Esta conexión no puede leer archivos del host.",
+  "78a3e2dfa09aa9e0": "Este contenido no está disponible. Prueba a volver a abrir la vista previa.",
+  "8d312dd412580772": "Vuelve a conectarte a este entorno e inténtalo de nuevo.",
   "d9a3a57899d29e65": "Cancelar dibujo",
   "10f12314e3757c24": "Cerrar la vista previa del vídeo",
   "1b151e9e571d226f": "Cerrar la vista previa de la imagen",
@@ -7411,6 +7423,7 @@
   "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
+  "95edd468c7119d8f": "No se pudo volver a abrir la vista",
   "a6a09f42e0a46d4c": "El entorno devolvió una dirección que esta página no abrirá.",
   "c869b4b20ebcd982": "El inicio de sesión no pudo continuar.",
   "8083855caa76e0e9": "Inicio de sesión del agente",
@@ -8214,7 +8227,6 @@
   "740ebfaa38fda100": "Mostrar cuaderno renderizado",
   "5795a0816a769bb2": "Mostrar el código fuente HTML",
   "e72b61666a3eb635": "Mostrar la página renderizada",
-  "42c2b330d1501e1d": "El adjunto no está disponible.",
   "6201064c845571c1": "Vuelve a conectarte al entorno e inténtalo de nuevo.",
   "17152036324b3d69": "No se pudo cargar el archivo. Vuelve a intentarlo.",
   "844e7289a3f27db4": "No se pudo guardar el archivo",
@@ -8478,9 +8490,6 @@
   "aaf2510c07249f3b": "La ruta lleva a una ubicación fuera del espacio de trabajo.",
   "18f26fa9b4f77e2a": "No se pudo acceder a la carpeta del espacio de trabajo.",
   "623482ca8f86ccef": "No se pudo acceder al archivo ni leerlo. Puede que falte o que no sea accesible.",
-  "314c87d544d027f4": ["No se pudo obtener el archivo (HTTP ", ["status"], ")."],
-  "e015c4babeb9ea41": "No se pudo obtener el archivo. Puede que el host bloquee el acceso desde el navegador (CORS) o que la conexión no esté disponible.",
-  "da0bbcbc9e959289": "Este enlace devolvió una página web en lugar de contenido multimedia. Abre la URL original.",
   "7d9ccc7743329c4f": "El navegador no pudo decodificar esta imagen para copiarla. Prueba a guardarla.",
   "c437138069a08cb9": "Esta imagen es demasiado grande o no tiene dimensiones utilizables. Prueba a guardarla.",
   "4f4ef19ac038646d": "Este navegador no puede copiar imágenes.",
@@ -8493,6 +8502,7 @@
   "e08377f02017f8f7": "Este archivo no está disponible o es demasiado grande para previsualizarlo.",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para previsualizarlo.",
   "f4e1658ddcf4dca4": "No se pudo previsualizar este archivo.",
+  "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "cdf83c4264ef2b11": "No se pudo analizar este archivo.",
   "c9c2f962e68c2eae": "Este TAR usa un formato numérico no compatible.",
   "b902581f83f3cfab": "La cabecera del TAR está dañada.",
@@ -8779,7 +8789,61 @@
   "2aa38aa7e943624a": "Escanéalo con tu teléfono para obtener la app.",
   "a561dea696a57dbd": "App de T3 Code para iPhone y Android",
   "d3552539c76d387a": "Se alcanzó el límite de escaneo. Puede que falten algunos proyectos o conversaciones.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se importó ", ["count"], " hilo."],
+        "other": ["Se importaron ", ["count"], " hilos."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo importar ", ["count"], " hilo."],
+        "other": ["No se pudieron importar ", ["count"], " hilos."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Se importó ",
+          ["count"],
+          " hilo. Parte del historial de hilos no se pudo importar."
+        ],
+        "other": [
+          "Se importaron ",
+          ["count"],
+          " hilos. Parte del historial de hilos no se pudo importar."
+        ]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "No se pudo importar el historial de hilos.",
   "3db84e4b31c6c2bb": "Listo",
+  "b08f0a4eb88f4f02": "Parte del historial no se importó",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se importó ", ["count"], " hilo"],
+        "other": ["Se importaron ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "No se pudo terminar la configuración",
+  "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
+  "6ac430698dc9d51d": "Terminando la configuración",
+  "a8ee96b0bd7d584c": "Un momento.",
   "5361d09fdf72c0cd": "este equipo",
   "2d5fa7601bd821ef": "Mostrar también mis estadísticas de uso de estos agentes, lo que puede leer su inicio de sesión para consultar límites",
   "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
@@ -9177,7 +9241,6 @@
   "19cf537d0519677f": "Capturar pantalla",
   "b0a1af4e89b4e8f3": "No se pudo capturar el elemento seleccionado",
   "41ac21fdaa637d6d": "La anotación se conservó sin la captura de pantalla.",
-  "5a396eeba2174be7": "No se puede añadir al chat",
   "6cd4cbdabd812ae0": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "a29ce759c3db9fc9": "Captura de pantalla guardada",
   "a080811179b9fbee": "Grabación guardada",
@@ -14406,6 +14469,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Posponer hilo",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proceso de terminal en ejecución"],
+        "other": [["count"], " procesos de terminal en ejecución"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Traspasado desde ", ["providers"]],
   "5b43574dce682f85": "Se produjo un error",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14946,6 +15020,13 @@
   "2fe2e8bfed08e676": "Página no disponible",
   "5ccfc760cd68a2d6": "Abrir a pantalla completa",
   "7a8be2a02eeeb420": ["Vista previa ampliada de ", ["title"]],
+  "d0caab10e0d663f5": ["Modelo ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
+  "0b63f56d3b1ca80b": "No hay descripción disponible para esta skill.",
+  "d42a2b9261acefcf": "Ver instrucciones",
+  "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
+  "d4be63e8cbbd97e6": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
   "78506b3d25672be9": "El estado del proveedor no está disponible. Abre Ajustes -> Control de versiones e issues y vuelve a escanear.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -14998,7 +15079,6 @@
   "a9f9bb45dcc92624": "Guardar el plan en el espacio de trabajo",
   "461bb19047cfc10a": ["Introduce una ruta relativa a ", ["path"], "."],
   "0a906b60b50b43cf": "Ruta del espacio de trabajo",
-  "9fa58f15744d91b3": "No se pudo obtener el archivo. Comprueba la conexión y vuelve a intentarlo.",
   "e72703927086da32": "Copiar instantáneas requiere una conexión segura del navegador.",
   "ec537f9a128255ed": "La instantánea ya no está disponible.",
   "a15d535be88d2ed9": "La instantánea es demasiado grande para copiarla.",
@@ -15159,7 +15239,6 @@
   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Vídeo adjunto, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Archivo adjunto, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Mostrar detalles"],
   "32f0cde520fa2f89": "Abrir automatización",
   "6e597eeb80483dda": "Editar desde aquí",
   "de5331276861cb54": "Copiar mensaje",

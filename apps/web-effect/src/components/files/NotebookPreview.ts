@@ -226,6 +226,8 @@ export const NotebookPreview = Html.component({
                         theme: props.theme,
                         className: "t3-words-markdown t3-chat-markdown px-4 py-3",
                         findText: false,
+                        // apps/web draws a notebook cell with no thread, so no mention chips.
+                        mentionKinds: "none",
                       },
                     })
                   : cell.source.trim()

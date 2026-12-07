@@ -32,10 +32,12 @@ import { Toast } from "../../ui/index.ts";
 import {
   deriveSidebar,
   projectOf,
+  type ScratchRoots,
   sectionOfThread,
   type SidebarDerived,
   threadOf,
 } from "./sidebarDerive.ts";
+import { lockedMessageOrder } from "./messageOrder.ts";
 import { SidebarDef } from "./sidebarDef.ts";
 import {
   activeSortKeyOf,
@@ -320,6 +322,13 @@ export const answered = (results: MessageSearch): SidebarApi.ThreadSearchResults
       };
 };
 
+/** One machine's search, or several machines', which wait longer before they ask. */
+export const messageSearchOf = (queries: {
+  readonly messageSearch: MessageSearch;
+  readonly messageSearchAcross: MessageSearch;
+}): MessageSearch =>
+  queries.messageSearchAcross.length === 0 ? queries.messageSearch : queries.messageSearchAcross;
+
 /** Some machine is still answering the search. */
 export const messageSearchWaiting = (results: MessageSearch) =>
   results.some(({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result));
@@ -339,14 +348,32 @@ interface Inputs {
   };
   readonly queries: {
     readonly messageSearch: MessageSearch;
+    readonly messageSearchAcross: MessageSearch;
     readonly configs: ReadonlyArray<{
       readonly args: { readonly environmentId: string };
       readonly result: AsyncResult.AsyncResult<
-        Pick<ServerConfig, "environment" | "settings">,
+        Pick<ServerConfig, "environment" | "settings" | "scratchWorkspaceRoot" | "providers">,
         unknown
       >;
     }>;
   };
+}
+
+/** Each machine's scratch folder from its config; the home machine's while its config loads. */
+function scratchRootsOf(
+  props: SidebarProps,
+  model: SidebarModel,
+  configs: Inputs["queries"]["configs"],
+): ScratchRoots {
+  const roots = new Map<string, string | null>();
+  const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+  if (home !== null) roots.set(home, model.environment.scratchWorkspaceRoot);
+  for (const { args, result } of configs) {
+    if (AsyncResult.isSuccess(result)) {
+      roots.set(args.environmentId, result.value.scratchWorkspaceRoot ?? null);
+    }
+  }
+  return roots;
 }
 
 export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Inputs): Ctx => {
@@ -357,9 +384,10 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
     derived: deriveSidebar(
       props,
       model,
-      answered(inputs.queries.messageSearch),
+      answered(messageSearchOf(inputs.queries)),
       inputs.reads.now,
       inputs.reads,
+      scratchRootsOf(props, model, inputs.queries.configs),
     ),
     m: messagesFor(inputs.reads.i18n.locale),
     linkEnvironments: inputs.queries.configs.flatMap(({ args, result }) =>
@@ -1351,7 +1379,7 @@ export const rememberSearch = SidebarDef.update(($) => {
 });
 
 export const clearSearch = SidebarDef.update(($) =>
-  $.combine(rememberSearch).evolve({ search: "", searchHighlight: 0 }),
+  $.combine(rememberSearch).evolve({ search: "", searchHighlight: null }),
 );
 
 export const pickedSearchHistory = (value: string) =>
@@ -1359,31 +1387,62 @@ export const pickedSearchHistory = (value: string) =>
     const closed = $.evolve({ searchHistoryOpen: false });
     if (value === "clear") {
       return closed
-        .evolve({ search: "", searchHighlight: 0 })
+        .evolve({ search: "", searchHighlight: null })
         .run(StoredSearchHistory.set(searchHistoryFile([])));
     }
     const query = searchQueriesOf($.reads.searchHistory)[Number(value.replace("search:", ""))];
     if (query === undefined) return closed;
     return closed
-      .evolve({ search: query, searchHighlight: 0 })
+      .evolve({ search: query, searchHighlight: null })
       .run(HtmlCommand.focus(SearchInputRef, silent));
   });
+
+/**
+ * Where the highlighted search result is: its thread's row, wherever late rows put it, or the
+ * first row for a new query (apps/web's `searchHighlightKey`).
+ */
+export const searchHighlightIndex = (
+  visible: ReadonlyArray<ScopedThreadRef>,
+  highlight: string | null,
+) => Math.max(0, highlight === null ? 0 : visible.findIndex((ref) => threadKey(ref) === highlight));
+
+/** Moves the highlight to `ref`, holding the results' order so late rows can't move it. */
+const highlightSearchResult = (ref: ScopedThreadRef, scroll: boolean) =>
+  SidebarDef.update(($) => {
+    const key = threadKey(ref);
+    const moved = $.evolve({
+      searchHighlight: key,
+      messageOrder: lockedMessageOrder(ctxFor($).derived.messageOrder),
+    });
+    return scroll
+      ? moved.run(
+          HtmlCommand.scrollIntoView(ThreadRowRef.at(key), () => Component.noop, {
+            block: "nearest",
+          }),
+        )
+      : moved;
+  });
+
+export const hoveredSearchResult = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) =>
+    $.model.searchHighlight === threadKey(ref)
+      ? $.model
+      : $.combine(highlightSearchResult(ref, false)),
+  );
 
 export const pressedSearchKey = (key: string) =>
   SidebarDef.update(($) => {
     const visible = ctxFor($).derived.visibleThreads;
     const count = visible.length;
+    const at = searchHighlightIndex(visible, $.model.searchHighlight);
     switch (key) {
       case "ArrowDown":
-        return count === 0
-          ? $.model
-          : $.evolve({ searchHighlight: ($.model.searchHighlight + 1) % count });
-      case "ArrowUp":
-        return count === 0
-          ? $.model
-          : $.evolve({ searchHighlight: ($.model.searchHighlight - 1 + count) % count });
+      case "ArrowUp": {
+        const target = visible[(at + (key === "ArrowDown" ? 1 : -1) + count) % count];
+        return target === undefined ? $.model : $.combine(highlightSearchResult(target, true));
+      }
       case "Enter": {
-        const target = visible[Math.min($.model.searchHighlight, count - 1)];
+        const target = visible[at];
         const remembered = $.combine(rememberSearch);
         return target ? remembered.emit(selectedThreadEvent(ctxFor($), target)) : remembered;
       }
@@ -1393,6 +1452,27 @@ export const pressedSearchKey = (key: string) =>
         return $.model;
     }
   });
+
+/**
+ * Keeps the message results' order as a machine answers. It re-ranks freely until every machine
+ * has answered (this answer still ranks unlocked), then holds, as apps/web's `isSettled`.
+ */
+export const answeredMessageSearch = SidebarDef.update(($) => {
+  const order = ctxFor($).derived.messageOrder;
+  return $.evolve({
+    messageOrder: messageSearchWaiting(messageSearchOf($.queries))
+      ? order
+      : lockedMessageOrder(order),
+  });
+});
+
+/** apps/web's THREAD_SEARCH_SETTLE_MS passed with a machine still answering: the order holds. */
+export const settledMessageOrder = (query: string) =>
+  SidebarDef.update(($) =>
+    $.model.search.trim() === query
+      ? $.evolve({ messageOrder: lockedMessageOrder(ctxFor($).derived.messageOrder) })
+      : $.model,
+  );
 
 export const pressedShortcut = (command: string) =>
   SidebarDef.update(($) => {

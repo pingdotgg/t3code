@@ -8,7 +8,12 @@ import {
   ProjectId,
   ResolvedKeybindingsConfig,
   EnvironmentId,
+  CommandId,
+  ScopedProjectRef,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import type { M as Messages } from "gt-i18n";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -17,9 +22,8 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
-import * as SidebarApi from "../../services/SidebarApi.ts";
-import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
 import { FolderSearch } from "lucide";
 
 import { Alert, Button, Checkbox, InlineButton, LucideIcon, Toast } from "../../ui/index.ts";
@@ -28,7 +32,21 @@ import { WelcomePhone } from "./WelcomePhone.ts";
 import { WelcomeAgents } from "./WelcomeAgents.ts";
 import { WelcomeAgentsEnvironment } from "./welcomeAgentsState.ts";
 import { interleave, part } from "../workflows/workflowUi.ts";
-import { defaultProjectPaths, groupWelcomeAgents } from "./welcomeLogic.ts";
+import {
+  defaultProjectPaths,
+  groupWelcomeAgents,
+  EMPTY_IMPORT_PROGRESS,
+  importedThreadTotal,
+  importWarning,
+  landingProject,
+  WelcomeImportProgress,
+  type WelcomeImportWarning,
+  pickedPaths,
+  selectionOf,
+  WelcomeImportSelection,
+  welcomeImportSelectionKey,
+} from "./welcomeLogic.ts";
+import { storedJson } from "../../lib/storage.ts";
 
 const ImportProject = Schema.Struct({
   path: Schema.String,
@@ -84,6 +102,20 @@ export const WelcomeModel = Schema.Struct({
   scanRequested: Schema.Boolean,
   /** Finding projects also allows usage stats from the agents it reads. */
   includeUsage: Schema.Boolean,
+  /** From Start until the landing: leaving earlier would drop the import or the landing. */
+  finishing: Schema.Boolean,
+  /** The stored project choices, once read; null when there are none. */
+  selection: Schema.NullOr(WelcomeImportSelection),
+  /** apps/web's import refs, so a second Start resumes instead of adding the projects again. */
+  importProgress: WelcomeImportProgress,
+  /** The last import's selection, threads it could not bring, and its warning, for the landing. */
+  lastImport: Schema.NullOr(
+    Schema.Struct({
+      selection: Schema.Array(Schema.String),
+      importedProjects: Schema.Number,
+      skippedThreads: Schema.Number,
+    }),
+  ),
 });
 export type WelcomeModel = typeof WelcomeModel.Type;
 
@@ -109,14 +141,26 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   ToggledAllProjects: { checked: Schema.Boolean },
   ToggledReviewProjects: {},
   PressedSelectNoProjects: {},
+  /** The computer's stored project choices, from a visit cut short. */
+  ReadImportSelection: { selection: Schema.NullOr(WelcomeImportSelection) },
   PressedStart: {},
-  CompletedOnboarding: {},
+  /** The import ran: what it brought, kept for a second Start, and what it could not. */
+  FinishedImport: {
+    progress: WelcomeImportProgress,
+    selection: Schema.Array(Schema.String),
+    importedProjects: Schema.Number,
+    skippedThreads: Schema.Number,
+  },
+  CompletedOnboarding: { project: Schema.NullOr(ScopedProjectRef) },
+  FailedCompleteSetup: {},
+  /** A navigation tried to leave while setup was finishing; the page holds. */
+  TriedLeavingWhileFinishing: {},
 });
 export type WelcomeMessage = typeof WelcomeMessage.Type;
 
 export const WelcomeEvents = UiSchema.TaggedEnum({
-  /** Setup is done; the app moves on to its home. */
-  Finished: {},
+  /** Setup is done; the app lands in the imported project, or else its home. */
+  Finished: { project: Schema.NullOr(ScopedProjectRef) },
   /** apps/web's `/settings/providers?environmentId&instanceId`, or the page when no agent is named. */
   RequestedOpenProviderSettings: {
     environmentId: Schema.NullOr(EnvironmentId),
@@ -147,6 +191,93 @@ const agentsEnvironment = (
 
 const failed = (error: { readonly _tag: string; readonly message: string }) =>
   WelcomeMessage.FailedAction({ message: OnboardingApi.onboardingErrorText(error) });
+
+/**
+ * The Router's held blocks warn before unload, but apps/web's finishing hold does not: Electron
+ * cancels a quit silently when unload is blocked, and a later visit resumes the import. While it
+ * holds, a capture listener on the window runs first and keeps the warning from being raised.
+ */
+const noUnloadWarning = Stream.callback<never>(() =>
+  Effect.asVoid(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const quiet = (event: Event) => event.stopImmediatePropagation();
+        if (typeof window !== "undefined") {
+          window.addEventListener("beforeunload", quiet, { capture: true });
+        }
+        return quiet;
+      }),
+      (quiet) =>
+        Effect.sync(() => {
+          if (typeof window !== "undefined") {
+            window.removeEventListener("beforeunload", quiet, { capture: true });
+          }
+        }),
+    ),
+  ),
+);
+
+/** apps/web's setImportSelection: the new picks, stored for this computer. */
+const picksSaved = (
+  model: Pick<WelcomeModel, "environmentId" | "scan">,
+  props: { readonly primaryEnvironmentId: EnvironmentId | null },
+  picked: Readonly<Record<string, boolean>>,
+  optedOut: boolean,
+) => {
+  const environment = selectionEnvironment(model, props);
+  return environment === null
+    ? []
+    : [
+        selectionStore(environment).save(
+          selectionOf(model.scan?.candidates ?? [], picked, environment, optedOut),
+        ),
+      ];
+};
+
+/** The computer whose stored choices this page reads and writes. */
+const selectionEnvironment = (
+  model: Pick<WelcomeModel, "environmentId">,
+  props: { readonly primaryEnvironmentId: EnvironmentId | null },
+) => model.environmentId ?? props.primaryEnvironmentId;
+
+const selectionStore = (environmentId: EnvironmentId) =>
+  storedJson(welcomeImportSelectionKey(environmentId), WelcomeImportSelection);
+
+/** apps/web's choices, stored until setup finishes, so a restart during setup keeps them. */
+class ReadImportSelection extends Command.Service<ReadImportSelection>()(
+  "onboarding/ReadImportSelection",
+  { args: { environmentId: EnvironmentId }, success: WelcomeMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ environmentId }) =>
+      Effect.map(selectionStore(environmentId).get, (stored) =>
+        WelcomeMessage.ReadImportSelection({ selection: Option.getOrNull(stored) }),
+      ),
+    ),
+  );
+}
+
+/** apps/web's runImport warning, in its words. */
+const importWarningText = (m: Messages, warning: WelcomeImportWarning) => {
+  switch (warning.kind) {
+    case "imported-and-skipped":
+      return `${m(
+        msg`${plural({ count: warning.imported }, { one: gtPart`Imported ${{ count: warning.imported }} thread.`, other: gtPart`Imported ${{ count: warning.imported }} threads.` })}`,
+      )} ${m(
+        msg`${plural({ count: warning.skipped }, { one: gtPart`${{ count: warning.skipped }} thread could not be imported.`, other: gtPart`${{ count: warning.skipped }} threads could not be imported.` })}`,
+      )}`;
+    case "skipped":
+      return m(
+        msg`${plural({ count: warning.skipped }, { one: gtPart`${{ count: warning.skipped }} thread could not be imported.`, other: gtPart`${{ count: warning.skipped }} threads could not be imported.` })}`,
+      );
+    case "some-history-missing":
+      return m(
+        msg`${plural({ count: warning.imported }, { one: gtPart`Imported ${{ count: warning.imported }} thread. Some thread history could not be imported.`, other: gtPart`Imported ${{ count: warning.imported }} threads. Some thread history could not be imported.` })}`,
+      );
+    case "nothing-imported":
+      return m(msg("Could not import thread history."));
+  }
+};
 
 /** The project-import section, which `#projects:<environment>` scrolls to. */
 const ProjectsSection = Html.ref("WelcomeProjectsSection", "section");
@@ -234,45 +365,130 @@ class AllowUsageAccess extends Command.Service<AllowUsageAccess>()("onboarding/A
   );
 }
 
-/** Adds the picked projects, imports their threads, and marks setup done. */
-class ImportAndStart extends Command.Service<ImportAndStart>()("onboarding/ImportAndStart", {
-  args: { environmentId: Environment, projects: Schema.Array(ImportProject) },
+/**
+ * apps/web's runImport: adds each picked project (with ids kept from an earlier Start, so a retry
+ * sends the same command) and imports its threads. A project that fails is left for the next
+ * Start; the rest go on. Projects an earlier Start finished are skipped.
+ */
+export class RunImport extends Command.Service<RunImport>()("onboarding/RunImport", {
+  args: {
+    environmentId: Environment,
+    /** Whose project list an earlier, cut-short Start's project is found in. */
+    listedIn: Schema.NullOr(EnvironmentId),
+    projects: Schema.Array(ImportProject),
+    progress: WelcomeImportProgress,
+  },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const apiIn = yield* OnboardingApi.forEnvironment;
-      const inEnvironment = yield* makeInEnvironment;
-      const rootSidebar = yield* SidebarApi.SidebarApi;
-      return ({ environmentId, projects }) =>
+      return ({ environmentId, listedIn, projects, progress: start }) =>
         Effect.gen(function* () {
           const api = yield* apiIn(environmentId);
-          const addProject = (input: { readonly workspaceRoot: string; readonly title: string }) =>
-            environmentId === null
-              ? rootSidebar.addProject(input)
-              : inEnvironment(
-                  environmentId,
-                  Effect.flatMap(Effect.service(SidebarApi.SidebarApi), (sidebar) =>
-                    sidebar.addProject(input),
-                  ),
-                );
+          const attempts = { ...start.attempts };
+          const imported = { ...start.imported };
+          const withHistory = { ...start.withHistory };
+          const threads = { ...start.threads };
+          let importedProjects = projects.filter(
+            (project) => imported[project.path] !== undefined,
+          ).length;
+          let skippedThreads = 0;
           for (const project of projects) {
-            const projectId =
+            if (imported[project.path] !== undefined) continue;
+            let projectId =
               project.projectId ??
-              (yield* addProject({ workspaceRoot: project.path, title: project.title }));
-            yield* api.importThreads({ projectId, workspaceRoot: project.path });
+              (listedIn === null
+                ? null
+                : Option.getOrNull(yield* api.projectAt(listedIn, project.path)));
+            if (projectId === null) {
+              const fresh = ProjectId.make(SecureRandom.uuidV4Unsafe());
+              const ids = attempts[project.path] ?? {
+                projectId: fresh,
+                commandId: CommandId.make(`onboarding:project:create:${fresh}`),
+              };
+              attempts[project.path] = ids;
+              projectId = ids.projectId;
+              const created = yield* Effect.exit(
+                api.createProject({
+                  projectId,
+                  commandId: ids.commandId,
+                  title: project.title,
+                  workspaceRoot: project.path,
+                }),
+              );
+              if (created._tag === "Failure") {
+                delete attempts[project.path];
+                continue;
+              }
+            }
+            const result = yield* Effect.exit(
+              api.importThreads({ projectId, workspaceRoot: project.path }),
+            );
+            if (result._tag === "Failure") {
+              delete attempts[project.path];
+              continue;
+            }
+            threads[project.path] = (threads[project.path] ?? 0) + result.value.importedCount;
+            skippedThreads += result.value.skippedCount;
+            if (result.value.importedCount > 0) withHistory[project.path] = projectId;
+            if (result.value.skippedCount === 0) {
+              importedProjects += 1;
+              imported[project.path] = projectId;
+            }
           }
-          yield* api.completeOnboarding;
-          return WelcomeMessage.CompletedOnboarding();
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed(
-              error._tag === "SidebarRequestError"
-                ? WelcomeMessage.FailedAction({ message: SidebarApi.sidebarErrorText(error) })
-                : failed(error),
+          return WelcomeMessage.FinishedImport({
+            progress: { attempts, imported, withHistory, threads },
+            selection: projects.map((project) => project.path),
+            importedProjects,
+            skippedThreads,
+          });
+        });
+    }),
+  );
+}
+
+// apps/web's waitForProject: a project that never reaches the client finishes setup without
+// landing in it.
+const PROJECT_ARRIVAL_TIMEOUT = "10 seconds";
+
+/**
+ * apps/web's finishAfterImport and finish: waits for the landing project to reach this client,
+ * then marks setup done.
+ */
+export class CompleteSetup extends Command.Service<CompleteSetup>()("onboarding/CompleteSetup", {
+  args: {
+    /** Where the landing project lives; null without a known computer, which cannot land. */
+    environmentId: Schema.NullOr(EnvironmentId),
+    onboardingEnvironmentId: Environment,
+    landing: Schema.NullOr(ProjectId),
+  },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const apiIn = yield* OnboardingApi.forEnvironment;
+      return ({ environmentId, onboardingEnvironmentId, landing }) =>
+        Effect.gen(function* () {
+          const api = yield* apiIn(onboardingEnvironmentId);
+          const arrived =
+            landing === null || environmentId === null
+              ? null
+              : (yield* api.awaitProject(environmentId, landing, PROJECT_ARRIVAL_TIMEOUT))
+                ? landing
+                : null;
+          return yield* api.completeOnboarding.pipe(
+            Effect.as(
+              WelcomeMessage.CompletedOnboarding({
+                project:
+                  arrived === null || environmentId === null
+                    ? null
+                    : { environmentId, projectId: arrived },
+              }),
             ),
-          ),
-        );
+            Effect.orElseSucceed(() => WelcomeMessage.FailedCompleteSetup()),
+          );
+        });
     }),
   );
 }
@@ -332,6 +548,10 @@ export const WelcomeView = Html.component({
         importOnly: false,
         scanRequested: false,
         includeUsage: true,
+        finishing: false,
+        importProgress: EMPTY_IMPORT_PROGRESS,
+        lastImport: null,
+        selection: null,
       }).run(ReadResumeHash.make({})),
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
@@ -341,13 +561,16 @@ export const WelcomeView = Html.component({
         const named =
           reviewProjects || hash.startsWith("agents:") ? hash.slice(hash.indexOf(":") + 1) : null;
         const known = $.props.environmentIds.find((id) => id === named) ?? null;
-        if (known === null && reviewProjects) return $.emit(WelcomeEvents.Finished());
+        if (known === null && reviewProjects) {
+          return $.emit(WelcomeEvents.Finished({ project: null }));
+        }
         const environmentId = known ?? $.props.primaryEnvironmentId;
         // A Set up asked for one computer never starts on another.
         const setupInstanceId =
           hash.startsWith("agents:") && known === null ? null : $.props.setupInstanceId;
         const step = $.evolve({ environmentId, setupInstanceId }).run(
           LoadWelcome.make({ environmentId, refresh: true }),
+          ...(environmentId === null ? [] : [ReadImportSelection.make({ environmentId })]),
         );
         if (!reviewProjects) return step;
         const reviewing = step
@@ -372,6 +595,15 @@ export const WelcomeView = Html.component({
           loadError: null,
         }),
       FailedLoadWelcome: ($, { message }) => $.evolve({ loadError: message }),
+      // apps/web reads agent history at once when a stored choice says a visit was cut short.
+      ReadImportSelection: ($, { selection }) =>
+        selection === null
+          ? $.model
+          : $.model.scanRequested
+            ? $.evolve({ selection })
+            : $.evolve({ selection, scanRequested: true }).run(
+                ScanProjects.make({ environmentId: $.model.environmentId }),
+              ),
       SucceededScanProjects: ($, { scan, scannedAt }) =>
         $.evolve({
           scan,
@@ -379,11 +611,16 @@ export const WelcomeView = Html.component({
           scanError: null,
           picked: pickedFrom(
             scan.candidates,
-            defaultProjectPaths(scan.candidates, scannedAt, { fallback: false }),
+            pickedPaths(
+              scan.candidates,
+              $.model.selection,
+              selectionEnvironment($.model, $.props) ?? "",
+              scannedAt,
+            ),
           ),
         }),
       FailedScanProjects: ($, { message }) => $.evolve({ scanError: message }),
-      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+      FailedAction: ($, { message }) => $.evolve({ actionError: message, finishing: false }),
       PressedOpenSettings: ($, { environmentId, instanceId }) =>
         $.emit(WelcomeEvents.RequestedOpenProviderSettings({ environmentId, instanceId })),
       PressedRecheck: ($) =>
@@ -411,32 +648,34 @@ export const WelcomeView = Html.component({
             title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
           }),
         ),
-      ToggledProject: ($, { path, checked }) =>
-        $.evolve({ picked: (picked) => ({ ...picked, [path]: checked }) }),
-      ToggledAllProjects: ($, { checked }) =>
-        $.evolve({
-          picked: pickedFrom(
-            $.model.scan?.candidates ?? [],
-            checked
-              ? defaultProjectPaths($.model.scan?.candidates ?? [], $.model.scannedAt, {
-                  fallback: true,
-                })
-              : [],
-          ),
-        }),
+      ToggledProject: ($, { path, checked }) => {
+        const picked = { ...$.model.picked, [path]: checked };
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
+      ToggledAllProjects: ($, { checked }) => {
+        const picked = pickedFrom(
+          $.model.scan?.candidates ?? [],
+          checked
+            ? defaultProjectPaths($.model.scan?.candidates ?? [], $.model.scannedAt, {
+                fallback: true,
+              })
+            : [],
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, !checked));
+      },
       ToggledReviewProjects: ($) => $.evolve({ reviewingProjects: (open) => !open }),
-      PressedSelectAllProjects: ($) =>
-        $.evolve({
-          picked: Object.fromEntries(
-            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, true]),
-          ),
-        }),
-      PressedSelectNoProjects: ($) =>
-        $.evolve({
-          picked: Object.fromEntries(
-            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, false]),
-          ),
-        }),
+      PressedSelectAllProjects: ($) => {
+        const picked = Object.fromEntries(
+          ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, true]),
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
+      PressedSelectNoProjects: ($) => {
+        const picked = Object.fromEntries(
+          ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, false]),
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
       PressedStart: ($) => {
         // While the projects are hidden, starting skips them.
         const projectsOpen =
@@ -448,13 +687,114 @@ export const WelcomeView = Html.component({
             title: candidate.title,
             projectId: candidate.projectId ?? null,
           }));
-        return $.evolve({ actionError: null }).run(
-          ImportAndStart.make({ environmentId: $.model.environmentId, projects }),
+        if ($.model.finishing) return $.model;
+        return $.evolve({ actionError: null, finishing: true }).run(
+          RunImport.make({
+            environmentId: $.model.environmentId,
+            listedIn: $.model.environmentId ?? $.props.primaryEnvironmentId,
+            projects,
+            progress: $.model.importProgress,
+          }),
         );
       },
-      CompletedOnboarding: ($) => $.emit(WelcomeEvents.Finished()),
+      FinishedImport: ($, { progress, selection, importedProjects, skippedThreads }) => {
+        const environmentId = $.model.environmentId ?? $.props.primaryEnvironmentId;
+        const landing = landingProject(selection, progress);
+        return $.evolve({
+          importProgress: progress,
+          lastImport: { selection, importedProjects, skippedThreads },
+        }).run(
+          CompleteSetup.make({
+            environmentId,
+            onboardingEnvironmentId: $.model.environmentId,
+            landing,
+          }),
+        );
+      },
+      // The hold ends before the landing, so the landing's own navigation goes through.
+      CompletedOnboarding: ($, { project }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const last = $.model.lastImport;
+        const importedThreads =
+          last === null ? 0 : importedThreadTotal(last.selection, $.model.importProgress);
+        const warning =
+          last === null
+            ? null
+            : importWarning({
+                selected: last.selection.length,
+                importedProjects: last.importedProjects,
+                importedThreads,
+                skippedThreads: last.skippedThreads,
+              });
+        const environment = selectionEnvironment($.model, $.props);
+        // apps/web keeps the choices when the project list never loaded, as after a quit.
+        const forget =
+          environment === null || $.model.scan === null
+            ? []
+            : [selectionStore(environment).clear()];
+        const step = $.evolve({
+          finishing: false,
+          importProgress: EMPTY_IMPORT_PROGRESS,
+          lastImport: null,
+          selection: forget.length > 0 ? null : $.model.selection,
+        })
+          .emit(WelcomeEvents.Finished({ project }))
+          .run(...forget);
+        if (warning !== null) {
+          return step.send(
+            Toast.Owner,
+            Toast.add({
+              id: "welcome-import-warning",
+              variant: "warning",
+              title: m(msg("Some history was not imported")),
+              description: importWarningText(m, warning),
+              timeout: 0,
+            }),
+          );
+        }
+        return importedThreads > 0
+          ? step.send(
+              Toast.Owner,
+              Toast.add({
+                id: "welcome-import-success",
+                variant: "success",
+                title: m(
+                  msg`${plural({ count: importedThreads }, { one: gtPart`Imported ${{ count: importedThreads }} thread`, other: gtPart`Imported ${{ count: importedThreads }} threads` })}`,
+                ),
+              }),
+            )
+          : step;
+      },
+      // apps/web's finish failure: the import's progress stays, so Start again resumes it.
+      FailedCompleteSetup: ($) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({ finishing: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "welcome-complete-error",
+            variant: "error",
+            title: m(msg("Could not finish setup")),
+            description: m(msg("Your settings could not be saved. Try again.")),
+          }),
+        );
+      },
+      TriedLeavingWhileFinishing: ($) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "welcome-finishing",
+            variant: "info",
+            title: messagesFor($.reads.i18n.locale)(msg("Finishing setup")),
+            description: messagesFor($.reads.i18n.locale)(msg("One moment.")),
+          }),
+        ).run(DeclineNavigation.make({})),
     },
     subscriptions: ({ model }) => [
+      // apps/web's useBlocker while setup finishes. No unload warning: Electron cancels a quit
+      // silently when unload is blocked, and a later visit resumes the import.
+      model.finishing &&
+        Router.blocked("welcome-finishing", () => WelcomeMessage.TriedLeavingWhileFinishing()),
+      model.finishing && Subscription.make("welcome-finishing-unload", "", () => noUnloadWarning),
       // The agents change while they install and sign in; the first load names the computer.
       model.label !== null &&
         Subscription.make("welcome-updates", model.environmentId, (environmentId) =>
@@ -489,7 +829,7 @@ export const WelcomeView = Html.component({
       const agentReady = groups.readyCount > 0;
       // Projects and the phone wait for an agent, unless Settings opened the page to import.
       const projectsOpen = agentReady || model.importOnly;
-      const starting = h.isRunning(ImportAndStart);
+      const starting = model.finishing;
 
       const candidates = model.scan?.candidates ?? [];
       const picked = candidates.filter((candidate) => model.picked[candidate.path] === true);
@@ -867,5 +1207,8 @@ export const WelcomeView = Html.component({
     Component.provide(LoadWelcome.layer),
     Component.provide(ScanProjects.layer),
     Component.provide(AllowUsageAccess.layer),
-    Component.provide(ImportAndStart.layer),
+    Component.provide(RunImport.layer),
+    Component.provide(ReadImportSelection.layer),
+    Component.provide(CompleteSetup.layer),
+    Component.provide(DeclineNavigation.layer),
   );

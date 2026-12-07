@@ -569,6 +569,11 @@ export class ThreadApi extends Context.Service<
     readonly mcpSignInComplete: (
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, RequestError>;
+    /**
+     * When the environment last reported `server` signed in for the thread, in epoch milliseconds,
+     * until the app reloads: a sign-in notice no newer than it reads as signed in.
+     */
+    readonly mcpSignedInAt: (threadId: ThreadId, server: string) => Stream.Stream<number | null>;
     /** The server's find over the whole thread, loaded history or not. */
     readonly searchThread: (
       input: OrchestrationV2SearchThreadInput,
@@ -708,6 +713,17 @@ const make = Effect.gen(function* () {
       if (failed) next.add(anchorId);
       else next.delete(anchorId);
       return new Map(all).set(threadId, next);
+    });
+
+  // client-runtime's mcpSignedInAtom: the latest sign-in per thread and server.
+  const mcpSignIns = yield* SubscriptionRef.make<ReadonlyMap<string, number>>(new Map());
+  const markMcpSignedIn = (
+    input: { readonly threadId: ThreadId; readonly server: string },
+    signedInAt: string,
+  ) =>
+    SubscriptionRef.update(mcpSignIns, (all) => {
+      const key = JSON.stringify([input.threadId, input.server]);
+      return new Map(all).set(key, Math.max(all.get(key) ?? 0, Date.parse(signedInAt)));
     });
 
   // One projection per (projection, history, failures, visibility): socket ticks that change only
@@ -1514,11 +1530,20 @@ const make = Effect.gen(function* () {
       rpcCall(
         (client) => client[WS_METHODS.providerMcpSignInStart](input),
         request("mcpSignIn", input.threadId),
+      ).pipe(
+        Effect.tap((result) =>
+          result.signedInAt === null ? Effect.void : markMcpSignedIn(input, result.signedInAt),
+        ),
       ),
     mcpSignInComplete: (input) =>
       rpcCall(
         (client) => client[WS_METHODS.providerMcpSignInComplete](input),
         request("mcpSignIn", input.threadId),
+      ).pipe(Effect.tap((result) => markMcpSignedIn(input, result.signedInAt))),
+    mcpSignedInAt: (threadId, server) =>
+      SubscriptionRef.changes(mcpSignIns).pipe(
+        Stream.map((all) => all.get(JSON.stringify([threadId, server])) ?? null),
+        Stream.changes,
       ),
     searchThread: (input) =>
       rpcCall(

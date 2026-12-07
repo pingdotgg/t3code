@@ -6193,12 +6193,18 @@
   "4b8bc85206949238": ["A message can have at most ", ["max"], " attachments."],
   "592397da9be96acd": "Start a Codex thread first",
   "bae08e8a0a01c39a": "Send a message before you submit feedback.",
+  "3711f35d0ee40449": "Still bringing attached context into this message.",
+  "1d6c2422201ab3f4": "Send again once its chip resolves.",
+  "b345a9b725d6628f": "Stash again once its chip resolves.",
   "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
   "a715ce72da3d53da": "Wait for attachments to finish preparing before rewinding.",
   "980cff31e6185c9d": "Make room for this message's attachments in the composer before rewinding.",
   "27642c7640321f3b": "Could not open the linked prompt",
   "696b026b87e24dcc": "The composer is not ready",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "42c2b330d1501e1d": "The attachment is unavailable.",
+  "b5c3bd0f05b3cde3": "The chat isn't ready to accept input right now.",
   "cd4d7b3556bc9fdf": "The pasted image has not finished copying. Paste again in a moment.",
   "61f63d3502263578": ["Couldn't bring ", ["name"], " into this message"],
   "57a1ed5a183f619f": [["reason"], " Remove the chip or attach the file again."],
@@ -6631,8 +6637,6 @@
   "3536e53c8aeccfaa": "Restore default settings?",
   "921adb918d97c345": ["This will reset: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirm",
-  "f2bb60b9bb752488": ["Could not read ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Could not read this file.",
   "864ca44018ff0359": "Clear search history",
   "ec7b0cdfbad3781b": "Recent searches",
   "234faf7d865dd9e7": "Couldn't search thread messages",
@@ -6940,6 +6944,11 @@
   "ca238566fb4e2e4a": "Keyboard shortcuts",
   "d3d4906c67de01ee": "File Explorer",
   "3a046338454e5d36": "Files",
+  "b8c60be2df7aa20e": "This inline media could not be decoded.",
+  "314c87d544d027f4": ["The file could not be fetched (HTTP ", ["status"], ")."],
+  "9fa58f15744d91b3": "The file could not be fetched. Check the connection and try again.",
+  "e015c4babeb9ea41": "The file could not be fetched. The host may block browser access (CORS), or the connection may be unavailable.",
+  "da0bbcbc9e959289": "This link returned a web page instead of media. Open the original URL.",
   "4052b3c4ad858ac2": "No diff content available for this file.",
   "c17ec346b902dcc0": "No patch available for this file.",
   "62c207851d05f9f0": [["time"], ", ", ["date"]],
@@ -7111,6 +7120,9 @@
   "ad422c0ee1a91555": "Stroke color",
   "c9d86f68f5e2e61f": "Undo",
   "e1f48e1e3fde408a": "The drawing could not be saved. Try again or cancel.",
+  "d78cfeb7477ba03b": "This connection cannot read host files.",
+  "78a3e2dfa09aa9e0": "This media is unavailable. Try reopening the preview.",
+  "8d312dd412580772": "Reconnect to this environment and try again.",
   "d9a3a57899d29e65": "Cancel drawing",
   "10f12314e3757c24": "Close video preview",
   "1b151e9e571d226f": "Close image preview",
@@ -7226,6 +7238,7 @@
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",
+  "95edd468c7119d8f": "Could not reopen view",
   "a6a09f42e0a46d4c": "The environment returned an address this page will not open.",
   "c869b4b20ebcd982": "The sign-in could not continue.",
   "8083855caa76e0e9": "Agent sign-in",
@@ -8008,7 +8021,6 @@
   "740ebfaa38fda100": "Show rendered notebook",
   "5795a0816a769bb2": "Show HTML source",
   "e72b61666a3eb635": "Show rendered page",
-  "42c2b330d1501e1d": "The attachment is unavailable.",
   "6201064c845571c1": "Reconnect to the environment and try again.",
   "17152036324b3d69": "The file could not be loaded. Try again.",
   "844e7289a3f27db4": "Could not save file",
@@ -8268,9 +8280,6 @@
   "aaf2510c07249f3b": "The path resolves to a location outside the workspace.",
   "18f26fa9b4f77e2a": "The workspace folder could not be accessed.",
   "623482ca8f86ccef": "The file could not be accessed or read. It may be missing or inaccessible.",
-  "314c87d544d027f4": ["The file could not be fetched (HTTP ", ["status"], ")."],
-  "e015c4babeb9ea41": "The file could not be fetched. The host may block browser access (CORS), or the connection may be unavailable.",
-  "da0bbcbc9e959289": "This link returned a web page instead of media. Open the original URL.",
   "7d9ccc7743329c4f": "The browser could not decode this image for copying. Try saving it instead.",
   "c437138069a08cb9": "This image is too large or has no usable dimensions. Try saving it instead.",
   "4f4ef19ac038646d": "Image copying is unavailable in this browser.",
@@ -8283,6 +8292,7 @@
   "e08377f02017f8f7": "This file is unavailable or too large to preview.",
   "ff043b6f11a3c75e": "This file is too large to preview.",
   "f4e1658ddcf4dca4": "Could not preview this file.",
+  "083d5ea0ddfdc86c": "Could not read this file.",
   "cdf83c4264ef2b11": "Could not parse this file.",
   "c9c2f962e68c2eae": "This TAR uses an unsupported numeric format.",
   "b902581f83f3cfab": "The TAR header is damaged.",
@@ -8565,7 +8575,53 @@
   "2aa38aa7e943624a": "Scan with your phone to get the app.",
   "a561dea696a57dbd": "T3 Code app for iPhone and Android",
   "d3552539c76d387a": "Scan limit reached. Some projects or conversations may be missing.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread."],
+        "other": ["Imported ", ["count"], " threads."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not be imported."],
+        "other": [["count"], " threads could not be imported."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread. Some thread history could not be imported."],
+        "other": ["Imported ", ["count"], " threads. Some thread history could not be imported."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Could not import thread history.",
   "3db84e4b31c6c2bb": "Ready",
+  "b08f0a4eb88f4f02": "Some history was not imported",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " thread"],
+        "other": ["Imported ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Could not finish setup",
+  "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
+  "6ac430698dc9d51d": "Finishing setup",
+  "a8ee96b0bd7d584c": "One moment.",
   "5361d09fdf72c0cd": "this computer",
   "2d5fa7601bd821ef": "Also show my usage stats from these agents, which can read their sign-in to check limits",
   "850c0ee1a4e84cdc": ["Set up: ", ["agent"]],
@@ -8961,7 +9017,6 @@
   "19cf537d0519677f": "Capture screenshot",
   "b0a1af4e89b4e8f3": "Could not capture the picked element",
   "41ac21fdaa637d6d": "The annotation was kept without the screenshot.",
-  "5a396eeba2174be7": "Unable to add to chat",
   "6cd4cbdabd812ae0": "Open the chat this capture came from and try again.",
   "a29ce759c3db9fc9": "Screenshot saved",
   "a080811179b9fbee": "Recording saved",
@@ -14106,6 +14161,17 @@
   "5c08b15651d839e7": [["shortcut"], " to undo"],
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "f923e3ed6cf7fd31": "Snooze thread",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminal process running"],
+        "other": [["count"], " terminal processes running"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Handed off from ", ["providers"]],
   "5b43574dce682f85": "Error occurred",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14641,6 +14707,13 @@
   "2fe2e8bfed08e676": "Page unavailable",
   "5ccfc760cd68a2d6": "Open full screen",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
+  "d0caab10e0d663f5": ["Model ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Show details"],
+  "0b63f56d3b1ca80b": "No description is available for this skill.",
+  "d42a2b9261acefcf": "View instructions",
+  "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
+  "d4be63e8cbbd97e6": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
   "78506b3d25672be9": "Provider status unavailable. Open Settings -> Source control & issues and rescan.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -14693,7 +14766,6 @@
   "a9f9bb45dcc92624": "Save plan to workspace",
   "461bb19047cfc10a": ["Enter a path relative to ", ["path"], "."],
   "0a906b60b50b43cf": "Workspace path",
-  "9fa58f15744d91b3": "The file could not be fetched. Check the connection and try again.",
   "e72703927086da32": "Snapshot copying requires a secure browser connection.",
   "ec537f9a128255ed": "Snapshot is no longer available.",
   "a15d535be88d2ed9": "The snapshot is too large to copy.",
@@ -14854,7 +14926,6 @@
   "d8b012879dd4aea8": ["Image attachment, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Video attachment, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["File attachment, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Show details"],
   "32f0cde520fa2f89": "Open automation",
   "6e597eeb80483dda": "Edit from here",
   "de5331276861cb54": "Copy message",

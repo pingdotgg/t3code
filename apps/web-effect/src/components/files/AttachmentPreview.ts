@@ -1,6 +1,6 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -13,7 +13,18 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChevronRight, Code2, Copy, Download, Eye, Table2, TextWrap, Trash2, X } from "lucide";
+import {
+  ChevronRight,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  MessageSquarePlus,
+  Table2,
+  TextWrap,
+  Trash2,
+  X,
+} from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
@@ -32,6 +43,7 @@ import {
 } from "../panel/chrome.ts";
 import type { Tips } from "../panel/chrome.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
+import { PreviewComposerInbox } from "../preview/PreviewComposerInbox.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
@@ -66,6 +78,11 @@ export const AttachmentPreviewProps = Schema.Struct({
   removable: Schema.optional(Schema.Boolean),
   /** Offers Close, which emits `RequestedClose`. */
   closable: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's onAttachFile: the thread whose draft Add to chat stages the file in, offered while
+   * a composer for it takes previewed files.
+   */
+  attachTo: Schema.optional(ThreadId),
 });
 export type AttachmentPreviewProps = typeof AttachmentPreviewProps.Type;
 
@@ -82,6 +99,9 @@ export const AttachmentPreviewModel = Schema.Struct({
   wrapOverride: Schema.NullOr(Schema.Boolean),
   copied: Schema.Boolean,
   saving: Schema.Boolean,
+  /** A composer for `attachTo` takes previewed files. */
+  attachable: Schema.Boolean,
+  attaching: Schema.Boolean,
   tooltip: OpenTooltip,
 });
 export type AttachmentPreviewModel = typeof AttachmentPreviewModel.Type;
@@ -103,6 +123,9 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   RequestedCloseTooltip: { id: Schema.String },
   PressedRemove: {},
   PressedClose: {},
+  ChangedAttachable: { attachable: Schema.Boolean },
+  PressedAddToChat: {},
+  FinishedAddToChat: {},
 });
 export type AttachmentPreviewMessage = typeof AttachmentPreviewMessage.Type;
 
@@ -224,6 +247,56 @@ export class ReadAttachmentText extends Command.Service<ReadAttachmentText>()(
   ).pipe(Layer.provide(FetchHttpClient.layer));
 }
 
+/** apps/web's readFile: the file's bytes, from its object URL or a freshly minted download URL. */
+const readAttachmentBytes = (
+  api: ThreadApi.ThreadApi["Service"],
+  client: HttpClient.HttpClient,
+  attachment: AttachmentTarget,
+  localUrl: string | undefined,
+) =>
+  (localUrl === undefined
+    ? assetUrl(api, attachment, "attachment")
+    : Effect.succeed(localUrl)
+  ).pipe(
+    Effect.mapError((): MarkedText => [msg("Reconnect to the environment and try again.")]),
+    Effect.flatMap((url) =>
+      client.get(url).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.arrayBuffer),
+        Effect.mapError((): MarkedText => [msg("The file could not be loaded. Try again.")]),
+      ),
+    ),
+  );
+
+/** apps/web's Add to chat: the sent file, staged in `threadId`'s draft under its own name and type. */
+export class AttachAttachmentFile extends Command.Service<AttachAttachmentFile>()(
+  "t3/files/AttachAttachmentFile",
+  {
+    args: { threadId: ThreadId, attachment: AttachmentTarget },
+    success: AttachmentPreviewMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      const client = yield* HttpClient.HttpClient;
+      return ({ threadId, attachment }) =>
+        Effect.gen(function* () {
+          const inbox = yield* PreviewComposerInbox;
+          yield* inbox.attachPreviewFile(
+            threadId,
+            readAttachmentBytes(api, client, attachment, undefined).pipe(
+              Effect.map(
+                (bytes) => new File([bytes], attachment.name, { type: attachment.mimeType }),
+              ),
+            ),
+          );
+          return AttachmentPreviewMessage.FinishedAddToChat();
+        });
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+}
+
 /** apps/web's Save file: downloads through a Blob, so desktop's app scheme never navigates away. */
 class SaveAttachment extends Command.Service<SaveAttachment>()("t3/files/SaveAttachment", {
   args: { attachment: AttachmentTarget, localUrl: Schema.optional(Schema.String) },
@@ -235,18 +308,7 @@ class SaveAttachment extends Command.Service<SaveAttachment>()("t3/files/SaveAtt
       const api = yield* ThreadApi.ThreadApi;
       const client = yield* HttpClient.HttpClient;
       return ({ attachment, localUrl }) =>
-        (localUrl === undefined
-          ? assetUrl(api, attachment, "attachment")
-          : Effect.succeed(localUrl)
-        ).pipe(
-          Effect.mapError((): MarkedText => [msg("Reconnect to the environment and try again.")]),
-          Effect.flatMap((url) =>
-            client.get(url).pipe(
-              Effect.flatMap(HttpClientResponse.filterStatusOk),
-              Effect.flatMap((response) => response.arrayBuffer),
-              Effect.mapError((): MarkedText => [msg("The file could not be loaded. Try again.")]),
-            ),
-          ),
+        readAttachmentBytes(api, client, attachment, localUrl).pipe(
           Effect.flatMap((bytes) => {
             const downloadUrl = URL.createObjectURL(
               new Blob([bytes], { type: attachment.mimeType }),
@@ -307,6 +369,8 @@ export const AttachmentPreviewNoDeps = Html.component({
       wrapOverride: null,
       copied: false,
       saving: false,
+      attachable: false,
+      attaching: false,
       tooltip: null,
     }).run(...loadCommands($.props, true)),
   update: {
@@ -369,12 +433,36 @@ export const AttachmentPreviewNoDeps = Html.component({
         }),
       );
     },
+    ChangedAttachable: ($, { attachable }) => $.evolve({ attachable }),
+    PressedAddToChat: ($) => {
+      const threadId = $.props.attachTo;
+      return threadId === undefined || $.model.attaching || !$.model.attachable
+        ? $
+        : $.evolve({ attaching: true }).run(
+            AttachAttachmentFile.make({ threadId, attachment: $.props.attachment }),
+          );
+    },
+    FinishedAddToChat: ($) => $.evolve({ attaching: false }),
     PressedRemove: ($) => $.emit(AttachmentPreviewEvents.RequestedRemove()),
     PressedClose: ($) => $.emit(AttachmentPreviewEvents.RequestedClose()),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
-  subscriptions: () => [
+  subscriptions: ({ props }) => [
+    props.attachTo !== undefined &&
+      Subscription.make("attach-target", props.attachTo, (threadId) =>
+        Stream.unwrap(
+          Effect.map(PreviewComposerInbox, (inbox) =>
+            inbox
+              .acceptingPreviewFiles(threadId)
+              .pipe(
+                Stream.map((attachable) =>
+                  AttachmentPreviewMessage.ChangedAttachable({ attachable }),
+                ),
+              ),
+          ),
+        ),
+      ),
     Subscription.make(
       "wordWrap",
       Stream.unwrap(
@@ -670,6 +758,15 @@ export const AttachmentPreviewNoDeps = Html.component({
               children: icon(Download),
             })
           : null,
+        model.attachable && url !== null
+          ? IconButton(h, tips, {
+              id: "add-to-chat",
+              label: m(msg("Add to chat")),
+              onPress: AttachmentPreviewMessage.PressedAddToChat(),
+              disabled: model.attaching,
+              children: icon(MessageSquarePlus),
+            })
+          : null,
         h.props.removable === true
           ? IconButton(h, tips, {
               id: "remove",
@@ -712,4 +809,5 @@ export const AttachmentPreview = AttachmentPreviewNoDeps.pipe(
   Component.provide(LiveClientHostEnvironment.layer),
   Component.provide(ReadAttachmentText.layer),
   Component.provide(SaveAttachment.layer),
+  Component.provide(AttachAttachmentFile.layer),
 );

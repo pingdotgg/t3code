@@ -3,6 +3,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -145,7 +146,13 @@ import {
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
-import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
+import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
+import { lockedMessageOrder, MessageOrder } from "./sidebar/messageOrder.ts";
+import {
+  SearchThreadMessages,
+  THREAD_SEARCH_DEBOUNCE,
+  THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+} from "../queries/SearchThreadMessages.ts";
 import { makeInEnvironment } from "./palette/paletteEnvironment.ts";
 import {
   desktopBackendIdOf,
@@ -182,6 +189,7 @@ import {
   type PalettePortForwards,
   type PaletteInputMode,
   buildPaletteGroups,
+  environmentLocationLabel,
   flattenPalette,
   inputModePlaceholder,
   type PaletteAction,
@@ -260,6 +268,10 @@ export const CommandPaletteProps = Schema.Struct({
   linkedThreads: Schema.optional(PaletteLinkedThreads),
   /** The primary shell's older-settled cut; thread search also ranks the threads below it. */
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
+  /** Every machine's older-settled cut, which its message search also ranks below. */
+  olderSettledCuts: Schema.optional(
+    Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
+  ),
 });
 export type CommandPaletteProps = typeof CommandPaletteProps.Type;
 
@@ -303,9 +315,13 @@ const themeLibraryOf = (state: CoreThemeState) => {
 
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
+  /** The order "In messages" rows show in, held once the selection moves or every machine answered. */
+  messageOrder: Schema.NullOr(MessageOrder),
   /** The open thread's right panel has its preview in front, as read when the palette opened. */
   previewInFront: Schema.Boolean,
   activeIndex: Schema.Number,
+  /** The row the user moved to, by id: the highlight follows it as rows arrive, as apps/web. */
+  activeItem: Schema.NullOr(Schema.String),
   submenu: Schema.NullOr(Schema.String),
   /** The root query a submenu was opened from; Backspace on its empty query brings it back. */
   parentQuery: Schema.String,
@@ -323,6 +339,8 @@ export const CommandPaletteModel = Schema.Struct({
   environments: Schema.Array(PaletteEnvironmentSchema),
   /** The environment rows' order when one was pinned, so rows stay in place while open. */
   heldEnvironmentOrder: Schema.Array(EnvironmentId),
+  /** How many machines are saved, connected or not; with two or more, search matches their names. */
+  environmentCount: Schema.Number,
   /** The time rows are ranked and labelled at, from the clock while the palette is open. */
   now: Schema.String,
   /** File or content search results for `searchQuery`. */
@@ -389,6 +407,10 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   PressedPinItem: { paletteItemId: Schema.String },
   CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   HoveredItem: { index: Schema.Number },
+  /** A machine answered the message search. */
+  AnsweredMessageSearch: {},
+  /** The settle window passed while a machine was still answering `query`. */
+  SettledMessageOrder: { query: Schema.String },
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
@@ -433,7 +455,11 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   /** The wait after a scan timeout ended; the search for `query` runs again if it still failed. */
   ElapsedSearchScanWait: { query: Schema.String },
   ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
-  ReceivedEnvironments: { environments: Schema.Array(PaletteEnvironmentSchema) },
+  ReceivedEnvironments: {
+    environments: Schema.Array(PaletteEnvironmentSchema),
+    /** Saved machines, connected or not; the connected ones when absent. */
+    count: Schema.optional(Schema.Number),
+  },
   ReceivedPortForwards: { forwards: Schema.Array(DesktopPortForwardSchema) },
   ReceivedBrowseAccess: { environmentId: EnvironmentId, readable: Schema.Boolean },
   /** A thread row began dragging out, toward a composer. */
@@ -1056,6 +1082,7 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
 /** What the palette's queries hold that its rows read. */
 interface PaletteResults {
   readonly messages: Component.KeyedResults<typeof SearchThreadMessages>;
+  readonly messagesAcross: Component.KeyedResults<typeof SearchThreadMessages>;
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
@@ -1088,6 +1115,10 @@ const searchedThreads = new WeakMap<
     readonly error: SidebarApi.SidebarError | null;
   }
 >();
+
+/** One machine's search, or several machines', which wait longer before they ask. */
+const messageResultsOf = (results: Pick<PaletteResults, "messages" | "messagesAcross">) =>
+  results.messagesAcross.length === 0 ? results.messages : results.messagesAcross;
 
 /** Every environment's message search for the typed query; an unsettled one adds nothing yet. */
 function messageSearchOf(results: PaletteResults["messages"]) {
@@ -1432,6 +1463,7 @@ function groupsFor(
     built.props === props &&
     built.m === m &&
     built.results.messages === results.messages &&
+    built.results.messagesAcross === results.messagesAcross &&
     built.results.theme === results.theme &&
     built.results.configs === results.configs &&
     built.results.draft === results.draft &&
@@ -1464,7 +1496,7 @@ function buildGroups(
     model.query === props.initialQuery
       ? props.linkedThreads
       : null;
-  const search = messageSearchOf(results.messages);
+  const search = messageSearchOf(messageResultsOf(results));
   const groups = buildPaletteGroups(
     {
       activeThread: props.activeThread ?? null,
@@ -1476,9 +1508,11 @@ function buildGroups(
       query: model.query,
       submenu: model.submenu,
       messageMatches: search.matches,
+      messageOrder: model.messageOrder,
       olderThreads: search.threads,
       environments: model.environments,
       heldEnvironmentOrder: model.heldEnvironmentOrder,
+      environmentCount: model.environmentCount,
       capabilities: capabilitiesOf(props, results.configs),
       promptLinks: promptLinksFor(props, results),
       now: model.now,
@@ -1750,6 +1784,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
 
 const reset = {
   query: "",
+  messageOrder: null,
+  activeItem: null,
   activeIndex: 0,
   submenu: null,
   parentQuery: "",
@@ -1884,21 +1920,25 @@ function ThreadSubtitleLine(
         )?.driver;
   const harness = ProviderGlyph(h, driver, look.dark);
   const { projectTitle, branch } = subtitle;
+  // A thread without a project still names its machine.
+  const environment = subtitle.environment.trim() || null;
+  const located = projectTitle !== null || environment !== null;
   return h.span
     .class("inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground/70")
     .children(
-      projectTitle !== null &&
+      located &&
         h.span
           .class("inline-flex min-w-0 items-center gap-1")
           .children(
-            subtitle.project !== undefined &&
+            projectTitle !== null &&
+              subtitle.project !== undefined &&
               ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
-            h.span.class("min-w-0 truncate").children(projectTitle),
-            metaDot(h),
-            h.span.class("shrink-0").children(subtitle.environment),
+            projectTitle !== null && h.span.class("min-w-0 truncate").children(projectTitle),
+            projectTitle !== null && environment !== null && metaDot(h),
+            environment !== null && h.span.class("shrink-0").children(environment),
           ),
       branch !== null && [
-        projectTitle !== null && metaDot(h),
+        located && metaDot(h),
         h.span.class("inline-flex min-w-0 items-center gap-1").children(
           LucideIcon(h, subtitle.worktree ? FolderGit2 : Folder, { size: 12 })
             .attr("class", "size-3 shrink-0 text-muted-foreground/70")
@@ -1907,11 +1947,11 @@ function ThreadSubtitleLine(
         ),
       ],
       harness !== null && [
-        (projectTitle !== null || branch !== null) && metaDot(h),
+        (located || branch !== null) && metaDot(h),
         harness.attr("class", "size-3 shrink-0 opacity-70"),
       ],
       subtitle.current && [
-        (projectTitle !== null || branch !== null || harness !== null) && metaDot(h),
+        (located || branch !== null || harness !== null) && metaDot(h),
         h.span.class("shrink-0").children(m(msg("Current thread"))),
       ],
     );
@@ -2106,6 +2146,57 @@ function FooterHint(
     );
 }
 
+/**
+ * The connected machines the palette's message search asks for the typed query, one entry each,
+ * from each machine's older-settled cut and, with two or more saved, with its name, as apps/web.
+ */
+function messageSearchArgs(props: CommandPaletteProps, model: CommandPaletteModel, m: M) {
+  const query = model.query.trim();
+  if (
+    !props.open ||
+    model.inputMode !== null ||
+    model.submenu !== null ||
+    model.query.startsWith(">") ||
+    isFilesystemBrowseQuery(query) ||
+    query.length < MESSAGE_SEARCH_MIN_LENGTH
+  ) {
+    return [];
+  }
+  return model.environments.map((environment) => {
+    const cut =
+      props.olderSettledCuts?.find((entry) => entry.environmentId === environment.id)?.cut ??
+      (environment.id === props.primaryEnvironmentId ? props.olderSettled : null) ??
+      null;
+    return {
+      environmentId: environment.id,
+      query,
+      ...(cut === null
+        ? {}
+        : {
+            olderSettledBefore: cut.before,
+            ...(model.environmentCount > 1
+              ? { environmentLabel: environmentLocationLabel(environment, m) }
+              : {}),
+          }),
+    };
+  });
+}
+
+/** Some machine answered the typed query and another is still answering, before the order held. */
+function paletteSettling(
+  model: CommandPaletteModel,
+  queries: Pick<PaletteResults, "messages" | "messagesAcross">,
+) {
+  const query = model.query.trim();
+  const results = messageResultsOf(queries);
+  return (
+    query.length > 0 &&
+    !(model.messageOrder?.query === query && model.messageOrder.locked) &&
+    results.some(({ result }) => AsyncResult.isSuccess(result) && !result.waiting) &&
+    messageSearchOf(results).pending
+  );
+}
+
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
   props: CommandPaletteProps,
@@ -2114,27 +2205,24 @@ const CommandPaletteDef = Html.component({
   events: CommandPaletteEvents,
   reads: { i18n: I18n },
   queries: {
-    // Every connected environment's threads, as apps/web; typed text waits for a pause.
+    // Every connected environment's threads, as apps/web; typed text waits for a pause, longer
+    // when several machines are asked.
     messages: {
       queryMany: SearchThreadMessages,
-      debounce: "200 millis",
-      args: ({ props, model }) => {
-        const query = model.query.trim();
-        return !props.open ||
-          model.inputMode !== null ||
-          model.submenu !== null ||
-          model.query.startsWith(">") ||
-          isFilesystemBrowseQuery(query) ||
-          query.length < MESSAGE_SEARCH_MIN_LENGTH
-          ? []
-          : model.environments.map(({ id }) => ({
-              environmentId: id,
-              query,
-              // The older-settled cut is the primary shell's.
-              ...(props.olderSettled && id === props.primaryEnvironmentId
-                ? { olderSettledBefore: props.olderSettled.before }
-                : {}),
-            }));
+      debounce: THREAD_SEARCH_DEBOUNCE,
+      onChange: () => CommandPaletteMessage.AnsweredMessageSearch(),
+      args: ({ props, model, reads }) => {
+        const args = messageSearchArgs(props, model, messagesFor(reads.i18n.locale));
+        return args.length === 1 ? args : [];
+      },
+    },
+    messagesAcross: {
+      queryMany: SearchThreadMessages,
+      debounce: THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+      onChange: () => CommandPaletteMessage.AnsweredMessageSearch(),
+      args: ({ props, model, reads }) => {
+        const args = messageSearchArgs(props, model, messagesFor(reads.i18n.locale));
+        return args.length > 1 ? args : [];
       },
     },
     theme: { query: LiveTheme, args: () => ({}) },
@@ -2259,6 +2347,29 @@ const itemsOf = ($: {
   readonly queries: PaletteResults;
 }) => flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries));
 
+/**
+ * The "In messages" rows' order now, held from here on when `lock` is set: moving through the
+ * results or every machine answering stops late answers from moving rows, as apps/web.
+ */
+/** The highlighted row: the one the user moved to, wherever it is now, else `activeIndex`. */
+function activeIndexIn(model: CommandPaletteModel, items: ReadonlyArray<PaletteItem>): number {
+  const at =
+    model.activeItem === null ? -1 : items.findIndex((item) => item.id === model.activeItem);
+  return at >= 0 ? at : model.activeIndex;
+}
+
+const messageOrderNow = (
+  $: Parameters<typeof itemsOf>[0],
+  lock: boolean,
+): CommandPaletteModel["messageOrder"] => {
+  if ($.model.query.trim().length === 0) return $.model.messageOrder;
+  const order = groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries).find(
+    (group) => group.id === "messages",
+  )?.order;
+  if (order === undefined) return $.model.messageOrder;
+  return lock ? lockedMessageOrder(order) : order;
+};
+
 const choose = (item: PaletteItem | undefined) =>
   CommandPaletteDef.update(($) => {
     if (!item || item.disabled) return $.model;
@@ -2273,16 +2384,17 @@ const choose = (item: PaletteItem | undefined) =>
           parentQuery: $.model.submenu === null ? $.model.query : $.model.parentQuery,
           query: "",
           activeIndex: -1,
+          activeItem: null,
         }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
         if (resolution.submenu !== "files") return step;
         const search = searchStep($.props, "files", "");
         return search.command === null
           ? step
-          : step.evolve({ searching: true, activeIndex: 0 }).run(search.command);
+          : step.evolve({ searching: true, activeIndex: 0, activeItem: null }).run(search.command);
       }
       case "browse":
         // apps/web leaves no folder row highlighted after a browse, so Enter adds the path.
-        return $.evolve({ query: resolution.query, activeIndex: -1 }).run(
+        return $.evolve({ query: resolution.query, activeIndex: -1, activeItem: null }).run(
           HtmlCommand.focus(PaletteInput, () => Component.noop),
         );
       case "input": {
@@ -2299,6 +2411,7 @@ const choose = (item: PaletteItem | undefined) =>
               ? getAddProjectInitialQuery(settings?.addProjectBaseDirectory)
               : "",
           activeIndex: resolution.mode === "add-project-path" ? -1 : 0,
+          activeItem: null,
         }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
       }
       case "operations":
@@ -2424,7 +2537,7 @@ const pressedShortcut = (command: string) =>
     const items = itemsOf($);
     if (command === "thread.pin") {
       // Pins the highlighted row, as its trailing pin button does in apps/web.
-      const pin = items[$.model.activeIndex]?.pin;
+      const pin = items[activeIndexIn($.model, items)]?.pin;
       return pin === undefined ? $.model : $.combine(togglePin(pin));
     }
     if (command === "thread.copyReference") {
@@ -2579,9 +2692,15 @@ const back = CommandPaletteDef.update(($) =>
       ? $.model
       : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose())
     : $.model.inputMode !== null
-      ? $.evolve({ inputMode: null, query: "", activeIndex: 0 })
+      ? $.evolve({ inputMode: null, query: "", activeIndex: 0, activeItem: null })
       : $.model.submenu !== null
-        ? $.evolve({ submenu: null, query: $.model.parentQuery, parentQuery: "", activeIndex: 0 })
+        ? $.evolve({
+            submenu: null,
+            query: $.model.parentQuery,
+            parentQuery: "",
+            activeIndex: 0,
+            activeItem: null,
+          })
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
 );
 
@@ -2595,6 +2714,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     linkPullRequestThread: null,
     guestShareThread: null,
     environments: [],
+    environmentCount: 0,
     now: "",
     workspaceMoves: null,
     portForwards: [],
@@ -2609,6 +2729,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const step = $.evolve({
           query: value,
           activeIndex: 0,
+          activeItem: null,
           error: search.tooLong ? queryTooLongText(messagesFor($.reads.i18n.locale)) : null,
           searching: search.searching,
         });
@@ -2624,28 +2745,60 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       return $.evolve({
         query: value,
         activeIndex: browsing ? -1 : 0,
+        activeItem: null,
         error: null,
         cloneLookingUp: false,
       });
     },
-    PressedTab: ($, { query }) => (query === null ? $.model : $.evolve({ query, activeIndex: -1 })),
+    PressedTab: ($, { query }) =>
+      query === null ? $.model : $.evolve({ query, activeIndex: -1, activeItem: null }),
     Ticked: ($, { now }) => $.evolve({ now }),
     MovedSelection: ($, { delta }) => {
       const items = itemsOf($);
       const count = items.length;
       if (count === 0) return $.model;
-      const from = $.model.activeIndex;
+      const from = activeIndexIn($.model, items);
       const activeIndex = from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count;
-      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
+      return $.evolve({
+        activeIndex,
+        activeItem: items[activeIndex]?.id ?? null,
+        messageOrder: messageOrderNow($, true),
+      }).run(...revealRow(items[activeIndex]?.id));
     },
-    PressedHome: ($) => $.evolve({ activeIndex: 0 }).run(...revealRow(itemsOf($)[0]?.id)),
-    HoveredItem: ($, { index }) =>
-      index === $.model.activeIndex ? $.model : $.evolve({ activeIndex: index }),
+    PressedHome: ($) =>
+      $.evolve({
+        activeIndex: 0,
+        activeItem: itemsOf($)[0]?.id ?? null,
+        messageOrder: messageOrderNow($, true),
+      }).run(...revealRow(itemsOf($)[0]?.id)),
+    HoveredItem: ($, { index }) => {
+      const items = itemsOf($);
+      return index === activeIndexIn($.model, items)
+        ? $.model
+        : $.evolve({
+            activeIndex: index,
+            activeItem: items[index]?.id ?? null,
+            messageOrder: messageOrderNow($, true),
+          });
+    },
     PressedEnd: ($) => {
       const items = itemsOf($);
       const activeIndex = Math.max(0, items.length - 1);
-      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
+      return $.evolve({
+        activeIndex,
+        activeItem: items[activeIndex]?.id ?? null,
+        messageOrder: messageOrderNow($, true),
+      }).run(...revealRow(items[activeIndex]?.id));
     },
+    // This answer still ranks freely; once no machine is answering, the order holds.
+    AnsweredMessageSearch: ($) =>
+      $.evolve({
+        messageOrder: messageOrderNow($, !messageSearchOf(messageResultsOf($.queries)).pending),
+      }),
+    SettledMessageOrder: ($, { query }) =>
+      $.model.query.trim() === query
+        ? $.evolve({ messageOrder: messageOrderNow($, true) })
+        : $.model,
     PressedEnter: ($, { primaryModifier }) => {
       // apps/web opens no match until the search answers, so Enter can't open a stale one.
       if (contentSearchBusy($.model)) return $.model;
@@ -2663,6 +2816,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
               cloneSource: next.source,
               query: next.destination,
               activeIndex: -1,
+              activeItem: null,
             });
       }
       if (mode === "clone-repository") {
@@ -2699,7 +2853,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       const browse = browseOf($.props, $.model, m, $.queries);
       if (browse.browsing) {
         // A highlighted folder opens; Enter on none, or Mod+Enter, adds the typed path.
-        const highlighted = $.model.activeIndex >= 0 ? items[$.model.activeIndex] : undefined;
+        const at = activeIndexIn($.model, items);
+        const highlighted = at >= 0 ? items[at] : undefined;
         if (highlighted?.action._tag === "BrowseTo" && primaryModifier !== true) {
           return $.combine(choose(highlighted));
         }
@@ -2708,7 +2863,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           : $.combine(submitPath(browse.resolvedPath, null));
       }
       if (mode !== null) return $.model;
-      return $.combine(choose(items[Math.min($.model.activeIndex, items.length - 1)] ?? items[0]));
+      return $.combine(
+        choose(items[Math.min(activeIndexIn($.model, items), items.length - 1)] ?? items[0]),
+      );
     },
     PressedItem: ($, { paletteItemId }) =>
       contentSearchBusy($.model)
@@ -2763,7 +2920,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             .emit(CommandPaletteEvents.RequestedCreateThread({ project }))
             .emit(CommandPaletteEvents.RequestedClose());
     },
-    ReceivedEnvironments: ($, { environments }) => $.evolve({ environments }),
+    ReceivedEnvironments: ($, { environments, count }) =>
+      $.evolve({ environments, environmentCount: count ?? environments.length }),
     ReceivedPortForwards: ($, { forwards }) => $.evolve({ portForwards: forwards }),
     ReceivedBrowseAccess: ($, { environmentId, readable }) =>
       $.evolve({ browseAccess: { environmentId, readable } }),
@@ -2810,7 +2968,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       return search.command === null ? step : step.run(search.command);
     },
     OpenedAddProject: ($) =>
-      $.evolve({ ...reset, submenu: "add-project", activeIndex: -1 }).run(
+      $.evolve({ ...reset, submenu: "add-project", activeIndex: -1, activeItem: null }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
     PressedOpenInFileManager: ($) => {
@@ -2893,6 +3051,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         cloneLookingUp: false,
         query: cloneDestination(source, configIn($.queries.configs, environmentId)?.settings ?? {}),
         activeIndex: -1,
+        activeItem: null,
       });
     },
     FailedCloneLookup: ($, { message }) => {
@@ -2904,11 +3063,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       );
     },
     OpenedNewThreadPicker: ($) =>
-      $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1 }).run(
+      $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1, activeItem: null }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
     OpenedChangeTheme: ($) =>
-      $.evolve({ ...reset, submenu: "theme", activeIndex: -1 }).run(
+      $.evolve({ ...reset, submenu: "theme", activeIndex: -1, activeItem: null }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
     ReadPanelFront: ($, { preview }) =>
@@ -2937,6 +3096,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         searchTruncated: false,
         searchInvalidRegex: false,
         activeIndex: 0,
+        activeItem: null,
         searching: search.searching,
         error: search.tooLong ? queryTooLongText(messagesFor($.reads.i18n.locale)) : null,
       });
@@ -2991,6 +3151,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         workspaceFolder: target,
         query: isExplicitRelativeProjectPath(path) ? "~/" : path,
         activeIndex: -1,
+        activeItem: null,
       }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
     },
     SettledWorkspaceFolder: ($, { result }) => {
@@ -3026,7 +3187,18 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     ReceivedWorkspaceMoves: ($, { environmentId, canMove }) =>
       $.evolve({ workspaceMoves: { environmentId, canMove } }),
   },
-  subscriptions: ({ props, model }) => [
+  subscriptions: ({ props, model, queries }) => [
+    // apps/web's settle window: once one machine answered, the order holds after a short wait
+    // even while another is still answering.
+    paletteSettling(model, queries) &&
+      Subscription.make("messageOrderSettle", model.query.trim(), (query) =>
+        Stream.fromEffect(
+          Effect.as(
+            Effect.sleep(Duration.millis(THREAD_SEARCH_SETTLE_MS)),
+            CommandPaletteMessage.SettledMessageOrder({ query }),
+          ),
+        ),
+      ),
     // Row ages, snooze presets and ranking read the time; it ticks only while the palette shows.
     props.open &&
       Subscription.make(
@@ -3045,6 +3217,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           environments.entries.pipe(
             Stream.map((entries) =>
               CommandPaletteMessage.ReceivedEnvironments({
+                count: entries.length,
                 environments: entries
                   .filter((entry) => entry.phase === "connected")
                   .map((entry) => ({
@@ -3169,11 +3342,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             children: [],
           });
         const groups = groupsFor(h.props, model, m, h.queries);
-        const messageSearch = messageSearchOf(h.queries.messages);
+        const messageSearch = messageSearchOf(messageResultsOf(h.queries));
         const keybindings = keybindingsIn(h.props, h.queries.configs);
         const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
         const items = flattenPalette(groups);
-        const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
+        const activeIndex = Math.min(activeIndexIn(model, items), Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
         const indexById = new Map(items.map((item, index) => [item.id, index]));
         const look: RowLook = {

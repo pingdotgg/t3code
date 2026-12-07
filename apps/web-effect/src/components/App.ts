@@ -1,4 +1,5 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -80,6 +82,7 @@ import {
   type PanelStores,
   homeEnvironmentOf,
   primaryEnvironmentOf,
+  openRightPanelKeys,
   rightPanelKey,
   rightPanelOpenIn,
   terminalOpenIn,
@@ -96,6 +99,12 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { AsyncResult } from "effect/reactivity";
 import { storedListSearch } from "./pullRequest/pullRequestListPreferences.ts";
+import {
+  forwardPreviewShortcuts,
+  ReopenClosedView,
+  reopenDestination,
+  restoreKey,
+} from "./app/reopenClosedView.ts";
 import { storedIssueSearch } from "./issue/issueListPreferences.ts";
 import { shortcutOf } from "./app/appShortcuts.ts";
 
@@ -143,6 +152,7 @@ import * as PromptsSent from "../services/PromptsSent.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
+import { HoverGroup } from "../ui/HoverGroup.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
@@ -420,6 +430,41 @@ const workflowsSidebar = (
     : null;
 };
 
+// The keymap as a Subscription key, worked out once per keymap the server sends.
+const keybindingsKeys = new WeakMap<object, string>();
+const keybindingsKey = (keybindings: ResolvedKeybindingsConfig) => {
+  const known = keybindingsKeys.get(keybindings);
+  if (known !== undefined) return known;
+  const key = JSON.stringify(keybindings);
+  keybindingsKeys.set(keybindings, key);
+  return key;
+};
+
+/** apps/web's view.reopenClosed: plans from what the app knows now, then shows what came back. */
+const reopenClosed = (
+  state: AppState,
+  shells: Component.KeyedResults<typeof LiveShells>,
+  rightPanelStore: Readonly<Record<string, unknown>>,
+  locale: string,
+) =>
+  ReopenClosedView.make({
+    context: {
+      catalogReady: state.environmentsReady,
+      environments: state.environments.map((env) => env.environmentId),
+      // A computer whose thread list has loaded: an owner it lacks is gone, not loading.
+      liveEnvironments: shells.flatMap((entry) =>
+        AsyncResult.isSuccess(entry.result) ? [entry.args.environmentId] : [],
+      ),
+      threads: state.threads.map((thread) => ({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+        projectId: thread.projectId,
+      })),
+      openPanels: openRightPanelKeys(rightPanelStore),
+    },
+    locale,
+  }).pipe(Command.map(({ view }) => AppMessage.ReopenedClosedView({ view })));
+
 /** The app without its domain services, for whole-app tests that provide fakes. */
 export const AppNoDeps = Html.component({
   name: "App",
@@ -506,6 +551,7 @@ export const AppNoDeps = Html.component({
         advanceRequest: null,
         error: null,
         focus: NO_FOCUS_CONTEXT,
+        routeShortcuts: {},
         paintedRoute: "",
         ...linked?.request,
       });
@@ -981,6 +1027,7 @@ export const AppNoDeps = Html.component({
         }),
       PressedWorkspaceFocusKey: ($, { backward }) => $.run(MoveWorkspaceFocus.make({ backward })),
       ChangedFocus: ($, { focus }) => $.evolve({ focus }),
+      ChangedRouteShortcuts: ($, { values }) => $.evolve({ routeShortcuts: values }),
       // Below md the sidebar overlays the page, so it starts closed there.
       ChangedViewport: ($, { narrow }) => {
         // A page load on Workflows collapses the sidebar once the window's width is known.
@@ -1271,19 +1318,18 @@ export const AppNoDeps = Html.component({
               ),
             }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
           }
-          case "view.reopenClosed": {
-            const key = rightPanelKey($.model);
-            if (key === null) return $;
-            return $.evolve(
-              ask(
-                $.model,
-                PageAsk.Thread({
-                  threadKey: key,
-                  ask: ThreadAsk.Panel({ ask: PanelAsk.ReopenClosed() }),
-                }),
-              ),
-            ).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
-          }
+          // The palette keeps its own keys, as apps/web's handler and menu entry skip it.
+          case "view.reopenClosed":
+            return $.model.commandPaletteOpen
+              ? $
+              : $.run(
+                  reopenClosed(
+                    stateOf($.model, $.queries),
+                    $.queries.shells,
+                    $.reads.rightPanelStore,
+                    $.model.locale,
+                  ),
+                );
           case "chat.find": {
             const find = findAsk($.model);
             return find === null ? $ : $.evolve(ask($.model, find));
@@ -1449,6 +1495,33 @@ export const AppNoDeps = Html.component({
         $.run(
           Router.replace(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop),
         ),
+      // apps/web's reopen: the panel shows the tab it took back, on its own page; a global page's
+      // pull request or issue opens there. A navigation an unsaved draft stops is just not made:
+      // the tab is already back in its panel, as apps/web's store holds it.
+      ReopenedClosedView: ($, { view }) => {
+        if (view === null) return $;
+        const key = restoreKey(view);
+        const step =
+          key === null
+            ? $
+            : $.run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
+        const destination = reopenDestination(view);
+        return AppRoute.print(destination) === AppRoute.print($.model.route)
+          ? step
+          : step.run(Router.push(AppRoute, destination).pipe(Command.asNoop));
+      },
+      // apps/web's welcome onDone: a new thread in the project it imported, in place of the page.
+      FinishedWelcome: ($, { project }) =>
+        $.run(
+          Router.replace(
+            AppRoute,
+            project === null
+              ? homeRoute(stateOf($.model, $.queries))
+              : AppRoute.NewThread({
+                  search: { env: project.environmentId, project: project.projectId },
+                }),
+          ).pipe(Command.asNoop),
+        ),
       RequestedCloseAppModal: ($) => $.run(CloseAppModal.make({})),
       SucceededCreateThread: ($, { thread, keepGuide }) => {
         const open = Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop);
@@ -1480,8 +1553,15 @@ export const AppNoDeps = Html.component({
       const keybindings = AsyncResult.isSuccess(queries.config)
         ? queries.config.value.keybindings
         : DEFAULT_RESOLVED_KEYBINDINGS;
+      const panelKey = rightPanelKey(model);
+      const terminalOpen = panelKey !== null && terminalOpenIn(panelStoresNow(), panelKey);
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        Subscription.make(
+          "preview-forwarded-shortcuts",
+          `${keybindingsKey(keybindings)}:${terminalOpen}`,
+          () => forwardPreviewShortcuts(keybindings, terminalOpen),
+        ),
         model.paintedRoute !== routeKeyOf(model.route) &&
           Subscription.make(
             `painted-route:${routeKeyOf(model.route)}`,
@@ -1501,6 +1581,18 @@ export const AppNoDeps = Html.component({
             ),
           ),
         ),
+        // apps/web's readRoutePanelsOpen: the shown thread's preview, which its right panel publishes.
+        (() => {
+          const thread = activeThreadOf(model);
+          return (
+            thread !== null &&
+            Subscription.make("route-shortcuts", thread.threadId, (threadId) =>
+              watchShortcutContext(threadId, (values) =>
+                AppMessage.ChangedRouteShortcuts({ values }),
+              ),
+            )
+          );
+        })(),
         // The page's keys: one keydown listener per phase. History runs in the capture phase, before
         // a focused editor can consume its key, as in apps/web.
         HtmlSubscription.onDocument(
@@ -1771,7 +1863,7 @@ export const AppNoDeps = Html.component({
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
-    Component.provide(CreateThread.layer),
+    Component.provide([CreateThread.layer, ReopenClosedView.layer]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),
@@ -1811,6 +1903,7 @@ export const App = AppNoDeps.pipe(Component.provide(Layers.layer));
 
 /**
  * What the host provides above the mount. App reads shared Atoms on its first render, before its
- * own Layers are ready, so the registry the services share can't live in the domain Layer.
+ * own Layers are ready, so the registry the services share can't live in the domain Layer. The
+ * HoverGroup makes every tooltip and hover card in the app one shared popup.
  */
-export const appHostLayer = AtomRegistry.layer;
+export const appHostLayer = Layer.mergeAll(AtomRegistry.layer, HoverGroup.layer);

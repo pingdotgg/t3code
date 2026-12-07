@@ -17,6 +17,7 @@ import {
   TurnItemId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
+import { MarkedText } from "@t3tools/client-runtime/errors";
 import { UiAtom, UiSchema } from "effect/ui";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -229,6 +230,29 @@ export const ComposerProps = Schema.Struct({
    */
   parentTakesFileDrops: Schema.optional(Schema.Boolean),
   /**
+   * apps/web's Add to chat for previewed files: the thread whose previews hand files to this
+   * composer, whether they offer it (canAttachPreviewFile), whether the session may still operate
+   * the thread, and whether the composer is the shown thread's (composerBelongsToThread).
+   */
+  /**
+   * The chat whose shortcut context this composer shares with its panels and thread keys:
+   * `threadId` unless set, as a draft's composer has none.
+   */
+  shortcutScope: Schema.optional(Schema.String),
+  /**
+   * The chat's own part of the shortcut context (its terminal drawer and right panel), for a chat
+   * with no thread view to publish it: a draft.
+   */
+  chatShortcuts: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  previewFiles: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      offered: Schema.Boolean,
+      operate: Schema.Boolean,
+      ready: Schema.Boolean,
+    }),
+  ),
+  /**
    * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
    */
@@ -437,6 +461,10 @@ export const QuestionAttachment = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   uploaded: Schema.NullOr(UploadedAttachment),
   previewUrl: Schema.NullOr(Schema.String),
+  /** An uploaded image's content key, which tells a copy of an image the draft holds. */
+  dedupKey: Schema.optional(Schema.String),
+  /** An uploaded image's bytes as a data URL, kept as the draft keeps its own images'. */
+  dataUrl: Schema.optional(Schema.String),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
@@ -479,6 +507,13 @@ export const ComposerModel = Schema.Struct({
    * lightbox opens, as apps/web's tiles. This session only: a reload opens the thumbnail.
    */
   fullImages: Schema.Record(Schema.String, Schema.String),
+  /** apps/web's persisted image bytes: an uploaded image's prepared file, by attachment id. */
+  imageBytes: Schema.Record(Schema.String, Schema.String),
+  /**
+   * apps/web's previous upload: what a staged file or attachment uploaded again for another machine
+   * replaced, by its id, so moving the draft back takes that upload up again.
+   */
+  parkedUploads: Schema.Record(Schema.String, UploadedAttachment),
   uploading: Schema.Number,
   pending: Schema.Array(PendingAttachment),
   /** Files a reloaded draft names but no longer has, as apps/web's needs-reattach markers. */
@@ -537,6 +572,10 @@ export const ComposerModel = Schema.Struct({
   retainedReviewComments: Schema.Array(ReviewCommentContext),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
+  /** apps/web's pendingDraftWork: a previewed file is on its way into this draft. */
+  previewFilesPending: Schema.Boolean,
+  /** The rest of apps/web's getShortcutContext, as the chat's thread view and panels publish it. */
+  threadShortcuts: Schema.Record(Schema.String, Schema.Boolean),
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
   holdingRestoreKey: Schema.Boolean,
   /** Focus is in the composer; on a phone, a composer without it rests as one row. */
@@ -812,6 +851,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     annotation: Schema.NullOr(PreviewAnnotationContextRecord),
     send: Schema.Boolean,
   },
+  /** apps/web's onAttachPreviewFile: a previewed file read for the draft, staged in place. */
+  ReceivedPreviewFile: { file: Schema.instanceOf(File) },
+  /** apps/web's onAttachPreviewFile failure; `error` null when nothing better is known. */
+  FailedPreviewFile: { error: Schema.NullOr(MarkedText) },
+  /** apps/web: the file was read, but the composer no longer belongs to the shown thread. */
+  RefusedPreviewFile: {},
+  ChangedPreviewFilesPending: { pending: Schema.Boolean },
+  ChangedThreadShortcuts: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },
   /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */
@@ -877,6 +924,20 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     snapShotId: Schema.optional(Schema.String),
     pendingId: Schema.optional(Schema.String),
     dedupKey: Schema.optional(Schema.String),
+    /** An image's uploaded bytes as a data URL, which the draft keeps to upload it again. */
+    dataUrl: Schema.optional(Schema.String),
+  },
+  /** Files dropped on this thread's sidebar row arrived for the draft. */
+  ReceivedPendingFileDrops: {},
+  /** The draft moved to another machine while it held uploads on the one it left. */
+  MovedUploadsMachine: { environmentId: EnvironmentId },
+  /** Those uploads, with the files the page's queue still holds for them. */
+  ReadMovedUploads: {
+    environmentId: EnvironmentId,
+    attachmentIds: Schema.Array(Schema.String),
+    held: Schema.Array(
+      Schema.Struct({ attachmentId: Schema.String, file: Schema.instanceOf(File) }),
+    ),
   },
   FailedUploadFile: {
     message: Schema.String,
@@ -1022,6 +1083,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     stash: Schema.Array(StashEntry),
     /** Sends that waited on uploads and failed while the draft was away. */
     heldFailures: Schema.optional(Schema.Array(HeldSendFailure)),
+    /** Files dropped on the thread's sidebar row while its composer was away. */
+    drops: Schema.optional(Schema.Array(Schema.instanceOf(File))),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
     held: Schema.optional(
       Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),

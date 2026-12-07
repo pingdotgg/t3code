@@ -226,6 +226,7 @@ export const WorkflowsModel = Schema.Struct({
   seenRunId: Schema.NullOr(Schema.String),
   /** On narrow screens the list and the detail take turns. */
   reading: Schema.Boolean,
+  narrow: Schema.Boolean,
   /** Decisions are kept by question, so a draft or an answer is the same in either scope. */
   answered: Schema.Record(Schema.String, Decision),
   pending: Schema.Record(Schema.String, Decision),
@@ -275,6 +276,7 @@ export type WorkflowsModel = typeof WorkflowsModel.Type;
 
 export const WorkflowsMessage = UiSchema.TaggedEnum({
   ChangedWorkflowsEnabled: { enabled: Schema.Boolean },
+  ChangedViewport: { narrow: Schema.Boolean },
   ReceivedRuns: {},
   SelectedScope: { scope: Schema.Literals(["queue", "all"]) },
   SelectedWorkflow: { workflow: Schema.String },
@@ -1100,6 +1102,7 @@ const WorkflowsViewBase = Html.component({
       seenRunId: run,
       // On narrow screens a link to a run or an item opens on it.
       reading: run !== null || props.search?.pane !== undefined,
+      narrow: false,
       answered: {},
       pending: {},
       errors: {},
@@ -1127,6 +1130,7 @@ const WorkflowsViewBase = Html.component({
   },
   update: {
     ChangedWorkflowsEnabled: ($, { enabled }) => $.evolve({ enabled }),
+    ChangedViewport: ($, { narrow }) => $.evolve({ narrow }),
     ReceivedRuns: ($) => {
       const r = resolve($.model, $.props, $.queries);
       // The list is where the keys work, so it takes focus when it first shows.
@@ -1506,6 +1510,9 @@ const WorkflowsViewBase = Html.component({
               : WorkflowsMessage.PressedShortcut({ key: press.key }),
           { preventDefault: true },
         ),
+      HtmlSubscription.onMediaQuery("(max-width: 767px)", (narrow) =>
+        WorkflowsMessage.ChangedViewport({ narrow }),
+      ),
       Subscription.make(
         "workflows-enabled",
         Stream.unwrap(
@@ -2218,10 +2225,9 @@ const WorkflowsViewBase = Html.component({
     const answeredCount = Object.keys(model.answered).length;
     const list = h.section
       .attr("aria-label", allRuns ? m(msg("Workflow runs")) : m(msg("Questions waiting on you")))
-      .class(
-        "flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]",
-        listHidden ? "max-md:hidden" : "",
-      )
+      // An attribute, not a class, as apps/web's: focus can't move into the list while it is hidden.
+      .attr("hidden", model.narrow && listHidden ? "" : undefined)
+      .class("flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]")
       .children(
         filterBar,
         h.div.class("flex min-h-0 flex-1 flex-col").children(listBody),

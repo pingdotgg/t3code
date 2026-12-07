@@ -4,15 +4,27 @@ import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
+import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { AttachDroppedFiles, SidebarEvents, SidebarMessage, SidebarNoDeps } from "./Sidebar.ts";
-import { threadRoute } from "../routes.ts";
+import {
+  AttachDroppedFiles,
+  heldFileDropOutcome,
+  SidebarEvents,
+  SidebarMessage,
+  SidebarNoDeps,
+} from "./Sidebar.ts";
+import { AppRoute, threadRoute } from "../routes.ts";
 import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
@@ -23,12 +35,14 @@ import {
   StoredSnoozedShelf,
   StoredWorkingShelf,
 } from "./sidebar/sidebarStored.ts";
+import { findForMessageMatch } from "./sidebar/messageFind.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import {
   answered,
   ctxOf,
   messageSearchFailed,
+  messageSearchOf,
   LoadOlderSettled,
   DiscardDraft,
   menuItemsFor,
@@ -109,35 +123,107 @@ const story = () =>
     .shared(StoredWorkingShelf, false)
     .shared(StoredSearchHistory, searchHistoryFile([]))
     .keepPending("config")
-    .keepPending("configs");
+    .keepPending("configs")
+    .keepPending("finalPullRequests");
 
 type SearchArgs = {
   readonly environmentId: EnvironmentId;
   readonly query: string;
   readonly projectIds: ReadonlyArray<ProjectId>;
+  readonly olderSettledBefore?: string;
+  readonly environmentLabel?: string;
 };
 
 /** The message search's args, one per machine it asks, for the search as typed now. */
 const searchArgs = (cursor: ReturnType<typeof story>) =>
-  (cursor.queryInfo.find((info) => info.name === "messageSearch")?.args ??
-    []) as ReadonlyArray<SearchArgs>;
+  ["messageSearch", "messageSearchAcross"].flatMap(
+    (name) =>
+      (cursor.queryInfo.find((info) => info.name === name)?.args ??
+        []) as ReadonlyArray<SearchArgs>,
+  );
 
 describe("Sidebar", () => {
-  it("attaches files dropped on another row only once its thread opens, as apps/web", () => {
+  it("attaches files dropped on another row only once its own navigation commits, as apps/web", () => {
     const file = new File(["notes"], "notes.txt", { type: "text/plain" });
-    const route = Router.Push.make({ route: threadRoute(second!.ref) });
-    // An unsaved-changes prompt stopped the navigation, so the drop is cancelled.
-    const blocked = story()
-      .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
-      .expectExact(route)
-      .resolve(Router.Push, "blocked");
-    assert.deepStrictEqual(blocked.current.pending, []);
-    story()
-      .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
-      .resolve(Router.Push, "navigated")
-      .expectExact(AttachDroppedFiles)
+    const id = "sidebar-file-drop-1";
+    const drop = () =>
+      story()
+        .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
+        .expectExact(Router.Push.make({ route: threadRoute(second!.ref) }))
+        // An unsaved-changes prompt stopped the navigation: the drop waits for its answer.
+        .resolve(Router.Push, "blocked");
+    const key = (s: ReturnType<typeof drop>) =>
+      s.current.subscriptions().find((entry) => entry.includes("held-file-drop"));
+
+    // Stay, or another navigation first, cancels the drop.
+    const stayed = drop();
+    stayed.subscription(key(stayed)!, SidebarMessage.LeftHeldFileDrop({ id }));
+    assert.deepStrictEqual(stayed.current.pending, []);
+    assert.isUndefined(key(stayed));
+
+    // Leave anyway: the drop's own navigation commits, and its files are attached.
+    const left = drop();
+    left
+      .subscription(key(left)!, SidebarMessage.ArrivedForFileDrop({ id }))
+      .expectExact(AttachDroppedFiles.make({ thread: second!.ref, files: [file], locale: "en" }))
       .resolve(AttachDroppedFiles, SidebarMessage.SucceededAttachFiles({ thread: second!.ref }));
+    assert.isUndefined(key(left));
   });
+
+  it.effect(
+    "a held file drop waits for the navigation to its thread, which a prompt may let through",
+    () =>
+      Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const route = threadRoute(second!.ref);
+        const outcome = (id: string, run: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            const fiber = yield* heldFileDropOutcome(id, second!.ref).pipe(
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* run;
+            return yield* Fiber.join(fiber);
+          });
+        const blocked = Effect.scoped(
+          Effect.gen(function* () {
+            yield* router.block("unsaved");
+            assert.strictEqual(yield* router.push(route), "blocked");
+          }),
+        );
+        yield* blocked;
+        // Leave anyway: the stopped navigation runs again, and nothing goes into the address.
+        const left = yield* outcome(
+          "drop-1",
+          router.retry({ _tag: "Navigate", href: AppRoute.print(route), replace: false }),
+        );
+        assert.deepStrictEqual(
+          left,
+          Option.some(SidebarMessage.ArrivedForFileDrop({ id: "drop-1" })),
+        );
+        assert.strictEqual(router.location().hash, "");
+        // Stay: the prompt's answer cancels the drop, even if the thread opens later.
+        yield* router.push(threadRoute(first!.ref));
+        const stayed = yield* outcome(
+          "drop-2",
+          Effect.sync(() => registry.update(declinedNavigations, (n) => n + 1)),
+        );
+        assert.deepStrictEqual(
+          stayed,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-2" })),
+        );
+        // Another navigation first cancels it too.
+        const elsewhere = yield* outcome("drop-3", router.push(AppRoute.Usage()));
+        assert.deepStrictEqual(
+          elsewhere,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-3" })),
+        );
+      }).pipe(
+        Effect.provide(Router.memory({ routes: AppRoute, url: "/workflows" })),
+        Effect.provide(AtomRegistry.layer),
+      ),
+  );
 
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
@@ -631,6 +717,7 @@ describe("Sidebar", () => {
       .shared(StoredSearchHistory, searchHistoryFile([]))
       .keepPending("config")
       .keepPending("configs")
+      .keepPending("finalPullRequests")
       .send(SidebarMessage.UpdatedSearch({ value: "zebra" }));
     const asked = searchArgs(s);
     assert.deepStrictEqual(
@@ -639,17 +726,160 @@ describe("Sidebar", () => {
     );
     const own = asked.find((args) => args.environmentId === memoryEnvironmentId)!;
     const theirs = asked.find((args) => args.environmentId === remote)!;
-    s.loaded("messageSearch", theirs, {
+    s.loaded("messageSearchAcross", theirs, {
       matches: [{ thread: remoteThread.ref, snippet: "a zebra", source: "user" as const }],
       threads: [],
     });
     // The remote machine answered while the other is still searching.
-    assert.deepStrictEqual(answered(s.queries.messageSearch)?.matches.length, 1);
+    assert.deepStrictEqual(answered(messageSearchOf(s.queries))?.matches.length, 1);
     s.loadFailed(
-      "messageSearch",
+      "messageSearchAcross",
       own,
       new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
     );
-    assert.isFalse(messageSearchFailed(s.queries.messageSearch), "one machine still answered");
+    assert.isFalse(messageSearchFailed(messageSearchOf(s.queries)), "one machine still answered");
+  });
+
+  it("holds message results in place once the arrow keys move, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const remoteThread = {
+      ...threads[1]!,
+      ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+    };
+    const start = () => {
+      const s = Story.start(SidebarNoDeps, {
+        ...props,
+        projects: [
+          ...projects,
+          sidebarProjectOf({ ...project("remote-project", "infra"), environmentId: remote }),
+        ],
+        threads: [...threads, remoteThread],
+      })
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, NOW)
+        .shared(StoredSidebarWidth, 256)
+        .shared(StoredSettledShelf, false)
+        .shared(StoredSnoozedShelf, false)
+        .shared(StoredWorkingShelf, false)
+        .shared(StoredSearchHistory, searchHistoryFile([]))
+        .keepPending("config")
+        .keepPending("configs")
+        .keepPending("finalPullRequests")
+        .send(SidebarMessage.UpdatedSearch({ value: "zebra" }))
+        // This machine is still answering while the user moves through the results.
+        .keepPending("messageSearchAcross");
+      const asked = searchArgs(s);
+      // The remote answers first, with a match inside a word.
+      s.loaded(
+        "messageSearchAcross",
+        asked.find((args) => args.environmentId === remote)!,
+        {
+          matches: [
+            { thread: remoteThread.ref, snippet: "zebras", source: "user" as const, quality: 0.3 },
+          ],
+          threads: [],
+        },
+      );
+      return { s, own: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
+    };
+    // This machine's whole-word match is better, and an older settled thread's title matches.
+    const older = {
+      ...thread("older", "Zebra crossing", "2026-11-01T00:00:00.000Z"),
+      settled: true,
+    };
+    const better = {
+      matches: [{ thread: first!.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
+      threads: [older],
+    };
+    const shown = (s: ReturnType<typeof start>["s"]) =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.messageResults.map((result) => result.thread.ref.threadId);
+
+    // Untouched, the late better match ranks first.
+    const free = start();
+    free.s.loaded("messageSearchAcross", free.own, better);
+    assert.deepStrictEqual(shown(free.s), [first!.ref.threadId, remoteThread.ref.threadId]);
+
+    // Once the arrow keys move, the rows already shown keep their places.
+    const held = start();
+    held.s
+      .send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }))
+      .resolve(HtmlCommand.ScrollIntoView, { found: true });
+    held.s.loaded("messageSearchAcross", held.own, better);
+    assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
+
+    // The older title match lands above the highlighted row; Enter still opens the highlighted one.
+    held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter" })).emitted(
+      SidebarEvents.SelectedThread({
+        thread: remoteThread.ref,
+        find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
+      }),
+    );
+  });
+
+  it("search skips every machine's No project name and sends machine names, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const scratch = {
+      ...project("remote-scratch", "Scratch pad"),
+      environmentId: remote,
+      workspaceRoot: "/srv/scratch",
+    };
+    const quick = sidebarThreadOf({
+      ...thread("quick", "Quick question", "2026-11-26T01:00:00.000Z"),
+      environmentId: remote,
+      projectId: scratch.id,
+    });
+    const s = Story.start(SidebarNoDeps, {
+      ...props,
+      projects: [...projects, sidebarProjectOf(scratch)],
+      threads: [...threads, quick],
+      olderSettledCuts: [
+        { environmentId: remote, cut: { before: "2026-11-20T00:00:00.000Z", count: 1 } },
+      ],
+    })
+      .shared(I18n, { locale: "en" })
+      .shared(SidebarClock, NOW)
+      .shared(StoredSidebarWidth, 256)
+      .shared(StoredSettledShelf, false)
+      .shared(StoredSnoozedShelf, false)
+      .shared(StoredWorkingShelf, false)
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .keepPending("config")
+      .loaded(
+        "configs",
+        { environmentId: remote },
+        serverConfig({ scratchWorkspaceRoot: "/srv/scratch" }),
+      )
+      .keepPending("configs")
+      .keepPending("finalPullRequests")
+      .send(
+        SidebarMessage.ChangedEnvironmentLabels({
+          labels: { [memoryEnvironmentId]: "Studio", [remote]: "Build box" },
+        }),
+      )
+      .send(SidebarMessage.UpdatedSearch({ value: "scratch" }))
+      .keepPending("messageSearchAcross");
+    const derived = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived;
+    // The other machine's scratch home is "No project" there too: its name matches nothing.
+    assert.notInclude(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    // The machine's name matches, and reaches the server with its older settled search.
+    s.send(SidebarMessage.UpdatedSearch({ value: "build box" })).keepPending("messageSearchAcross");
+    assert.include(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    assert.deepInclude(
+      searchArgs(s).find((args) => args.environmentId === remote),
+      { olderSettledBefore: "2026-11-20T00:00:00.000Z", environmentLabel: "Build box" },
+    );
   });
 });

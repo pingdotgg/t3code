@@ -69,8 +69,6 @@ export const PanelAsk = UiSchema.TaggedEnum({
   ShowPreviewTab: { tabId: Schema.String },
   /** A link opened in the in-app browser (e.g. from the terminal): front its preview tab. */
   OpenPreviewTab: { tabId: Schema.String },
-  /** The app's `view.reopenClosed`: reopen the last closed tab. */
-  ReopenClosed: {},
   /**
    * apps/web's openPullRequest: the pull request in its own tab. `projectId` names the project
    * that reads it when that is not the thread's own, such as one lent for a link on its host.

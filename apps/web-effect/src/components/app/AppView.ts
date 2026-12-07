@@ -249,7 +249,7 @@ export function AppView(
         },
         onEmit: (event) =>
           event._tag === "Finished"
-            ? AppMessage.RequestedGoHome()
+            ? AppMessage.FinishedWelcome({ project: event.project })
             : AppMessage.RequestedRoute({
                 route: AppRoute.SettingsSection({
                   params: { section: "providers" },
@@ -802,6 +802,7 @@ export function AppView(
             threads: rows.threads,
             archivedThreads: rows.archivedThreads,
             olderSettled: model.olderSettled,
+            olderSettledCuts: model.olderSettledCuts,
             theme: model.theme,
           },
           onEmit: (event) => {

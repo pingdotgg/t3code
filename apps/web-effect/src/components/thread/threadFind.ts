@@ -16,6 +16,7 @@ import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
+import type { MarkdownMentions } from "../../lib/markdown/mentions.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;

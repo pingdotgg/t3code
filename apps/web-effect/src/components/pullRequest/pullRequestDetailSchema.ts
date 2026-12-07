@@ -29,6 +29,11 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   onScreen: Schema.optional(Schema.Boolean),
   reference: PullRequestRefArgs,
   theme: Schema.Literals(["dark", "light"]),
+  /**
+   * The thread whose right panel shows the panel: its shortcuts then read that chat's context, as
+   * apps/web's; on the pull requests page they read the page's.
+   */
+  shortcutScope: Schema.optional(Schema.String),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(PullRequestListEntry)),
   /** apps/web's initialTab: the tab the panel opens on; Summary by default. */
@@ -60,6 +65,8 @@ export const StackAction = Schema.Literals(["merge", "enable-auto-merge", "updat
 export type StackAction = typeof StackAction.Type;
 
 export const PullRequestDetailPanelModel = Schema.Struct({
+  /** What the panel's thread publishes of apps/web's shortcut context. */
+  shortcutContext: Schema.Record(Schema.String, Schema.Boolean),
   /** apps/web's "Link to thread" picker, while it is open. */
   threadPicker: Schema.NullOr(PullRequestThreadPicker),
   /** A head the server reported that the shown detail predates. */
@@ -129,6 +136,7 @@ export const BODY_REACTION_SUBJECT = "__body__";
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ...PullRequestDataCases,
+  ChangedShortcutContext: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** The detail query answered, or failed. */
   ReceivedPullRequestDetail: {},
   SucceededCopy: { label: Schema.String, copied: Schema.Boolean },

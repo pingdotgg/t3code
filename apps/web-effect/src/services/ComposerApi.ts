@@ -58,7 +58,7 @@ import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
-import { isLostTransportCause, type WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -1183,13 +1183,22 @@ const make = Effect.gen(function* () {
     options?: { readonly resendUntilAnswered?: boolean },
   ) {
     const input = yield* checkAttachments(sent);
-    const client = yield* rpc.client;
+    // apps/web's sendTurn: a reply lost with the socket is resent twice on the new one, or on each
+    // new one until answered; the server replays an accepted command id from its receipt.
+    const send = (command: Parameters<typeof Operations.dispatchMessage>[0]) =>
+      rpc.run(
+        Operations.dispatchMessage(
+          command,
+          true,
+          options?.resendUntilAnswered === true ? Infinity : undefined,
+        ),
+      );
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
     yield* persistNextTurn(input.threadId, input.nextTurn).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
     if (input.compactFirst) {
-      yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      yield* send({
         type: "message.dispatch",
         commandId: yield* nextCommandId,
         threadId: input.threadId,
@@ -1208,41 +1217,33 @@ const make = Effect.gen(function* () {
     const commandId = yield* nextCommandId;
     const messageId = yield* nextMessageId;
     const environmentId = yield* rpc.environmentId;
-    const dispatch = (client: WsRpcProtocolClient) =>
-      client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-        ...messageContext(
-          input.text,
-          environmentId,
-          input.threadMentions,
-          input.attachments,
-          input.annotations,
-          input.replyTo,
-        ),
-        type: "message.dispatch",
-        commandId,
-        threadId: input.threadId,
-        messageId,
-        createdBy: "user",
-        creationSource: "web",
-        text: sendText(input.text, input.attachments),
-        attachments: toChatAttachments(input.attachments),
-        ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-        modelSelection,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
-        // After a compaction the message waits for it instead of steering it.
-        dispatchMode:
-          input.dispatchMode === "queue" || input.compactFirst
-            ? { type: "queue_after_active" }
-            : { type: "start_immediately" },
-      });
-    // The server confirms a resent command id from its receipt, so a lost reply cannot restore a
-    // message it already accepted.
-    yield* (
-      options?.resendUntilAnswered === true
-        ? rpc.run(Operations.resendAfterSocketLoss(Effect.flatMap(rpc.client, dispatch), Infinity))
-        : dispatch(client)
-    ).pipe(
+    yield* send({
+      ...messageContext(
+        input.text,
+        environmentId,
+        input.threadMentions,
+        input.attachments,
+        input.annotations,
+        input.replyTo,
+      ),
+      type: "message.dispatch",
+      commandId,
+      threadId: input.threadId,
+      messageId,
+      createdBy: "user",
+      creationSource: "web",
+      text: sendText(input.text, input.attachments),
+      attachments: toChatAttachments(input.attachments),
+      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+      modelSelection,
+      ...(input.freshContext ? { freshContext: true } : {}),
+      ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
+      // After a compaction the message waits for it instead of steering it.
+      dispatchMode:
+        input.dispatchMode === "queue" || input.compactFirst
+          ? { type: "queue_after_active" }
+          : { type: "start_immediately" },
+    }).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));

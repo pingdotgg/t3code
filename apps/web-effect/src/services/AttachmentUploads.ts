@@ -56,6 +56,8 @@ export class AttachmentUploads extends Context.Service<
     readonly start: (job: QueuedAttachmentUpload) => Effect.Effect<void>;
     /** The file staged under `id`, while it is uploading or waiting to be sent. */
     readonly job: (id: string) => Effect.Effect<Option.Option<QueuedAttachmentUpload>>;
+    /** The upload that became server attachment `attachmentId`, while the queue holds its file. */
+    readonly jobOf: (attachmentId: string) => Effect.Effect<Option.Option<QueuedAttachmentUpload>>;
     readonly await: (id: string) => Effect.Effect<QueuedUploadedAttachment, AttachmentUploadError>;
     readonly retry: (id: string) => Effect.Effect<void>;
     /** Stops the upload and deletes it on the server. */
@@ -127,6 +129,12 @@ export const make = Effect.fn("AttachmentUploads.make")(function* (
       ),
       job: Effect.fn("AttachmentUploads.job")((id: string) =>
         Effect.sync(() => Option.fromNullishOr(queue.job(id))),
+      ),
+      jobOf: Effect.fn("AttachmentUploads.jobOf")((attachmentId: string) =>
+        Effect.sync(() => {
+          const id = queue.idOf(attachmentId);
+          return Option.fromNullishOr(id === undefined ? undefined : queue.job(id));
+        }),
       ),
       await: queue.await,
       retry: Effect.fn("AttachmentUploads.retry")((id: string) =>

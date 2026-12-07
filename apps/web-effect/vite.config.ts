@@ -3,8 +3,12 @@ import * as NodeURL from "node:url";
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite-plus";
+import { playwright } from "vite-plus/test/browser-playwright";
+import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
+import * as Hash from "effect/Hash";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
+import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import webPkg from "../web/package.json" with { type: "json" };
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -156,6 +160,58 @@ const pureTopLevelCalls = (include: RegExp): Plugin => ({
   },
 });
 
+const unitTestProject = {
+  extends: true,
+  test: {
+    name: "unit",
+    include: ["src/**/*.test.ts"],
+    exclude: ["src/**/*.browser.test.ts"],
+    setupFiles: ["src/test-setup.ts"],
+  },
+} satisfies TestProjectInlineConfiguration;
+
+// As apps/web's: starting the browser project costs seconds, so a run naming only unit test files
+// skips it, and the reverse. Ports are hashed per checkout so parallel worktrees don't collide.
+const namedTestFiles = await cliTestFiles();
+const namesBrowserTest = namedTestFiles?.some((file) => /\.browser\.test\.ts$/.test(file));
+const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.ts$/.test(file));
+const browserTestApiPort = 24_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
+
+const browserTestProject = {
+  extends: true,
+  optimizeDeps: { include: ["vite-plus/test/browser", "@effect/vitest", "effect/testing"] },
+  test: {
+    name: "browser",
+    include: ["src/**/*.browser.test.ts"],
+    setupFiles: ["src/test-browser-setup.ts"],
+    api: { port: browserTestApiPort, strictPort: false },
+    browser: {
+      enabled: true,
+      headless: true,
+      provider: playwright(),
+      instances: [{ browser: "chromium" }],
+      // A desktop window, so popups sit beside their triggers instead of flipping below them.
+      viewport: { width: 1280, height: 800 },
+      screenshotFailures: false,
+      commands: {
+        // Playwright's mouse outlives each test; parked off the page before each one.
+        resetPointer: async ({ page }) => {
+          await page.mouse.move(-1, -1);
+        },
+        // A real pointer path through several points, for hover intent across other elements.
+        movePointer: async ({ page }, x: number, y: number, steps: number) => {
+          await page.mouse.move(x, y, { steps });
+        },
+        // A press and release where the pointer is, without moving it first as a click would.
+        pressPointer: async ({ page }) => {
+          await page.mouse.down();
+          await page.mouse.up();
+        },
+      },
+    },
+  },
+} satisfies TestProjectInlineConfiguration;
+
 export default defineConfig({
   // The server pairs against apps/web's release version, which this client stands in for.
   define: {
@@ -279,7 +335,9 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["src/**/*.test.ts"],
-    setupFiles: ["src/test-setup.ts"],
+    projects: [
+      ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
+      ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
+    ],
   },
 });

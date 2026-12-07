@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { Self } from "./Tooltip.ts";
 
-const closed = { open: false, opened: false, hovered: false };
+const closed = { open: false, opened: false };
 
 describe("Tooltip", () => {
   it("draws nothing until it first opens, then keeps the popup for its fade-out", () => {

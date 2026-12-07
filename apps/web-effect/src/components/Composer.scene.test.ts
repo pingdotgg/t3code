@@ -15,6 +15,7 @@ import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
+import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 
 const props = {
@@ -45,6 +46,7 @@ const restingScene = () => {
     .shared(DraftReviewComments, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
+    .shared(PendingFileDrops, [])
     .shared(DraftUploads, {})
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
@@ -106,6 +108,7 @@ it("the open stash gives focus back to its opener once Escape closes it", () => 
     .shared(DraftUploads, {})
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
+    .shared(PendingFileDrops, [])
     .keepPending("settings")
     .keepPending("catalog")
     .keepPending("notices")

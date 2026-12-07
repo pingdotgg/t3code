@@ -6351,12 +6351,18 @@
   "4b8bc85206949238": ["Uma mensagem pode ter no máximo ", ["max"], " anexos."],
   "592397da9be96acd": "Inicie uma thread no Codex primeiro",
   "bae08e8a0a01c39a": "Envie uma mensagem antes de enviar feedback.",
+  "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
+  "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
+  "b345a9b725d6628f": "Guarde novamente quando o chip carregar.",
   "6a9c2e98a1163321": "Tente novamente ou remova os uploads com falha antes de enviar.",
   "a715ce72da3d53da": "Aguarde a preparação dos anexos antes de voltar.",
   "980cff31e6185c9d": "Abra espaço para os anexos desta mensagem no editor de mensagens antes de voltar.",
   "27642c7640321f3b": "Não foi possível abrir o prompt do link",
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
   "b10f802fa3f8a882": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
+  "5a396eeba2174be7": "Não foi possível adicionar ao chat",
+  "42c2b330d1501e1d": "O anexo não está disponível.",
+  "b5c3bd0f05b3cde3": "O chat não está pronto para receber entrada agora.",
   "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
   "61f63d3502263578": ["Não foi possível trazer ", ["name"], " para esta mensagem"],
   "57a1ed5a183f619f": [["reason"], " Remova o chip ou anexe o arquivo novamente."],
@@ -6789,8 +6795,6 @@
   "3536e53c8aeccfaa": "Restaurar as configurações padrão?",
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
   "423bf0fb5c489b8d": "Confirmar",
-  "f2bb60b9bb752488": ["Não foi possível ler ", ["name"], "."],
-  "083d5ea0ddfdc86c": "Não foi possível ler este arquivo.",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
@@ -7104,6 +7108,11 @@
   "ca238566fb4e2e4a": "Atalhos de teclado",
   "d3d4906c67de01ee": "Explorador de Arquivos",
   "3a046338454e5d36": "Arquivos",
+  "b8c60be2df7aa20e": "Não foi possível decodificar esta mídia em linha.",
+  "314c87d544d027f4": ["Não foi possível buscar o arquivo (HTTP ", ["status"], ")."],
+  "9fa58f15744d91b3": "Não foi possível buscar o arquivo. Verifique a conexão e tente novamente.",
+  "e015c4babeb9ea41": "Não foi possível buscar o arquivo. O host pode bloquear o acesso do navegador (CORS) ou a conexão pode estar indisponível.",
+  "da0bbcbc9e959289": "Este link retornou uma página da web em vez de mídia. Abra a URL original.",
   "4052b3c4ad858ac2": "Nenhum conteúdo de diff disponível para este arquivo.",
   "c17ec346b902dcc0": "Nenhum patch disponível para este arquivo.",
   "62c207851d05f9f0": [
@@ -7298,6 +7307,9 @@
   "ad422c0ee1a91555": "Cor do traço",
   "c9d86f68f5e2e61f": "Desfazer",
   "e1f48e1e3fde408a": "Não foi possível salvar o desenho. Tente novamente ou cancele.",
+  "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
+  "78a3e2dfa09aa9e0": "Esta mídia não está disponível. Tente reabrir a pré-visualização.",
+  "8d312dd412580772": "Reconecte-se a este ambiente e tente novamente.",
   "d9a3a57899d29e65": "Cancelar desenho",
   "10f12314e3757c24": "Fechar a pré-visualização do vídeo",
   "1b151e9e571d226f": "Fechar a pré-visualização da imagem",
@@ -7413,6 +7425,7 @@
   "172d26ad9ab3c6e3": ["Não foi possível remover ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Esta conexão não pode mais remover worktrees.",
   "3599d3336a5a308f": "Worktree excluído, mas a atualização do status do Git falhou",
+  "95edd468c7119d8f": "Não foi possível reabrir a visualização",
   "a6a09f42e0a46d4c": "O ambiente retornou um endereço que esta página não vai abrir.",
   "c869b4b20ebcd982": "Não foi possível continuar o login.",
   "8083855caa76e0e9": "Login do agente",
@@ -8204,7 +8217,6 @@
   "740ebfaa38fda100": "Mostrar notebook renderizado",
   "5795a0816a769bb2": "Mostrar o código HTML",
   "e72b61666a3eb635": "Mostrar a página renderizada",
-  "42c2b330d1501e1d": "O anexo não está disponível.",
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
   "17152036324b3d69": "Não foi possível carregar o arquivo. Tente novamente.",
   "844e7289a3f27db4": "Não foi possível salvar o arquivo",
@@ -8472,9 +8484,6 @@
   "aaf2510c07249f3b": "O caminho leva a um local fora do workspace.",
   "18f26fa9b4f77e2a": "Não foi possível acessar a pasta do workspace.",
   "623482ca8f86ccef": "Não foi possível acessar ou ler o arquivo. Ele pode não existir ou estar inacessível.",
-  "314c87d544d027f4": ["Não foi possível buscar o arquivo (HTTP ", ["status"], ")."],
-  "e015c4babeb9ea41": "Não foi possível buscar o arquivo. O host pode bloquear o acesso do navegador (CORS) ou a conexão pode estar indisponível.",
-  "da0bbcbc9e959289": "Este link retornou uma página da web em vez de mídia. Abra a URL original.",
   "7d9ccc7743329c4f": "O navegador não conseguiu decodificar esta imagem para copiar. Tente salvá-la.",
   "c437138069a08cb9": "Esta imagem é grande demais ou não tem dimensões utilizáveis. Tente salvá-la.",
   "4f4ef19ac038646d": "Não é possível copiar imagens neste navegador.",
@@ -8487,6 +8496,7 @@
   "e08377f02017f8f7": "Este arquivo não está disponível ou é grande demais para pré-visualizar.",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para pré-visualizar.",
   "f4e1658ddcf4dca4": "Não foi possível pré-visualizar este arquivo.",
+  "083d5ea0ddfdc86c": "Não foi possível ler este arquivo.",
   "cdf83c4264ef2b11": "Não foi possível analisar este arquivo.",
   "c9c2f962e68c2eae": "Este TAR usa um formato numérico não suportado.",
   "b902581f83f3cfab": "O cabeçalho do TAR está danificado.",
@@ -8773,7 +8783,53 @@
   "2aa38aa7e943624a": "Escaneie com o celular para baixar o app.",
   "a561dea696a57dbd": "App do T3 Code para iPhone e Android",
   "d3552539c76d387a": "Limite de varredura atingido. Alguns projetos ou conversas podem estar faltando.",
+  "b4279af606b15e73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada."],
+        "other": [["count"], " threads importadas."]
+      }
+    ]
+  ],
+  "4f68d674d19acce9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível importar ", ["count"], " thread."],
+        "other": ["Não foi possível importar ", ["count"], " threads."]
+      }
+    ]
+  ],
+  "3dee4a71a8960eab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada. Parte do histórico não pôde ser importada."],
+        "other": [["count"], " threads importadas. Parte do histórico não pôde ser importada."]
+      }
+    ]
+  ],
+  "8931b7c24573e388": "Não foi possível importar o histórico de threads.",
   "3db84e4b31c6c2bb": "Pronto",
+  "b08f0a4eb88f4f02": "Parte do histórico não foi importada",
+  "eb0336dd4179c24c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread importada"],
+        "other": [["count"], " threads importadas"]
+      }
+    ]
+  ],
+  "b56e9401514cd4dd": "Não foi possível concluir a configuração",
+  "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
+  "6ac430698dc9d51d": "Concluindo a configuração",
+  "a8ee96b0bd7d584c": "Um momento.",
   "5361d09fdf72c0cd": "este computador",
   "2d5fa7601bd821ef": "Mostrar também minhas estatísticas de uso desses agentes, o que pode ler o login deles para verificar limites",
   "850c0ee1a4e84cdc": ["Configurar: ", ["agent"]],
@@ -9171,7 +9227,6 @@
   "19cf537d0519677f": "Fazer captura de tela",
   "b0a1af4e89b4e8f3": "Não foi possível capturar o elemento escolhido",
   "41ac21fdaa637d6d": "A anotação foi mantida sem a captura de tela.",
-  "5a396eeba2174be7": "Não foi possível adicionar ao chat",
   "6cd4cbdabd812ae0": "Abra o chat de onde veio esta captura e tente novamente.",
   "a29ce759c3db9fc9": "Captura de tela salva",
   "a080811179b9fbee": "Gravação salva",
@@ -14395,6 +14450,17 @@
     ]
   ],
   "f923e3ed6cf7fd31": "Adiar thread",
+  "1e873c0ae926ec7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " processo de terminal em execução"],
+        "other": [["count"], " processos de terminal em execução"]
+      }
+    ]
+  ],
+  "d82683426b699104": ["Transferida de ", ["providers"]],
   "5b43574dce682f85": "Ocorreu um erro",
   "aba2fe3ecdb4e1ed": [
     [
@@ -14971,6 +15037,13 @@
   "2fe2e8bfed08e676": "Página indisponível",
   "5ccfc760cd68a2d6": "Abrir em tela cheia",
   "7a8be2a02eeeb420": ["Pré-visualização expandida de ", ["title"]],
+  "d0caab10e0d663f5": ["Modelo ", ["label"]],
+  "40e1974e273b1144": ["Skill ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
+  "0b63f56d3b1ca80b": "Não há descrição disponível para esta skill.",
+  "d42a2b9261acefcf": "Ver instruções",
+  "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
+  "d4be63e8cbbd97e6": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
   "78506b3d25672be9": "Status do provedor indisponível. Abra Configurações -> Controle de versão e issues e verifique novamente.",
   "3dba95e1ca31e303": [
     ["provider"],
@@ -15023,7 +15096,6 @@
   "a9f9bb45dcc92624": "Salvar plano no workspace",
   "461bb19047cfc10a": ["Informe um caminho relativo a ", ["path"], "."],
   "0a906b60b50b43cf": "Caminho do workspace",
-  "9fa58f15744d91b3": "Não foi possível buscar o arquivo. Verifique a conexão e tente novamente.",
   "e72703927086da32": "Copiar o snapshot exige uma conexão segura no navegador.",
   "ec537f9a128255ed": "O snapshot não está mais disponível.",
   "a15d535be88d2ed9": "O snapshot é grande demais para copiar.",
@@ -15184,7 +15256,6 @@
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
-  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
   "32f0cde520fa2f89": "Abrir automação",
   "6e597eeb80483dda": "Editar a partir daqui",
   "de5331276861cb54": "Copiar mensagem",

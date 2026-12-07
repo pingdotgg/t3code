@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -390,6 +391,16 @@ const focusSearch = [
   HtmlCommand.select(IssueSearchInput, () => Component.noop),
 ] as const;
 
+/** Remembers closed issue tabs, the last newest. */
+const rememberIssueTabs = (refs: ReadonlyArray<IssueRefArgs>) =>
+  RememberClosedViews.make({
+    views: refs.map((ref) => ({
+      _tag: "IssueTab" as const,
+      ref,
+      id: closedViewKey({ _tag: "IssueTab", ref }),
+    })),
+  });
+
 export const IssuesView = Html.component({
   name: "IssuesView",
   props: IssuesProps,
@@ -631,17 +642,22 @@ export const IssuesView = Html.component({
       ClosedIssueTab: ($, { key }) => {
         const tabs = openTabs($);
         const at = tabs.findIndex((ref) => issueRefKey(ref) === key);
-        if (at < 0) return $;
+        const closing = tabs[at];
+        if (closing === undefined) return $;
+        // apps/web remembers the closed tab, which Reopen Closed Tab brings back.
+        const remember = rememberIssueTabs([closing]);
         const rest = tabs.filter((_, index) => index !== at);
         const selected = selectedOf(routeOf($).search);
-        if (selected !== null && issueRefKey(selected) !== key) return $.evolve({ tabs: rest });
+        if (selected !== null && issueRefKey(selected) !== key) {
+          return $.evolve({ tabs: rest }).run(remember);
+        }
         const next = rest[Math.min(at, rest.length - 1)] ?? null;
         const { localRoute, commands } = navigate($, selectPatch(next));
         return $.evolve({
           localRoute,
           tabs: rest,
           ...(next === null ? { panelMaximized: false } : {}),
-        }).run(...commands);
+        }).run(remember, ...commands);
       },
       MovedIssueTab: ($, { key, toIndex }) => {
         const tabs = openTabs($);
@@ -658,7 +674,18 @@ export const IssuesView = Html.component({
       // The close-panel key closes every tab, as apps/web's.
       ClosedPanelTab: ($) => {
         const { localRoute, commands } = navigate($, selectPatch(null));
-        return $.evolve({ localRoute, panelMaximized: false, tabs: [] }).run(...commands);
+        // apps/web remembers each closed tab, the one in front last so it reopens first.
+        const tabs = openTabs($);
+        const selected = selectedOf(routeOf($).search);
+        const front = selected === null ? null : issueRefKey(selected);
+        const ordered = [
+          ...tabs.filter((ref) => issueRefKey(ref) !== front),
+          ...tabs.filter((ref) => issueRefKey(ref) === front),
+        ];
+        return $.evolve({ localRoute, panelMaximized: false, tabs: [] }).run(
+          ...(ordered.length === 0 ? [] : [rememberIssueTabs(ordered)]),
+          ...commands,
+        );
       },
       ToggledRightPanel: ($) =>
         selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
@@ -1462,5 +1489,5 @@ export const IssuesView = Html.component({
     Component.provide(GetIssueCandidates.layer),
     Component.provide(LiveServerConfig.layer),
     Component.provide(CopyToClipboard.layer),
-    Component.provide(ShowNativeMenu.layer),
+    Component.provide([ShowNativeMenu.layer, RememberClosedViews.layer]),
   );

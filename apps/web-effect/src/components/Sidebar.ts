@@ -1,16 +1,20 @@
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
-import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
+import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type ScopedProjectRef,
+  resolveEnvironmentMachineKind,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -38,12 +42,13 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
+import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
-import { messagesFor } from "../i18n/messages.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
@@ -51,7 +56,6 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
-import * as T3Server from "../services/T3Server.ts";
 import {
   Badge,
   Button,
@@ -73,7 +77,9 @@ import {
   SidebarHostPressureWarning,
 } from "./sidebar/SidebarHostPressureWarning.ts";
 import { hostPressureOf, threadHostPressureNote } from "./sidebar/hostPressure.ts";
-import { environmentRunningTerminals } from "./sidebar/sidebarTerminals.ts";
+import { environmentRunningTerminals, runningTerminalsFor } from "./sidebar/sidebarTerminals.ts";
+import { triggerModelName } from "./composer/modelOptions.ts";
+import { subagentBrand } from "./thread/SubagentHoverCard.ts";
 import { issueLinkKey, linkedIssueStates, linksToWatch } from "./sidebar/sidebarIssueStates.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
@@ -93,12 +99,13 @@ import {
 } from "./sidebar/StageBackdrop.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
-import { projectOf, threadOf } from "./sidebar/sidebarDerive.ts";
+import { projectOf, type SidebarDerived, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
   environmentConnectionOf,
   includesProject,
   filterProjectsByQuery,
   includesThread,
+  type SidebarProject,
   type SidebarThread,
 } from "./sidebar/sidebarLogic.ts";
 import {
@@ -122,9 +129,11 @@ import {
   type RowContext,
   rowLayoutOf,
   SectionHeader,
+  SearchResultRow,
   SlimRow,
   ThreadCard,
   avatarProject,
+  threadPreviewTriggerId,
 } from "./sidebar/SidebarRows.ts";
 import {
   EMPTY_OLDER_SETTLED,
@@ -160,6 +169,11 @@ import {
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
+  FinalPullRequestSummaries,
+  LivePullRequestSummary,
+} from "../queries/LivePullRequestSummary.ts";
+import { finalsOf, livePullRequestLookup, SidebarRowLeases } from "./sidebar/sidebarRowLease.ts";
+import {
   archiveThread,
   clickedThread,
   selectedThreadEvent,
@@ -182,6 +196,11 @@ import {
   pressedEscape,
   pressedMenuItem,
   pressedSearchKey,
+  answered,
+  answeredMessageSearch,
+  hoveredSearchResult,
+  searchHighlightIndex,
+  settledMessageOrder,
   clearSearch,
   pickedSearchHistory,
   advanceFromThread,
@@ -213,8 +232,10 @@ import {
   toggledShelf,
   unsentDraftProjectKey,
   messageSearchFailed,
+  messageSearchOf,
   messageSearchWaiting,
 } from "./sidebar/sidebarUpdate.ts";
+import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-search";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 import { comboboxContains } from "../lib/comboboxFilter.ts";
 
@@ -254,6 +275,21 @@ const guestSharingEnvironments = Stream.unwrap(
 ).pipe(Stream.catchCause(() => Stream.empty));
 
 /** The environments that are down, as apps/web's rows read each thread's connection phase. */
+/** apps/web's environment identities: every saved machine's name, which search matches. */
+const environmentLabels = Stream.unwrap(
+  Effect.map(Environments.Environments, (environments) => environments.entries),
+).pipe(
+  Stream.map((entries): Record<string, string> =>
+    Object.fromEntries(entries.map((entry) => [entry.environmentId, entry.label])),
+  ),
+  Stream.changesWith(
+    (a, b) =>
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.entries(a).every(([id, label]) => b[id] === label),
+  ),
+  Stream.map((labels) => SidebarMessage.ChangedEnvironmentLabels({ labels })),
+);
+
 const environmentConnections = Stream.unwrap(
   Effect.map(Environments.Environments, (environments) => environments.entries),
 ).pipe(
@@ -339,6 +375,37 @@ const mainAppPages = Stream.unwrap(
   Stream.map((url) => SidebarMessage.VisitedMainAppPage({ url })),
 );
 
+/**
+ * apps/web's wait for a file drop's own history entry, keyed by the navigation it waits for: the
+ * first navigation after the drop either lands on the thread (the drop's own, perhaps let through
+ * by an unsaved-changes prompt), or goes elsewhere, which cancels the drop, as Stay at the prompt
+ * does.
+ */
+export const heldFileDropOutcome = (id: string, thread: ScopedThreadRef) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const target = AppRoute.print(threadRoute(thread));
+      const landed = router.changes.pipe(
+        Stream.zipWithIndex,
+        // The first value is where the drop started; it is the thread only if the drop's own
+        // navigation already committed.
+        Stream.filter(([location, index]) => index > 0 || location.url === target),
+        Stream.map(([location]) =>
+          location.url === target
+            ? SidebarMessage.ArrivedForFileDrop({ id })
+            : SidebarMessage.LeftHeldFileDrop({ id }),
+        ),
+      );
+      const declined = AtomRegistry.toStream(registry, declinedNavigations).pipe(
+        Stream.drop(1),
+        Stream.map(() => SidebarMessage.LeftHeldFileDrop({ id })),
+      );
+      return Stream.merge(landed, declined).pipe(Stream.take(1));
+    }),
+  );
+
 /** apps/web's footer Back: the last main-app page, or home. */
 export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar/ReturnToMainApp", {
   args: { url: Schema.String },
@@ -354,7 +421,10 @@ export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar
   );
 }
 
-/** Uploads dropped files and adds them to the thread's composer draft. */
+/**
+ * apps/web's queuePendingFileDrop: dropped files go to the thread's composer, which takes them in
+ * as a drop on itself, so they upload to the thread's machine like any file it is given.
+ */
 export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
   "sidebar/AttachDroppedFiles",
   {
@@ -368,50 +438,19 @@ export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      const composer = yield* ComposerApi.ComposerApi;
-      return ({ thread, files, locale }) => {
-        // Composer drafts are stored under the thread's `threadKey`.
-        const draftKey = threadKey(thread);
-        return Effect.forEach(files, (file) =>
-          HtmlFiles.readAsBytes(file).pipe(
-            Effect.mapError(() =>
-              file.name
-                ? messagesFor(locale)(msg`Could not read ${{ name: file.name }}.`)
-                : messagesFor(locale)(msg("Could not read this file.")),
-            ),
-            Effect.flatMap((bytes) =>
-              server.uploadAttachment({
-                name: file.name || "file",
-                mimeType: file.type || "application/octet-stream",
-                bytes,
-              }),
-            ),
-          ),
-        ).pipe(
-          Effect.flatMap((uploaded) =>
-            composer.loadDraft(draftKey).pipe(
-              Effect.flatMap((draft) => {
-                const current = Option.getOrElse(draft, () => ({ text: "", attachments: [] }));
-                return composer.saveDraft(draftKey, {
-                  text: current.text,
-                  attachments: [...current.attachments, ...uploaded],
-                });
-              }),
-            ),
-          ),
-          Effect.match({
-            onSuccess: () => SidebarMessage.SucceededAttachFiles({ thread }),
-            onFailure: (error) =>
-              SidebarMessage.FailedAttachFiles({
-                thread,
-                message: typeof error === "string" ? error : T3Server.t3ServerErrorText(error),
-              }),
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ thread, files }) =>
+          Effect.sync(() => {
+            // Composer drafts are stored under the thread's `threadKey`.
+            registry.update(PendingFileDrops.family(threadKey(thread)), (queued) => [
+              ...queued,
+              ...files,
+            ]);
+            return SidebarMessage.SucceededAttachFiles({ thread });
           }),
-        );
-      };
-    }),
+    ),
   );
 }
 
@@ -678,9 +717,90 @@ const historyButton = (
   });
 
 /** Opens a thread's menu, which the desktop shows as its native menu. */
+/** What the hover card draws for `thread`, from its machine's config as apps/web reads it. */
+function previewCardOptions(
+  h: { readonly props: SidebarProps; readonly queries: Parameters<typeof ctxOf>[2]["queries"] },
+  m: M,
+  model: SidebarModel,
+  derived: SidebarDerived,
+  thread: SidebarThread | undefined,
+  avatar: SidebarProject | undefined,
+) {
+  const environmentId = thread?.ref.environmentId;
+  const configResult = h.queries.configs.find(
+    ({ args }) => args.environmentId === environmentId,
+  )?.result;
+  const config =
+    configResult !== undefined && AsyncResult.isSuccess(configResult)
+      ? configResult.value
+      : undefined;
+  const providers = config?.providers ?? [];
+  const provider = providers.find((candidate) => candidate.instanceId === thread?.provider);
+  const model_ = provider?.models.find((candidate) => candidate.slug === thread?.model);
+  const nameOf = (instanceId: string) => {
+    const known = providers.find((candidate) => candidate.instanceId === instanceId);
+    return known === undefined ? instanceId : resolveProviderInstanceDisplayName(known);
+  };
+  const group = thread === undefined ? undefined : projectOf(derived, thread.groupProject);
+  return {
+    thread,
+    project: avatar,
+    projectLabel: group?.repoName ?? group?.title ?? null,
+    environmentLabel:
+      environmentId === undefined
+        ? null
+        : (model.environmentLabels[environmentId] ??
+          thread?.environmentLabel ??
+          h.props.environmentLabel ??
+          null),
+    machineKind: resolveEnvironmentMachineKind(config ?? null),
+    brand:
+      thread === undefined || provider === undefined
+        ? null
+        : subagentBrand(providers, {
+            providerInstanceId: thread.provider,
+            driver: provider.driver,
+            remote: null,
+          }),
+    modelLabel:
+      thread === undefined
+        ? ""
+        : model_ === undefined || provider === undefined
+          ? thread.model
+          : triggerModelName(model_, provider.driver),
+    previousProviders: (thread?.providerInstanceHistory ?? [])
+      .filter((instanceId) => instanceId !== thread?.provider)
+      .map(nameOf),
+    runningTerminals:
+      thread === undefined
+        ? 0
+        : runningTerminalsFor(model.runningTerminals, threadKey(thread.ref)).length,
+    hostPressureNote:
+      thread === undefined
+        ? null
+        : threadHostPressureNote(
+            hostPressureOf(model.hostPressures, thread.ref.environmentId),
+            thread.ref.threadId,
+            true,
+            m,
+          ),
+    checkout: {
+      cwd: thread?.worktreePath ?? avatar?.workspaceRoot ?? null,
+      tracksFolders: avatar?.tracksFolders === true,
+      comparedBranch:
+        thread === undefined
+          ? null
+          : (branchCheckOf(thread, avatar?.workspaceRoot)?.branch ?? null),
+    },
+    // apps/web lists linked pull requests once the thread's machine has answered.
+    listsPullRequests: config !== undefined,
+  };
+}
+
 const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
   SidebarDef.update(($) => {
-    const menu = threadMenuOf($.model.selection, thread, x, y);
+    // Search results aren't selectable rows, so they always act on their own thread.
+    const menu = threadMenuOf(ctxFor($).derived.searching ? [] : $.model.selection, thread, x, y);
     return $.combine(openThreadMenu(menu)).run(
       ...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu),
     );
@@ -750,8 +870,12 @@ const EMPTY_LIST_CHIP =
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
     return {
+      shortcutContext: {},
       search: "",
-      searchHighlight: 0,
+      searchHighlight: null,
+      messageOrder: null,
+      searchFileDrop: null,
+      leasedRows: [],
       searchHistoryOpen: false,
       hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
@@ -783,6 +907,7 @@ export const SidebarNoDeps = SidebarDef.make({
       environment: SidebarApi.DEFAULT_ENVIRONMENT_INFO,
       guestSharingEnvironments: [],
       environmentConnections: {},
+      environmentLabels: {},
       readOnlyEnvironments: [],
       workspaceMoveEnvironments: [],
       hostPressures: [],
@@ -800,10 +925,15 @@ export const SidebarNoDeps = SidebarDef.make({
     };
   },
   update: {
+    ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     // The message search follows `search` through the `messageSearch` query.
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: 0 }),
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: null }),
+    ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
+    HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
+    AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
+    SettledMessageOrder: ($, { query }) => $.combine(settledMessageOrder(query)),
     OpenedSearchHistory: ($) => $.evolve({ searchHistoryOpen: true }),
     ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
     PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
@@ -1022,6 +1152,7 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ guestSharingEnvironments: environmentIds }),
     ChangedReadOnlyEnvironments: ($, { environmentIds }) =>
       $.evolve({ readOnlyEnvironments: environmentIds }),
+    ChangedEnvironmentLabels: ($, { labels }) => $.evolve({ environmentLabels: labels }),
     ChangedEnvironmentConnections: ($, { connections }) =>
       $.evolve({ environmentConnections: connections }),
     ChangedWorkspaceMoveEnvironments: ($, { environmentIds }) =>
@@ -1056,8 +1187,8 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ issueStates: (known) => ({ ...known, ...states }) }),
     PressedLinkedItemsBadge: ($, { thread }) =>
       $.evolve({ previewThread: null }).emit(SidebarEvents.RequestedShowLinkedItems({ thread })),
-    HoveredLinkBadge: ($, { hovered }) =>
-      $.evolve({ badgeHovered: hovered, ...(hovered ? { previewThread: null } : {}) }),
+    // The badge's tooltip takes the shared HoverGroup popup from the row's card, and gives it back.
+    HoveredLinkBadge: ($, { hovered }) => $.evolve({ badgeHovered: hovered }),
     RequestedOpenThreadPreview: ($, { thread }) =>
       $.model.dragging !== null ||
       $.model.menu !== null ||
@@ -1106,23 +1237,36 @@ export const SidebarNoDeps = SidebarDef.make({
         ? step
         : step.emit(SidebarEvents.RequestedCreateThread({ project: last }));
     },
+    // A drop ends the search result's drag-over ring.
     DroppedFilesOnThread: ($, { thread, files }) =>
-      files.length === 0
-        ? $.model
-        : sameThreadRef($.props.selectedThread, thread)
-          ? $.combine(attachDroppedFiles(thread, files))
-          : // As apps/web: the files go to the composer only once the thread opens, so a drop whose
-            // navigation an unsaved-changes prompt stopped stays cancelled.
-            $.run(
-              Router.push(AppRoute, threadRoute(thread)).pipe(
-                Command.map((outcome) =>
-                  outcome === "navigated"
-                    ? SidebarMessage.ArrivedForFileDrop({ thread, files })
-                    : Component.noop,
-                ),
-              ),
-            ),
-    ArrivedForFileDrop: ($, { thread, files }) => $.combine(attachDroppedFiles(thread, files)),
+      $.combine(($) =>
+        files.length === 0
+          ? $.model
+          : sameThreadRef($.props.selectedThread, thread)
+            ? $.combine(attachDroppedFiles(thread, files))
+            : // As apps/web: the files go to the composer only once this drop's own navigation
+              // commits, so one an unsaved-changes prompt stops waits for Leave, and Stay cancels it.
+              (() => {
+                const count = ($.model.fileDrops ?? 0) + 1;
+                const id = `sidebar-file-drop-${count}`;
+                return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
+                  Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+                );
+              })(),
+      ).evolve({ searchFileDrop: null }),
+    EnteredSearchResultFileDrop: ($, { thread }) => $.evolve({ searchFileDrop: threadKey(thread) }),
+    LeftSearchResultFileDrop: ($, { thread }) =>
+      $.model.searchFileDrop === threadKey(thread) ? $.evolve({ searchFileDrop: null }) : $.model,
+    ArrivedForFileDrop: ($, { id }) => {
+      const held = $.model.heldFileDrop;
+      if (held === undefined || held.id !== id) return $.model;
+      return $.combine(
+        ($) => $.evolve({ heldFileDrop: undefined }),
+        attachDroppedFiles(held.thread, held.files),
+      );
+    },
+    LeftHeldFileDrop: ($, { id }) =>
+      $.model.heldFileDrop?.id === id ? $.evolve({ heldFileDrop: undefined }) : $.model,
     SucceededAttachFiles: ($, { thread }) =>
       $.evolve({ attaching: (refs) => refs.filter((ref) => !sameThreadRef(ref, thread)) }).emit(
         SidebarEvents.SelectedThread({ thread }),
@@ -1221,12 +1365,42 @@ export const SidebarNoDeps = SidebarDef.make({
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
         ? null
         : (props.threads.find((thread) => sameThreadRef(thread.ref, intentRef)) ?? null);
+    // apps/web's settle window: once one machine answered, the order holds after a short wait
+    // even while another is still answering.
+    const searched = model.search.trim();
+    const search = messageSearchOf(queries);
+    const settling =
+      searched.length > 0 &&
+      !(model.messageOrder?.query === searched && model.messageOrder.locked) &&
+      answered(search) !== null &&
+      messageSearchWaiting(search);
+    const heldFileDrop = model.heldFileDrop;
     const advance = props.advanceRequest ?? null;
     return [
       advance !== null &&
         Subscription.make(
           `advance:${advance.seq}`,
           Stream.succeed(SidebarMessage.ReceivedAdvanceRequest(advance)),
+        ),
+      heldFileDrop !== undefined &&
+        Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
+          heldFileDropOutcome(id, heldFileDrop.thread),
+        ),
+      settling &&
+        Subscription.make("messageOrderSettle", searched, (query) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(Duration.millis(THREAD_SEARCH_SETTLE_MS)),
+              SidebarMessage.SettledMessageOrder({ query }),
+            ),
+          ),
+        ),
+      // apps/web's threadShortcutContext for the shown thread's panels.
+      props.selectedThread != null &&
+        Subscription.make("shortcut-context", props.selectedThread.threadId, (threadId) =>
+          watchShortcutContext(threadId, (values) =>
+            SidebarMessage.ChangedShortcutContext({ values }),
+          ),
         ),
       // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
       undoShown !== null &&
@@ -1289,6 +1463,16 @@ export const SidebarNoDeps = SidebarDef.make({
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
+      Subscription.make("environmentLabels", environmentLabels),
+      // The rows holding a lease, which they release as they leave the list or unmount.
+      Subscription.make(
+        "rowLeases",
+        Stream.unwrap(
+          Effect.map(SidebarRowLeases, (leases) =>
+            leases.changes.pipe(Stream.map((rows) => SidebarMessage.ChangedRowLeases({ rows }))),
+          ),
+        ),
+      ),
       Subscription.make("mainAppPages", mainAppPages),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
       Subscription.make(
@@ -1356,12 +1540,16 @@ export const SidebarNoDeps = SidebarDef.make({
               const claimed = model.undo.claimsShortcut && props.collapsed !== true;
               const undo = resolveHandledCommand(press, THREAD_UNDO_COMMAND, {
                 keybindings,
-                context: { editableFocus: press.editable && !claimed },
+                context: {
+                  ...threadPanelsContext(model.shortcutContext),
+                  editableFocus: press.editable && !claimed,
+                },
               });
               if (undo !== null) return SidebarMessage.PressedUndoKey({ code: press.code });
             }
             const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS, {
               keybindings,
+              context: threadPanelsContext(model.shortcutContext),
             });
             return command === null ? undefined : SidebarMessage.PressedShortcut({ command });
           },
@@ -1377,6 +1565,7 @@ export const SidebarNoDeps = SidebarDef.make({
             if (overlayOpen && model.selection.length === 0) return undefined;
             const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS, {
               keybindings,
+              context: threadPanelsContext(model.shortcutContext),
             });
             if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (
@@ -1429,6 +1618,11 @@ export const SidebarNoDeps = SidebarDef.make({
       derived,
       nowMs: Date.parse(derived.now),
       m,
+      livePullRequestOf: livePullRequestLookup(
+        h.queries.configs,
+        finalsOf(h.queries.finalPullRequests),
+        h.queries.livePullRequests,
+      ),
     };
     const { partition } = derived;
     // Visible rows are the rows' own refs, so identity finds each row's place.
@@ -1461,9 +1655,6 @@ export const SidebarNoDeps = SidebarDef.make({
     const snoozeThread =
       model.snoozeMenuThread === null ? undefined : threadOf(derived, model.snoozeMenuThread);
 
-    const previewProvider = model.environment.providers.find(
-      (provider) => provider.instanceId === previewThread?.provider,
-    );
     const previewAvatar = previewThread
       ? avatarProject(
           previewThread,
@@ -1474,6 +1665,20 @@ export const SidebarNoDeps = SidebarDef.make({
         )
       : undefined;
 
+    // apps/web's highlighted search result: the row Enter opens, which follows its thread.
+    const highlighted = derived.searching
+      ? derived.visibleThreads[searchHighlightIndex(derived.visibleThreads, model.searchHighlight)]
+      : undefined;
+    const searchRow = (
+      thread: SidebarThread,
+      match?: { readonly snippet: string; readonly source: "user" | "assistant" | undefined },
+    ) =>
+      SearchResultRow(h, rows, thread, {
+        highlighted: highlighted !== undefined && sameThreadRef(highlighted, thread.ref),
+        fileDragOver: model.searchFileDrop === threadKey(thread.ref),
+        query: model.search,
+        ...(match === undefined ? {} : { match: { ...match, query: model.search.trim() } }),
+      });
     const listChildren = derived.searching
       ? [
           derived.searchResults.length + derived.messageResults.length === 0
@@ -1482,16 +1687,14 @@ export const SidebarNoDeps = SidebarDef.make({
                 .attr("role", "status")
                 .class("list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
                 .children(
-                  messageSearchWaiting(h.queries.messageSearch)
+                  messageSearchWaiting(messageSearchOf(h.queries))
                     ? m(msg("Searching thread messages…"))
-                    : messageSearchFailed(h.queries.messageSearch)
+                    : messageSearchFailed(messageSearchOf(h.queries))
                       ? m(msg("Couldn't search thread messages"))
                       : m(msg("No threads found")),
                 )
             : null,
-          ...derived.searchResults.map((thread) =>
-            SlimRow(h, rows, thread, "search", jumpOf(thread.ref)),
-          ),
+          ...derived.searchResults.map((thread) => searchRow(thread)),
           derived.messageResults.length > 0
             ? h.li
                 .key("in-messages")
@@ -1501,14 +1704,10 @@ export const SidebarNoDeps = SidebarDef.make({
                 .children(m(msg("In messages")))
             : null,
           ...derived.messageResults.map(({ thread, snippet, source }) =>
-            SlimRow(h, rows, thread, "search", jumpOf(thread.ref), {
-              snippet,
-              source,
-              query: model.search.trim(),
-            }),
+            searchRow(thread, { snippet, source }),
           ),
           // Titles still match locally; only the server's message search is missing.
-          messageSearchFailed(h.queries.messageSearch) &&
+          messageSearchFailed(messageSearchOf(h.queries)) &&
           derived.searchResults.length + derived.messageResults.length > 0
             ? h.li
                 .key("search-failed")
@@ -1788,6 +1987,10 @@ export const SidebarNoDeps = SidebarDef.make({
                     .attr("aria-autocomplete", "list")
                     .attr("aria-expanded", derived.searching ? "true" : "false")
                     .attr("aria-controls", "sidebar-thread-list")
+                    .attr(
+                      "aria-activedescendant",
+                      highlighted === undefined ? undefined : threadPreviewTriggerId(highlighted),
+                    )
                     .class(
                       "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
                     )
@@ -2075,36 +2278,11 @@ export const SidebarNoDeps = SidebarDef.make({
                     : m(msg("Thread actions")),
             ),
           previewThread !== undefined || model.previewThread === null
-            ? ThreadPreviewCard(h, m, {
-                thread: previewThread,
-                project: previewAvatar,
-                branchCheck:
-                  previewThread === undefined
-                    ? null
-                    : branchCheckOf(previewThread, previewAvatar?.workspaceRoot),
-                projectLabel: previewThread
-                  ? (projectOf(derived, previewThread.groupProject)?.repoName ??
-                    projectOf(derived, previewThread.groupProject)?.title ??
-                    null)
-                  : null,
-                environmentLabel:
-                  previewThread?.environmentLabel ?? h.props.environmentLabel ?? null,
-                driver: previewProvider?.driver,
-                modelLabel: previewThread
-                  ? (previewProvider?.models.find((entry) => entry.slug === previewThread.model)
-                      ?.name ?? previewThread.model)
-                  : "",
-                dark: h.props.theme === "dark",
-                hostPressureNote:
-                  previewThread === undefined
-                    ? null
-                    : threadHostPressureNote(
-                        hostPressureOf(model.hostPressures, previewThread.ref.environmentId),
-                        previewThread.ref.threadId,
-                        true,
-                        m,
-                      ),
-              })
+            ? ThreadPreviewCard(
+                h,
+                m,
+                previewCardOptions(h, m, model, derived, previewThread, previewAvatar),
+              )
             : null,
           snoozeThread !== undefined &&
             SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
@@ -2137,6 +2315,8 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(RestoreDrafts.layer),
   // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),
+  Component.provide(LivePullRequestSummary.layer),
+  Component.provide(FinalPullRequestSummaries.layer),
   Component.provide(LiveServerConfig.layer),
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),

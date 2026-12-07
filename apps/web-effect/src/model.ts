@@ -1,5 +1,6 @@
 import { UiSchema } from "effect/ui";
 import type {
+  ThreadLinkedPullRequest,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -96,6 +97,8 @@ export const ProjectItem = Schema.Struct({
   environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.String,
   hasCustomTitle: Schema.optional(Schema.Boolean),
+  /** The project tracks folders, so a worktree thread may sit in a plain task folder. */
+  tracksFolders: Schema.optional(Schema.Boolean),
   repoName: Schema.optional(Schema.NullOr(Schema.String)),
   /** The repository the server resolved; the sidebar groups clones on several machines by it. */
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
@@ -134,6 +137,8 @@ export const ThreadItem = Schema.Struct({
   title: Schema.String,
   status: Schema.String,
   provider: ProviderInstanceId,
+  /** The provider instances the thread ran on before, for the hover card's "Handed off from". */
+  providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)),
   model: Schema.String,
   interactionMode: Schema.String,
   runtimeMode: Schema.String,
@@ -174,7 +179,17 @@ export const ThreadItem = Schema.Struct({
   titleRegenerating: Schema.optional(Schema.Boolean),
   goalActive: Schema.optional(Schema.Boolean),
   pullRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ number: Schema.Number, url: Schema.String })),
+    Schema.NullOr(
+      Schema.Struct({
+        number: Schema.Number,
+        url: Schema.String,
+        /** Where the reference is read from, for its live summary; older rows lack them. */
+        projectId: Schema.optional(ProjectId),
+        repository: Schema.optional(Schema.String),
+        /** The thread's own link, or the one found for its branch. */
+        source: Schema.optional(Schema.Literals(["linked", "branch"])),
+      }),
+    ),
   ),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -223,6 +238,8 @@ export const UploadedAttachment = Schema.Struct({
   sizeBytes: Schema.Number,
   /** A desktop capture's window and contents on an image; a long paste's marker on a file. */
   source: Schema.optional(Schema.Union([SnapShotSource, PastedTextAttachmentSource])),
+  /** apps/web's uploadEnvironmentId: the machine holding the upload; absent in older drafts. */
+  environmentId: Schema.optional(EnvironmentId),
 });
 export type UploadedAttachment = typeof UploadedAttachment.Type;
 
@@ -474,8 +491,20 @@ export function extractServerSummary(config: ServerConfig): ServerSummary {
 }
 
 const shellPullRequest = (
-  pr: { readonly number: number; readonly url: string } | null | undefined,
-) => (pr == null ? null : { number: pr.number, url: pr.url });
+  linked: ThreadLinkedPullRequest | null | undefined,
+  branch: ThreadLinkedPullRequest | null | undefined,
+) => {
+  const pr = linked ?? branch;
+  return pr == null
+    ? null
+    : {
+        number: pr.number,
+        url: pr.url,
+        projectId: pr.projectId,
+        repository: pr.repository,
+        source: linked == null ? ("branch" as const) : ("linked" as const),
+      };
+};
 
 type ShellProject = OrchestrationV2ShellSnapshot["projects"][number];
 type ShellThread = OrchestrationV2ShellSnapshot["threads"][number];
@@ -486,6 +515,7 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
   title: project.title,
   ...(project.hasCustomTitle === undefined ? {} : { hasCustomTitle: project.hasCustomTitle }),
   repoName: project.repositoryIdentity?.displayName ?? null,
+  ...((project.trackedFolders?.length ?? 0) > 0 ? { tracksFolders: true } : {}),
   repositoryIdentity: project.repositoryIdentity ?? null,
   workspaceRoot: project.workspaceRoot,
   ...(project.faviconPath ? { faviconPath: project.faviconPath } : {}),
@@ -566,7 +596,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   lastErrorClass: thread.lastErrorClass ?? null,
   titleRegenerating: thread.titleRegeneration != null,
   goalActive: thread.goal != null,
-  pullRequest: shellPullRequest(thread.linkedPullRequest ?? thread.branchPullRequest),
+  pullRequest: shellPullRequest(thread.linkedPullRequest, thread.branchPullRequest),
+  ...((thread.providerInstanceHistory?.length ?? 0) > 0
+    ? { providerInstanceHistory: thread.providerInstanceHistory }
+    : {}),
   pullRequests: thread.pullRequests ?? [],
   issues: thread.issues ?? [],
   // The server's count covers subagents a Working thread runs, which pending tasks leave out.

@@ -72,6 +72,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Stream from "effect/Stream";
@@ -343,6 +344,25 @@ export class SessionGrantsError extends Schema.TaggedError<SessionGrantsError>()
     return "Could not read this session's permissions.";
   }
 }
+
+const isNotConnected = Schema.is(EnvironmentNotConnectedError);
+
+/**
+ * apps/web's useEnvironmentScope: whether the session grants `scope` there, read once the
+ * environment is connected. A read made while it still connects waits for it rather than failing,
+ * as apps/web's session state fills in once the connection is up.
+ */
+export const sessionGrantsScopeOnceConnected = (
+  environmentId: EnvironmentId,
+  scope: AuthEnvironmentScope,
+) =>
+  Environments.use((environments) => environments.sessionGrants(environmentId)).pipe(
+    Effect.retry({
+      while: (error) => isNotConnected(error.cause),
+      schedule: Schedule.spaced("500 millis"),
+    }),
+    Effect.map((grants) => grants.authenticated && grants.scopes.includes(scope)),
+  );
 
 const CLIENT_WAIT = "20 seconds";
 

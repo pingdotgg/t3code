@@ -10,11 +10,52 @@ import {
   StoredWorkingShelf,
 } from "./sidebarStored.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
-import { SearchThreadMessages } from "../../queries/SearchThreadMessages.ts";
+import {
+  SearchThreadMessages,
+  THREAD_SEARCH_DEBOUNCE,
+  THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+} from "../../queries/SearchThreadMessages.ts";
+import { searchEnvironmentLabels } from "./sidebarDerive.ts";
+import { sidebarThreadOf } from "./sidebarLogic.ts";
+import { finalsOf, leasedPullRequestArgs } from "./sidebarRowLease.ts";
+import {
+  FinalPullRequestSummaries,
+  LivePullRequestSummary,
+} from "../../queries/LivePullRequestSummary.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AsyncResult } from "effect/reactivity";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
 // Two letters reach the server only for titles below the older-settled cut.
 const MESSAGE_SEARCH_MIN_LENGTH = 2;
+
+/** The machines the message search asks for the search as typed now, one entry each. */
+function messageSearchArgs(props: SidebarProps, model: SidebarModel) {
+  const query = model.search.trim();
+  if (query.length < MESSAGE_SEARCH_MIN_LENGTH) return [];
+  const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+  const ids = new Set(props.projects.map((project) => project.environmentId));
+  if (home !== null) ids.add(home);
+  return [...ids].flatMap((environmentId) => {
+    const scoped = model.projectScope.filter((ref) => ref.environmentId === environmentId);
+    if (model.projectScope.length > 0 && scoped.length === 0) return [];
+    const cut =
+      props.olderSettledCuts?.find((entry) => entry.environmentId === environmentId)?.cut ??
+      (environmentId === props.primaryEnvironmentId ? props.olderSettled : null) ??
+      null;
+    // The server matches older settled titles by this name too, as the sidebar's own ranking does.
+    const label = searchEnvironmentLabels(model)?.[environmentId];
+    return [
+      {
+        environmentId,
+        query,
+        ...(cut === null ? {} : { olderSettledBefore: cut.before }),
+        ...(cut === null || label === undefined ? {} : { environmentLabel: label }),
+        projectIds: scoped.map((ref) => ref.projectId),
+      },
+    ];
+  });
+}
 
 /**
  * The sidebar's Schemas, reads and queries. `sidebarUpdate.ts` writes its update functions against
@@ -37,33 +78,52 @@ export const SidebarDef = Html.component({
   },
   queries: {
     // apps/web's useThreadSearch: every machine with projects searches, each from its own older
-    // settled cut and with the picked projects that are on it.
+    // settled cut and with the picked projects that are on it. Several machines wait longer
+    // before they are asked.
     messageSearch: {
       queryMany: SearchThreadMessages,
-      debounce: "200 millis",
+      debounce: THREAD_SEARCH_DEBOUNCE,
+      onChange: () => SidebarMessage.AnsweredMessageSearch(),
       args: ({ model, props }) => {
-        const query = model.search.trim();
-        if (query.length < MESSAGE_SEARCH_MIN_LENGTH) return [];
-        const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
-        const ids = new Set(props.projects.map((project) => project.environmentId));
-        if (home !== null) ids.add(home);
-        return [...ids].flatMap((environmentId) => {
-          const scoped = model.projectScope.filter((ref) => ref.environmentId === environmentId);
-          if (model.projectScope.length > 0 && scoped.length === 0) return [];
-          const cut =
-            props.olderSettledCuts?.find((entry) => entry.environmentId === environmentId)?.cut ??
-            (environmentId === props.primaryEnvironmentId ? props.olderSettled : null) ??
-            null;
-          return [
-            {
-              environmentId,
-              query,
-              ...(cut === null ? {} : { olderSettledBefore: cut.before }),
-              projectIds: scoped.map((ref) => ref.projectId),
-            },
-          ];
+        const args = messageSearchArgs(props, model);
+        return args.length === 1 ? args : [];
+      },
+    },
+    messageSearchAcross: {
+      queryMany: SearchThreadMessages,
+      debounce: THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+      onChange: () => SidebarMessage.AnsweredMessageSearch(),
+      args: ({ model, props }) => {
+        const args = messageSearchArgs(props, model);
+        return args.length > 1 ? args : [];
+      },
+    },
+    // Merged summaries, which apps/web stops refreshing.
+    finalPullRequests: {
+      query: FinalPullRequestSummaries,
+      args: () => ({}),
+      restore: false,
+    },
+    // apps/web's row lease: only rows near the list's visible part read their pull request live.
+    livePullRequests: {
+      queryMany: LivePullRequestSummary,
+      args: ({ model, props, queries }) => {
+        const answered = [...queries.messageSearch, ...queries.messageSearchAcross].flatMap(
+          ({ result }) =>
+            AsyncResult.isSuccess(result) ? result.value.threads.map(sidebarThreadOf) : [],
+        );
+        const leased = new Set(model.leasedRows);
+        if (props.selectedThread !== null) leased.add(threadKey(props.selectedThread));
+        if (model.searchHighlight !== null) leased.add(model.searchHighlight);
+        return leasedPullRequestArgs({
+          threads: [...props.threads, ...model.olderSettled.threads, ...answered],
+          leased,
+          search: model.search,
+          configs: queries.configs,
+          finals: finalsOf(queries.finalPullRequests),
         });
       },
+      restore: false,
     },
     // The primary server's keymap, which the sidebar's shortcuts and their labels follow.
     config: {

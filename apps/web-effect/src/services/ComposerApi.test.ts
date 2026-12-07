@@ -201,6 +201,44 @@ it.effect("a side chat question whose reply was lost resends until the server an
   }),
 );
 
+it.effect("an ordinary send whose reply was lost is resent twice, then fails, as apps/web", () =>
+  Effect.gen(function* () {
+    const prompt = {
+      threadId: sourceThreadId,
+      text: "Ship it",
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      modelOptions: [],
+      attachments: [],
+      dispatchMode: "auto" as const,
+      freshContext: false,
+      threadMentions: [],
+      compactFirst: false,
+    };
+    const sendsOf = (dispatched: ReadonlyArray<OrchestrationV2Command>) =>
+      dispatched.filter((command) => command.type === "message.dispatch");
+
+    let lostTwice = 0;
+    const recovered = yield* makeComposer(
+      () => false,
+      undefined,
+      () => lostTwice++ < 2,
+    );
+    yield* recovered.composer.sendPrompt(prompt);
+    expect(sendsOf(recovered.dispatched)).toHaveLength(3);
+    expect(new Set(sendsOf(recovered.dispatched).map((command) => command.commandId)).size).toBe(1);
+
+    const gone = yield* makeComposer(
+      () => false,
+      undefined,
+      () => true,
+    );
+    const failed = yield* Effect.flip(gone.composer.sendPrompt(prompt));
+    expect(failed._tag).toBe("ComposerRequestError");
+    expect(sendsOf(gone.dispatched)).toHaveLength(3);
+  }),
+);
+
 it.effect("starting a side chat again after its fork was lost reuses that fork's ids", () =>
   Effect.gen(function* () {
     let reconnecting = true;

@@ -9,7 +9,6 @@ import { Component, UiSchema } from "effect/ui";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { MediaVideoPlayer, MediaVideoPlayerEvents } from "../media/MediaVideoPlayer.ts";
 import {
   PullRequestHostMediaNoDeps,
@@ -82,18 +81,30 @@ const Body = Html.component({
     }),
 });
 
-const markdownMount = (markdown: string) =>
-  MountWordsMarkdown({ markdown, theme: "dark", changeRequest });
+// Each block is a WordsMarkdown child, so model mentions in it chip by the catalog above.
+const markdownBlock = (markdown: string) => {
+  const blocks = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
+    ...(node.props?.["markdown"] === markdown ? [node] : []),
+    ...(node.children ?? []).flatMap(blocks),
+  ];
+  return Locator.make(
+    `WordsMarkdown(${JSON.stringify(markdown)})`,
+    <N extends Locator.Node>(root: N) =>
+      blocks(root).filter((node): node is N => node.props?.["changeRequest"] !== undefined),
+  );
+};
 
 it.effect("draws a body's segments in one image gallery, with its videos as players", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(Body, { markdown: body });
     s.expect(Locator.attr("data-image-gallery"))
       .toHaveCount(1)
-      .expectMount(markdownMount("Before the demo."))
-      .expectMount(markdownMount("![](https://example.com/shot.png)"))
-      .expectMount(
-        markdownMount(
+      .expect(markdownBlock("Before the demo."))
+      .toHaveCount(1)
+      .expect(markdownBlock("![](https://example.com/shot.png)"))
+      .toHaveCount(1)
+      .expect(
+        markdownBlock(
           [
             "<pre>",
             "https://example.com/in-pre.mp4",
@@ -104,7 +115,8 @@ it.effect("draws a body's segments in one image gallery, with its videos as play
             "end`.",
           ].join("\n"),
         ),
-      );
+      )
+      .toHaveCount(1);
     // The lifted video is apps/web's player (it mints nothing, so Retry only reloads it).
     s.expect(Locator.tag("video"))
       .toBeAbsent()

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -75,6 +76,7 @@ it.effect("the guest page reads compact ids, turn items and deduped bodies", () 
           Layer.provide(SettingsCoreFixtures.layerMemory),
           Layer.provide(ServerConfigFixtures.layerMemory),
           Layer.provide(EnvironmentsFixtures.makeMemory([])),
+          Layer.provide(Layer.mock(EnvironmentShells.EnvironmentShells, {})),
         ),
       ),
     );

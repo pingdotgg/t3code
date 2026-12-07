@@ -31,6 +31,7 @@ import {
   ComposerMessage,
   ComposerNoDeps,
   promptEditorRecords,
+  ReadMovedUploads,
 } from "./Composer.ts";
 import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
@@ -221,6 +222,202 @@ it.effect("a rewound file's chip shows its upload, not an unavailable context", 
       }),
     );
     assert.deepInclude(chip(), { upload: "failed", uploadError: "Network down" });
+  }),
+);
+
+it.effect(
+  "moving a draft to another machine clears its stale uploads, and moving back restores them",
+  () =>
+    Effect.gen(function* () {
+      const other = EnvironmentId.make("environment-other");
+      const s = Story.start(ComposerNoDeps, props)
+        .shared(DraftReviewComments, [])
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      const upload = (id: string, name: string) => ({
+        type: "file" as const,
+        id: ChatAttachmentId.make(id),
+        name,
+        mimeType: "text/plain",
+        sizeBytes: 4,
+        environmentId: memoryEnvironmentId,
+      });
+      const local = upload("upload-local", "local.txt");
+      const lost = upload("upload-lost", "lost.txt");
+      s.send(ComposerMessage.SucceededUploadFile({ attachment: local, previewUrl: null }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.send(ComposerMessage.SucceededUploadFile({ attachment: lost, previewUrl: null }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      assert.strictEqual(s.current.model.attachments.length, 2);
+
+      s.props({ ...props, environmentId: other });
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("catalog").keepPending("notices");
+      const key = s.current.subscriptions().find((entry) => entry.includes("moved-uploads"));
+      assert.isDefined(key);
+      s.subscription(key!, ComposerMessage.MovedUploadsMachine({ environmentId: other }));
+      // The page still has the local file's bytes; the other one's are gone.
+      const bytes = new File(["data"], "local.txt", { type: "text/plain" });
+      s.resolve(
+        ReadMovedUploads,
+        ComposerMessage.ReadMovedUploads({
+          environmentId: other,
+          attachmentIds: [local.id, lost.id],
+          held: [{ attachmentId: local.id, file: bytes }],
+        }),
+      );
+
+      assert.deepStrictEqual(s.current.model.attachments, []);
+      assert.strictEqual(s.current.model.pending[0]?.file, bytes);
+      assert.deepStrictEqual(s.current.model.pending[0]?.replaces, [attachmentContextId(local)]);
+      const upload1 = s.current.pending.find(
+        (pending) => pending.command.name === "t3/ComposerUploadFile",
+      )?.command.args as { readonly environmentId: EnvironmentId } | undefined;
+      assert.strictEqual(upload1?.environmentId, other);
+      assert.deepInclude(
+        promptEditorRecords(s.current.model, undefined).find(
+          (record) => record.contextId === attachmentContextId(lost),
+        ),
+        { title: "lost.txt", reattach: true },
+      );
+      assert.isFalse(s.current.subscriptions().some((entry) => entry.includes("moved-uploads")));
+
+      // Moving back takes up the upload the first machine kept, as apps/web's previous upload.
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      const again = { ...local, id: ChatAttachmentId.make("upload-again"), environmentId: other };
+      s.send(
+        ComposerMessage.SucceededUploadFile({
+          attachment: again,
+          previewUrl: null,
+          pendingId: s.current.model.pending[0]!.id,
+        }),
+      );
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      assert.deepStrictEqual(s.current.model.attachments, [again]);
+      s.props({ ...props });
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("catalog").keepPending("notices");
+      const back = s.current.subscriptions().find((entry) => entry.includes("moved-uploads"));
+      s.subscription(
+        back!,
+        ComposerMessage.MovedUploadsMachine({ environmentId: memoryEnvironmentId }),
+      );
+      s.resolve(
+        ReadMovedUploads,
+        ComposerMessage.ReadMovedUploads({
+          environmentId: memoryEnvironmentId,
+          attachmentIds: [again.id],
+          held: [{ attachmentId: again.id, file: bytes }],
+        }),
+      );
+      assert.deepStrictEqual(s.current.model.attachments, [local]);
+      assert.include(s.current.model.draft, attachmentContextId(local));
+      assert.notInclude(s.current.model.draft, attachmentContextId(again));
+    }),
+);
+
+it.effect("a reloaded draft's image goes up again on the new machine from its kept bytes", () =>
+  Effect.gen(function* () {
+    const other = EnvironmentId.make("environment-other");
+    const image = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("upload-image"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      environmentId: memoryEnvironmentId,
+    };
+    const dataUrl = "data:image/png;base64,iVBORw==";
+    const s = Story.start(ComposerNoDeps, { ...props, environmentId: other })
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(
+      ComposerMessage.CompletedLoadComposerState({
+        draft: { text: "", attachments: [image], imageBytes: { [image.id]: dataUrl } },
+        stash: [],
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const key = s.current.subscriptions().find((entry) => entry.includes("moved-uploads"));
+    s.subscription(key!, ComposerMessage.MovedUploadsMachine({ environmentId: other }));
+    // The page's queue lost the bytes with the reload; the draft kept them.
+    s.resolve(
+      ReadMovedUploads,
+      ComposerMessage.ReadMovedUploads({
+        environmentId: other,
+        attachmentIds: [image.id],
+        held: [],
+      }),
+    );
+    assert.deepStrictEqual(s.current.model.attachments, []);
+    assert.deepStrictEqual(s.current.model.reattach, []);
+    assert.deepInclude(s.current.model.pending[0], { status: "uploading", dataUrl });
+    assert.strictEqual(s.current.model.pending[0]?.file.name, "shot.png");
+  }),
+);
+
+it.effect("an image keeps its uploaded bytes when its own read is late, or it is a capture", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    settle();
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const image = (id: string) => ({
+      type: "image" as const,
+      id: ChatAttachmentId.make(id),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      environmentId: memoryEnvironmentId,
+    });
+    const dataUrl = "data:image/png;base64,iVBORw==";
+    // A picked image whose upload lands before the draft's own read of it.
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    settle();
+    const staged = s.current.model.pending[0]!;
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: image("upload-picked"),
+        previewUrl: null,
+        pendingId: staged.id,
+        dataUrl,
+      }),
+    );
+    settle();
+    // A desktop capture, which no read covers.
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: image("upload-capture"),
+        previewUrl: null,
+        snapShotId: "capture-1",
+        dataUrl,
+      }),
+    );
+    const saved = s.current.pending.findLast(
+      (pending) => pending.command.name === "t3/ComposerPersistDraft",
+    )?.command.args as { readonly draft: StoredDraft } | undefined;
+    settle();
+    assert.deepStrictEqual(saved?.draft.imageBytes, {
+      "upload-picked": dataUrl,
+      "upload-capture": dataUrl,
+    });
   }),
 );
 
@@ -887,6 +1084,80 @@ describe("Composer question", () => {
     assert.deepStrictEqual(s.current.model.questionDraft?.answers["db"]?.selectedOptionValues, [
       "Postgres",
     ]);
+  });
+
+  it("a set-aside image the draft already holds a copy of is released, and undo leaves it out, as apps/web", () => {
+    const existing = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-existing"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    const attachment = { ...existing, id: ChatAttachmentId.make("att-copy") };
+    // The copy finished uploading before the option was picked, or only after.
+    for (const uploadedFirst of [true, false]) {
+      const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
+        .shared(DraftReviewComments, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {})
+        .given((model) => ({
+          ...model,
+          attachments: [existing],
+          imageKeys: { [existing.id]: "same-image" },
+        }));
+      s.keepPending("settings").keepPending("notices");
+      s.loaded("catalog", MEMORY_COMPOSER_CATALOG).send(
+        ComposerMessage.ArrivedQuestion({ requestId }),
+      );
+      const settle = () => {
+        for (const pending of s.current.pending) s.keepPending(pending.command);
+      };
+      settle();
+      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      s.send(
+        ComposerMessage.ChoseFiles({
+          files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+        }),
+      );
+      const [staged] = s.current.model.questionAttachments;
+      assert.isDefined(staged);
+      settle();
+      const landed = ComposerMessage.SucceededUploadFile({
+        attachment,
+        previewUrl: null,
+        pendingId: staged.id,
+        dedupKey: "same-image",
+      });
+      if (uploadedFirst) s.send(landed);
+      settle();
+      s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+        Toast.ScopedOwner,
+        Toast.addScoped(threadScope, {
+          id: "composer-question-set-aside",
+          variant: "info",
+          title: "Your typed text was set aside",
+          description: "It will be back in the composer once the question is answered.",
+        }),
+      );
+      if (!uploadedFirst) {
+        settle();
+        s.send(landed);
+      }
+      const released = s.current.pending.some(
+        (pending) =>
+          pending.command.name === "t3/ComposerReleaseUpload" &&
+          (pending.command.args as { readonly id: string }).id === staged.id,
+      );
+      assert.isTrue(released);
+      settle();
+      assert.deepStrictEqual(s.current.model.attachments, [existing]);
+
+      s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+      settle();
+      assert.deepStrictEqual(s.current.model.attachments, [existing]);
+      assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    }
   });
 
   it("dictating while a question is open fills its answer, not the thread's draft", () => {
@@ -2038,4 +2309,46 @@ describe("Composer standalone command", () => {
       );
     }
   });
+});
+
+// A chip's text changes when its upload lands (the pending id becomes the attachment's, here a
+// longer one as a server's), and the caret must move with it: Add to chat stages the next file
+// without focusing the editor, so nothing else reports a caret and it would land inside the chip.
+it("a file added after another landed goes after its chip, not inside it", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("notices").loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  s.send(ComposerMessage.ReceivedInsert({ seq: 1, text: "see " })).emitted(
+    ComposerEvents.HandledRequest({ seq: 1 }),
+  );
+  s.send(ComposerMessage.ReceivedPreviewFile({ file: new File(["one"], "notes.txt") }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const [staged] = s.current.model.pending;
+  assert.isDefined(staged);
+  s.send(
+    ComposerMessage.SucceededUploadFile({
+      attachment: {
+        type: "file",
+        id: ChatAttachmentId.make("thread-1-1f0c2e7a-91ee-411d-bab7-815216e56743-attachment-1"),
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+      },
+      previewUrl: null,
+      pendingId: staged.id,
+    }),
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.send(ComposerMessage.ReceivedPreviewFile({ file: new File(["two"], "more.txt") }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const references = collectComposerContextReferences(s.current.model.draft);
+  assert.deepStrictEqual(
+    references.map((reference) => reference.label),
+    ["notes.txt", "more.txt"],
+  );
+  assert.match(s.current.model.draft, /^see \[notes\.txt\]\([^)]+\) \[more\.txt\]\([^)]+\) $/);
 });

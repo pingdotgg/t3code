@@ -1,6 +1,13 @@
-import { isProviderAvailable, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  CommandId,
+  isProviderAvailable,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+import * as Schema from "effect/Schema";
 
 export type WelcomeAgentState =
   | "checking"
@@ -161,3 +168,127 @@ export function defaultProjectPaths(
   const picks = !fallback || recent.length > 0 ? recent : fresh.length > 0 ? fresh : candidates;
   return picks.map((candidate) => candidate.path);
 }
+
+/**
+ * apps/web's useProjectImport refs, by project path: each project's create attempt (its ids, so a
+ * second Start sends the same command), the projects whose import finished, those that brought
+ * history, and the threads each brought. Kept across Starts so a retry resumes.
+ */
+export const WelcomeImportProgress = Schema.Struct({
+  attempts: Schema.Record(
+    Schema.String,
+    Schema.Struct({ projectId: ProjectId, commandId: CommandId }),
+  ),
+  imported: Schema.Record(Schema.String, ProjectId),
+  withHistory: Schema.Record(Schema.String, ProjectId),
+  threads: Schema.Record(Schema.String, Schema.Number),
+});
+export type WelcomeImportProgress = typeof WelcomeImportProgress.Type;
+
+export const EMPTY_IMPORT_PROGRESS: WelcomeImportProgress = {
+  attempts: {},
+  imported: {},
+  withHistory: {},
+  threads: {},
+};
+
+/** apps/web's importedThreadTotal: the threads the selected projects brought, over every Start. */
+export const importedThreadTotal = (
+  selection: ReadonlyArray<string>,
+  progress: WelcomeImportProgress,
+) => selection.reduce((total, path) => total + (progress.threads[path] ?? 0), 0);
+
+/**
+ * apps/web's resolveOnboardingLandingProject: the first selected project that brought history,
+ * else the first whose import finished.
+ */
+export const landingProject = (
+  selection: ReadonlyArray<string>,
+  progress: WelcomeImportProgress,
+): ProjectId | null =>
+  selection.map((path) => progress.withHistory[path]).find((id) => id !== undefined) ??
+  selection.map((path) => progress.imported[path]).find((id) => id !== undefined) ??
+  null;
+
+/** What apps/web's import warning says, when some of the selection did not import. */
+export type WelcomeImportWarning =
+  | { readonly kind: "imported-and-skipped"; readonly imported: number; readonly skipped: number }
+  | { readonly kind: "skipped"; readonly skipped: number }
+  | { readonly kind: "some-history-missing"; readonly imported: number }
+  | { readonly kind: "nothing-imported" };
+
+/** apps/web's runImport warning: none when every selected project imported. */
+export const importWarning = (input: {
+  readonly selected: number;
+  readonly importedProjects: number;
+  readonly importedThreads: number;
+  readonly skippedThreads: number;
+}): WelcomeImportWarning | null => {
+  if (input.importedProjects >= input.selected) return null;
+  if (input.importedThreads > 0 && input.skippedThreads > 0) {
+    return {
+      kind: "imported-and-skipped",
+      imported: input.importedThreads,
+      skipped: input.skippedThreads,
+    };
+  }
+  if (input.skippedThreads > 0) return { kind: "skipped", skipped: input.skippedThreads };
+  if (input.importedThreads > 0) {
+    return { kind: "some-history-missing", imported: input.importedThreads };
+  }
+  return { kind: "nothing-imported" };
+};
+
+/**
+ * apps/web's WelcomeImportSelection: a computer's project choices, stored until setup finishes,
+ * so a visit to Settings or a restart during setup keeps them. Keys are apps/web's project keys.
+ */
+export const WelcomeImportSelection = Schema.Struct({
+  // Projects listed when the selection changed; projects found later get the defaults.
+  knownKeys: Schema.Array(Schema.String),
+  keys: Schema.Array(Schema.String),
+  // Unchecking the main box also leaves out projects found later, until it is checked again.
+  optedOut: Schema.Boolean,
+});
+export type WelcomeImportSelection = typeof WelcomeImportSelection.Type;
+
+export const welcomeImportSelectionKey = (environmentId: string) =>
+  `t3code:welcome-import-selection:${environmentId}`;
+
+/** apps/web's onboardingProjectKey. */
+export const onboardingProjectKey = (environmentId: string, path: string) =>
+  JSON.stringify([environmentId, path]);
+
+/** apps/web's selection rule: a project the choice knew keeps its pick; a new one gets the default. */
+export const pickedPaths = (
+  candidates: ReadonlyArray<ProjectCandidate>,
+  selection: WelcomeImportSelection | null,
+  environmentId: string,
+  now: number,
+): ReadonlyArray<string> => {
+  const defaults = new Set(defaultProjectPaths(candidates, now, { fallback: false }));
+  if (selection === null) return [...defaults];
+  if (selection.optedOut) return [];
+  const known = new Set(selection.knownKeys);
+  const keys = new Set(selection.keys);
+  return candidates
+    .filter((candidate) => {
+      const key = onboardingProjectKey(environmentId, candidate.path);
+      return known.has(key) ? keys.has(key) : defaults.has(candidate.path);
+    })
+    .map((candidate) => candidate.path);
+};
+
+/** The selection to store once the picks change. */
+export const selectionOf = (
+  candidates: ReadonlyArray<ProjectCandidate>,
+  picked: Readonly<Record<string, boolean>>,
+  environmentId: string,
+  optedOut = false,
+): WelcomeImportSelection => ({
+  knownKeys: candidates.map((candidate) => onboardingProjectKey(environmentId, candidate.path)),
+  keys: candidates
+    .filter((candidate) => picked[candidate.path] === true)
+    .map((candidate) => onboardingProjectKey(environmentId, candidate.path)),
+  optedOut,
+});

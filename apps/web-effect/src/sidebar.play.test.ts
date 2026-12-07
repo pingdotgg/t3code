@@ -1,4 +1,12 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  GitRefName,
+  ProjectId,
+  ProviderInstanceId,
+  type PullRequestRef,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -6,9 +14,14 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as SidebarApi from "./services/SidebarApi.ts";
+import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
+import { threadPreviewTriggerId } from "./components/sidebar/SidebarRows.ts";
+import { SidebarRowLeases } from "./components/sidebar/sidebarRowLease.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -57,6 +70,8 @@ const testLayer = LayersFixtures.makeTestWith(
 );
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
+/** A thread search result, an option of the search box's listbox as in apps/web. */
+const result = (title: string) => HtmlLocator.role("option", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 
 it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
@@ -141,8 +156,8 @@ it.effect("filters threads by search and project, and moves between threads by k
     const router = yield* Router.Router;
 
     yield* play.type(HtmlLocator.label("Search threads"), "keybind");
-    yield* play.expect(row("Wire keybindings")).toExist();
-    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    yield* play.expect(result("Wire keybindings")).toExist();
+    yield* play.expect(result("Try Effect UI")).toBeAbsent();
     yield* play.keydown(HtmlLocator.label("Search threads"), "Enter");
     assert.strictEqual(router.location().url, "/local/thread-3");
     yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
@@ -410,3 +425,435 @@ it.effect("General hides a navigation entry from the sidebar until it is shown a
     ),
   ),
 );
+
+const buildBox = EnvironmentId.make("build-box");
+const withBuildBox = [
+  LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+  {
+    environmentId: buildBox,
+    label: "Build box",
+    primary: false,
+    phase: "connected",
+    error: null,
+    address: "https://build-box.example",
+  } as const,
+];
+const buildBoxSeeds = {
+  [buildBox]: {
+    shell: {
+      projects: [
+        {
+          id: ProjectId.make("proj-box"),
+          environmentId: buildBox,
+          title: "infra",
+          workspaceRoot: "/srv/infra",
+          defaultProvider: ProviderInstanceId.make("devReplay"),
+          defaultModel: "showcase",
+        },
+      ],
+      threads: [
+        {
+          ...thread("box-1", "Tune the cache", "2026-11-26T00:30:00.000Z"),
+          environmentId: buildBox,
+          projectId: ProjectId.make("proj-box"),
+        },
+        {
+          ...thread("box-2", "Scratchpad investigation", "2026-11-26T00:20:00.000Z"),
+          environmentId: buildBox,
+          projectId: ProjectId.make("missing-project"),
+          branch: null,
+        },
+      ],
+    },
+  },
+};
+
+it.effect(
+  "search matches a thread's machine and names it on a row without a project, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+
+      // With two machines, the sidebar's search matches the machine's name.
+      yield* play.type(HtmlLocator.label("Search threads"), "build box");
+      yield* play.expect(result("Tune the cache")).toExist();
+      yield* play.expect(result("Try Effect UI")).toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
+
+      // A thread whose project is gone still names its machine in the palette.
+      yield* play.press("k", mod);
+      yield* play.type(HtmlLocator.label("Command palette search"), "Scratchpad");
+      const option = HtmlLocator.role("option", { name: /Scratchpad investigation/ });
+      yield* play.expect(option).toExist();
+      yield* play.expect(Locator.inside(option, Locator.text("Build box"))).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {
+            server: { shell },
+            url: "/threads/thread-1",
+            environments: withBuildBox,
+            seeds: buildBoxSeeds,
+          },
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+/** The memory SidebarApi, recording each message search it is asked for. */
+const recordingSearches = (asked: Array<string>) =>
+  Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        searchThreadMessages: (query, options) =>
+          Effect.suspend(() => {
+            asked.push(query);
+            return memory.searchThreadMessages(query, options);
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+
+const searchesAfterPause = (asked: Array<string>, pause: number) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.type(HtmlLocator.label("Search threads"), "zebra");
+    yield* TestClock.adjust(pause - 1);
+    yield* play.expect(HtmlLocator.label("Search threads")).toHaveValue("zebra");
+    assert.deepStrictEqual(asked, []);
+    yield* TestClock.adjust(1);
+    yield* play.expect(HtmlLocator.label("Search threads")).toHaveValue("zebra");
+    assert.isNotEmpty(asked);
+    assert.isTrue(asked.every((query) => query === "zebra"));
+  });
+
+it.effect("searches one machine 120 ms after typing pauses, as apps/web", () => {
+  const asked: Array<string> = [];
+  return searchesAfterPause(asked, 120).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell }, url: "/threads/thread-1", sidebarApi: recordingSearches(asked) },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("waits 180 ms before searching several machines, as apps/web", () => {
+  const asked: Array<string> = [];
+  return searchesAfterPause(asked, 180).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: { shell },
+          url: "/threads/thread-1",
+          environments: withBuildBox,
+          seeds: buildBoxSeeds,
+          sidebarApi: recordingSearches(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+/**
+ * Two machines' message search: the first asked (this one) answers at once with a match inside a
+ * word, the other after `lateBy` with a whole-word match, which ranks higher.
+ */
+const answersLate = (lateBy: number) => {
+  let calls = 0;
+  return Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        searchThreadMessages: () =>
+          Effect.suspend(() =>
+            calls++ === 0
+              ? Effect.succeed({
+                  matches: [
+                    {
+                      thread: {
+                        environmentId: memoryEnvironmentId,
+                        threadId: ThreadId.make("thread-1"),
+                      },
+                      snippet: "zebras",
+                      source: "user" as const,
+                      quality: 0.3,
+                    },
+                  ],
+                  threads: [],
+                })
+              : Effect.as(Effect.sleep(lateBy), {
+                  matches: [
+                    {
+                      thread: { environmentId: buildBox, threadId: ThreadId.make("box-1") },
+                      snippet: "a zebra",
+                      source: "user" as const,
+                      quality: 1,
+                    },
+                  ],
+                  threads: [],
+                }),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+};
+
+const searchWithLateMachine = (lateBy: number) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.type(HtmlLocator.label("Search threads"), "zebra");
+    // Past the debounce, this machine answers; the other is still searching.
+    yield* TestClock.adjust(180);
+    yield* play.expect(result("Try Effect UI")).toExist();
+    yield* TestClock.adjust(lateBy);
+    yield* play.expect(result("Tune the cache")).toExist();
+    // The results' order, by their accessible names (title first).
+    return play.root
+      .all(HtmlLocator.role("option"))
+      .flatMap((node) => (node._tag === "Element" ? [node.attrs["aria-label"] ?? ""] : []))
+      .map((label) => label.split(",")[0]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: { shell },
+          url: "/threads/thread-1",
+          environments: withBuildBox,
+          seeds: buildBoxSeeds,
+          sidebarApi: answersLate(lateBy),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+
+it.effect("a machine answering within 250 ms still ranks its matches first, as apps/web", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* searchWithLateMachine(200), ["Tune the cache", "Try Effect UI"]);
+  }),
+);
+
+it.effect("after 250 ms the shown results hold their places for a late machine, as apps/web", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* searchWithLateMachine(1000), ["Try Effect UI", "Tune the cache"]);
+  }),
+);
+
+const resultsShell: ShellState = {
+  projects: shell.projects,
+  threads: [
+    {
+      ...thread("thread-1", "Port the sidebar", "2026-11-26T01:00:00.000Z"),
+      pullRequest: { number: 142, url: "https://github.com/pingdotgg/t3code/pull/142" },
+    },
+    { ...thread("thread-2", "Port the palette", "2026-11-26T02:00:00.000Z"), settled: true },
+    thread("thread-3", "Wire keybindings", "2026-11-26T03:00:00.000Z"),
+  ],
+};
+
+it.effect("search results are apps/web's result rows: options with the PR, age and highlight", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const search = HtmlLocator.label("Search threads");
+    const option = (name: RegExp) => HtmlLocator.role("option", { name });
+    yield* play.type(search, "port");
+    // A listbox option named by its title and project, not its status, as apps/web.
+    const sidebarRow = option(/^Port the sidebar, codething-mvp$/);
+    yield* play
+      .expect(option(/^Port the palette, codething-mvp$/))
+      .toHaveAttribute("aria-selected", "true");
+    yield* play.expect(sidebarRow).toHaveAttribute("aria-selected", "false");
+    // The project icon (its monogram), the title, then its age: no status, and no pull request
+    // until the query names one.
+    assert.match(Locator.textOf(play.root.get(sidebarRow)), /^CMPort the sidebar(now|\d+[mhdwy])$/);
+    // Moving the pointer over a row takes the highlight, and focus stays in the search box.
+    yield* play.fire(sidebarRow, "pointermove", { ...pointer, button: 0 });
+    yield* play.expect(sidebarRow).toHaveAttribute("aria-selected", "true");
+    yield* play.expect(search).toHaveAttribute(
+      "aria-activedescendant",
+      threadPreviewTriggerId({
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+      }),
+    );
+
+    // Named by the query, the pull request's number sits between the title and the age.
+    yield* play.type(search, "#142");
+    yield* play.expect(option(/^Port the sidebar/)).toExist();
+    assert.match(
+      Locator.textOf(play.root.get(option(/^Port the sidebar/))),
+      /^CMPort the sidebar142(now|\d+[mhdwy])$/,
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell: resultsShell }, url: "/threads/thread-3" },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+/** The memory SidebarApi, whose host answers every pull request in `state`, recording each read. */
+const answersPullRequests = (asked: Array<PullRequestRef>, state: "open" | "merged" = "merged") =>
+  Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        pullRequestSummary: (ref) =>
+          Effect.sync(() => {
+            asked.push(ref);
+            return {
+              provider: SourceControlProviderKind.make("github"),
+              projectId: ref.projectId,
+              repository: ref.repository,
+              number: ref.number,
+              title: "Port the sidebar",
+              url: `https://github.com/${ref.repository}/pull/${ref.number}`,
+              state,
+              headBranch: GitRefName.make("t3code/port-the-sidebar"),
+              baseBranch: GitRefName.make("main"),
+              updatedAt: "2026-11-26T03:00:00.000Z",
+            };
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+
+it.effect("a row's branch pull request shows its live status from the host, as apps/web", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The open thread holds its row's lease, so its pull request is read live: merged, not pending.
+    yield* play
+      .expect(HtmlLocator.role("link", { name: /^PR #142 - Merged: Port the sidebar/ }))
+      .toExist();
+    assert.deepStrictEqual(asked, [
+      {
+        projectId: ProjectId.make("proj-1"),
+        repository: "pingdotgg/t3code",
+        number: 142,
+        host: "github.com",
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [
+                {
+                  ...thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+                  pullRequest: {
+                    number: 142,
+                    url: "https://github.com/pingdotgg/t3code/pull/142",
+                    projectId: ProjectId.make("proj-1"),
+                    repository: "pingdotgg/t3code",
+                    source: "branch",
+                  },
+                },
+              ],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersPullRequests(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+const branchPullRequestThread = (id: string, title: string, number: number) => ({
+  ...thread(id, title, "2026-11-26T02:00:00.000Z"),
+  pullRequest: {
+    number,
+    url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+    projectId: ProjectId.make("proj-1"),
+    repository: "pingdotgg/t3code",
+    source: "branch" as const,
+  },
+});
+
+it.effect("a merged pull request is final: its row stops asking the host, as apps/web", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #143 - Merged/ })).toExist();
+    assert.strictEqual(asked.length, 1);
+    // apps/web polls an open one every minute; a merged one never again, and still shows merged.
+    yield* TestClock.adjust("5 minutes");
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #143 - Merged/ })).toExist();
+    assert.strictEqual(asked.length, 1);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [branchPullRequestThread("thread-1", "Try Effect UI", 143)],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersPullRequests(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("a row that leaves the list stops asking the host for its pull request", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const leases = yield* SidebarRowLeases;
+    const row = threadKey({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-2"),
+    });
+    // As the row's visibility mount does while the row is listed near the visible part.
+    leases.hold(row);
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #144 - Open/ })).toExist();
+    yield* TestClock.adjust("60 seconds");
+    yield* play.expect(HtmlLocator.role("link", { name: /^PR #144 - Open/ })).toExist();
+    assert.strictEqual(asked.length, 2, "a listed open pull request is polled every minute");
+    // The list drops the row: its mount's finalizer releases the lease.
+    leases.release(row);
+    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+    yield* TestClock.adjust("5 minutes");
+    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+    assert.strictEqual(asked.length, 2);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [
+                thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+                branchPullRequestThread("thread-2", "Port the sidebar", 144),
+              ],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersPullRequests(asked, "open"),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});

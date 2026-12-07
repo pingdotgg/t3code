@@ -72,6 +72,10 @@ import {
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
+  toolGroupSummaryIconName,
+  workEntryIconName,
+} from "@t3tools/client-runtime/work-log/entry-icon";
+import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isThreadMoveMessage,
@@ -105,6 +109,8 @@ import {
   WorktreeSetupSnapshot,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
+  ToolActivityIcon,
+  ToolActivitySurface,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -172,6 +178,35 @@ import { countDiffLines } from "../../lib/diffStats.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
 import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
 
+const WorkTone = Schema.Literals(["thinking", "tool", "info", "error"]);
+
+/** client-runtime's WorkEntryIconName. */
+export const WorkIconName = Schema.Literals([
+  "bot",
+  "brain",
+  "browser",
+  "check",
+  "list-todo",
+  "circle-alert",
+  "computer",
+  "code",
+  "device",
+  "eye",
+  "globe",
+  "hammer",
+  "message-circle",
+  "search",
+  "square-pen",
+  "terminal",
+  "pull-request",
+  "t3-code",
+  "wrench",
+  "x",
+  "zap",
+]);
+
+export type WorkIconName = typeof WorkIconName.Type;
+
 export const WorkEntry = Schema.Struct({
   id: Schema.String,
   /** When it started, the row's hover timestamp; empty where nothing says. */
@@ -207,6 +242,20 @@ export const WorkEntry = Schema.Struct({
   createdThread: Schema.optional(
     Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
   ),
+  /** The icon its tool's provider sent, which the row shows in place of its glyph. */
+  toolIcon: Schema.optional(ToolActivityIcon),
+  /** The MCP server its tool came from, when the provider sent no icon: T3's icon for it shows. */
+  mcpServer: Schema.optional(Schema.String),
+  /** apps/web's showDestructiveRowStyle: its own row shows the alert glyph, in red. */
+  destructive: Schema.optional(Schema.Boolean),
+  /** The surface the tool drove, whose glyph the row shows. */
+  surface: Schema.optional(ToolActivitySurface),
+  /** apps/web's tone, which colours the row's glyph; absent reads as `tool`. */
+  tone: Schema.optional(WorkTone),
+  /** apps/web workEntryIconName: the glyph the row shows when no tool icon replaces it. */
+  icon: Schema.optional(WorkIconName),
+  /** False for a row that isn't a tool call, whose label reads in the foreground colour. */
+  toolLike: Schema.optional(Schema.Boolean),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -423,6 +472,14 @@ export const ThreadRow = UiSchema.TaggedEnum({
     live: Schema.Boolean,
     /** What the entries have in common, for the header's icon: a `ToolGroupSummaryKind`. */
     kind: Schema.String,
+    /** The icon of the group's main tool source, else of its latest entry that has one. */
+    toolIcon: Schema.optional(ToolActivityIcon),
+    /** The surface of the group's main tool source, else of its latest entry that has one. */
+    surface: Schema.optional(ToolActivitySurface),
+    /** apps/web toolGroupSummaryIconName of `kind`: the header's glyph. */
+    icon: Schema.optional(WorkIconName),
+    /** The MCP server of the group's main tool source, when no entry brought an icon. */
+    mcpServer: Schema.optional(Schema.String),
     entries: Schema.Array(WorkEntry),
     /**
      * apps/web's live row with `active` false: the turn runs on but its last step stopped or was
@@ -561,6 +618,10 @@ export const ThreadRow = UiSchema.TaggedEnum({
         server: Schema.String,
         providerThreadId: ProviderThreadId,
         threadId: ThreadId,
+        /** When the environment raised the notice, in epoch milliseconds. */
+        noticeAt: Schema.Number,
+        /** An agent just added the server for the user: the notice draws as a sign-in card. */
+        requested: Schema.Boolean,
       }),
     ),
     /** A failed worktree preparation that can run again. */
@@ -1447,6 +1508,35 @@ function questionAnswerHistory(answer: UserInputAttachmentAnswerPayload) {
   }));
 }
 
+/**
+ * A row's tool icon: the one its provider sent, else, as apps/web useMcpServerIcon, T3's icon
+ * for the MCP server its source key (`mcp:<name>`) names.
+ */
+function toolIconFields(
+  icon: ToolActivityIcon | undefined,
+  sourceKey: string | undefined,
+): { readonly toolIcon?: ToolActivityIcon; readonly mcpServer?: string } {
+  if (icon !== undefined) return { toolIcon: icon };
+  return sourceKey?.startsWith("mcp:") === true ? { mcpServer: sourceKey.slice(4) } : {};
+}
+
+/** apps/web's showDestructiveRowStyle: a severe or non-tool failure. */
+function drawsDestructive(entry: WorkLogPresentationEntry): boolean {
+  if (!workEntryDisplayIndicatesToolFailure(entry)) return false;
+  return entry.itemType === "error" || !isToolLike(entry);
+}
+
+/** apps/web workLogEntryIsToolLike. */
+function isToolLike(entry: WorkLogPresentationEntry): boolean {
+  return (
+    entry.tone === "tool" ||
+    entry.tone === "thinking" ||
+    entry.tone === "error" ||
+    entry.command !== undefined ||
+    entry.requestKind !== undefined
+  );
+}
+
 function workEntryFor(
   item: OrchestrationV2TurnItem,
   presentation: WorkLogPresentationEntry,
@@ -1476,6 +1566,15 @@ function workEntryFor(
     fetch: turnItemNeedsDetailFetch(item)
       ? { ...source, revision: turnItemDetailRevision(item) }
       : null,
+    ...toolIconFields(
+      presentation.toolIcon ?? presentation.toolSource?.icon,
+      presentation.toolSource?.key,
+    ),
+    ...(drawsDestructive(presentation) ? { destructive: true } : {}),
+    ...(presentation.toolSurface === undefined ? {} : { surface: presentation.toolSurface }),
+    tone: presentation.tone,
+    icon: workEntryIconName(presentation),
+    ...(isToolLike(presentation) ? {} : { toolLike: false }),
   };
   switch (item.type) {
     case "reasoning":
@@ -1630,14 +1729,28 @@ function workGroupRow(
   }
   const presentations = pending.map((p) => p.presentation);
   const { summary, hasFailure } = summarizeToolGroup(presentations);
+  // apps/web's work-toggle row: the group's first tool source names its icon.
+  const primarySourceEntry = presentations.find((p) => p.toolSource !== undefined);
+  const primarySource = primarySourceEntry?.toolSource;
+  const surface =
+    primarySourceEntry?.toolSurface ?? presentations.findLast((p) => p.toolSurface)?.toolSurface;
+  const groupIcon =
+    (primarySource === undefined
+      ? undefined
+      : (presentations.find((p) => p.toolSource?.key === primarySource.key && p.toolIcon)
+          ?.toolIcon ?? primarySource.icon)) ?? presentations.findLast((p) => p.toolIcon)?.toolIcon;
   const viewedImages = workEntriesViewedImages(presentations);
+  const kind = toolGroupSummaryKind(presentations);
   const row = ThreadRow.WorkGroup({
     id: `group:${first.id}`,
     foldId,
     summary,
     hasFailure,
     live: liveness !== "none",
-    kind: toolGroupSummaryKind(presentations),
+    kind,
+    icon: toolGroupSummaryIconName(kind),
+    ...toolIconFields(groupIcon, primarySource?.key),
+    ...(surface === undefined ? {} : { surface }),
     entries,
     ...(liveness === "idle" ? { idle: true } : {}),
     ...(viewedImages.length > 0 ? { viewedImages } : {}),
@@ -2121,8 +2234,14 @@ function annotationScreenshot(
 const isSnapShotSource = Schema.is(SnapShotSource);
 
 // apps/web isImageAttachment: legacy file attachments with an image type are images too.
-const isImageAttachment = (attachment: ChatAttachment) =>
+export const isImageAttachment = (attachment: ChatAttachment) =>
   attachment.type === "image" || (attachment.type === "file" && imageMimeType(attachment) !== null);
+
+/** apps/web isFileAttachment: a file that is not one of those images. */
+export const isFileAttachment = (
+  attachment: ChatAttachment,
+): attachment is Extract<ChatAttachment, { type: "file" }> =>
+  attachment.type === "file" && !isImageAttachment(attachment);
 
 function contextImages(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
@@ -2905,6 +3024,8 @@ export function projectThreadSnapshot(
                     server: item.mcpSignIn.server,
                     providerThreadId: item.providerThreadId,
                     threadId: item.threadId,
+                    noticeAt: DateTime.toEpochMillis(item.updatedAt),
+                    requested: item.mcpSignIn.requested === true,
                   }
                 : null,
           }),

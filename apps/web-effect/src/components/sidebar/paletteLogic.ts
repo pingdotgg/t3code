@@ -2,7 +2,7 @@ import {
   foldSearchQuery,
   isMessagePhraseMatch,
   isWholeNameMatch,
-  rankMessageMatches,
+  PALETTE_MESSAGE_LIMIT,
   rankSearchGroups,
   projectSearchPathTerm,
   scoreSearchTerms,
@@ -89,6 +89,7 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { findForMessageMatch } from "./messageFind.ts";
+import { type MessageOrder, nextMessageOrder, rankMessageKeys } from "./messageOrder.ts";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -408,28 +409,28 @@ export function threadStatusPill(thread: SidebarThread, m: M): ThreadStatusPill 
 }
 
 /** apps/web's projectEnvironmentLocationById label: Local for this device, else the machine's. */
+/** apps/web's projectEnvironmentLocationById label: "Local", "<name> (Local)" or the name. */
+export function environmentLocationLabel(environment: PaletteEnvironment, m: M): string {
+  if (environment.primary) return m(msg({ context: "machine location" })`Local`);
+  if (environment.desktopLocal === true) return m(msg`${{ label: environment.label }} (Local)`);
+  return environment.label;
+}
+
 function environmentLocation(input: PaletteContext, thread: SidebarThread) {
   const environment = input.environments?.find((entry) => entry.id === thread.ref.environmentId);
-  if (
-    environment?.primary === true ||
-    (environment === undefined && thread.ref.environmentId === input.primaryEnvironmentId)
-  ) {
+  if (environment !== undefined) return environmentLocationLabel(environment, input.m);
+  if (thread.ref.environmentId === input.primaryEnvironmentId) {
     return input.m(msg({ context: "machine location" })`Local`);
   }
-  if (environment?.desktopLocal === true) {
-    return input.m(msg`${{ label: environment.label }} (Local)`);
-  }
-  return (
-    environment?.label ??
-    thread.environmentLabel ??
-    input.m(msg({ context: "machine location" })`Remote`)
-  );
+  return thread.environmentLabel ?? input.m(msg({ context: "machine location" })`Remote`);
 }
 
 export interface PaletteGroup {
   readonly id: string;
   readonly label: string;
   readonly items: ReadonlyArray<PaletteItem>;
+  /** The "In messages" group's row order, which the palette keeps to hold the rows in place. */
+  readonly order?: MessageOrder;
 }
 
 export interface PaletteInput {
@@ -442,12 +443,16 @@ export interface PaletteInput {
   readonly query: string;
   readonly submenu: string | null;
   readonly messageMatches: ReadonlyArray<ThreadMessageMatch>;
+  /** The order the message rows showed in last, which holds them once locked. */
+  readonly messageOrder?: MessageOrder | null | undefined;
   /** Older settled threads the shell left out that the server matched for the query. */
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
   readonly environments?: ReadonlyArray<PaletteEnvironment> | undefined;
   /** The environments' order when a row was pinned, so rows stay in place while open. */
   readonly heldEnvironmentOrder?: ReadonlyArray<EnvironmentId> | undefined;
+  /** How many machines are saved, connected or not; with two or more, search matches their names. */
+  readonly environmentCount?: number | undefined;
   readonly capabilities?: PaletteCapabilities | undefined;
   /** Links to the open thread's saved draft, when it has one that fits in a link. */
   readonly promptLinks?: PromptLinks | null | undefined;
@@ -1145,9 +1150,10 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
   );
   const branch = thread.branch?.trim() || null;
   const meta = branch === null ? lead : [...lead, branch];
+  // apps/web matches the machine's location label, with two or more machines saved.
   const searchEnvironment =
-    (input.environments?.length ?? 0) > 1
-      ? input.environments?.find((entry) => entry.id === thread.ref.environmentId)?.label
+    (input.environmentCount ?? input.environments?.length ?? 0) > 1
+      ? environmentLocation(input, thread)
       : undefined;
   const statusPill = threadStatusPill(thread, input.m);
   const trailing = [
@@ -1731,11 +1737,46 @@ function searchGroups(
     (item, options) => scoreItem(item, query, nowMs, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
+  // Message rows are for threads whose titles don't match, as apps/web's `withoutTitleMatches`.
+  const candidates = searchesEverything
+    ? input.messageMatches.flatMap((match) => {
+        const thread = findThread(input, match.thread);
+        if (!thread || !isSearchableThread(thread)) return [];
+        return [{ ...match, thread, item: threadItem(input, thread, "message") }];
+      })
+    : [];
+  // Ranked across machines as apps/web ranks them; shown rows hold once the order locks.
+  const candidateByKey = new Map(
+    candidates.map((candidate) => [threadKey(candidate.thread.ref), candidate]),
+  );
+  const rankedKeys = rankMessageKeys(
+    [...candidateByKey].map(([key, candidate]) => ({
+      key,
+      match: candidate,
+      subject: threadSearchSubjectOf(
+        candidate.thread,
+        candidate.item.searchProjectTitle ?? null,
+        candidate.item.searchEnvironmentLabel ?? null,
+      ),
+    })),
+    query,
+    nowMs,
+    { withoutTitleMatches: true },
+  );
+  const order = nextMessageOrder(
+    input.messageOrder ?? null,
+    input.query.trim(),
+    rankedKeys,
+    PALETTE_MESSAGE_LIMIT,
+  );
+  const messages = order.keys.slice(0, order.shown).flatMap((key) => {
+    const entry = candidateByKey.get(key);
+    return entry === undefined ? [] : [entry];
+  });
   // apps/web: a thread named outright stays first, and an exact phrase in a thread's messages
   // goes above weaker matches of its name.
-  const messages = searchesEverything ? rankedMessages(input, query, nowMs) : [];
   const phraseThreads = new Set(
-    messages.flatMap(({ match, thread }) => (isMessagePhraseMatch(match.quality) ? [thread] : [])),
+    messages.flatMap((entry) => (isMessagePhraseMatch(entry.quality) ? [entry.thread] : [])),
   );
   const wholeNames: PaletteGroup[] = [];
   const groups: PaletteGroup[] = [];
@@ -1784,10 +1825,9 @@ function searchGroups(
   );
   const phrases: PaletteItem[] = [];
   const others: PaletteItem[] = [];
-  for (const { match, thread } of messages) {
+  for (const { thread, item, ...match } of messages) {
     if (listed.has(thread)) continue;
     listed.add(thread);
-    const item = threadItem(input, thread, "message");
     (phraseThreads.has(thread) ? phrases : others).push({
       ...item,
       context: threadRowContext(input, thread, null),
@@ -1802,40 +1842,10 @@ function searchGroups(
   const label = m(msg("In messages"));
   return [
     ...wholeNames,
-    ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases }] : []),
+    ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases, order }] : []),
     ...groups,
-    ...(others.length > 0 ? [{ id: "messages", label, items: others }] : []),
+    ...(others.length > 0 ? [{ id: "messages", label, items: others, order }] : []),
   ];
-}
-
-/**
- * apps/web's message rows: phrases, then words, then the rest, each by picks and closeness. A
- * thread whose name already matches keeps its message row only for an exact phrase.
- */
-function rankedMessages(input: PaletteContext, query: string, now: number) {
-  const entries = input.messageMatches.flatMap((match) => {
-    const thread = findThread(input, match.thread);
-    if (!thread || !isSearchableThread(thread)) return [];
-    const item = threadItem(input, thread, "message");
-    const subject = threadSearchSubjectOf(
-      thread,
-      item.searchProjectTitle ?? null,
-      item.searchEnvironmentLabel ?? null,
-    );
-    return [
-      {
-        match,
-        thread,
-        subject,
-        ...(match.source === undefined ? {} : { source: match.source }),
-        ...(match.quality === undefined ? {} : { quality: match.quality }),
-        ...(match.hits === undefined ? {} : { hits: match.hits }),
-      },
-    ];
-  });
-  return rankMessageMatches(entries, (entry) => entry.subject, query, now, {
-    withoutTitleMatches: true,
-  });
 }
 
 export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArray<PaletteItem> {
