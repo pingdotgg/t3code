@@ -2063,7 +2063,15 @@ it.effect("passes a reply to the task's card into its thread as a user message",
         world.followUps.map((followUp) => [followUp.threadId, followUp.text]),
         [["thread-1", "小王在群里说：表头用中文"]],
       );
-      // Once the thread is gone, a reply has nowhere to go.
+      // Once the round is done, a reply would start the thread again: it stays in the chat.
+      world.runs.get("thread-1")![0]!.status = "completed";
+      world.replies.set("thread-1-run-1", "加好了。");
+      yield* ai.onDomainEvent(event("run.updated", "thread-1"));
+      yield* ai.drain;
+      yield* reply("msg-after");
+      yield* ai.drain;
+      assert.strictEqual(world.followUps.length, 1);
+      // Nor once the thread is gone.
       world.shells.get("thread-1")!.deletedAt = AT;
       yield* reply("msg-late");
       yield* ai.drain;
@@ -2210,9 +2218,38 @@ it.effect("passes a person's reply to a task's progress card to the machine runn
         GROUP,
         replying({ type: "member", memberId: XIAOWANG }, "msg-elsewhere" as LanGroupMessageId),
       );
+      // Offered but not at work yet: the reply stays in the chat.
+      yield* ai.requests.onHumanMessage(
+        GROUP,
+        replying({ type: "member", memberId: XIAOWANG }, card.id),
+      );
       assert.strictEqual(world.published.length, before);
+      const atWork = (stage: "started" | "awaiting-review") =>
+        world.tasks.set("task-tests", {
+          ...world.tasks.get("task-tests")!,
+          progress: {
+            round: 0,
+            stage,
+            prUrl: null,
+            prTitle: null,
+            checks: "none",
+            branch: null,
+            summary: null,
+            screenshots: [],
+            updatedAt: AT,
+          },
+        });
+      atWork("started");
       const reply = replying({ type: "member", memberId: XIAOWANG }, card.id);
       yield* ai.requests.onHumanMessage(GROUP, reply);
+      const forwarded = world.published.length;
+      // Done for this round: what people say about it no longer starts the AI again.
+      atWork("awaiting-review");
+      yield* ai.requests.onHumanMessage(
+        GROUP,
+        replying({ type: "member", memberId: XIAOWANG }, card.id),
+      );
+      assert.strictEqual(world.published.length, forwarded);
       assert.deepStrictEqual(world.published.at(-1), {
         to: LISI,
         event: {

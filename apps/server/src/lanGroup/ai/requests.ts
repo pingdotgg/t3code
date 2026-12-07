@@ -214,12 +214,11 @@ export const makeJobRequests = Effect.gen(function* () {
       const task = yield* board.getTask(groupId, replied.card.taskId);
       const runner = yield* runnerOf(groupId, task);
       if (runner === null) return;
+      // Only while this round's AI is at work: a reply to a card of finished, failed or waiting
+      // work stays in the chat, and starting it again goes through retry and the AI's rules.
+      const stage = task.progress?.round === task.round ? task.progress.stage : null;
+      if (task.archivedAt != null || (stage !== "started" && stage !== "pr-opened")) return;
       const jobId = lanGroupJobId(task.id, task.round);
-      // Only a round that was offered has a job, and so maybe a thread, to pass it into.
-      const offered = yield* sql`
-        SELECT 1 FROM lan_group_job_offers WHERE job_id = ${jobId} AND group_id = ${groupId}
-      `;
-      if (offered.length === 0) return;
       const name = yield* nameOf(groupId, message.author.memberId);
       if (name === null) return;
       yield* bus.publish(

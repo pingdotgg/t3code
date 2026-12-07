@@ -869,8 +869,13 @@ export const makeExecutor = Effect.gen(function* () {
     message: LanGroupJobMessage,
   ) {
     const row = yield* getRow(message.jobId);
+    // Into a thread only while this job works in it; otherwise it would start the thread again.
     const shell =
-      row === null || row.thread_id === null || row.group_id !== groupId
+      row === null ||
+      row.thread_id === null ||
+      row.group_id !== groupId ||
+      row.status !== "running" ||
+      watched.get(row.thread_id) !== row.job_id
         ? null
         : yield* threads
             .getThreadShell(ThreadId.make(row.thread_id))
