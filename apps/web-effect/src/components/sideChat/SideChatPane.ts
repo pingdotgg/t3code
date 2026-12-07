@@ -40,6 +40,7 @@ import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
+import { UnlistedThread, unlistedThreadStates } from "../app/appRouting.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -131,6 +132,8 @@ const SideChatPaneModel = Schema.Struct({
   pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   /** The environment's thread list has named this side chat, so leaving it means a delete. */
   listed: Schema.Boolean,
+  /** apps/web useEnvironmentThread: the thread's own load, while the list does not name it. */
+  unlisted: Schema.optional(Schema.NullOr(UnlistedThread)),
   /**
    * apps/web SideThreadPane's own find, as the thread's (threadFind.ts FindModel): the loaded
    * turns at once, and the server for history not loaded.
@@ -149,6 +152,7 @@ const SideChatPaneModel = Schema.Struct({
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
   ReceivedShells: {},
+  ReceivedUnlistedThread: { thread: UnlistedThread },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
   RequestedSendAppMessage: { text: Schema.String },
   CitedSelection: { citation: AssistantCitation },
@@ -501,6 +505,17 @@ const SideChatPaneBase = Html.component({
       !$.model.listed && listedIn($.queries.shells, $.props.threadId)
         ? $.evolve({ listed: true })
         : $.model,
+    ReceivedUnlistedThread: ($, { thread }) => {
+      const previous = $.model.unlisted;
+      // apps/web useThreadLoadFailure: a retry clears the error while it runs, so the failure
+      // stays until one succeeds.
+      const held =
+        thread.status === "loading" &&
+        previous?.status === "failed" &&
+        previous.environmentId === thread.environmentId &&
+        previous.threadId === thread.threadId;
+      return held ? $.model : $.evolve({ unlisted: thread });
+    },
     RequestedSendAppMessage: ($, { text }) => askComposer($, ComposerAsk.SendQueued({ text })),
     ComposerHandledRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
@@ -759,7 +774,17 @@ const SideChatPaneBase = Html.component({
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, queries }) => [
+    // apps/web SideThreadPane: the shells can leave an idle subagent or an older thread out, so
+    // its own load says whether it still exists.
+    AsyncResult.isSuccess(queries.shells) &&
+      !listedIn(queries.shells, props.threadId) &&
+      Subscription.make("unlisted-thread", [props.environmentId, props.threadId], () =>
+        unlistedThreadStates({
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+        }).pipe(Stream.map((thread) => SideChatPaneMessage.ReceivedUnlistedThread({ thread }))),
+      ),
     Subscription.make("operate-access", props.environmentId, (environmentId) =>
       Stream.fromEffect(
         Effect.flatMap(Environments.Environments, (environments) =>
@@ -843,18 +868,35 @@ const SideChatPaneBase = Html.component({
     }
 
     // apps/web resolveThreadRouteRenderState: a side chat the thread list named and no longer
-    // does was deleted. One just forked may not be listed yet, so it is not missing until then.
-    const deleted = streamFailed || (model.listed && !listedIn(h.queries.shells, props.threadId));
-    if (snapshot === null || deleted) {
+    // does was deleted. One just forked may not be listed yet, so its own load decides.
+    const inShells = listedIn(h.queries.shells, props.threadId);
+    const unlisted =
+      !inShells &&
+      model.unlisted?.environmentId === props.environmentId &&
+      model.unlisted.threadId === props.threadId
+        ? model.unlisted
+        : null;
+    const missing = (model.listed && !inShells) || unlisted?.status === "missing";
+    const loadFailed =
+      snapshot === null && (unlisted?.status === "failed" || (streamFailed && inShells));
+    if (snapshot === null || missing) {
+      // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
+      const sideChat = snapshot?.meta.parentLink === "sideChat";
       return h.div
         .attr("data-side-chat-pane", props.threadId)
         .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
         .children(
           header,
-          deleted &&
+          (missing || loadFailed) &&
             h.p
               .class("p-3 text-xs text-muted-foreground")
-              .children(m(msg("This side chat was deleted."))),
+              .children(
+                missing
+                  ? sideChat
+                    ? m(msg("This side chat was deleted."))
+                    : m(msg("This thread is no longer available."))
+                  : m(msg("Could not load this thread")),
+              ),
         );
     }
 

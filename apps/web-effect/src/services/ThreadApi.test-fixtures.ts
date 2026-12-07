@@ -58,7 +58,8 @@ export const makeMemory = (options?: {
         snapshots: seeded
           ? (threadId: ThreadId) => {
               const snapshot = seeded[threadId];
-              return snapshot ? Stream.succeed(snapshot) : Stream.empty;
+              // A thread not seeded never loads, as one whose load has not answered.
+              return snapshot ? Stream.succeed(snapshot) : Stream.never;
             }
           : null,
         forkFromRun: Effect.fn("ThreadApiMemory.forkFromRun")(function* ({
