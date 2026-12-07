@@ -41,6 +41,7 @@ const stopEarlierBackgroundWork = ({
   failedStart = false,
   stopWithQueue,
   olderStart = false,
+  stopBeforeFollowUpStarts = false,
   backgroundWorkAfterStop,
   stalledRun,
   workflowMember = false,
@@ -50,6 +51,7 @@ const stopEarlierBackgroundWork = ({
   readonly backgroundWorkAfterStop?: "running" | "unknown";
   readonly stopWithQueue?: "thread.stop" | "run.interrupt";
   readonly olderStart?: boolean;
+  readonly stopBeforeFollowUpStarts?: boolean;
   readonly workflowMember?: boolean;
   readonly stalledRun?: "missing-session-terminal" | "returned-interrupt" | "superseded-attempt";
 }) =>
@@ -555,6 +557,42 @@ const stopEarlierBackgroundWork = ({
       });
       yield* Fiber.join(settled);
       yield* worker.drain();
+
+      if (stopBeforeFollowUpStarts) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-follow-up"),
+          threadId,
+          messageId: MessageId.make("message:follow-up"),
+          text: "Check the dev server address.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs.at(-1)?.status, "starting");
+        assert.equal(before.runs.at(-1)?.providerThreadId, codexTurn.providerThreadId);
+        assert.equal(before.turnItems.find((item) => item.id === devServerId)?.status, "running");
+
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-before-follow-up-starts"),
+          threadId,
+        });
+        yield* worker.drain();
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          after.runs.map((run) => run.status),
+          ["completed", "interrupted"],
+        );
+        assert.equal(
+          after.turnItems.find((item) => item.id === devServerId)?.status,
+          "interrupted",
+        );
+        return;
+      }
 
       const codexProviderThread = (yield* orchestrator.getThreadProjection(threadId))
         .providerThreads[0]!;
@@ -1110,8 +1148,11 @@ const stopEarlierBackgroundWork = ({
     );
   });
 
-it.effect("Stop reaches background work an earlier provider thread still runs", () =>
-  stopEarlierBackgroundWork({}),
+it.effect.each([
+  { name: "an earlier provider thread still runs", stopBeforeFollowUpStarts: false },
+  { name: "on the same provider thread while a follow-up starts", stopBeforeFollowUpStarts: true },
+])("Stop reaches background work $name", ({ stopBeforeFollowUpStarts }) =>
+  stopEarlierBackgroundWork({ stopBeforeFollowUpStarts }),
 );
 
 it.effect("Stop settles workflow members without subagent turn items", () =>
