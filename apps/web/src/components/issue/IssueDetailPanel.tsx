@@ -2,9 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import {
-  issueAssigneeHeld,
   issueAssigneeSearchView,
+  issueAssigneeSelected,
   issueAssigneesAfterPicks,
+  issueAssigneeToggled,
   issueLabelsAfterPicks,
   issuePicksAfterFailedWrite,
   issuePicksFor,
@@ -261,6 +262,7 @@ function IssueAssigneePicker({
   );
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const searchable = candidatesQuery.data?.assigneeSearch === true;
+  const single = candidatesQuery.data?.singleAssignee === true;
   const hostQuery = searchable && debouncedQuery.length > 0 ? debouncedQuery : null;
   const search = useEnvironmentQuery(
     open && hostQuery !== null
@@ -284,7 +286,7 @@ function IssueAssigneePicker({
       return;
     }
     const assignees = issueWriteAfterPicks(
-      issueAssigneesAfterPicks(detail, draft),
+      issueAssigneesAfterPicks(detail, draft, single),
       detail.assignees.map((actor) => actor.login),
       current.written,
     );
@@ -330,19 +332,14 @@ function IssueAssigneePicker({
       onSelect={(candidate) =>
         setPicks({
           ...current,
-          draft: toggleSelection(
-            draft,
-            candidate.id,
-            candidate,
-            issueAssigneeHeld(detail, candidate),
-          ),
+          draft: issueAssigneeToggled(detail, draft, candidate, single),
         })
       }
     >
       {(candidate) => (
         <>
           <PullRequestActorLabel actor={candidate} tooltip={false} className="min-w-0 flex-1" />
-          {isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate)) ? (
+          {issueAssigneeSelected(detail, draft, candidate, single) ? (
             <CheckIcon
               aria-label={gt({ context: "person is assigned to the issue" })`Assigned`}
               className="size-3.5 shrink-0"

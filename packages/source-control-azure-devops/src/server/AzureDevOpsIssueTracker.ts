@@ -1036,7 +1036,12 @@ export const make: Effect.Effect<
           ),
         ),
         // Teams are a sample of who can be assigned, so somebody missing is not ineligible.
-        Effect.map(([labels, assignees]) => ({ labels, assignees, truncated: true })),
+        Effect.map(([labels, assignees]) => ({
+          labels,
+          assignees,
+          singleAssignee: true,
+          truncated: true,
+        })),
       ),
   };
 });

@@ -564,6 +564,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             assignees: people.users.map((user) => ({ ...toActor(user), id: user.accountId })),
             // Jira filters each assignable page after reading it, so no page shows the list ended.
             assigneeSearch: true,
+            singleAssignee: true,
             truncated: labels.truncated || people.truncated,
           })),
         ),

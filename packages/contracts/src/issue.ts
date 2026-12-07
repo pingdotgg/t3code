@@ -486,6 +486,8 @@ export const IssueCandidates = Schema.Struct({
   assignees: Schema.Array(IssueAssigneeCandidate),
   /** `assignees` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.query`. */
   assigneeSearch: Schema.optional(Schema.Boolean),
+  /** An issue holds one assignee at most, so picking somebody replaces whoever holds it. */
+  singleAssignee: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
 });

@@ -1,6 +1,11 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
 
-import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
+import {
+  isSelected,
+  selectionChanges,
+  toggleSelection,
+  type SelectionDraft,
+} from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
 type Assigned = Pick<IssueDetail, "assignees">;
@@ -71,15 +76,49 @@ export function issueLabelsAfterPicks(
 export const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
   detail.assignees.some((actor) => actor.login.toLowerCase() === candidate.login.toLowerCase());
 
-/** People already assigned are written by login, the newly picked by the tracker's own id. */
+const pickedOther = (draft: SelectionDraft<IssueAssigneeCandidate>, id: string) =>
+  [...draft].some(([key, entry]) => key !== id && entry.selected);
+
+/** Whether a picker shows `candidate` as assigned; with `single`, a new pick replaces the held. */
+export function issueAssigneeSelected(
+  detail: Assigned,
+  draft: SelectionDraft<IssueAssigneeCandidate>,
+  candidate: IssueAssigneeCandidate,
+  single: boolean,
+): boolean {
+  if (single && pickedOther(draft, candidate.id)) return draft.get(candidate.id)?.selected === true;
+  return isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate));
+}
+
+/** The picks after toggling `candidate`; with `single`, picking somebody drops every other pick. */
+export function issueAssigneeToggled(
+  detail: Assigned,
+  draft: SelectionDraft<IssueAssigneeCandidate>,
+  candidate: IssueAssigneeCandidate,
+  single: boolean,
+): SelectionDraft<IssueAssigneeCandidate> {
+  const held = issueAssigneeHeld(detail, candidate);
+  if (!single || issueAssigneeSelected(detail, draft, candidate, single)) {
+    return toggleSelection(draft, candidate.id, candidate, held);
+  }
+  return held ? new Map() : new Map([[candidate.id, { item: candidate, selected: true }]]);
+}
+
+/**
+ * People already assigned are written by login, the newly picked by the tracker's own id. With
+ * `single`, somebody newly picked is written alone, replacing whoever holds the issue.
+ */
 export function issueAssigneesAfterPicks(
   detail: Assigned,
   draft: SelectionDraft<IssueAssigneeCandidate>,
+  single = false,
 ): ReadonlyArray<string> | null {
   const { add, remove } = selectionChanges(draft, (_, candidate) =>
     issueAssigneeHeld(detail, candidate),
   );
   if (add.length + remove.length === 0) return null;
+  const [picked] = add;
+  if (single && picked !== undefined) return [picked.id];
   const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
   return [
     ...detail.assignees

@@ -641,6 +641,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
               description: label.description ?? null,
             })),
             assignees: scope.team.members.nodes.map((user) => ({ ...toActor(user), id: user.id })),
+            singleAssignee: true,
             truncated: scope.truncated,
           })),
         ),

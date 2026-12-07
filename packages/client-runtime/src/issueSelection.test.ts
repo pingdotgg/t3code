@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  issueAssigneeSelected,
   issueAssigneesAfterPicks,
+  issueAssigneeToggled,
   issueLabelsAfterPicks,
   issuePicksFor,
   issueWriteAfterPicks,
@@ -31,6 +33,15 @@ describe("issue picker picks", () => {
     draft = toggleSelection(draft, "u1", person("julius", "u1"), true);
     draft = toggleSelection(draft, "u3", person("mark", "u3"), false);
     expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["theo", "u3"]);
+  });
+
+  it("replaces the one assignee a single-assignee tracker holds", () => {
+    const detail = { assignees: [person("alice", "u1")] };
+    const draft = issueAssigneeToggled(detail, emptySelection(), person("jordan", "u2"), true);
+    expect(issueAssigneeSelected(detail, draft, person("alice", "u1"), true)).toBe(false);
+    expect(issueAssigneesAfterPicks(detail, draft, true)).toEqual(["u2"]);
+    const back = issueAssigneeToggled(detail, draft, person("alice", "u1"), true);
+    expect(issueAssigneesAfterPicks(detail, back, true)).toBeNull();
   });
 
   it("builds a second write on the first while the detail has not caught up", () => {

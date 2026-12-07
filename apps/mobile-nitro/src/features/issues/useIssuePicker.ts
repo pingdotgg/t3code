@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import type { SelectionDraft } from "@t3tools/client-runtime/pull-request-selection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { IssueDetail } from "@t3tools/contracts";
+import type { IssueCandidates, IssueDetail } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -26,7 +26,11 @@ export function useIssuePicker<T>(input: {
   readonly picksAtom: Atom.Writable<IssuePicks<T>>;
   readonly field: "labels" | "assignees";
   /** The issue's values once `draft` is applied. */
-  readonly after: (detail: IssueDetail, draft: SelectionDraft<T>) => ReadonlyArray<string> | null;
+  readonly after: (
+    detail: IssueDetail,
+    draft: SelectionDraft<T>,
+    candidates: IssueCandidates | null,
+  ) => ReadonlyArray<string> | null;
   readonly held: (detail: IssueDetail) => ReadonlyArray<string>;
   readonly failureTitle: string;
 }) {
@@ -35,6 +39,7 @@ export function useIssuePicker<T>(input: {
   const access = useIssueAccess(input.params, detail);
   const candidatesAtom = issues.candidates(target);
   const candidates = useAtomValue(candidatesAtom);
+  const loaded = AsyncResult.getOrElse(candidates, () => null);
   const stored = useAtomValue(input.picksAtom);
   // Picks against an older read are dropped once, when the picker opens.
   const [picks, setPicks] = useState(() =>
@@ -48,7 +53,7 @@ export function useIssuePicker<T>(input: {
   const send = () => {
     if (!detail) return;
     const values = issueWriteAfterPicks(
-      input.after(detail, current.draft),
+      input.after(detail, current.draft, loaded),
       input.held(detail),
       current.written,
     );
@@ -82,7 +87,7 @@ export function useIssuePicker<T>(input: {
     access,
     draft: current.draft,
     setDraft: (draft: SelectionDraft<T>) => setPicks({ ...current, draft }),
-    candidates: AsyncResult.getOrElse(candidates, () => null),
+    candidates: loaded,
     candidatesPending: candidates.waiting || candidates._tag === "Initial",
     candidatesError: candidates._tag === "Failure" ? formatQueryError(candidates.cause) : null,
     retry: () => appAtomRegistry.refresh(candidatesAtom),

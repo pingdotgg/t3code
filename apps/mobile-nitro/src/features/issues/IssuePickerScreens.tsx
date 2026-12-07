@@ -1,6 +1,7 @@
 import {
-  issueAssigneeHeld,
+  issueAssigneeSelected,
   issueAssigneesAfterPicks,
+  issueAssigneeToggled,
   issueLabelsAfterPicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
@@ -92,12 +93,14 @@ export function IssueAssigneesScreen() {
     params,
     picksAtom: issueAssigneePicksFamily(issueParamsKey(params)),
     field: "assignees",
-    after: issueAssigneesAfterPicks,
+    after: (detail, draft, loaded) =>
+      issueAssigneesAfterPicks(detail, draft, loaded?.singleAssignee === true),
     held: (detail) => detail.assignees.map((actor) => actor.login),
     failureTitle: m(msg("Couldn't change assignees")),
   });
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
+  const single = picker.candidates?.singleAssignee === true;
   const needle = query.trim().toLowerCase();
   const candidates = (picker.candidates?.assignees ?? []).filter((candidate) =>
     `${candidate.login} ${candidate.name ?? ""}`.toLowerCase().includes(needle),
@@ -118,11 +121,7 @@ export function IssueAssigneesScreen() {
         ) : (
           <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
         ),
-        selected: isSelected(
-          draft,
-          candidate.id,
-          detail ? issueAssigneeHeld(detail, candidate) : false,
-        ),
+        selected: detail ? issueAssigneeSelected(detail, draft, candidate, single) : false,
       }))}
       allowed={allowed}
       notice={
@@ -137,9 +136,7 @@ export function IssueAssigneesScreen() {
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
         if (candidate && detail)
-          picker.setDraft(
-            toggleSelection(draft, id, candidate, issueAssigneeHeld(detail, candidate)),
-          );
+          picker.setDraft(issueAssigneeToggled(detail, draft, candidate, single));
       }}
     />
   );
