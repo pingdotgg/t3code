@@ -7,7 +7,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useEffect } from "react";
 import { useLayoutPane, useLayoutPaneOwnsThreadRef } from "../../layout/layoutPaneContext";
 import { registerLayoutOpenBesideAction, type LayoutBesideKind } from "../../layout/layoutActions";
-import { openLayoutSurfaceAt } from "../../layout/surfaceSync";
+import { holdLayoutSurfacePlacement, openLayoutSurfaceAt } from "../../layout/surfaceSync";
 import { getLayoutBehavior } from "../../layout/layoutBehavior";
 import {
   toggleThreadSidePane,
@@ -188,7 +188,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
-      openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
+      openDeviceSetupDialog(
+        scopedThreadKey(activeThreadRef),
+        holdLayoutSurfacePlacement(activeThreadRef),
+      );
       return;
     }
     useRightPanelStore.getState().open(activeThreadRef, "device");
