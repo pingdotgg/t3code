@@ -364,7 +364,6 @@ function CodexArtifactTemplateCard(props: {
   );
 }
 
-
 function orderedListGutterStyle(
   itemValues: ReadonlyArray<unknown>,
   start: unknown,
