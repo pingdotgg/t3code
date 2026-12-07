@@ -27,7 +27,8 @@ export function announcedWork(text: string): string | null {
     .replace(/"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`/g, " ");
   const sentences = tail
     .split(/(?<=[.?!])\s+|\n+/)
-    .map((sentence) => sentence.trim())
+    // Emphasis markers would hide a closing "?" from the choice check.
+    .map((sentence) => sentence.replace(/[*_]+/g, "").trim())
     .filter((sentence) => sentence.length > 0)
     .slice(-6);
   for (const sentence of sentences) {
