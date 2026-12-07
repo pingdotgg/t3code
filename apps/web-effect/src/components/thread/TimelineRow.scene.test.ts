@@ -574,6 +574,29 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("names a one-line read's line once, as apps/web", () =>
+    Effect.gen(function* () {
+      const path = "/repo/src/worker.ts";
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "read-one",
+          type: "dynamic_tool",
+          toolName: "read",
+          input: { path },
+          output: [{ type: "text", text: `Read file ${path}, lines 10-10\n10: const a = 1;` }],
+        }),
+      });
+      s.click(HtmlLocator.role("button", { name: /^Read / }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("L10", { exact: true }))
+        .toExist()
+        .expect(Locator.text("Line 10", { exact: true }))
+        .toExist();
+      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
+    }),
+  );
+
   it.effect("names a missing read's file from the workspace", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
