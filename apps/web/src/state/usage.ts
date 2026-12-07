@@ -2,28 +2,43 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   AuthDiagnosticsReadScope,
+  resolveProviderInstanceEnabled,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
   type UsageBucket,
   type UsageAccessRequest,
   type UsageSummary,
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  makeTurnEndRefresh,
+  refreshUsage,
+  resolveThreadCost,
+  threadCostActivityForActiveThreads,
+  threadUsageSummaryInput,
+  type ThreadCost,
+  usageSummaryInput,
+} from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
+import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
 
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
@@ -282,4 +297,128 @@ export function useUsage(
     isPartial: answeredCount > 0 && stillReporting > 0,
     refresh,
   };
+}
+
+const threadCostAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  const { environmentId, threadId } = ref;
+  const shouldRefresh = makeTurnEndRefresh();
+  let activeThreadIds: ReadonlyArray<ThreadId> = [];
+  // Stays on screen while a changed query, such as a new day's, is still being read.
+  let answered: ThreadCost | null = null;
+  let lastQuery: unknown = null;
+  let nonProvisional = false;
+  let retriedEmpty = false;
+  let lastAccessKey: string | null = null;
+  let awaitingAccessChange = false;
+  return Atom.make((get): ThreadCost | null => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (session.waiting) return null;
+    if (!sessionHasScope(session, AuthDiagnosticsReadScope)) {
+      return { status: "unavailable", reason: "noAccess" };
+    }
+    const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+    if (projection === undefined) return null;
+    const connection = AsyncResult.getOrElse(
+      get(environmentConnectionAtom(connectionAtomRuntime, environmentId)),
+      () => null,
+    );
+    if (connection === null || connection[0].phase !== "connected") return null;
+    const input = threadUsageSummaryInput({
+      threadId,
+      createdAt: projection.thread.createdAt,
+      capabilities: get(environmentPresentations.presentationAtom(environmentId))?.serverConfig
+        ?.environment.capabilities,
+    });
+    if (input === null) return { status: "unavailable", reason: "unsupportedServer" };
+    const query = serverEnvironment.usageSummary({
+      environmentId,
+      // Thread cost is unfiltered and bypasses stale scan reuse so turn-end reads see new records.
+      input: { ...input, maxStaleMs: 0 },
+    });
+    if (query !== lastQuery) {
+      lastQuery = query;
+      nonProvisional = false;
+      retriedEmpty = false;
+    }
+    const result = get(query);
+    const summary = AsyncResult.getOrElse(result, () => null);
+    if (result.waiting && summary !== null) nonProvisional = true;
+    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    if (settings !== null) {
+      const accessKey = JSON.stringify(
+        Object.entries(settings.providerInstances)
+          .map(([id, instance]) => [
+            id,
+            resolveProviderInstanceEnabled(instance),
+            instance.usageAccess ?? null,
+          ])
+          .sort(([a], [b]) => String(a).localeCompare(String(b))),
+      );
+      if (lastAccessKey === null) {
+        lastAccessKey = accessKey;
+      } else if (accessKey !== lastAccessKey) {
+        lastAccessKey = accessKey;
+        answered = null;
+        awaitingAccessChange = true;
+        if (!result.waiting) get.refresh(query);
+        return null;
+      }
+    }
+    if (AsyncResult.isSuccess(result) && summary !== null) {
+      activeThreadIds = summary.threadScope?.activeThreadIds ?? [];
+    }
+    const activity = threadCostActivityForActiveThreads(
+      projection,
+      activeThreadIds,
+      (activeThreadId) =>
+        get(
+          environmentThreadShells.quietThreadShellAtom({
+            environmentId,
+            threadId: activeThreadId,
+          }),
+        )?.latestRun ?? null,
+    );
+    const refreshed = shouldRefresh(activity, result.waiting);
+    if (refreshed) get.refresh(query);
+    if (awaitingAccessChange) {
+      if (result.waiting) return null;
+      awaitingAccessChange = false;
+    }
+    if (AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result)) {
+      answered = { status: "unavailable", reason: "readFailed" };
+      return answered;
+    }
+    if (summary === null) return answered;
+    // Persisted summaries have no refreshing sources; keep them hidden until a live read answers.
+    if (
+      answered === null &&
+      result.waiting &&
+      !summary.sources.some((source) => source.refreshing === true)
+    ) {
+      return null;
+    }
+    const merged = mergeUsage([{ environmentId, label: "", summary }], USAGE_CONTRACT_VERSION);
+    const resolved =
+      merged.contractMismatches.length === 0
+        ? resolveThreadCost(merged, summary.threadScope, summary.sources)
+        : ({ status: "unavailable", reason: "readFailed" } as const);
+    if (resolved.status === "unavailable" && resolved.reason === "noUsage") {
+      if (result.waiting) return answered;
+      if (!refreshed && !nonProvisional && !retriedEmpty) {
+        retriedEmpty = true;
+        get.refresh(query);
+        return answered;
+      }
+    }
+    answered = resolved;
+    return answered;
+  }).pipe(Atom.withLabel(`web-usage:thread-cost:${key}`));
+});
+
+/**
+ * One thread's cost and coverage. Null while the session, projection, or first usage read loads.
+ */
+export function useThreadCost(ref: ScopedThreadRef): ThreadCost | null {
+  return useAtomValue(threadCostAtom(threadKey(ref)));
 }

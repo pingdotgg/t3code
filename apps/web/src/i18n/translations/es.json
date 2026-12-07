@@ -23027,5 +23027,46 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]]
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
+  "60f2d0dd39fa7b7a": "Tu sesión no puede leer el uso",
+  "e64772a4a5bd6ad4": "Actualiza este servidor para ver el coste del hilo",
+  "2c60f26217f49850": "No se pudo leer el uso",
+  "a8f568becb44b5c4": "No se puede leer el uso de este hilo",
+  "38e0fd8e21278a3d": "Este hilo aún no tiene uso registrado",
+  "31171ccbb7ad5264": "No hay precios conocidos para estos modelos",
+  "8f4c87540cda0501": "Coste",
+  "517deff1a9bc20a5": "Total",
+  "501c09228910c33c": "Coste total",
+  "c107dbbe548ca200": [["cost"], " · Parcial"],
+  "19f5400af7eb10ec": "Parcial",
+  "c777dcec7fc957e8": [["tokens"], " tokens"],
+  "a600661456cfbade": ["Coste: ", ["value"], " · Estimación equivalente a la API"],
+  "baa3b53503864377": ["Excluye ", ["share"], " de los registros sin precio"],
+  "b2b3e1e77a645724": [["label"], " ", ["value"]],
+  "fe41ba80f88856a0": "No se incluyen las tareas ejecutadas en entornos vinculados",
+  "c4e839bfd1ebbc71": "Algunas tareas antiguas solo se cuentan desde su primera ejecución",
+  "99692f1d324c35bb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se puede leer el uso de ", ["count"], " hilo"],
+        "other": ["No se puede leer el uso de ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "fa41773823abcd7b": "Parte del uso no se pudo leer ni asignar a este hilo",
+  "862a64e1c3eae344": [
+    "Incluye ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo"],
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
+  "fc9a886a1059e331": "Coste por modelo",
+  "fe9ac0d59ee91c0e": "Coste"
 }

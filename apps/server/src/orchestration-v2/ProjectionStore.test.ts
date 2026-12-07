@@ -2704,7 +2704,11 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = ThreadId.make("thread:message-ordinals");
   yield* store.apply(recordsThreadCreated(threadId));
-  const conversation = (name: string, firstOrdinal: number) => {
+  const conversation = (
+    name: string,
+    firstOrdinal: number,
+    delegatedCompletionParentRunId?: RunId,
+  ) => {
     const runId = RunId.make(`run:${name}`);
     const nodeId = NodeId.make(`node:${name}:root`);
     const user = MessageId.make(`message:${name}:user`);
@@ -2739,6 +2743,15 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
         nodeId,
         role,
         text: `${name} ${role}`,
+        ...(role === "user" && delegatedCompletionParentRunId !== undefined
+          ? {
+              delegatedCompletion: {
+                parentRunId: delegatedCompletionParentRunId,
+                generation: 1,
+                taskIds: [],
+              },
+            }
+          : {}),
         attachments: [],
         streaming: false,
         createdAt: recordsAt(second),
@@ -2782,8 +2795,9 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     ];
     return { events, user, assistant };
   };
-  const first = conversation("first", 1);
-  const second = conversation("second", 10);
+  const firstParentRunId = RunId.make("run:parent");
+  const first = conversation("first", 1, firstParentRunId);
+  const second = conversation("second", 10, RunId.make("run:other-parent"));
   for (const event of [...first.events, ...second.events]) yield* store.apply(event as never);
 
   const { statements, tracer } = traceSqlStatements();
@@ -2805,9 +2819,14 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
       loaded: [first.user, second.assistant],
     },
     { filter: { messageRunIds: [RunId.make("run:first")] }, loaded: [first.user, first.assistant] },
+    {
+      filter: { messageDelegatedCompletionParentRunIds: [firstParentRunId] },
+      loaded: [first.user],
+      checksOrdinalIndex: false,
+    },
     { filter: { messageRoles: ["user" as const] }, loaded: [first.user, second.user] },
   ];
-  for (const { filter, loaded } of narrowReads) {
+  for (const { filter, loaded, checksOrdinalIndex = true } of narrowReads) {
     const narrow = traceSqlStatements();
     const narrowed = yield* store
       .getThreadRecords(threadId, ["messages"], filter)
@@ -2816,10 +2835,12 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
       narrowed.messages.map((message) => message.id),
       loaded,
     );
-    const bounded = narrow.statements.find((statement) =>
-      statement.includes("MIN(ordinal) AS ordinal"),
-    );
-    yield* assertReadsThroughMessageOrdinalIndex(bounded, ["thread_id=?", "<expr>=?"]);
+    if (checksOrdinalIndex) {
+      const bounded = narrow.statements.find((statement) =>
+        statement.includes("MIN(ordinal) AS ordinal"),
+      );
+      yield* assertReadsThroughMessageOrdinalIndex(bounded, ["thread_id=?", "<expr>=?"]);
+    }
   }
 });
 

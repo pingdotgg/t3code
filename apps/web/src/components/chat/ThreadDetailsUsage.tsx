@@ -359,6 +359,7 @@ export function UsageRow({
   tooltip,
   muted = false,
   opensUsage = false,
+  dimValue,
 }: {
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
@@ -373,6 +374,8 @@ export function UsageRow({
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
+  /** A row without a bar dims its value, as a notice. False keeps it a figure. */
+  readonly dimValue?: boolean;
 }) {
   const gt = useGT();
   const descriptionId = useId();
@@ -431,7 +434,7 @@ export function UsageRow({
               ? "text-error-foreground"
               : tone === "warning"
                 ? "text-warning-foreground"
-                : fill === null
+                : (dimValue ?? fill === null)
                   ? "text-muted-foreground"
                   : "text-foreground/80",
           )}

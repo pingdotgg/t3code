@@ -4,6 +4,8 @@ import {
   ForwardCompatibleArray,
   NonBlankString,
   NonNegativeInt,
+  PositiveInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -139,6 +141,20 @@ export const UsageModelFilter = Schema.Struct({
 });
 export type UsageModelFilter = typeof UsageModelFilter.Type;
 
+export const UsageThreadScope = Schema.Struct({
+  /** Threads whose work is counted, this one included. */
+  threads: PositiveInt,
+  /** Tasks run in linked environments; their usage is not counted. */
+  remoteTasks: NonNegativeInt,
+  /** Tasks recorded before runs named their task; counted as the child's first run. */
+  inferredTasks: NonNegativeInt,
+  /** Other threads with counted work still running; re-read when they finish. */
+  activeThreadIds: Schema.Array(ThreadId),
+  /** Counted threads that used a provider whose usage this server can't read. */
+  unreadThreads: NonNegativeInt,
+});
+export type UsageThreadScope = typeof UsageThreadScope.Type;
+
 export const UsageSummaryInput = Schema.Struct({
   sinceDay: UsageDay,
   untilDay: UsageDay,
@@ -155,6 +171,8 @@ export const UsageSummaryInput = Schema.Struct({
   modelFilter: Schema.optional(UsageModelFilter),
   /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
   ifRevision: Schema.optional(TrimmedNonEmptyString),
+  /** Narrows usage to that thread and the work it started (delegated tasks and runs it started with thread tools). */
+  threadId: Schema.optional(ThreadId),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
@@ -180,6 +198,7 @@ export const UsageSummary = Schema.Struct({
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */
   modelFilter: Schema.optional(UsageModelFilter),
+  threadScope: Schema.optional(UsageThreadScope),
   /** Absent from servers that read every provider without asking. */
   accessRequests: Schema.optional(ForwardCompatibleArray(UsageAccessRequest)),
   /** Content digest of this summary's bucket payload for conditional `ifRevision` re-reads. */

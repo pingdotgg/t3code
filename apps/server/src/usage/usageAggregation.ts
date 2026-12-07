@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import type { UsageSessions } from "./threadUsageScope.ts";
 import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
@@ -125,7 +126,10 @@ export function resolveModelAliases(
 }
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
-function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
+export function keepsUsageRecord(
+  filter: UsageModelFilter | undefined,
+  record: UsageRecord,
+): boolean {
   if (filter === undefined) return true;
   const model = record.model.trim();
   const matches = (selector: UsageModelSelector) =>
@@ -440,8 +444,30 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(
+    input: UsageRecord,
+    sourcePath?: string,
+    scope?: { readonly sessions: ReadonlyArray<UsageSessions>; readonly transcriptPath: string },
+  ): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
+    if (scope !== undefined) {
+      const inWindow = (sessions: UsageSessions, sessionId: string) =>
+        sessions
+          .get(sessionId)
+          ?.some(
+            (window) =>
+              window.startMs <= input.timestampMs &&
+              (window.endMs === null || input.timestampMs < window.endMs),
+          );
+      if (
+        !scope.sessions.some(
+          (sessions) =>
+            inWindow(sessions, input.sessionId) || inWindow(sessions, scope.transcriptPath),
+        )
+      ) {
+        return false;
+      }
+    }
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
