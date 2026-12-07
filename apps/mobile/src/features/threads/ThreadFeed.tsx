@@ -6,6 +6,12 @@ import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
 import {
+  EMPTY_LIVE_REVEAL_BASELINE,
+  type LiveRevealBaseline,
+  shouldAnimateLiveMessageReveal,
+  updateLiveRevealBaseline,
+} from "../../native/streamingReveal.halo";
+import {
   markReadAloudUserScroll,
   readAloudFeedScrolled,
   registerReadAloudFeed,
@@ -1457,6 +1463,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly readAloudId?: string | undefined;
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
+  readonly revealKey?: string | undefined;
+  readonly animateInitialReveal?: boolean | undefined;
 }) {
   const gt = useGT();
   const liveMarkdown = useLiveThreadLinkLabels(
@@ -1502,6 +1510,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         streaming={props.streaming}
+        revealKey={props.revealKey}
+        animateInitialReveal={props.animateInitialReveal}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1584,6 +1594,8 @@ function AssistantMarkdownBlocks(props: {
   readonly readAloud?:
     | { readonly id: string; readonly markdown: string; readonly readable: boolean }
     | undefined;
+  readonly revealKey?: string | undefined;
+  readonly animateInitialReveal?: boolean | undefined;
 }) {
   const m = useMessages();
   const { blocks, definitions } = useMemo(() => {
@@ -1613,6 +1625,10 @@ function AssistantMarkdownBlocks(props: {
             {...props}
             markdown={block.body}
             streaming={blockStreaming}
+            revealKey={props.revealKey && `${props.revealKey}:${block.sourceOffset}/`}
+            animateInitialReveal={
+              props.animateInitialReveal === true && blockIndex === blocks.length - 1
+            }
             definitions={definitions}
             citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
           />
@@ -1636,6 +1652,11 @@ function AssistantMarkdownBlocks(props: {
           withReferenceDefinitions(segment.markdown, definitions),
         ),
         streaming: isStreamingMarkdownBlock(blockStreaming, segmentIndex, block.segments.length),
+        ...(props.revealKey ? { revealKey: `${props.revealKey}:${offset}` } : {}),
+        animateInitialReveal:
+          props.animateInitialReveal === true &&
+          blockIndex === blocks.length - 1 &&
+          segmentIndex === block.segments.length - 1,
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
@@ -2116,6 +2137,7 @@ function renderFeedEntry(
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
     readonly renderReasoning: HaloRenderReasoning;
+    readonly liveRevealBaseline: LiveRevealBaseline;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -2814,8 +2836,18 @@ function renderFeedEntry(
     }
 
     const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
-    const enterAnimated = isFreshTimestamp(message.createdAt);
     const assistantStreaming = isAssistantMessageStreaming(message, props.unsettledTurnId);
+    const animateInitialReveal = shouldAnimateLiveMessageReveal({
+      messageId: message.id,
+      createdAt: message.createdAt,
+      streaming: assistantStreaming,
+      initialMessageIds: props.liveRevealBaseline.initialIds,
+      initialLatestCreatedAtMs: props.liveRevealBaseline.latestCreatedAtMs,
+      threadStartedEmpty: props.liveRevealBaseline.threadStartedEmpty,
+    });
+    // Revealed words fade in on their own; fading the row too would double it.
+    const enterAnimated =
+      !animateInitialReveal && !assistantStreaming && isFreshTimestamp(message.createdAt);
     return (
       <Animated.View
         className={cn(
@@ -2842,6 +2874,8 @@ function renderFeedEntry(
               skills={props.skills}
               readAloudId={readAloudId}
               readAloudReadable={showAssistantMeta}
+              revealKey={readAloudId}
+              animateInitialReveal={animateInitialReveal}
             />
           </MarkdownImageAvailableWidthContext>
         ) : null}
@@ -3985,6 +4019,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <AssistantMarkdownContent
       markdown={text}
       streaming={streaming}
+      revealKey={
+        sourceId ? `reasoning:${props.environmentId}:${props.threadId}:${sourceId}` : undefined
+      }
       environmentId={props.environmentId}
       {...(sourceId
         ? {
@@ -4011,9 +4048,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [setupDetailsThreadId, setSetupDetailsThreadId] = useState<string | null>(null);
   const setupDetailsOpen = setupDetailsThreadId === props.threadId && !!props.worktreeSetup;
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
+  const [storedLiveRevealBaseline, setLiveRevealBaseline] = useState(EMPTY_LIVE_REVEAL_BASELINE);
+  const liveRevealBaseline = updateLiveRevealBaseline(
+    storedLiveRevealBaseline,
+    scopedThreadKey(props.environmentId, props.threadId),
+    () => props.feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+  );
+  if (liveRevealBaseline !== storedLiveRevealBaseline) setLiveRevealBaseline(liveRevealBaseline);
   const listAppearanceData = {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
+    liveRevealBaseline,
     activityPauseLabel,
     setupDetailsOpen,
     disclosureLayout,
@@ -4915,6 +4960,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             renderMarkdownImage,
             renderViewedImage,
             renderReasoning,
+            liveRevealBaseline,
             iconSubtleColor,
             replyActionSize,
             screenColor,

@@ -28,7 +28,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useReduceMotionEnabled } from "../lib/appState";
-import { resolveMarkdownStreamingConfig } from "./markdownStreaming";
+import { PacedEnrichedMarkdown } from "./PacedEnrichedMarkdown.halo";
 import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
@@ -243,7 +243,6 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const reduceMotion = useReduceMotionEnabled();
-  const streamingConfig = resolveMarkdownStreamingConfig(reduceMotion);
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -461,8 +460,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           marginBottom: props.marginBottom,
         }}
       >
-        <EnrichedMarkdownText
+        <PacedEnrichedMarkdown
           markdown={markdown}
+          revealKey={props.revealKey}
+          animateInitialReveal={props.animateInitialReveal}
+          reduceMotion={reduceMotion}
           markdownStyle={markdownStyle}
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}
@@ -477,7 +479,6 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
           streaming={props.streaming === true}
-          streamingConfig={streamingConfig}
           selectable
           contextMenuItems={
             props.onCiteText || props.onReadFromSelection

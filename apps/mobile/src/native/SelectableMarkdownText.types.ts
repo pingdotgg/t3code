@@ -73,6 +73,10 @@ export interface MarkdownLinkCustomization {
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
   readonly streaming?: boolean;
+  /** Halo: keeps a live reveal's place when its row remounts. */
+  readonly revealKey?: string;
+  /** Halo: the text arrived live, so it reveals from the start. */
+  readonly animateInitialReveal?: boolean;
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
