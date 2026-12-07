@@ -1517,6 +1517,7 @@ function wrappedShellCommandProgramName(
   };
 
   if (wrapper === "command") {
+    let isLookup = false;
     while (index < tokens.length) {
       const afterRedirections = skipRedirections(index);
       if (afterRedirections === null) return null;
@@ -1528,8 +1529,21 @@ function wrappedShellCommandProgramName(
         break;
       }
       if (!option.startsWith("-") || option === "-") break;
-      if (option !== "-p") return null;
+      if (!/^-[pvV]+$/u.test(option)) return null;
+      if (/[vV]/u.test(option)) isLookup = true;
       index += 1;
+    }
+    if (isLookup) {
+      if (skipRedirections(index) === null) return null;
+      return remainingCommand
+        ? commandProgramNameInternal(
+            remainingCommand,
+            depth,
+            "shell",
+            segmentsRemaining - 1,
+            separator === "||",
+          )
+        : null;
     }
   } else if (wrapper === "builtin") {
     const afterRedirections = skipRedirections(index);
