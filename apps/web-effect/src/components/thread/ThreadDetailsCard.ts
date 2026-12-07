@@ -75,7 +75,11 @@ import {
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
-import { ThreadDetailsExpanded, threadDetailsExpandedKey } from "./threadDetailsExpanded.ts";
+import {
+  ThreadDetailsIssuesExpanded,
+  ThreadDetailsPullRequestsExpanded,
+  threadDetailsExpandedKey,
+} from "./threadDetailsExpanded.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -800,11 +804,11 @@ export const ThreadDetailsCard = Html.component({
   reads: {
     i18n: I18n,
     pullRequestsExpanded: {
-      owner: ThreadDetailsExpanded,
+      owner: ThreadDetailsPullRequestsExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "pullRequests"),
     },
     issuesExpanded: {
-      owner: ThreadDetailsExpanded,
+      owner: ThreadDetailsIssuesExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "issues"),
     },
   },
@@ -1135,7 +1139,7 @@ export const ThreadDetailsCard = Html.component({
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
       ToggledPullRequests: ($) =>
         $.run(
-          ThreadDetailsExpanded.set(
+          ThreadDetailsPullRequestsExpanded.set(
             threadDetailsExpandedKey(threadRefOfProps($.props), "pullRequests"),
             !$.reads.pullRequestsExpanded,
           ),
@@ -1254,7 +1258,7 @@ export const ThreadDetailsCard = Html.component({
         $.evolve({ lineageBusy: null }).emit(ThreadDetailsCardEvents.FailedAction({ message })),
       ToggledIssues: ($) =>
         $.run(
-          ThreadDetailsExpanded.set(
+          ThreadDetailsIssuesExpanded.set(
             threadDetailsExpandedKey(threadRefOfProps($.props), "issues"),
             !$.reads.issuesExpanded,
           ),

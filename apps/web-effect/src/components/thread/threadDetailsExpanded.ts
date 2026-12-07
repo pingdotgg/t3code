@@ -21,9 +21,15 @@ const expandedAtom = Atom.family((key: string) =>
   key === "" ? Atom.make(false).pipe(Atom.keepAlive) : storedAtom(key, Schema.Boolean, () => false),
 );
 
+// A reader picks one member of a family, so each section is its own share of the same Atoms.
 /** Read with `threadDetailsExpandedKey`; a draft without a thread keeps nothing. */
-export const ThreadDetailsExpanded = UiAtom.family(expandedAtom, {
-  name: "ThreadDetailsExpanded",
+export const ThreadDetailsPullRequestsExpanded = UiAtom.family(expandedAtom, {
+  name: "ThreadDetailsPullRequestsExpanded",
+  schema: Schema.Boolean,
+});
+
+export const ThreadDetailsIssuesExpanded = UiAtom.family(expandedAtom, {
+  name: "ThreadDetailsIssuesExpanded",
   schema: Schema.Boolean,
 });
 

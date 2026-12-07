@@ -10,7 +10,11 @@ import { I18n } from "../../i18n/I18n.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { ThreadDetailsCard, UpdateItemSettings } from "./ThreadDetailsCard.ts";
-import { ThreadDetailsExpanded, threadDetailsExpandedKey } from "./threadDetailsExpanded.ts";
+import {
+  ThreadDetailsIssuesExpanded,
+  ThreadDetailsPullRequestsExpanded,
+  threadDetailsExpandedKey,
+} from "./threadDetailsExpanded.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -44,7 +48,8 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
-      .shared(ThreadDetailsExpanded, false)
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -90,7 +95,9 @@ it.effect(
         threadId: null,
         projectId: ProjectId.make("project-1"),
       });
-      s.shared(ThreadDetailsExpanded, false).expectMount(FitDetailsDensity({ density: "full" }));
+      s.shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
         .keepPending("config")
@@ -123,7 +130,8 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
     s.shared(I18n, { locale: "en" })
-      .shared(ThreadDetailsExpanded, false)
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -167,7 +175,8 @@ it.effect("keeps a thread's expanded issue list open across mounts, per thread",
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
-      .shared(ThreadDetailsExpanded, true)
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, true)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -188,7 +197,7 @@ it.effect("keeps a thread's expanded issue list open across mounts, per thread",
       .expect(HtmlLocator.role("button", { name: "Issue #2: Issue 2" }))
       .toExist();
 
-    const collapse = ThreadDetailsExpanded.set(
+    const collapse = ThreadDetailsIssuesExpanded.set(
       threadDetailsExpandedKey(
         { environmentId: memoryEnvironmentId, threadId: props.threadId },
         "issues",
