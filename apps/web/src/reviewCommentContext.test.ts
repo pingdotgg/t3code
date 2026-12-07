@@ -18,6 +18,7 @@ import {
 import {
   buildDiffReviewComment,
   buildFileReviewComment,
+  buildReviewCommentRenderablePatch,
   diffReviewSelectionId,
   formatReviewCommentFence,
   resolveDiffReviewAnchor,
@@ -55,6 +56,19 @@ describe("review comment context parsing", () => {
       });
       expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
     }
+  });
+  it("does not render a file comment on a .diff file as a patch", () => {
+    const comment = buildFileReviewComment({
+      id: "comment-patch-file",
+      filePath: "patches/fix.diff",
+      startLine: 5,
+      endLine: 6,
+      text: "Is this still needed?",
+      contents:
+        "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-const retries = 1;\n+const retries = 3;\n",
+    });
+    expect(comment.diff).toBe("-const retries = 1;\n+const retries = 3;");
+    expect(buildReviewCommentRenderablePatch(comment)).toBe("");
   });
   it("formats mixed diff-side selections with the mobile review-comment contract", () => {
     const [fileDiff] = parsePatchFiles(
