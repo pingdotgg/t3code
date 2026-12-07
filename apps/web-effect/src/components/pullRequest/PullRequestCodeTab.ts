@@ -32,6 +32,7 @@ import {
   TextWrap,
 } from "lucide";
 
+import { isCommentSendKey } from "../../lib/keybindings.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
@@ -1345,7 +1346,15 @@ export const PullRequestCodeTab = Html.component({
             )
             .attr("dir", markdownProseDirection(draft.body))
             .value(draft.body)
-            .on("input", ({ value }) => PullRequestCodeTabMessage.UpdatedDraftBody({ value })),
+            .on("input", ({ value }) => PullRequestCodeTabMessage.UpdatedDraftBody({ value }))
+            .on(
+              "keydown",
+              (press) =>
+                isCommentSendKey(press) && !model.posting && draft.body.trim().length > 0
+                  ? PullRequestCodeTabMessage.PressedAddToReview()
+                  : undefined,
+              { preventDefault: true },
+            ),
           model.commentError !== null
             ? h.p.class("text-[11px] text-destructive").children(model.commentError)
             : null,

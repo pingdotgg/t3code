@@ -1,4 +1,5 @@
 import type { View } from "effect/ui";
+import { isCommentSendKey } from "../../lib/keybindings.ts";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
@@ -207,7 +208,17 @@ export function CommentCard(
               .attr("aria-label", m(msg("Edit comment")))
               .attr("dir", markdownProseDirection(model.editingCommentBody))
               .value(model.editingCommentBody)
-              .on("input", ({ value }) => Msg.UpdatedEditCommentBody({ value })),
+              .on("input", ({ value }) => Msg.UpdatedEditCommentBody({ value }))
+              .on(
+                "keydown",
+                (press) =>
+                  isCommentSendKey(press) &&
+                  model.pending !== "edit-comment" &&
+                  comment.kind !== "review"
+                    ? Msg.PressedSaveComment({ kind: comment.kind })
+                    : undefined,
+                { preventDefault: true },
+              ),
             h.div.class("flex justify-end gap-2").children(
               Button(h, {
                 variant: "outline",
@@ -372,7 +383,15 @@ export function ThreadCard<Out>(
                         .attr("aria-label", m(msg("Edit comment")))
                         .attr("dir", markdownProseDirection(model.editingCommentBody))
                         .value(model.editingCommentBody)
-                        .on("input", ({ value }) => wrap(Msg.UpdatedEditCommentBody({ value }))),
+                        .on("input", ({ value }) => wrap(Msg.UpdatedEditCommentBody({ value })))
+                        .on(
+                          "keydown",
+                          (press) =>
+                            isCommentSendKey(press) && model.pending !== "edit-comment"
+                              ? wrap(Msg.PressedSaveComment({ kind: "review-comment" }))
+                              : undefined,
+                          { preventDefault: true },
+                        ),
                       h.div.class("flex justify-end gap-2").children(
                         Button(h, {
                           variant: "outline",
@@ -436,7 +455,17 @@ export function ThreadCard<Out>(
                 .attr("placeholder", m(msg({ context: "noun, placeholder" })`Reply`))
                 .attr("dir", markdownProseDirection(model.replyDraft))
                 .value(model.replyDraft)
-                .on("input", ({ value }) => wrap(Msg.UpdatedReplyDraft({ value }))),
+                .on("input", ({ value }) => wrap(Msg.UpdatedReplyDraft({ value })))
+                .on(
+                  "keydown",
+                  (press) =>
+                    isCommentSendKey(press) &&
+                    model.pending !== "reply" &&
+                    model.replyDraft.trim().length > 0
+                      ? wrap(Msg.PressedSendReply())
+                      : undefined,
+                  { preventDefault: true },
+                ),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {
                   variant: "outline",
@@ -1174,7 +1203,21 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
       )
       .attr("dir", markdownProseDirection(model.commentDraft))
       .value(model.commentDraft)
-      .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value })),
+      .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value }))
+      .on(
+        "keydown",
+        (press) =>
+          !isCommentSendKey(press) || pending !== null
+            ? undefined
+            : mode === "review"
+              ? reviewNeedsBody && draftEmpty
+                ? undefined
+                : Msg.PressedSubmitReview()
+              : draftEmpty
+                ? undefined
+                : Msg.PressedSubmitComment(),
+        { preventDefault: true },
+      ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
       mode === "review"
         ? [
