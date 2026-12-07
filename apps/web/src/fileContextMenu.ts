@@ -18,6 +18,7 @@ import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
   openRemoteEditorUrl,
+  revealInDesktopShell,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
 } from "./remoteOpen";
@@ -178,6 +179,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       return;
     }
 
+    if (reveal && (await revealInDesktopShell(environmentId, absolutePath))) return;
     const result = await openInEditor({
       environmentId,
       input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },

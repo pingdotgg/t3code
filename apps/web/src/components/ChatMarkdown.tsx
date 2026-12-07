@@ -153,7 +153,11 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import {
+  resolveRemoteOpenState,
+  revealInDesktopShell,
+  useRemoteOpenResolution,
+} from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
@@ -799,10 +803,14 @@ function useChatMarkdownState(
         ),
       );
     }
-    return openInEditor({
-      environmentId,
-      input: { cwd: filePath, editor: "file-manager", reveal: true },
-    });
+    return revealInDesktopShell(environmentId, filePath).then((revealed) =>
+      revealed
+        ? AsyncResult.success<void, never>(undefined)
+        : openInEditor({
+            environmentId,
+            input: { cwd: filePath, editor: "file-manager", reveal: true },
+          }),
+    );
   };
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
     const selection = window.getSelection();
