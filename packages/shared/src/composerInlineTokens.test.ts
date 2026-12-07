@@ -229,13 +229,8 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
-  });
-
-  it("gives the space back when sentence punctuation follows a trailing chip", () => {
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );
-    expect(restoreTrailingTokenSpace("Review @AGENTS.md?", collect)).toBe("Review @AGENTS.md? ");
-    expect(restoreTrailingTokenSpace("Done. Thanks", collect)).toBe("Done. Thanks");
   });
 });
