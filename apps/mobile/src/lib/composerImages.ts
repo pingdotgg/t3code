@@ -461,6 +461,14 @@ export async function pickComposerImages(input: { readonly existingCount: number
 
 export type ComposerMediaSource = "library" | "camera";
 
+async function isCameraUnavailableIosSimulator(): Promise<boolean> {
+  const [{ Platform }, { isDevice }] = await Promise.all([
+    import("react-native"),
+    import("expo-device"),
+  ]);
+  return Platform.OS === "ios" && !isDevice;
+}
+
 export async function pickComposerMedia(input: {
   readonly existingCount: number;
   readonly source?: ComposerMediaSource;
@@ -490,20 +498,24 @@ export async function pickComposerMedia(input: {
     };
   }
 
-  if (input.source === "camera") {
-    const permission = await imagePicker.requestCameraPermissionsAsync().catch(() => null);
-    if (!permission?.granted) {
-      return {
-        attachments: [],
-        error: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
-      };
-    }
+  // Expo's iOS camera picker crashes rather than rejects where there is no camera.
+  if (input.source === "camera" && (await isCameraUnavailableIosSimulator())) {
+    return { attachments: [], error: m(msg("Could not open the camera.")) };
   }
 
-  // Android pickers report background state; guard against deferred restarts mid-pick.
+  // Android pickers and permission prompts report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
+    if (input.source === "camera") {
+      const permission = await imagePicker.requestCameraPermissionsAsync().catch(() => null);
+      if (!permission?.granted) {
+        return {
+          attachments: [],
+          error: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+        };
+      }
+    }
     result = await (input.source === "camera"
       ? imagePicker.launchCameraAsync({ mediaTypes: ["images"], base64: false, quality: 1 })
       : imagePicker.launchImageLibraryAsync({

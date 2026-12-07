@@ -33,6 +33,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -92,6 +93,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     mainHandler.post {
       styleTabBar(activity)
       AndroidHitchMonitor.attach(activity)
+      // A recreated Activity holds the camera's result under the same key until it is re-registered.
+      pendingCapture?.let { registerCapture(activity, it) }
     }
   }
 
@@ -893,16 +896,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(false)
               return@post
             }
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val key = "t3_uikit_camera_photo_${requestSeq.incrementAndGet()}"
-            val launcher = activity.activityResultRegistry.register(
-              key,
-              ActivityResultContracts.TakePicture(),
-            ) { saved ->
-              if (cont.isActive) cont.resume(saved)
+            val capture = PendingCapture { result -> if (cont.isActive) cont.resumeWith(result) }
+            cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
+            try {
+              val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+              pendingCapture = capture
+              registerCapture(activity, capture)
+              capture.launcher?.launch(uri)
+            } catch (error: Exception) {
+              finishCapture(capture, Result.failure(error))
             }
-            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-            launcher.launch(uri)
           }
         }
         if (!taken || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
@@ -1151,7 +1154,27 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
+  private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
+    var launcher: ActivityResultLauncher<Uri>? = null
+  }
+
+  private fun registerCapture(activity: FragmentActivity, capture: PendingCapture) {
+    capture.launcher = activity.activityResultRegistry.register(
+      CAPTURE_KEY,
+      ActivityResultContracts.TakePicture(),
+    ) { saved -> finishCapture(capture, Result.success(saved)) }
+  }
+
+  private fun finishCapture(capture: PendingCapture, result: Result<Boolean>) {
+    if (pendingCapture === capture) pendingCapture = null
+    capture.launcher?.unregister()
+    capture.launcher = null
+    capture.onDone(result)
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
+    private const val CAPTURE_KEY = "t3_uikit_camera_photo"
+    @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
