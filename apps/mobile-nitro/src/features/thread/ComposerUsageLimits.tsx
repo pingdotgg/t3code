@@ -162,7 +162,7 @@ function AccountLimits(props: {
             fontSize={14}
             color={theme.secondary}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {`· ${account.plan}`}
@@ -200,7 +200,7 @@ function InstanceLabel(props: { readonly value: string }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
   const label = (
-    <Text fontSize={12} color={theme.tertiary} numberOfLines={1} iosRenderer="core-text">
+    <Text fontSize={12} color={theme.tertiary} numberOfLines={1} iosRenderer="label">
       {`· ${!props.value.includes("@") || revealed ? props.value : "••••••@••••••"}`}
     </Text>
   );
