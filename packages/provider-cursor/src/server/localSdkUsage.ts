@@ -184,34 +184,6 @@ const formatStat = (info: Option.Option<NodeFS.BigIntStats>) =>
     onSome: (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
   });
 
-function readEnvCaseInsensitive(environment: NodeJS.ProcessEnv, name: string): string | undefined {
-  const direct = environment[name]?.trim();
-  if (direct) return direct;
-  const target = name.toUpperCase();
-  for (const [key, value] of Object.entries(environment)) {
-    if (key.toUpperCase() === target && value?.trim()) {
-      return value.trim();
-    }
-  }
-  return undefined;
-}
-
-export function resolveCursorLocalSdkProjectsDir(
-  environment: NodeJS.ProcessEnv,
-  home: string,
-  platform: NodeJS.Platform,
-  path: Path.Path,
-): string {
-  // @cursor/sdk's SqliteLocalAgentStore stores databases under os.homedir()/.cursor/projects.
-  const userHome =
-    platform === "win32"
-      ? (readEnvCaseInsensitive(environment, "USERPROFILE") ??
-        readEnvCaseInsensitive(environment, "HOME") ??
-        home)
-      : environment.HOME?.trim() || environment.USERPROFILE?.trim() || home;
-  return path.resolve(userHome, ".cursor", "projects");
-}
-
 export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

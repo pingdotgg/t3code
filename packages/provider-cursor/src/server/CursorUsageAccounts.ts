@@ -30,11 +30,7 @@ import {
 } from "./accountCache.ts";
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
-import {
-  type CursorRemoteAccountUsage,
-  makeCursorLocalSdkUsageReader,
-  resolveCursorLocalSdkProjectsDir,
-} from "./localSdkUsage.ts";
+import { makeCursorLocalSdkUsageReader } from "./localSdkUsage.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
 
@@ -65,7 +61,6 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const home = yield* HostProcess.HomeDirectory;
-  const platform = yield* HostProcess.Platform;
   const accountReader = yield* CursorAccountReader.CursorAccountReader;
   const digest = yield* Digest.Digest;
   const localSdkUsage = yield* makeCursorLocalSdkUsageReader;
@@ -292,34 +287,22 @@ const make = Effect.gen(function* () {
       maxStaleMs,
     }) {
       if (instances.length === 0) return [];
-      const resolvedInstances = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
-        (environment.CURSOR_API_KEY?.trim()
+      const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
+        environment.CURSOR_API_KEY?.trim()
           ? Effect.succeed(environment.CURSOR_API_KEY.trim())
           : readStoredCursorApiKey(instanceId).pipe(
               Effect.provideService(ProviderHost.ProviderHost, host),
               Effect.orElseSucceed(() => undefined),
-            )
-        ).pipe(
-          Effect.map((apiKey) => ({
-            projectsDir: resolveCursorLocalSdkProjectsDir(environment, home, platform, path),
-            apiKey,
-          })),
-        ),
+            ),
       );
       const uniqueApiKeys = [
-        ...new Set(
-          resolvedInstances
-            .map((entry) => entry.apiKey)
-            .filter((apiKey): apiKey is string => apiKey !== undefined),
-        ),
+        ...new Set(apiKeys.filter((apiKey): apiKey is string => apiKey !== undefined)),
       ];
       const credentialKeys = new Map<string, string>();
       for (const apiKey of uniqueApiKeys) {
         credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
       }
       let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
-      // Only remote records actually returned may offset local runs, so a dropped source hides none.
-      const remoteByCredential = new Map<string, CursorRemoteAccountUsage>();
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
@@ -347,40 +330,17 @@ const make = Effect.gen(function* () {
           }
         }
         remoteSources = [...byAccount.values()];
-        uniqueApiKeys.forEach((apiKey, index) => {
-          const source = sources[index];
-          if (source === null || source === undefined) return;
-          const kept = byAccount.get(source.dir);
-          if (kept?.files == null) return;
-          remoteByCredential.set(credentialKeys.get(apiKey)!, {
-            account: source.dir,
-            records: kept.files.flatMap((file) => file.records),
-          });
-        });
       }
 
-      // Scope remote usage to the instances sharing each projects dir.
-      const keysByProjectsDir = new Map<string, Set<string>>();
-      for (const { projectsDir, apiKey } of resolvedInstances) {
-        let keys = keysByProjectsDir.get(projectsDir);
-        if (keys === undefined) {
-          keys = new Set<string>();
-          keysByProjectsDir.set(projectsDir, keys);
-        }
-        if (apiKey !== undefined) {
-          const credentialKey = credentialKeys.get(apiKey);
-          if (credentialKey !== undefined) keys.add(credentialKey);
-        }
-      }
-      const targets = [...keysByProjectsDir].map(([projectsDir, keys]) => ({
-        projectsDir,
-        remote: [...keys].flatMap((credentialKey) => {
-          const account = remoteByCredential.get(credentialKey);
-          return account === undefined ? [] : [account];
-        }),
-      }));
+      // The shared SDK worker inherits the server's environment, so every instance's runs land in
+      // the server home's store. Only remote records actually returned may offset them.
+      const remote = remoteSources.flatMap((source) =>
+        source.files === null
+          ? []
+          : [{ account: source.dir, records: source.files.flatMap((file) => file.records) }],
+      );
       const localSources = yield* localSdkUsage.scan({
-        targets,
+        targets: [{ projectsDir: path.join(home, ".cursor", "projects"), remote }],
         windowStartMs,
         retentionCutoffMs,
         ...(fromMemory === undefined ? {} : { fromMemory }),
