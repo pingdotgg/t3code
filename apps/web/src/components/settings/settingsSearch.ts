@@ -120,7 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   // Page titles are strings, so these carry no translator context; each names the page alone.
   "/settings/context-agent/goals": msg("Goals"),
   "/settings/context-agent/memory": msg("Memory"),
-  "/settings/context-agent/tools": msg("Tools"),
+  "/settings/context-agent/tools": msg("Built-in tools"),
   "/settings/context-agent/improvements": msg("Improvements"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
