@@ -128,6 +128,18 @@ branch: ask the owner before force-pushing.
      `managedApprovalRequired` guard. Our three oldest commits (`f9d6c25d28`, `b02e4049a3`,
      `a93a197178` on stable) did the same, so most or all of each should drop out. Cherry-pick
      each and keep only what still differs.
+   - Started on 2026-12-07 with `node scripts/fork-check.ts rebuild`: the worktree
+     `../t3code-rebuild`, branch `rebuild/v0.1.14`, holds v0.1.14 plus sensslen's provider at
+     `b5737d1352` as one commit (`467cfe454b`). Their diff applied to v0.1.14 without conflicts;
+     it has not been type-checked or tested there yet.
+   - Our commits are not on it yet. The first, `f9d6c25d28`, conflicts in eight files. Checked
+     against their branch: they now have the 2.0.8 pin, the read-only approval, their own
+     protocol-mismatch message (`copilotProtocolMismatchMessage`, so drop our
+     `CopilotCliIncompatibleError`) and the Windows fix to the investigation test. They do not
+     have titles on the free utility model; keep that part.
+   - Continue in that worktree with
+     `git cherry-pick --empty=drop 34178749a7..895ab25631`, then cherry-pick the commits made
+     on stable after `895ab25631`.
 2. **Bump the SDK to 2.0.9** ("Bumping the SDK" in `FORK.md`). Checked ahead on the published 2.0.9 packages:
    - Its typings still have `maxPromptTokens` and no `contextMax`, so `copilotContextTiers`
      (`copilotSdkEvents.ts`) should keep its sizes. Confirm on a sign-in that lists named models.
