@@ -50,7 +50,7 @@ export function openImagePreview(
   );
   // Subscribed after presenting, so no update reaches the viewer this one replaces. Watching the
   // shared URL, not refreshing it, keeps the tapped thumbnails drawn; the native page takes the
-  // first URL, including one that arrives after a failure.
+  // first URL, and a newly minted one after its download fails.
   items.forEach((item, index) => {
     if (!("resource" in item)) return;
     stops.push(

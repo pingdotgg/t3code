@@ -74,6 +74,8 @@ final class T3NativeImageViewer: NSObject {
   /// Pages showing their decoded original; only the current page and its neighbours keep one.
   private var decoded: Set<Int> = []
   private var currentIndex = 0
+  /// Pages whose download failed; a fresh URL from JS, such as one minted after reconnecting, retries them.
+  private var failedLoads: Set<Int> = []
   private var controller: T3ImageViewerController?
   private var finished = false
 
@@ -104,15 +106,21 @@ final class T3NativeImageViewer: NSObject {
     for index in urls.indices { load(index, retry: false) }
   }
 
-  /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will.
+  /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will,
+  /// and a replacement for a page whose download failed.
   func update(index: Int, url: URL?) {
-    guard !finished, urls.indices.contains(index), urls[index] == nil else { return }
-    guard let url else {
-      controller?.setFailed(at: index, retryable: false)
-      return
+    guard !finished, urls.indices.contains(index) else { return }
+    if urls[index] == nil {
+      guard let url else {
+        controller?.setFailed(at: index, retryable: false)
+        return
+      }
+      urls[index] = url
+      load(index, retry: false)
+    } else if let url, url != urls[index], failedLoads.contains(index), loads[index] == nil {
+      urls[index] = url
+      load(index, retry: true)
     }
-    urls[index] = url
-    load(index, retry: false)
   }
 
   func dismiss() {
@@ -139,6 +147,7 @@ final class T3NativeImageViewer: NSObject {
   private func load(_ index: Int, retry: Bool) {
     guard !finished, urls.indices.contains(index), let url = urls[index], loads[index] == nil else { return }
     if retry { controller?.setLoading(at: index) }
+    failedLoads.remove(index)
     let title = titles[index]
     loads[index] = Task { @MainActor [self] in
       defer { loads[index] = nil }
@@ -151,6 +160,7 @@ final class T3NativeImageViewer: NSObject {
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
+        failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }
     }
@@ -820,7 +830,8 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     }
     let transition = makeTransitionView(image, frame: source.convert(source.bounds, to: view))
     transition.layer.cornerRadius = Self.cornerRadius(of: source)
-    let sourceAlpha = source.alpha
+    // A viewer replaced mid-close can leave the thumbnail hidden; a tapped thumbnail was visible.
+    let sourceAlpha = source.alpha == 0 ? 1 : source.alpha
     source.alpha = 0
     let target = page.fittedFrame(in: view)
     let animator = UIViewPropertyAnimator(duration: 0.42, dampingRatio: 0.86) {
