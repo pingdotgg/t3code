@@ -187,10 +187,17 @@ export const StoredDraftFile = Schema.Struct({
 });
 export type StoredDraftFile = typeof StoredDraftFile.Type;
 
+/**
+ * apps/web's persisted image bytes: an uploaded image's prepared file as a data URL, by
+ * attachment id, so the draft can upload it again, as when it moves to another machine.
+ */
+const AttachmentImageBytes = Schema.optional(Schema.Record(Schema.String, Schema.String));
+
 export const StoredDraft = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   previews: AttachmentPreviews,
+  imageBytes: AttachmentImageBytes,
   files: Schema.optional(Schema.Array(StoredDraftFile)),
 });
 export type StoredDraft = typeof StoredDraft.Type;
@@ -201,6 +208,7 @@ export const StashEntry = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   previews: AttachmentPreviews,
+  imageBytes: AttachmentImageBytes,
   files: Schema.optional(Schema.Array(StoredDraftFile)),
 });
 export type StashEntry = typeof StashEntry.Type;

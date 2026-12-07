@@ -460,6 +460,13 @@ export const ComposerModel = Schema.Struct({
    * lightbox opens, as apps/web's tiles. This session only: a reload opens the thumbnail.
    */
   fullImages: Schema.Record(Schema.String, Schema.String),
+  /** apps/web's persisted image bytes: an uploaded image's prepared file, by attachment id. */
+  imageBytes: Schema.Record(Schema.String, Schema.String),
+  /**
+   * apps/web's previous upload: what a staged file or attachment uploaded again for another machine
+   * replaced, by its id, so moving the draft back takes that upload up again.
+   */
+  parkedUploads: Schema.Record(Schema.String, UploadedAttachment),
   uploading: Schema.Number,
   pending: Schema.Array(PendingAttachment),
   /** Files a reloaded draft names but no longer has, as apps/web's needs-reattach markers. */
