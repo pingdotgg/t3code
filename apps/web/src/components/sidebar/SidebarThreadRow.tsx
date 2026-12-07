@@ -222,10 +222,10 @@ export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
 const SANDBOX_BADGE_CLASS_NAME =
-  "inline-flex h-4 items-center gap-1 rounded-sm border border-primary/25 bg-primary/[0.08] px-1.25 font-medium text-2xs leading-none text-primary dark:bg-primary/[0.14]";
+  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-primary/25 bg-primary/[0.08] text-primary dark:bg-primary/[0.14]";
 
 const SANDBOX_ASLEEP_BADGE_CLASS_NAME =
-  "inline-flex h-4 items-center gap-1 rounded-sm border border-warning/30 bg-warning-surface px-1.25 font-medium text-2xs leading-none text-warning-foreground";
+  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-warning/30 bg-warning-surface text-warning-foreground";
 
 const SANDBOX_WAKING_BADGE_CLASS_NAME = SANDBOX_BADGE_CLASS_NAME;
 
@@ -1085,9 +1085,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const isSandbox = props.isSandbox === true;
   const sandboxSleepState = isSandbox ? (props.sandboxSleepState ?? null) : null;
   const sandboxDisplayLabel = isSandbox ? formatSandboxDisplayLabel(props.environmentLabel) : null;
-  const environmentDisplayLabel = isSandbox
-    ? (sandboxDisplayLabel ?? gt`Sandbox`)
-    : props.environmentLabel;
   const environmentTooltipLabel = isSandbox
     ? sandboxSleepState === "asleep"
       ? sandboxDisplayLabel
@@ -1559,26 +1556,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SharedTooltipTrigger
       render={
         <span
+          role="img"
+          aria-label={environmentTooltipLabel ?? gt`Sandbox`}
           data-testid="sidebar-sandbox-badge"
           data-sandbox-status={sandboxSleepState ?? undefined}
-          className={cn(
-            sandboxBadgeClassName(sandboxSleepState),
-            sandboxSleepState === "asleep" || sandboxSleepState === "waking"
-              ? "max-w-36 shrink-0"
-              : "max-w-24 shrink-0",
-          )}
+          className={sandboxBadgeClassName(sandboxSleepState)}
         />
       }
       side="top"
       label={environmentTooltipLabel}
     >
       <SandboxBadgeGlyph sleepState={sandboxSleepState} />
-      <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
-      {sandboxSleepState === "asleep" ? (
-        <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
-      ) : sandboxSleepState === "waking" ? (
-        <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
-      ) : null}
     </SharedTooltipTrigger>
   ) : null;
   // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
@@ -1708,30 +1696,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         if (!isSandbox && props.environmentLabel === null) return null;
         if (token.form === "compact") return compactEnvironment;
         if (isSandbox) {
-          return (
-            <SharedTooltipTrigger
-              render={
-                <span
-                  data-testid="sidebar-sandbox-badge"
-                  data-sandbox-status={sandboxSleepState ?? undefined}
-                  className={cn(
-                    sandboxBadgeClassName(sandboxSleepState),
-                    sidebarRowItemFlexClassName(token, titleStretches),
-                  )}
-                />
-              }
-              side="top"
-              label={environmentTooltipLabel}
-            >
-              <SandboxBadgeGlyph sleepState={sandboxSleepState} />
-              <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
-              {sandboxSleepState === "asleep" ? (
-                <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
-              ) : sandboxSleepState === "waking" ? (
-                <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
-              ) : null}
-            </SharedTooltipTrigger>
-          );
+          return compactSandboxBadge;
         }
         return (
           <span
@@ -2378,9 +2343,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const searchIsSandbox = props.isSandbox === true;
   const searchSandboxSleepState = searchIsSandbox ? (props.sandboxSleepState ?? null) : null;
-  const searchSandboxDisplayLabel = searchIsSandbox
-    ? (formatSandboxDisplayLabel(props.environmentLabel) ?? gt`Sandbox`)
-    : null;
   const searchSandboxTooltipLabel = searchIsSandbox
     ? (() => {
         const displayName = formatSandboxDisplayLabel(props.environmentLabel);
@@ -2567,30 +2529,21 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
-            {searchIsSandbox && searchSandboxDisplayLabel ? (
+            {searchIsSandbox && searchSandboxTooltipLabel ? (
               <SharedTooltipTrigger
                 render={
                   <span
+                    role="img"
+                    aria-label={searchSandboxTooltipLabel}
                     data-testid="sidebar-sandbox-badge"
                     data-sandbox-status={searchSandboxSleepState ?? undefined}
-                    className={cn(
-                      sandboxBadgeClassName(searchSandboxSleepState),
-                      searchSandboxSleepState === "asleep" || searchSandboxSleepState === "waking"
-                        ? "max-w-36 shrink-0"
-                        : "max-w-24 shrink-0",
-                    )}
+                    className={sandboxBadgeClassName(searchSandboxSleepState)}
                   />
                 }
                 side="top"
                 label={searchSandboxTooltipLabel}
               >
                 <SandboxBadgeGlyph sleepState={searchSandboxSleepState} />
-                <span className="min-w-0 truncate">{searchSandboxDisplayLabel}</span>
-                {searchSandboxSleepState === "asleep" ? (
-                  <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
-                ) : searchSandboxSleepState === "waking" ? (
-                  <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
-                ) : null}
               </SharedTooltipTrigger>
             ) : null}
             <span id={`${props.resultId}-pr`} className="contents">

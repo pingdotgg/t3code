@@ -219,6 +219,19 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     event.stopPropagation();
     onDiscard(draftId);
   };
+  const draftSandboxTooltipLabel = props.sandboxIndicator?.isSandbox
+    ? props.sandboxIndicator.sleepState === "asleep"
+      ? props.sandboxIndicator.label
+        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Asleep`
+        : gt`Sandbox · Asleep`
+      : props.sandboxIndicator.sleepState === "waking"
+        ? props.sandboxIndicator.label
+          ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Waking…`
+          : gt`Sandbox · Waking…`
+        : props.sandboxIndicator.label
+          ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
+          : gt`Sandbox`
+    : null;
   return (
     <li className="list-none py-0.5">
       <div
@@ -252,45 +265,21 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
               {props.projectDisplayName}
             </span>
-            {props.sandboxIndicator?.isSandbox ? (
+            {props.sandboxIndicator?.isSandbox && draftSandboxTooltipLabel ? (
               <SharedTooltipTrigger
                 render={
                   <span
+                    role="img"
+                    aria-label={draftSandboxTooltipLabel}
                     data-testid="sidebar-sandbox-badge"
                     data-sandbox-status={props.sandboxIndicator.sleepState ?? undefined}
-                    className={cn(
-                      sandboxBadgeClassName(props.sandboxIndicator.sleepState),
-                      props.sandboxIndicator.sleepState === "asleep" ||
-                        props.sandboxIndicator.sleepState === "waking"
-                        ? "max-w-36 shrink-0"
-                        : "max-w-24 shrink-0",
-                    )}
+                    className={sandboxBadgeClassName(props.sandboxIndicator.sleepState)}
                   />
                 }
                 side="top"
-                label={
-                  props.sandboxIndicator.sleepState === "asleep"
-                    ? props.sandboxIndicator.label
-                      ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Asleep`
-                      : gt`Sandbox · Asleep`
-                    : props.sandboxIndicator.sleepState === "waking"
-                      ? props.sandboxIndicator.label
-                        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Waking…`
-                        : gt`Sandbox · Waking…`
-                      : props.sandboxIndicator.label
-                        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
-                        : gt`Sandbox`
-                }
+                label={draftSandboxTooltipLabel}
               >
                 <SandboxBadgeGlyph sleepState={props.sandboxIndicator.sleepState} />
-                <span className="min-w-0 truncate">
-                  {props.sandboxIndicator.label ?? gt`Sandbox`}
-                </span>
-                {props.sandboxIndicator.sleepState === "asleep" ? (
-                  <span className="shrink-0 opacity-85">· {gt`Asleep`}</span>
-                ) : props.sandboxIndicator.sleepState === "waking" ? (
-                  <span className="shrink-0 opacity-85">· {gt`Waking…`}</span>
-                ) : null}
               </SharedTooltipTrigger>
             ) : null}
             <span
