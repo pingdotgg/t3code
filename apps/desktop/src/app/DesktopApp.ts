@@ -508,11 +508,13 @@ const startup = Effect.gen(function* () {
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
-  yield* QuietRelaunchObserver.listen;
   yield* DesktopStartupRecovery.listen;
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  // The observer can roll a detached backend over onto the primary, which needs the endpoint
+  // startLocalBackend configures and must not race its adoption of that backend.
+  yield* QuietRelaunchObserver.listen;
   yield* previewPasskeys.configure;
   yield* applicationMenu.configure;
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.

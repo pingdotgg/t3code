@@ -27,7 +27,10 @@ vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
 vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
-vi.mock("../updates/QuietRelaunchObserver.ts", () => ({ listen: Effect.void }));
+const quietRelaunchObserver = vi.hoisted(() => ({ onListen: (): void => {} }));
+vi.mock("../updates/QuietRelaunchObserver.ts", () => ({
+  listen: Effect.sync(() => quietRelaunchObserver.onListen()),
+}));
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 import * as DesktopApp from "./DesktopApp.ts";
@@ -457,6 +460,14 @@ it.effect(
       const requestCount = yield* Ref.make(0);
       const events: string[] = [];
       let localAuth: DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"] | undefined;
+      quietRelaunchObserver.onListen = () => {
+        events.push("quietRelaunchListen");
+      };
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          quietRelaunchObserver.onListen = () => {};
+        }),
+      );
 
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
@@ -512,6 +523,8 @@ it.effect(
       assert.strictEqual(bearerToken, "adopted-bearer-token");
       assert.strictEqual(yield* Ref.get(requestCount), 1);
       assert.notInclude(events, "backend");
+      // A rollover from the observer must not race adoption of the detached backend's endpoint.
+      assert.isAbove(events.indexOf("quietRelaunchListen"), events.indexOf("window"));
 
       yield* (yield* DesktopShutdown.DesktopShutdown).request;
       yield* Fiber.join(app);
