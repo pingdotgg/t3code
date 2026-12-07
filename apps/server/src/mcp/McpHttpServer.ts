@@ -36,6 +36,8 @@ import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ComputerUse from "../computerUse/ComputerUse.ts";
+import * as ComputerDriver from "../computerUse/Driver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -76,6 +78,15 @@ import {
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import * as ComputerRegistration from "./toolkits/computer/registration.ts";
+import {
+  ComputerActionTool,
+  ComputerContentToolkit,
+  ComputerOpenTool,
+  ComputerSnapshotTool,
+  ComputerToolkit,
+} from "./toolkits/computer/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1079,6 +1090,77 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 });
 
 /**
+ * Computer tools answer with an app's element tree as text and its window as
+ * an image, which `McpServer.toolkit` would serialize as JSON. Their handlers
+ * still come from McpToolAccess declarations in toolkits/computer/handlers.ts.
+ */
+const registerComputerContentTools = Effect.fn("McpHttpServer.registerComputerContentTools")(
+  function* () {
+    const server = yield* McpServer.McpServer;
+    const computer = yield* ComputerUse.ComputerUse;
+    const built = yield* decodeAsAdvertised(ComputerContentToolkit);
+    for (const tool of [ComputerSnapshotTool, ComputerActionTool, ComputerOpenTool]) {
+      yield* server.addTool({
+        tool: new McpSchema.Tool({
+          name: tool.name,
+          description: Tool.getDescription(tool),
+          inputSchema: advertisedJsonSchema(tool),
+          annotations: {
+            ...Context.getOption(tool.annotations, Tool.Title).pipe(
+              Option.map((title) => ({ title })),
+              Option.getOrUndefined,
+            ),
+            readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+            destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+            idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+            openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+          },
+        }),
+        annotations: tool.annotations,
+        handle: (payload) =>
+          Effect.withFiber((fiber) => {
+            const invocation = Context.getUnsafe(
+              fiber.context,
+              McpInvocationContext.McpInvocationContext,
+            );
+            return built.handle(tool.name, payload as never).pipe(
+              Stream.unwrap,
+              Stream.run(Sink.last()),
+              Effect.flatMap(Effect.fromOption),
+              Effect.provideService(ComputerUse.ComputerUse, computer),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+              Effect.matchCauseEffect({
+                onFailure: imageToolFailure(tool.name, tool.name, (error: unknown) =>
+                  typeof error === "object" &&
+                  error !== null &&
+                  "message" in error &&
+                  typeof error.message === "string"
+                    ? error.message
+                    : `${tool.name} failed.`,
+                ),
+                onSuccess: ({ encodedResult }) =>
+                  Effect.succeed(
+                    new McpSchema.CallToolResult(
+                      ComputerRegistration.renderComputerToolResult(
+                        tool.name,
+                        payload as {
+                          readonly app?: string;
+                          readonly activate?: boolean;
+                          readonly fullSnapshot?: boolean;
+                        },
+                        encodedResult,
+                      ),
+                    ),
+                  ),
+              }),
+            );
+          }),
+      });
+    }
+  },
+);
+
+/**
  * Tools that hand work to another thread's agent: they create it, message it,
  * steer it, or move context into it. Their events name the receiving agent too.
  */
@@ -1569,6 +1651,16 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
+/** Registers the computer tools on a given ComputerUse; tests supply their own. */
+export const layerComputerTools = Layer.mergeAll(
+  toolkitRegistration(ComputerToolkit, ComputerHandlers.layer),
+  imageToolRegistration(registerComputerContentTools(), ComputerHandlers.layerContent),
+);
+
+const layerComputerToolkit = layerComputerTools.pipe(
+  Layer.provide(ComputerUse.layer.pipe(Layer.provide(ComputerDriver.layer))),
+);
+
 export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
@@ -1670,6 +1762,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
+  layerComputerToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,

@@ -6,6 +6,7 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   // Playwright reads package.json and browsers.json beside its runtime modules.
   "playwright-core",
   "node-pty",
+  "@crowecawcaw/xa11y",
   "ffi-rs",
   "@yuuang/",
   "@ff-labs/",
