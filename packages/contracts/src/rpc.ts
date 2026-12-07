@@ -62,6 +62,13 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import {
+  WebPushError,
+  WebPushPublicKey,
+  WebPushSubscribeInput,
+  WebPushSubscriptionList,
+  WebPushUnsubscribeInput,
+} from "./webPush.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -682,6 +689,10 @@ export const WS_METHODS = {
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
+  webPushGetPublicKey: "webPush.getPublicKey",
+  webPushSubscribe: "webPush.subscribe",
+  webPushUnsubscribe: "webPush.unsubscribe",
+  webPushList: "webPush.list",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
   workflowsAbout: "workflows.about",
@@ -1166,6 +1177,30 @@ const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourc
   payload: Schema.Struct({}),
   success: SourceControlDiscoveryResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsWebPushGetPublicKeyRpc = Rpc.make(WS_METHODS.webPushGetPublicKey, {
+  payload: Schema.Struct({}),
+  success: WebPushPublicKey,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushSubscribeRpc = Rpc.make(WS_METHODS.webPushSubscribe, {
+  payload: WebPushSubscribeInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushUnsubscribeRpc = Rpc.make(WS_METHODS.webPushUnsubscribe, {
+  payload: WebPushUnsubscribeInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushListRpc = Rpc.make(WS_METHODS.webPushList, {
+  payload: Schema.Struct({}),
+  success: WebPushSubscriptionList,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
 });
 
 const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
@@ -2771,6 +2806,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsWebPushGetPublicKeyRpc,
+  WsWebPushSubscribeRpc,
+  WsWebPushUnsubscribeRpc,
+  WsWebPushListRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,

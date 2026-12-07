@@ -41,6 +41,12 @@
         "https://github.com/pingdotgg/t3code/issues/44933",
         "https://github.com/pingdotgg/t3code/discussions/18017"
       ]
+    },
+    {
+      "id": "web-push",
+      "summary": "The server pushes thread alerts (input needed, run finished or failed) straight to subscribed browsers over Web Push with its own VAPID key, without a relay or account",
+      "terms": ["web push", "service worker notifications", "pwa push notifications", "vapid"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/6308"]
     }
   ]
 }

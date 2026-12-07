@@ -22747,5 +22747,18 @@
       "v": "v"
     },
     " could not be opened"
-  ]
+  ],
+  "7971a615aeecaee6": "Not supported in this browser.",
+  "4b60a9d86ab703ce": "Notifications are blocked for this site in the browser's settings.",
+  "b72b516ad47dab48": "Push to this device",
+  "ad4f257083dbe757": ["Push to this device from ", ["label"]],
+  "68e52f9bd0565c5b": "Thread alerts on this device while T3 Code is closed.",
+  "8c3407d306fdf4f0": "Alerts to push",
+  "e955755ca81779ed": ["Last push failed: ", { "i": 1, "v": "v" }],
+  "73cfee9ec713f76d": "Input needed",
+  "cfc3e0a08d83fb25": "Thread completed",
+  "207e779a50f7f7fd": "notification push phone mobile web push background closed",
+  "cc457355cf6b28e8": "Other devices",
+  "6009cf0928c3a321": ["Stop pushing to ", ["label"]],
+  "7888632a130a083d": ["Last push ", { "i": 1, "v": "rt" }]
 }

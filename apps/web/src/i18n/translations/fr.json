@@ -23144,5 +23144,18 @@
       "v": "v"
     },
     " could not be opened"
-  ]
+  ],
+  "7971a615aeecaee6": "Non pris en charge par ce navigateur.",
+  "4b60a9d86ab703ce": "Les notifications de ce site sont bloquées dans les paramètres du navigateur.",
+  "b72b516ad47dab48": "Notifications push sur cet appareil",
+  "ad4f257083dbe757": ["Notifications push sur cet appareil depuis ", ["label"]],
+  "68e52f9bd0565c5b": "Alertes de fils sur cet appareil quand T3 Code est fermé.",
+  "8c3407d306fdf4f0": "Alertes à envoyer",
+  "e955755ca81779ed": ["Échec du dernier push : ", { "i": 1, "v": "v" }],
+  "73cfee9ec713f76d": "Réponse requise",
+  "cfc3e0a08d83fb25": "Fil terminé",
+  "207e779a50f7f7fd": "notification push téléphone mobile web push arrière-plan fermé",
+  "cc457355cf6b28e8": "Autres appareils",
+  "6009cf0928c3a321": ["Arrêter le push vers ", ["label"]],
+  "7888632a130a083d": ["Dernier push ", { "i": 1, "v": "rt" }]
 }

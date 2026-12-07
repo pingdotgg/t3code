@@ -1810,6 +1810,10 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  // Bumped after this device subscribes or unsubscribes, so the subscription list reads again.
+  const webPushRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
+  const bumpWebPush = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(webPushRevision(environmentId), (count) => count + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverLifecycleStateChanges(environmentId), {
@@ -2633,6 +2637,26 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    webPushPublicKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-public-key",
+      tag: WS_METHODS.webPushGetPublicKey,
+    }),
+    /** The devices this environment pushes thread alerts to. */
+    webPushSubscriptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:web-push-subscriptions",
+      tag: WS_METHODS.webPushList,
+      refreshTrigger: ({ environmentId }) => webPushRevision(environmentId),
+    }),
+    webPushSubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-subscribe",
+      tag: WS_METHODS.webPushSubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
+    }),
+    webPushUnsubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-unsubscribe",
+      tag: WS_METHODS.webPushUnsubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

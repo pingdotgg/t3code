@@ -825,6 +825,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "push-notifications",
+    title: msg("Push to this device"),
+    to: "/settings/general",
+    searchTerms: [msg("notification push phone mobile web push background closed")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",

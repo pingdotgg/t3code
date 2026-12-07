@@ -23033,5 +23033,18 @@
       "v": "v"
     },
     " could not be opened"
-  ]
+  ],
+  "7971a615aeecaee6": "No compatible con este navegador.",
+  "4b60a9d86ab703ce": "Las notificaciones de este sitio están bloqueadas en la configuración del navegador.",
+  "b72b516ad47dab48": "Notificaciones push en este dispositivo",
+  "ad4f257083dbe757": ["Notificaciones push en este dispositivo desde ", ["label"]],
+  "68e52f9bd0565c5b": "Avisos de hilos en este dispositivo mientras T3 Code está cerrado.",
+  "8c3407d306fdf4f0": "Avisos que enviar",
+  "e955755ca81779ed": ["Falló el último push: ", { "i": 1, "v": "v" }],
+  "73cfee9ec713f76d": "Se necesita una respuesta",
+  "cfc3e0a08d83fb25": "Hilo completado",
+  "207e779a50f7f7fd": "notificación push teléfono móvil web push segundo plano cerrado",
+  "cc457355cf6b28e8": "Otros dispositivos",
+  "6009cf0928c3a321": ["Dejar de enviar push a ", ["label"]],
+  "7888632a130a083d": ["Último push ", { "i": 1, "v": "rt" }]
 }
