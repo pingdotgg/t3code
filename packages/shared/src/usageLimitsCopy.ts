@@ -17,6 +17,7 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { isProviderCoveredByHttpQuotaSource } from "./usageLimitsNotices.halo.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -96,6 +97,13 @@ export function collectLimitNotices(
       if (
         limits?.unavailable?.reason === "unsupported" &&
         (!limits.unavailable.message || limits.externalUsage)
+      ) {
+        continue;
+      }
+      if (
+        limits &&
+        !limits.needsUsageAccess &&
+        isProviderCoveredByHttpQuotaSource(provider, presentation.serverConfig?.usageLimitSources)
       ) {
         continue;
       }
