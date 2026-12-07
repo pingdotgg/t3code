@@ -1800,9 +1800,18 @@ describe("parseAgentSessionTranscript", () => {
     const reminder =
       "<system-reminder>\nThe user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it: /fixture.\n</system-reminder>";
     const quoted = "<system-reminder>Example quoted by the user</system-reminder>";
+    const indented = "    const answer = 42;\n    console.log(answer);";
+    const notification = "<task-notification>example</task-notification>\nExplain this XML.";
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
-        ...[reminder, `${reminder}\nReview the fixture.`, quoted].map((content) =>
+        ...[
+          reminder,
+          `${reminder}\nReview the fixture.`,
+          `${reminder}\r\n${indented}`,
+          `${reminder}\n${notification}`,
+          quoted,
+          "<task-notification>Background task completed</task-notification>",
+        ].map((content) =>
           encodeTranscriptRecord({
             type: "user",
             sessionId: "claude-session",
@@ -1820,6 +1829,8 @@ describe("parseAgentSessionTranscript", () => {
       title: "Review the fixture.",
       messages: [
         { role: "user", text: "Review the fixture." },
+        { role: "user", text: indented },
+        { role: "user", text: notification },
         { role: "user", text: quoted },
         { role: "assistant", text: "Fixture answer" },
       ],
