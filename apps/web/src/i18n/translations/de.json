@@ -23191,5 +23191,12 @@
     " Zugriff ohne seine Verknüpfungen gegeben. Daher kann diese App, die es über ",
     ["via"],
     " erreicht, nicht zeigen, mit welchen Rechnern es verknüpft ist."
-  ]
+  ],
+  "dafeeedb44ded75d": "Anweisungsdateien",
+  "bcc18075d731d48a": "Wird zu Beginn jeder Session den Anweisungen jedes Agenten hinzugefügt.",
+  "51612bc555a834e8": "Anweisungsdateien auf Standard zurücksetzen",
+  "39ffd911fca4dce1": ["Anweisungsdatei ", ["number"]],
+  "c9d91c629435fd6d": ["Anweisungsdatei ", ["number"], " entfernen"],
+  "1226b0dae6156f2a": "Datei hinzufügen",
+  "28bc55d489ac5548": "Agent Regeln AGENTS.md CLAUDE.md Systemprompt Kontext Datei Pfad"
 }

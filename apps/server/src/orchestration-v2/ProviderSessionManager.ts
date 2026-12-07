@@ -34,6 +34,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -70,6 +71,10 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  announceUserInstructionProblems,
+  loadUserInstructionFiles,
+} from "../provider/UserInstructionFiles.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -84,6 +89,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { LoadUserInstructions } from "@t3tools/provider-core/server/userInstructions";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -503,6 +509,7 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const pathService = yield* Effect.serviceOption(Path.Path);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -557,6 +564,33 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      // Read when the adapter starts a native session, so a file edit reaches the next session.
+      const userInstructionsFor =
+        (openedFor: ThreadId): LoadUserInstructions =>
+        (native, threadId = openedFor) =>
+          Effect.gen(function* () {
+            if (Option.isNone(serverSettings)) return [];
+            const settings = yield* serverSettings.value.getSettings.pipe(Effect.option);
+            if (Option.isNone(settings) || Option.isNone(pathService)) {
+              yield* Effect.logWarning("user-instruction-files.unavailable", { threadId });
+              return [];
+            }
+            const loaded = yield* loadUserInstructionFiles(
+              settings.value.agentInstructionFiles,
+              native,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, pathService.value),
+            );
+            if (loaded.problems.length > 0) {
+              yield* announceUserInstructionProblems(
+                { projections: projectionStore, eventSink, ids: idAllocator },
+                threadId,
+                loaded.problems,
+              );
+            }
+            return loaded.files;
+          });
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -3728,6 +3762,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    userInstructions: userInstructionsFor(input.threadId),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

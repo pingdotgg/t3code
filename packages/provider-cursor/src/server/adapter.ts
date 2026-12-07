@@ -65,6 +65,7 @@ import {
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { formatUserInstructions } from "@t3tools/provider-core/server/userInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -1129,6 +1130,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
         const createdAt = yield* DateTime.now;
+        // Read once per session; they ride with the runtime notes, which follow compaction.
+        const userInstructions =
+          input.userInstructions === undefined
+            ? ""
+            : formatUserInstructions(
+                yield* input.userInstructions({
+                  cwd: input.runtimePolicy.cwd,
+                  globalFiles: [],
+                  projectFileNames: [],
+                }),
+              );
         const session = providerSession({
           providerSessionId: input.providerSessionId,
           providerInstanceId: adapterOptions.instanceId,
@@ -3040,12 +3052,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
-          const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
-            harness: "Cursor",
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-          });
+          const runtimeInstructions = [
+            buildRuntimeInstructions({
+              agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+              harness: "Cursor",
+              model: turnInput.modelSelection.model,
+              runtimePolicy: turnInput.runtimePolicy,
+            }),
+            ...(userInstructions === "" ? [] : [userInstructions]),
+          ].join("\n\n");
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
           const text = sendRuntimeInstructions

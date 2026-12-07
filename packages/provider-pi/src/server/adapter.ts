@@ -48,6 +48,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import {
+  formatUserInstructions,
+  PI_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 import { PI_TOOL_CALL_CHECK_TITLE, piToolCallCheck } from "./toolCallCheck.ts";
@@ -524,6 +528,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
+      // Pi takes them from a file, since an environment variable this large fails on Windows.
+      const userInstructions =
+        input.userInstructions === undefined
+          ? ""
+          : formatUserInstructions(
+              yield* input.userInstructions({ cwd, ...PI_INSTRUCTION_SOURCES }),
+            );
+      const userInstructionsPath =
+        userInstructions === ""
+          ? undefined
+          : yield* provideCacheFs(
+              Effect.gen(function* () {
+                const directory = yield* fileSystem.makeTempDirectoryScoped({
+                  directory: host.paths.providerStatusCacheDir,
+                });
+                const file = `${directory.replace(/\\/g, "/")}/user-instructions.md`;
+                yield* fileSystem.writeFileString(file, userInstructions);
+                return file;
+              }).pipe(Effect.provideService(Scope.Scope, scope)),
+            );
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -557,6 +581,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
             toolGuards: toolCallPolicy?.enabled === true,
+            userInstructionsPath,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",

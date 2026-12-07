@@ -547,6 +547,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit move seat account switch continue")],
   },
   {
+    id: "agent-instruction-files",
+    title: msg("Instruction files"),
+    to: "/settings/threads",
+    searchTerms: [msg("agent rules AGENTS.md CLAUDE.md system prompt context file path")],
+  },
+  {
     id: "limit-wait-for-reset",
     title: msg("Wait for usage limit reset"),
     to: "/settings/threads",

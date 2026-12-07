@@ -23227,5 +23227,12 @@
     " un accès sans ses liens : cette app, qui l’atteint via ",
     ["via"],
     ", ne peut donc pas montrer à quelles machines il est lié."
-  ]
+  ],
+  "dafeeedb44ded75d": "Fichiers d’instructions",
+  "bcc18075d731d48a": "Ajouté aux instructions de chaque agent au début de chaque session.",
+  "51612bc555a834e8": "Rétablir les fichiers d’instructions par défaut",
+  "39ffd911fca4dce1": ["Fichier d’instructions ", ["number"]],
+  "c9d91c629435fd6d": ["Supprimer le fichier d’instructions ", ["number"]],
+  "1226b0dae6156f2a": "Ajouter un fichier",
+  "28bc55d489ac5548": "agent règles AGENTS.md CLAUDE.md prompt système contexte fichier chemin"
 }

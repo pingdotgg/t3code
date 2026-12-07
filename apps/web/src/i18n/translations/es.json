@@ -23116,5 +23116,12 @@
     " acceso sin sus vínculos, así que esta app, que lo alcanza a través de ",
     ["via"],
     ", no puede mostrar con qué máquinas está vinculado."
-  ]
+  ],
+  "dafeeedb44ded75d": "Archivos de instrucciones",
+  "bcc18075d731d48a": "Se añade a las instrucciones de cada agente al inicio de cada sesión.",
+  "51612bc555a834e8": "Restablecer los archivos de instrucciones a los valores predeterminados",
+  "39ffd911fca4dce1": ["Archivo de instrucciones ", ["number"]],
+  "c9d91c629435fd6d": ["Quitar el archivo de instrucciones ", ["number"]],
+  "1226b0dae6156f2a": "Añadir archivo",
+  "28bc55d489ac5548": "agente reglas AGENTS.md CLAUDE.md prompt del sistema contexto archivo ruta"
 }

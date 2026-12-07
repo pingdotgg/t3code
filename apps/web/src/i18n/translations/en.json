@@ -22822,5 +22822,12 @@
     " access without its links, so this app, which reaches it through ",
     ["via"],
     ", cannot show which machines it links to."
-  ]
+  ],
+  "dafeeedb44ded75d": "Instruction files",
+  "bcc18075d731d48a": "Added to every agent's instructions at the start of each session.",
+  "51612bc555a834e8": "Reset instruction files to default",
+  "39ffd911fca4dce1": ["Instruction file ", ["number"]],
+  "c9d91c629435fd6d": ["Remove instruction file ", ["number"]],
+  "1226b0dae6156f2a": "Add file",
+  "28bc55d489ac5548": "agent rules AGENTS.md CLAUDE.md system prompt context file path"
 }

@@ -22960,5 +22960,12 @@
     " åtkomst utan sina länkar, så den här appen, som når den via ",
     ["via"],
     ", kan inte visa vilka maskiner den är länkad till."
-  ]
+  ],
+  "dafeeedb44ded75d": "Instruktionsfiler",
+  "bcc18075d731d48a": "Läggs till i varje agents instruktioner i början av varje session.",
+  "51612bc555a834e8": "Återställ instruktionsfiler till standard",
+  "39ffd911fca4dce1": ["Instruktionsfil ", ["number"]],
+  "c9d91c629435fd6d": ["Ta bort instruktionsfil ", ["number"]],
+  "1226b0dae6156f2a": "Lägg till fil",
+  "28bc55d489ac5548": "agent regler AGENTS.md CLAUDE.md systemprompt kontext fil sökväg"
 }

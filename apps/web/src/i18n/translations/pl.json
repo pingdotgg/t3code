@@ -24752,5 +24752,12 @@
     " dostęp bez swoich połączeń, więc ta aplikacja, która łączy się z nim przez ",
     ["via"],
     ", nie może pokazać, z którymi maszynami jest połączony."
-  ]
+  ],
+  "dafeeedb44ded75d": "Pliki z instrukcjami",
+  "bcc18075d731d48a": "Dodawane do instrukcji każdego agenta na początku każdej sesji.",
+  "51612bc555a834e8": "Przywróć domyślne pliki z instrukcjami",
+  "39ffd911fca4dce1": ["Plik z instrukcjami ", ["number"]],
+  "c9d91c629435fd6d": ["Usuń plik z instrukcjami ", ["number"]],
+  "1226b0dae6156f2a": "Dodaj plik",
+  "28bc55d489ac5548": "agent reguły AGENTS.md CLAUDE.md prompt systemowy kontekst plik ścieżka"
 }

@@ -129,7 +129,15 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+} from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  codexInstructionSources,
+  type UserInstructionFile,
+  userInstructionSections,
+} from "@t3tools/provider-core/server/userInstructions";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -959,6 +967,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly userInstructions?: ReadonlyArray<UserInstructionFile>;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1027,12 +1036,23 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    // Keys sort after T3 Code's own entries, and Codex emits entries in key order.
+    const userContext = Object.fromEntries(
+      userInstructionSections(
+        input.userInstructions ?? [],
+        CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+      ).map((section, index) => [
+        `t3_user_instructions_${String(index + 1).padStart(3, "0")}`,
+        { kind: "application" as const, value: section },
+      ]),
+    );
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
+      Object.keys(userContext).length === 0 &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...userContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2321,6 +2341,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
+        const codexHome =
+          (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
+          (resolvedRuntime?.environment ?? adapterOptions.environment).CODEX_HOME ||
+          "~/.codex";
+        // Read once per native thread: Codex resends additionalContext whenever a value changes.
+        const userInstructionsByThread = new Map<string, ReadonlyArray<UserInstructionFile>>();
+        const userInstructionsFor = Effect.fn("CodexAdapterV2.userInstructionsFor")(function* (
+          nativeThreadId: string,
+          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+        ) {
+          const cached = userInstructionsByThread.get(nativeThreadId);
+          if (cached !== undefined || input.userInstructions === undefined) return cached ?? [];
+          const files = yield* input.userInstructions(
+            { cwd: turnInput.runtimePolicy.cwd, ...codexInstructionSources(codexHome) },
+            turnInput.threadId,
+          );
+          userInstructionsByThread.set(nativeThreadId, files);
+          return files;
+        });
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -8476,6 +8515,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
+              userInstructions: yield* userInstructionsFor(threadId, turnInput),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };

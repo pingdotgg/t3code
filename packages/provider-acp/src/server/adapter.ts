@@ -150,6 +150,10 @@ import {
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  formatUserInstructions,
+  type NativeInstructionSources,
+} from "@t3tools/provider-core/server/userInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -295,6 +299,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly onOutgoingResponse?: AcpSessionRuntime.AcpSessionRuntimeOptions["onOutgoingResponse"];
   readonly onIncomingRequest?: AcpSessionRuntime.AcpSessionRuntimeOptions["onIncomingRequest"];
   readonly onUndecodableNotification?: AcpSessionRuntime.AcpSessionRuntimeOptions["onUndecodableNotification"];
+  /** The user's instruction files, formatted, for a flavor that puts them in the system prompt. */
+  readonly userInstructions?: string;
 }
 
 export type AcpAdapterV2NativeLogging = Pick<
@@ -847,6 +853,15 @@ export interface AcpAdapterV2Flavor {
    * turns omit them. Must use the same negotiated check that sent them on session setup.
    */
   readonly sessionCarriesPullRequestLinking?: (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+  ) => boolean;
+  /** Instruction files the agent reads by itself, so the user's copies of them are not resent. */
+  readonly nativeInstructionSources?: Omit<NativeInstructionSources, "cwd">;
+  /**
+   * True when the session's native system prompt carries the user's instruction files, so turns
+   * omit them. Must use the same negotiated check that sent them on session setup.
+   */
+  readonly sessionCarriesUserInstructions?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => boolean;
 }
@@ -3056,6 +3071,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         >(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
+        // Read once per session; agents without a system prompt field get them with the runtime notes.
+        const userInstructions =
+          input.userInstructions === undefined
+            ? ""
+            : formatUserInstructions(
+                yield* input.userInstructions({
+                  cwd: input.runtimePolicy.cwd,
+                  globalFiles: [],
+                  projectFileNames: [],
+                  ...flavor.nativeInstructionSources,
+                }),
+              );
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
@@ -3782,6 +3809,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }),
                 }),
             onUndecodableNotification: noteUndecodableNotification,
+            ...(userInstructions === "" ? {} : { userInstructions }),
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -11088,15 +11116,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : { previousState: previousInstructionState }),
           });
           const sessionSetup = yield* Ref.get(activeSessionSetup);
-          const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-            harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
-          });
+          const sessionCarriesUserInstructions =
+            sessionSetup !== null &&
+            flavor.sessionCarriesUserInstructions?.(sessionSetup.initializeResult) === true;
+          const runtimeInstructions = [
+            buildRuntimeInstructions({
+              agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+              harness: flavor.runtimeHarness ?? driver,
+              model: turnInput.modelSelection.model,
+              runtimePolicy: turnInput.runtimePolicy,
+              pullRequestLinking:
+                sessionSetup === null ||
+                flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+            }),
+            ...(userInstructions === "" || sessionCarriesUserInstructions
+              ? []
+              : [userInstructions]),
+          ].join("\n\n");
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&
