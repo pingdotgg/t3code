@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
+  reconcilePreviewServerSessions,
   resetPreviewStateForTests,
 } from "~/previewStateStore";
 
@@ -107,8 +108,11 @@ describe("closePreviewSession", () => {
         .getState()
         .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.map((surface) => surface.id);
     try {
-      applyPreviewServerSnapshot(threadRef, serverTab("tab-1"));
-      applyPreviewServerSnapshot(threadRef, serverTab("tab-2"));
+      reconcilePreviewServerSessions(threadRef, {
+        sessions: [serverTab("tab-1"), serverTab("tab-2")],
+        serverEpoch: "server-1",
+        revision: 1,
+      });
       expect(browserTabs()).toEqual(["browser:tab-1", "browser:tab-2"]);
 
       let finishClose: (() => void) | undefined;
