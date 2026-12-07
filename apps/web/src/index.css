@@ -2144,7 +2144,7 @@ code {
 /* Spaces a user typed at the start of a line, which Markdown would otherwise drop. pre-wrap, not
    pre, so an indent wider than the bubble wraps instead of pushing the line's text out of view.
    Not selectable, so a selection, a drag or a copy carries the text as it did before. */
-.chat-markdown.user-message-markdown [data-leading-whitespace] {
+.chat-markdown [data-leading-whitespace] {
   white-space: pre-wrap;
   user-select: none;
 }
@@ -2183,6 +2183,13 @@ code {
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .chat-markdown-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 
 .chat-markdown-file-link > :is(svg, img) {
