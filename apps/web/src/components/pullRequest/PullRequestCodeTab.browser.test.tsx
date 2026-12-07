@@ -534,3 +534,24 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Please rename this to total.");
 });
+
+it("keeps an expanded file expanded when remounted, as after a thread switch", async () => {
+  setup({ paged: false });
+  {
+    const container = document.createElement("div");
+    container.className = "flex h-[700px] w-[900px]";
+    await using screen = await render(tab(0), { container });
+    const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+    await expand.click();
+    await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  }
+
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+});
