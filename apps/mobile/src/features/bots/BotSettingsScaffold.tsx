@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,7 +19,6 @@ export function BotSettingsScaffold(props: {
   readonly title: string;
   readonly children: (environmentId: EnvironmentId) => ReactNode;
 }) {
-  const gt = useGT();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets } = useSettingsEnvironmentFilter();
@@ -53,8 +51,8 @@ export function BotSettingsScaffold(props: {
           {current === undefined ? (
             <EmptyState
               variant="plain"
-              title={gt("No environment selected")}
-              detail={gt("Choose an environment to manage its bots.")}
+              title={"No environment selected"}
+              detail={"Choose an environment to manage its bots."}
             />
           ) : (
             props.children(current.environmentId)

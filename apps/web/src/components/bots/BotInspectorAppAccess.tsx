@@ -6,7 +6,6 @@ import {
   type BotProfile,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -19,9 +18,9 @@ const LEVEL_OPTIONS: ReadonlyArray<{
   readonly value: BotAppAccessLevel;
   readonly label: string;
 }> = [
-  { value: "work", label: msg("Work") },
-  { value: "read", label: msg("Read") },
-  { value: "off", label: msg("Off") },
+  { value: "work", label: "Work" },
+  { value: "read", label: "Read" },
+  { value: "off", label: "Off" },
 ];
 
 export function BotInspectorAppAccess({
@@ -31,8 +30,6 @@ export function BotInspectorAppAccess({
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const access = normalizeBotAppAccess(bot.appAccess);
   const canUpdateBot = useAtomValue(
@@ -50,14 +47,14 @@ export function BotInspectorAppAccess({
 
   const summary =
     access.level === "off"
-      ? gt("Isolated to bot workspace")
+      ? "Isolated to bot workspace"
       : access.level === "read"
-        ? gt("Read-only across all projects")
-        : gt("Full access across all projects");
+        ? "Read-only across all projects"
+        : "Full access across all projects";
   const extras =
     access.level === "off"
       ? []
-      : [access.browser ? gt("Browser") : null, access.device ? gt("Device") : null].filter(
+      : [access.browser ? "Browser" : null, access.device ? "Device" : null].filter(
           (item): item is string => item !== null,
         );
 
@@ -90,40 +87,36 @@ export function BotInspectorAppAccess({
                   disabled={!canUpdateBot}
                   onClick={() => saveAccess({ ...access, level: option.value })}
                 >
-                  {m(option.label)}
+                  {option.label}
                 </Button>
               ))}
             </div>
             <p className="text-xs text-muted-foreground">
               {access.level === "off"
-                ? gt("Isolated to this bot's own workspace.")
+                ? "Isolated to this bot's own workspace."
                 : access.level === "read"
-                  ? gt("Can inspect your T3 Code projects and active threads.")
-                  : gt("Can inspect and drive T3 Code threads, tasks, worktrees, and schedules.")}
+                  ? "Can inspect your T3 Code projects and active threads."
+                  : "Can inspect and drive T3 Code threads, tasks, worktrees, and schedules."}
             </p>
           </div>
 
           {access.level !== "off" ? (
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-foreground">
-                  <T>Browser (preview)</T>
-                </span>
+                <span className="text-xs text-foreground">Browser (preview)</span>
                 <Switch
                   size="sm"
-                  aria-label={gt("Allow browser preview access")}
+                  aria-label={"Allow browser preview access"}
                   checked={access.browser}
                   disabled={!canUpdateBot}
                   onCheckedChange={(browser) => saveAccess({ ...access, browser })}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-foreground">
-                  <T>Device</T>
-                </span>
+                <span className="text-xs text-foreground">Device</span>
                 <Switch
                   size="sm"
-                  aria-label={gt("Allow device access")}
+                  aria-label={"Allow device access"}
                   checked={access.device}
                   disabled={!canUpdateBot}
                   onCheckedChange={(device) => saveAccess({ ...access, device })}

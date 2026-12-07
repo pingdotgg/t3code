@@ -5,7 +5,6 @@ import {
   type BotProfile,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -21,17 +20,15 @@ const LEVEL_OPTIONS: ReadonlyArray<{
   readonly value: BotAppAccessLevel;
   readonly label: string;
 }> = [
-  { value: "work", label: msg("Work") },
-  { value: "read", label: msg("Read") },
-  { value: "off", label: msg("Off") },
+  { value: "work", label: "Work" },
+  { value: "read", label: "Read" },
+  { value: "off", label: "Off" },
 ];
 
 export function BotAppAccessSection(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const { environmentId, bot } = props;
   const access = normalizeBotAppAccess(bot.appAccess);
   const updateBot = useAtomCommand(botPlatformEnvironment.botsUpdate, COMMAND_OPTIONS);
@@ -49,7 +46,7 @@ export function BotAppAccessSection(props: {
         {LEVEL_OPTIONS.map((option) => (
           <View key={option.value} className="flex-1">
             <Button
-              label={m(option.label)}
+              label={option.label}
               tone={access.level === option.value ? "primary" : "secondary"}
               size="compact"
               onPress={() => saveAccess({ ...access, level: option.value })}
@@ -59,21 +56,21 @@ export function BotAppAccessSection(props: {
       </View>
       <Text className="px-1 text-xs text-foreground-muted">
         {access.level === "off"
-          ? gt("Isolated to this bot's own workspace.")
+          ? "Isolated to this bot's own workspace."
           : access.level === "read"
-            ? gt("Can inspect your T3 Code projects and active threads.")
-            : gt("Can inspect and drive T3 Code threads, tasks, worktrees, and schedules.")}
+            ? "Can inspect your T3 Code projects and active threads."
+            : "Can inspect and drive T3 Code threads, tasks, worktrees, and schedules."}
       </Text>
       {access.level !== "off" ? (
         <SettingsSection>
           <ListToggleRow
-            label={gt("Browser (preview)")}
+            label={"Browser (preview)"}
             value={access.browser}
             onValueChange={(browser) => saveAccess({ ...access, browser })}
           />
           <View className="border-t border-border-subtle">
             <ListToggleRow
-              label={gt("Device")}
+              label={"Device"}
               value={access.device}
               onValueChange={(device) => saveAccess({ ...access, device })}
             />

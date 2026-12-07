@@ -2,7 +2,6 @@ import { secondTick } from "@t3tools/client-runtime/clock";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { describeSignInCardWindow } from "@t3tools/client-runtime/state/bot-platform";
 import type { BotSignInCard as BotSignInCardValue, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
 import { CheckCircle2Icon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
@@ -46,7 +45,6 @@ export function BotSignInCardView({
   /** `glass` when the card floats over the chat timeline. */
   readonly surface?: "default" | "glass";
 }) {
-  const gt = useGT();
   const [callbackUrl, setCallbackUrl] = useState("");
   const signInWindow = describeSignInCardWindow(card, nowMs);
   const service = card.serviceName;
@@ -60,14 +58,8 @@ export function BotSignInCardView({
         data-state="connected"
       >
         <CheckCircle2Icon />
-        <AlertTitle>
-          <T>
-            Connected to <Var>{service}</Var>
-          </T>
-        </AlertTitle>
-        <AlertDescription>
-          <T>Your bots can use this service now.</T>
-        </AlertDescription>
+        <AlertTitle>Connected to {service}</AlertTitle>
+        <AlertDescription>Your bots can use this service now.</AlertDescription>
       </Alert>
     );
   }
@@ -75,10 +67,10 @@ export function BotSignInCardView({
   if (!signInWindow.actionable) {
     const title =
       card.state === "failed"
-        ? gt("Sign-in to {service} failed", { service })
+        ? `Sign-in to ${service} failed`
         : card.state === "cancelled"
-          ? gt("Sign-in to {service} was cancelled", { service })
-          : gt("Sign-in to {service} expired", { service });
+          ? `Sign-in to ${service} was cancelled`
+          : `Sign-in to ${service} expired`;
     return (
       <Alert
         variant={card.state === "failed" ? "error" : "warning"}
@@ -91,7 +83,7 @@ export function BotSignInCardView({
         {card.error ? <AlertDescription>{card.error}</AlertDescription> : null}
         <AlertAction>
           <Button size="xs" variant="outline" disabled={busy} onClick={actions.onRetry}>
-            <T>Try again</T>
+            Try again
           </Button>
         </AlertAction>
       </Alert>
@@ -101,19 +93,12 @@ export function BotSignInCardView({
   return (
     <Alert variant="info" surface={surface} data-slot="bot-sign-in-card" data-state="waiting">
       <KeyRoundIcon />
-      <AlertTitle>
-        <T>
-          Sign in to <Var>{service}</Var>
-        </T>
-      </AlertTitle>
+      <AlertTitle>Sign in to {service}</AlertTitle>
       <AlertDescription>
         <span>
           {card.providerDomain
-            ? gt("Opens {domain}. Expires in {time}.", {
-                domain: card.providerDomain,
-                time: formatRemaining(signInWindow.remainingSeconds),
-              })
-            : gt("Expires in {time}.", { time: formatRemaining(signInWindow.remainingSeconds) })}
+            ? `Opens ${card.providerDomain}. Expires in ${formatRemaining(signInWindow.remainingSeconds)}.`
+            : `Expires in ${formatRemaining(signInWindow.remainingSeconds)}.`}
         </span>
         {signInUrl ? (
           <a
@@ -122,12 +107,12 @@ export function BotSignInCardView({
             rel="noopener noreferrer"
             className="font-medium text-foreground underline underline-offset-2"
           >
-            <T>Open sign-in page</T>
+            Open sign-in page
           </a>
         ) : null}
         <Collapsible>
           <CollapsibleTrigger render={<Button size="xs" variant="ghost-muted" />}>
-            <T>Paste callback URL instead</T>
+            Paste callback URL instead
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <form
@@ -139,7 +124,7 @@ export function BotSignInCardView({
             >
               <Input
                 size="sm"
-                aria-label={gt("Callback URL")}
+                aria-label={"Callback URL"}
                 placeholder="http://localhost/callback?code=…"
                 value={callbackUrl}
                 onChange={(event) => setCallbackUrl(event.target.value)}
@@ -150,7 +135,7 @@ export function BotSignInCardView({
                 variant="outline"
                 disabled={busy || callbackUrl.trim().length === 0}
               >
-                <T>Finish</T>
+                Finish
               </Button>
             </form>
           </CollapsiblePanel>
@@ -158,10 +143,10 @@ export function BotSignInCardView({
       </AlertDescription>
       <AlertAction>
         <Button size="xs" variant="ghost" disabled={busy} onClick={actions.onCancel}>
-          <T>Cancel</T>
+          Cancel
         </Button>
         <Button size="xs" disabled={busy} onClick={actions.onSignIn}>
-          <T>Sign in</T>
+          Sign in
         </Button>
       </AlertAction>
     </Alert>
@@ -179,7 +164,6 @@ export function BotSignInCard({
   readonly onCardChange: (card: BotSignInCardValue) => void;
   readonly surface?: "default" | "glass";
 }) {
-  const gt = useGT();
   const live = card.state === "waiting";
   const nowMs = useSyncExternalStore(
     live ? secondTick.subscribe : never,
@@ -219,9 +203,7 @@ export function BotSignInCard({
       setOpened({ cardId: card.id, state: card.state, url: result.value.url });
       await readLocalApi()
         ?.shell.openExternal(result.value.url)
-        .catch(() =>
-          toastManager.add({ type: "error", title: gt("Could not open the sign-in page") }),
-        );
+        .catch(() => toastManager.add({ type: "error", title: "Could not open the sign-in page" }));
     },
     onCancel: () => void settleCard(() => cancel(target)),
     onRetry: () => void settleCard(() => restart(target)),

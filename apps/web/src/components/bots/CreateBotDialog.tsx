@@ -3,7 +3,6 @@ import type {
   EnvironmentId,
   ModelSelection,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -37,7 +36,6 @@ export function CreateBotDialog({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const gt = useGT();
   const formId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -87,11 +85,9 @@ export function CreateBotDialog({
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            <T>New bot</T>
-          </DialogTitle>
+          <DialogTitle>New bot</DialogTitle>
           <DialogDescription>
-            <T>A bot keeps one ongoing conversation, its own memory, and its own workspace.</T>
+            A bot keeps one ongoing conversation, its own memory, and its own workspace.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -106,17 +102,15 @@ export function CreateBotDialog({
             <div className="flex items-center gap-4">
               <BotAvatar
                 avatar={avatar}
-                name={trimmedName.length > 0 ? trimmedName : gt("New bot")}
+                name={trimmedName.length > 0 ? trimmedName : "New bot"}
                 size="xl"
               />
               <div className="grid min-w-0 flex-1 gap-1.5">
-                <Label htmlFor={`${formId}-name`}>
-                  <T>Name</T>
-                </Label>
+                <Label htmlFor={`${formId}-name`}>Name</Label>
                 <Input
                   id={`${formId}-name`}
                   autoFocus
-                  placeholder={gt("Pebble")}
+                  placeholder={"Pebble"}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
@@ -124,38 +118,32 @@ export function CreateBotDialog({
             </div>
             <BotAvatarPicker value={avatar} onChange={setAvatar} />
             <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-description`}>
-                <T>Role</T>
-              </Label>
+              <Label htmlFor={`${formId}-description`}>Role</Label>
               <Input
                 id={`${formId}-description`}
-                placeholder={gt("Research buddy for the mobile app")}
+                placeholder={"Research buddy for the mobile app"}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-instructions`}>
-                <T>Instructions</T>
-              </Label>
+              <Label htmlFor={`${formId}-instructions`}>Instructions</Label>
               <Textarea
                 id={`${formId}-instructions`}
                 rows={4}
-                placeholder={gt("How this bot should work and talk.")}
+                placeholder={"How this bot should work and talk."}
                 value={instructions}
                 onChange={(event) => setInstructions(event.target.value)}
               />
             </div>
             <div className="grid gap-1.5">
-              <Label>
-                <T>Engine</T>
-              </Label>
+              <Label>Engine</Label>
               <BotModelSelect
                 environmentId={environmentId}
                 value={modelSelection}
                 onChange={setModelSelection}
-                defaultLabel={gt("Default (Claude Haiku)")}
-                ariaLabel={gt("Engine")}
+                defaultLabel={"Default (Claude Haiku)"}
+                ariaLabel={"Engine"}
               />
             </div>
           </form>
@@ -168,10 +156,10 @@ export function CreateBotDialog({
               onOpenChange(false);
             }}
           >
-            <T>Cancel</T>
+            Cancel
           </Button>
           <Button type="submit" form={formId} disabled={trimmedName.length === 0 || creating}>
-            <T>Create bot</T>
+            Create bot
           </Button>
         </DialogFooter>
       </DialogPopup>

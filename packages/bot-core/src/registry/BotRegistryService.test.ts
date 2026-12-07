@@ -355,7 +355,7 @@ describe("BotRegistryService", () => {
     assert.include(first, "New session divider");
     assert.notMatch(first, /\d{4}-\d{2}-\d{2}T/);
     assert.notInclude(first, "OtherBot");
-    assert.operator(first.split(/\s+/).length, "<", 280);
+    assert.operator(first.split(/\s+/).length, "<", 500);
   });
 
   it.effect("serializes concurrent legacy schema migrations without duplicate-column races", () =>

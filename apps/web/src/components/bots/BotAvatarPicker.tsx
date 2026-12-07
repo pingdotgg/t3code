@@ -3,34 +3,33 @@ import {
   type BotAvatar as BotAvatarValue,
   type BotAvatarColor,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
 import { BOT_AVATAR_COLOR_HEX, BotAvatar } from "./BotAvatar";
 
 const SHAPE_LABELS: Readonly<Record<BotAvatarShape, string>> = {
-  circle: msg("Pebble", { $context: "bot face shape" }),
-  squircle: msg("Buddy with ears", { $context: "bot face shape" }),
-  square: msg("Cushion", { $context: "bot face shape" }),
-  hexagon: msg("Bean", { $context: "bot face shape" }),
-  diamond: msg("Pillow", { $context: "bot face shape" }),
-  bell: msg("Bell", { $context: "bot face shape" }),
+  circle: "Pebble",
+  squircle: "Buddy with ears",
+  square: "Cushion",
+  hexagon: "Bean",
+  diamond: "Pillow",
+  bell: "Bell",
 };
 
 const CURATED_COLORS: ReadonlyArray<readonly [BotAvatarColor, string]> = [
-  ["gray", msg("Gray")],
-  ["red", msg("Red")],
-  ["orange", msg("Orange")],
-  ["amber", msg("Amber")],
-  ["lime", msg("Lime")],
-  ["emerald", msg("Emerald")],
-  ["teal", msg("Teal")],
-  ["sky", msg("Sky blue")],
-  ["blue", msg("Blue")],
-  ["violet", msg("Violet")],
-  ["pink", msg("Pink")],
-  ["white", msg("White")],
-  ["black", msg("Black")],
+  ["gray", "Gray"],
+  ["red", "Red"],
+  ["orange", "Orange"],
+  ["amber", "Amber"],
+  ["lime", "Lime"],
+  ["emerald", "Emerald"],
+  ["teal", "Teal"],
+  ["sky", "Sky blue"],
+  ["blue", "Blue"],
+  ["violet", "Violet"],
+  ["pink", "Pink"],
+  ["white", "White"],
+  ["black", "Black"],
 ];
 
 const SWATCH_BUTTON =
@@ -43,18 +42,16 @@ export function BotAvatarPicker({
   readonly value: BotAvatarValue;
   readonly onChange: (avatar: BotAvatarValue) => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   return (
     <div className="grid gap-3">
-      <div role="radiogroup" aria-label={gt("Face")} className="grid grid-cols-6 gap-1.5">
+      <div role="radiogroup" aria-label={"Face"} className="grid grid-cols-6 gap-1.5">
         {BotAvatarShape.literals.map((shape) => (
           <button
             key={shape}
             type="button"
             role="radio"
             aria-checked={value.shape === shape}
-            aria-label={m(SHAPE_LABELS[shape])}
+            aria-label={SHAPE_LABELS[shape]}
             className={cn(SWATCH_BUTTON, "aspect-square p-1.5")}
             onClick={() => onChange({ ...value, shape })}
           >
@@ -62,14 +59,14 @@ export function BotAvatarPicker({
           </button>
         ))}
       </div>
-      <div role="radiogroup" aria-label={gt("Color")} className="flex flex-wrap gap-1.5">
+      <div role="radiogroup" aria-label={"Color"} className="flex flex-wrap gap-1.5">
         {CURATED_COLORS.map(([color, label]) => (
           <button
             key={color}
             type="button"
             role="radio"
             aria-checked={value.coverColor === color}
-            aria-label={m(label)}
+            aria-label={label}
             className={cn(SWATCH_BUTTON, "size-7 rounded-full")}
             onClick={() => onChange({ ...value, coverColor: color })}
           >

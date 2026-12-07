@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -14,8 +13,6 @@ import { botServiceDraft } from "./bot-service-draft.logic";
 import { botCommandError, useBotRoster } from "./use-bot-platform";
 
 function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const m = useMessages();
   const add = useAtomCommand(botPlatformEnvironment.connectionsAdd, { reportFailure: false });
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -33,17 +30,17 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
       setName("");
       setUrl("");
       setBearerToken("");
-    } else setError(botCommandError(result, m));
+    } else setError(botCommandError(result));
   };
   return (
     <SettingsSection
-      title={gt("Add a service")}
-      footer={gt("Bots reach services only through the app, which keeps their sign-ins.")}
+      title={"Add a service"}
+      footer={"Bots reach services only through the app, which keeps their sign-ins."}
     >
       <View className="gap-3 p-3">
         <TextInput
-          accessibilityLabel={gt("Service name")}
-          placeholder={gt("Service name")}
+          accessibilityLabel={"Service name"}
+          placeholder={"Service name"}
           value={name}
           onChangeText={(next) => {
             setName(next);
@@ -52,7 +49,7 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           editable={!busy}
         />
         <TextInput
-          accessibilityLabel={gt("Server address")}
+          accessibilityLabel={"Server address"}
           placeholder="https://mcp.example.com/mcp"
           value={url}
           onChangeText={(next) => {
@@ -66,8 +63,8 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           spellCheck={false}
         />
         <TextInput
-          accessibilityLabel={gt("Bearer token (optional)")}
-          placeholder={gt("Bearer token (optional)")}
+          accessibilityLabel={"Bearer token (optional)"}
+          placeholder={"Bearer token (optional)"}
           value={bearerToken}
           onChangeText={(next) => {
             setBearerToken(next);
@@ -80,10 +77,10 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           spellCheck={false}
         />
         {draft.kind === "insecure" ? (
-          <Text className="text-sm text-danger-foreground">{gt("Use an https:// address.")}</Text>
+          <Text className="text-sm text-danger-foreground">{"Use an https:// address."}</Text>
         ) : null}
         <Button
-          label={gt("Add service")}
+          label={"Add service"}
           icon="plus"
           tone="primary"
           size="compact"
@@ -102,12 +99,11 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
 }
 
 function ServicesManager(props: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
   const roster = useBotRoster(props.environmentId);
   if (roster.unavailable) {
     return (
       <Text className="px-1 text-sm text-foreground-muted">
-        {gt("This environment's server doesn't run the bot platform.")}
+        {"This environment's server doesn't run the bot platform."}
       </Text>
     );
   }
@@ -126,9 +122,8 @@ function ServicesManager(props: { readonly environmentId: EnvironmentId }) {
 
 /** Settings → Bot services: the shared catalog, sign-ins, and which bot may use what. */
 export function SettingsBotServicesRouteScreen() {
-  const gt = useGT();
   return (
-    <BotSettingsScaffold title={gt("Bot services")}>
+    <BotSettingsScaffold title={"Bot services"}>
       {(environmentId) => <ServicesManager key={environmentId} environmentId={environmentId} />}
     </BotSettingsScaffold>
   );

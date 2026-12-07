@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { type NavigationTab } from "./navigation-tab-order";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
@@ -8,7 +9,8 @@ import { BotsTabScreen } from "../../bots/BotsTabScreen";
 
 export function WorkspaceExtraTab(props: {
   // LILBOT-HOOK: bots-tab
-  tab: Extract<NavigationTab, "usage" | "workflows" | "bots">;
+  readonly tab: Extract<NavigationTab, "usage" | "workflows" | "bots">;
+  readonly headerTrailing?: ReactNode;
 }) {
   return (
     <>
@@ -19,7 +21,7 @@ export function WorkspaceExtraTab(props: {
       ) : props.tab === "workflows" ? (
         <WorkflowsScreen />
       ) : (
-        <UsageRouteScreen workspace />
+        <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}
     </>
   );

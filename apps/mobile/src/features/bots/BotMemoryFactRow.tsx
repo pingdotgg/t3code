@@ -1,6 +1,5 @@
 import type { BotMemoryFact, EnvironmentId } from "@t3tools/contracts";
 import { BOT_MEMORY_FACT_MAX_CHARS } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -10,9 +9,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { botCommandError } from "./use-bot-platform";
 
 const SCOPE_LABELS = {
-  shared: msg("Shared", { $context: "memory scope, shared by every bot" }),
-  bot: msg("This bot", { $context: "memory scope, one bot only" }),
-  project: msg("Project", { $context: "memory scope, one project" }),
+  shared: "Shared",
+  bot: "This bot",
+  project: "Project",
 } as const;
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
@@ -49,8 +48,6 @@ export function BotMemoryFactRow(props: {
   readonly fact: BotMemoryFact;
   readonly separated: boolean;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const update = useAtomCommand(botPlatformEnvironment.memoryUpdate, COMMAND_OPTIONS);
   const pause = useAtomCommand(botPlatformEnvironment.memoryPause, COMMAND_OPTIONS);
   const restore = useAtomCommand(botPlatformEnvironment.memoryRestore, COMMAND_OPTIONS);
@@ -70,7 +67,7 @@ export function BotMemoryFactRow(props: {
     setError(null);
     const result = await command({ environmentId, input });
     setBusy(false);
-    setError(botCommandError(result, m));
+    setError(botCommandError(result));
   };
   const save = async () => {
     const text = draft?.trim() ?? "";
@@ -80,13 +77,13 @@ export function BotMemoryFactRow(props: {
     const result = await update({ environmentId, input: { factId: fact.id, text } });
     setBusy(false);
     if (result._tag === "Success") setDraft(null);
-    else setError(botCommandError(result, m));
+    else setError(botCommandError(result));
   };
   const meta = [
-    m(SCOPE_LABELS[fact.scope]),
-    fact.kind === "journal" ? gt("Journal", { $context: "memory kind" }) : null,
-    fact.tier === "essential" ? gt("Always recalled") : null,
-    fact.userLocked ? gt("Locked") : null,
+    SCOPE_LABELS[fact.scope],
+    fact.kind === "journal" ? "Journal" : null,
+    fact.tier === "essential" ? "Always recalled" : null,
+    fact.userLocked ? "Locked" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -95,7 +92,7 @@ export function BotMemoryFactRow(props: {
       {draft === null ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityHint={gt("Edits this memory")}
+          accessibilityHint={"Edits this memory"}
           disabled={fact.state === "forgotten" || busy}
           onPress={() => setDraft(fact.text)}
         >
@@ -109,7 +106,7 @@ export function BotMemoryFactRow(props: {
         </Pressable>
       ) : (
         <TextInput
-          accessibilityLabel={gt("Memory text")}
+          accessibilityLabel={"Memory text"}
           value={draft}
           onChangeText={setDraft}
           maxLength={BOT_MEMORY_FACT_MAX_CHARS}
@@ -124,18 +121,14 @@ export function BotMemoryFactRow(props: {
         </Text>
         {draft !== null ? (
           <>
-            <TextAction label={gt("Cancel")} disabled={busy} onPress={() => setDraft(null)} />
-            <TextAction label={gt("Save")} disabled={busy} onPress={() => void save()} />
+            <TextAction label={"Cancel"} disabled={busy} onPress={() => setDraft(null)} />
+            <TextAction label={"Save"} disabled={busy} onPress={() => void save()} />
           </>
         ) : fact.state === "active" ? (
           <>
+            <TextAction label={"Pause"} disabled={busy} onPress={() => void run(pause)} />
             <TextAction
-              label={gt("Pause", { $context: "verb, stop using a memory for now" })}
-              disabled={busy}
-              onPress={() => void run(pause)}
-            />
-            <TextAction
-              label={gt("Forget")}
+              label={"Forget"}
               destructive
               disabled={busy}
               onPress={() => void run(forget)}
@@ -143,14 +136,10 @@ export function BotMemoryFactRow(props: {
           </>
         ) : (
           <>
-            <TextAction
-              label={gt("Restore", { $context: "verb, use a memory again" })}
-              disabled={busy}
-              onPress={() => void run(restore)}
-            />
+            <TextAction label={"Restore"} disabled={busy} onPress={() => void run(restore)} />
             {fact.state === "paused" ? (
               <TextAction
-                label={gt("Forget")}
+                label={"Forget"}
                 destructive
                 disabled={busy}
                 onPress={() => void run(forget)}

@@ -1,5 +1,4 @@
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
-import { useGT } from "gt-react";
 
 import { useEnvironmentProviders } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -25,7 +24,6 @@ export function BotModelSelect({
   readonly defaultLabel: string;
   readonly ariaLabel: string;
 }) {
-  const gt = useGT();
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
   const options = providers
     .filter((provider) => provider.enabled && BOT_ENGINE_DRIVERS.has(provider.driver))
@@ -52,7 +50,7 @@ export function BotModelSelect({
         (value === null
           ? defaultLabel
           : disabledProvider !== undefined
-            ? gt("{model} (engine disabled)", { model: value.model })
+            ? `${value.model} (engine disabled)`
             : value.model));
 
   return (
@@ -77,16 +75,14 @@ export function BotModelSelect({
           ))}
           {options.length === 0 ? (
             <SelectItem value="none" disabled>
-              {gt("No Claude, Antigravity, or Pi models on this environment")}
+              {"No Claude, Antigravity, or Pi models on this environment"}
             </SelectItem>
           ) : null}
         </SelectPopup>
       </Select>
       {disabledProvider !== undefined ? (
         <p className="text-xs text-destructive">
-          {gt("{engine} is disabled in Settings. Enable it or pick another engine.", {
-            engine: disabledProvider.displayName ?? disabledProvider.driver,
-          })}
+          {`${disabledProvider.displayName ?? disabledProvider.driver} is disabled in Settings. Enable it or pick another engine.`}
         </p>
       ) : null}
     </div>

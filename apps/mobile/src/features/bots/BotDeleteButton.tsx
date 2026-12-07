@@ -1,5 +1,4 @@
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -16,24 +15,22 @@ export function BotDeleteButton(props: {
   readonly bot: BotProfile;
   readonly onDeleted: () => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const remove = useAtomCommand(botPlatformEnvironment.botsDelete, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { bot, environmentId } = props;
   const deleteBot = () =>
     confirm({
-      title: gt("Delete {name}?", { name: bot.name }),
-      message: gt("It leaves your bot list. Its past chats stay in your threads."),
-      confirmText: gt("Delete"),
+      title: `Delete ${bot.name}?`,
+      message: "It leaves your bot list. Its past chats stay in your threads.",
+      confirmText: "Delete",
       destructive: true,
       onConfirm: () => {
         setBusy(true);
         setError(null);
         void remove({ environmentId, input: { botId: bot.id } }).then((result) => {
           setBusy(false);
-          setError(botCommandError(result, m));
+          setError(botCommandError(result));
           if (result._tag === "Success") props.onDeleted();
         });
       },
@@ -46,7 +43,7 @@ export function BotDeleteButton(props: {
         </Text>
       )}
       <Button
-        label={gt("Delete bot")}
+        label={"Delete bot"}
         tone="danger"
         size="compact"
         loading={busy}

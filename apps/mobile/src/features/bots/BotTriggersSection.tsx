@@ -1,5 +1,4 @@
 import type { BotTrigger, BotTriggerId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -13,27 +12,20 @@ export function BotTriggersSection(props: {
   readonly canRun: boolean;
   readonly onRunNow: (triggerId: BotTriggerId) => void;
 }) {
-  const gt = useGT();
   const describe = (trigger: BotTrigger): string => {
     switch (trigger.kind) {
       case "interval":
-        return trigger.everyMinutes === null
-          ? gt("Interval")
-          : gt("Every {minutes}m", { minutes: trigger.everyMinutes });
+        return trigger.everyMinutes === null ? "Interval" : `Every ${trigger.everyMinutes}m`;
       case "fixed_time":
-        return trigger.timeOfDay === null
-          ? gt("Schedule")
-          : gt("Daily {time}", { time: trigger.timeOfDay });
+        return trigger.timeOfDay === null ? "Schedule" : `Daily ${trigger.timeOfDay}`;
       case "webhook":
-        return gt("Webhook");
+        return "Webhook";
       case "worker_milestone":
-        return gt("Worker callback");
+        return "Worker callback";
     }
   };
   if (props.triggers.length === 0) {
-    return (
-      <Text className="px-1 text-sm text-foreground-muted">{gt("No scheduled work yet.")}</Text>
-    );
+    return <Text className="px-1 text-sm text-foreground-muted">{"No scheduled work yet."}</Text>;
   }
   return (
     <SettingsSection>
@@ -49,12 +41,12 @@ export function BotTriggersSection(props: {
               {trigger.name}
             </Text>
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {describe(trigger)} · {trigger.enabled ? gt("On") : gt("Paused")}
+              {describe(trigger)} · {trigger.enabled ? "On" : "Paused"}
             </Text>
           </View>
           {props.canRun ? (
             <Button
-              label={gt("Run now")}
+              label={"Run now"}
               tone="secondary"
               size="compact"
               loading={props.busyTriggerId === trigger.id}

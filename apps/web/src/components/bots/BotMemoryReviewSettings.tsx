@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -18,7 +17,6 @@ export function BotMemoryReviewSettings({
   readonly environmentId: EnvironmentId;
   readonly bots: ReadonlyArray<BotProfile>;
 }) {
-  const gt = useGT();
   const [chosenBotId, setChosenBotId] = useState<string | null>(null);
   const bot = bots.find((candidate) => candidate.id === chosenBotId) ?? bots[0];
   const settings = useEnvironmentQuery(
@@ -38,11 +36,11 @@ export function BotMemoryReviewSettings({
 
   return (
     <SettingsSection
-      title={gt("After-chat review")}
+      title={"After-chat review"}
       headerAction={
         bots.length > 1 ? (
           <Select value={bot.id} onValueChange={(value) => setChosenBotId(value)}>
-            <SelectTrigger size="sm" aria-label={gt("Bot to review")}>
+            <SelectTrigger size="sm" aria-label={"Bot to review"}>
               <SelectValue>{() => bot.name}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -57,14 +55,11 @@ export function BotMemoryReviewSettings({
       }
     >
       <SettingsRow
-        title={gt("Review chats for memories")}
-        description={gt(
-          "After a chat goes quiet, a small model reads it and saves what {name} should remember.",
-          { name: bot.name },
-        )}
+        title={"Review chats for memories"}
+        description={`After a chat goes quiet, a small model reads it and saves what ${bot.name} should remember.`}
         control={
           <Switch
-            aria-label={gt("Review chats for memories")}
+            aria-label={"Review chats for memories"}
             checked={current?.enabled ?? false}
             disabled={!canWrite || current === null}
             onCheckedChange={(enabled) =>
@@ -74,8 +69,8 @@ export function BotMemoryReviewSettings({
         }
       />
       <SettingsRow
-        title={gt("Review model")}
-        description={gt("The cheapest Claude Code or Antigravity model that does the job well.")}
+        title={"Review model"}
+        description={"The cheapest Claude Code or Antigravity model that does the job well."}
         control={
           <BotModelSelect
             environmentId={environmentId}
@@ -83,8 +78,8 @@ export function BotMemoryReviewSettings({
             onChange={(modelSelection) =>
               void setSettings({ environmentId, input: { botId: bot.id, modelSelection } })
             }
-            defaultLabel={gt("Default (Claude Haiku)")}
-            ariaLabel={gt("Review model")}
+            defaultLabel={"Default (Claude Haiku)"}
+            ariaLabel={"Review model"}
           />
         }
       />

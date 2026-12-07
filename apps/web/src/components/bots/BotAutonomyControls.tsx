@@ -7,7 +7,6 @@ import {
   type BotTrackedWorkerState,
   type BotTrigger,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -38,20 +37,18 @@ const LEVEL_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "co-build",
-    label: msg("Co-Build"),
-    description: msg("Builds interactively with you and confirms structural or external changes."),
+    label: "Co-Build",
+    description: "Builds interactively with you and confirms structural or external changes.",
   },
   {
     value: "co-pilot",
-    label: msg("Co-Pilot"),
-    description: msg("Runs recurring checks and proposes ranked actions as Decision Cards."),
+    label: "Co-Pilot",
+    description: "Runs recurring checks and proposes ranked actions as Decision Cards.",
   },
   {
     value: "autopilot",
-    label: msg("Autopilot"),
-    description: msg(
-      "Runs auto-allowed action classes end-to-end inside daily caps and guardrails.",
-    ),
+    label: "Autopilot",
+    description: "Runs auto-allowed action classes end-to-end inside daily caps and guardrails.",
   },
 ];
 
@@ -64,11 +61,11 @@ const WORKER_STATE_BADGES: Readonly<
     }
   >
 > = {
-  running: { label: msg("Running"), variant: "info" },
-  waiting_approval: { label: msg("Waiting approval"), variant: "warning" },
-  completed: { label: msg("Completed"), variant: "success" },
-  failed: { label: msg("Failed"), variant: "error" },
-  cancelled: { label: msg("Cancelled"), variant: "secondary" },
+  running: { label: "Running", variant: "info" },
+  waiting_approval: { label: "Waiting approval", variant: "warning" },
+  completed: { label: "Completed", variant: "success" },
+  failed: { label: "Failed", variant: "error" },
+  cancelled: { label: "Cancelled", variant: "secondary" },
 };
 
 const isActiveWorker = (worker: BotTrackedWorker): boolean =>
@@ -91,8 +88,6 @@ export function BotAutonomyControls({
   defaultExpanded = true,
   onUpdatePolicy,
 }: BotAutonomyControlsProps) {
-  const gt = useGT();
-  const m = useMessages();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [runsDraft, setRunsDraft] = useState<{
     readonly syncedFrom: number;
@@ -116,21 +111,13 @@ export function BotAutonomyControls({
       : workers.slice(0, MAX_VISIBLE_WORKERS);
 
   const summaryParts = [
-    m(activeLevelOption.label),
-    gt("{count}/day", { count: policy.maxRunsPerDay }),
+    activeLevelOption.label,
+    `${policy.maxRunsPerDay}/day`,
     ...(enabledTriggersCount > 0
-      ? [
-          gt("{count, plural, =1 {1 trigger} other {{count} triggers}}", {
-            count: enabledTriggersCount,
-          }),
-        ]
+      ? [`${enabledTriggersCount === 1 ? "1 trigger" : `${enabledTriggersCount} triggers`}`]
       : []),
     ...(activeWorkers.length > 0
-      ? [
-          gt("{count, plural, =1 {1 worker} other {{count} workers}}", {
-            count: activeWorkers.length,
-          }),
-        ]
+      ? [`${activeWorkers.length === 1 ? "1 worker" : `${activeWorkers.length} workers`}`]
       : []),
   ];
 
@@ -180,15 +167,13 @@ export function BotAutonomyControls({
   const describeTrigger = (trigger: BotTrigger): string => {
     switch (trigger.kind) {
       case "interval":
-        return trigger.everyMinutes !== null
-          ? gt("Every {minutes}m", { minutes: trigger.everyMinutes })
-          : gt("Interval");
+        return trigger.everyMinutes !== null ? `Every ${trigger.everyMinutes}m` : "Interval";
       case "fixed_time":
-        return trigger.timeOfDay ? gt("Daily {time}", { time: trigger.timeOfDay }) : gt("Schedule");
+        return trigger.timeOfDay ? `Daily ${trigger.timeOfDay}` : "Schedule";
       case "webhook":
-        return gt("Webhook");
+        return "Webhook";
       case "worker_milestone":
-        return gt("Worker callback");
+        return "Worker callback";
     }
   };
 
@@ -211,7 +196,7 @@ export function BotAutonomyControls({
         <div className="flex flex-col gap-3.5 pt-0.5">
           <div className="flex flex-col gap-1.5">
             <ToggleGroup
-              aria-label={gt("Autonomy level")}
+              aria-label={"Autonomy level"}
               value={[policy.level]}
               disabled={disabled}
               onValueChange={(next) => {
@@ -227,18 +212,16 @@ export function BotAutonomyControls({
             >
               {LEVEL_OPTIONS.map((option) => (
                 <Toggle key={option.value} value={option.value}>
-                  {m(option.label)}
+                  {option.label}
                 </Toggle>
               ))}
             </ToggleGroup>
-            <p className="text-xs text-muted-foreground">{m(activeLevelOption.description)}</p>
+            <p className="text-xs text-muted-foreground">{activeLevelOption.description}</p>
           </div>
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-foreground">
-                <T>Max runs per day</T>
-              </span>
+              <span className="text-xs text-foreground">Max runs per day</span>
               <div className="w-28 shrink-0">
                 <NumberField
                   size="sm"
@@ -253,9 +236,9 @@ export function BotAutonomyControls({
                   onValueCommitted={commitMaxRuns}
                 >
                   <NumberFieldGroup>
-                    <NumberFieldDecrement aria-label={gt("Decrease max runs per day")} />
+                    <NumberFieldDecrement aria-label={"Decrease max runs per day"} />
                     <NumberFieldInput
-                      aria-label={gt("Max runs per day")}
+                      aria-label={"Max runs per day"}
                       onKeyDown={(event) => {
                         if (event.key !== "Enter") return;
                         const input = event.currentTarget;
@@ -263,19 +246,17 @@ export function BotAutonomyControls({
                         input.focus();
                       }}
                     />
-                    <NumberFieldIncrement aria-label={gt("Increase max runs per day")} />
+                    <NumberFieldIncrement aria-label={"Increase max runs per day"} />
                   </NumberFieldGroup>
                 </NumberField>
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-foreground">
-                <T>Require verification before shipping</T>
-              </span>
+              <span className="text-xs text-foreground">Require verification before shipping</span>
               <Switch
                 size="sm"
-                aria-label={gt("Require verification before shipping")}
+                aria-label={"Require verification before shipping"}
                 checked={policy.requireVerificationBeforeShip}
                 disabled={disabled}
                 onCheckedChange={(requireVerificationBeforeShip) =>
@@ -287,16 +268,14 @@ export function BotAutonomyControls({
 
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                <T>Auto-allowed actions</T>
-              </span>
+              <span className="text-xs font-medium text-foreground">Auto-allowed actions</span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {policy.autoAllowedClasses.length}
               </span>
             </div>
             {policy.autoAllowedClasses.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                <T>None yet. Use Approve & auto-allow on a Decision Card to trust a class.</T>
+                None yet. Use Approve & auto-allow on a Decision Card to trust a class.
               </p>
             ) : (
               <div className="flex flex-wrap gap-1.5" data-slot="bot-auto-allowed-classes">
@@ -310,9 +289,7 @@ export function BotAutonomyControls({
                       <Button
                         size="icon-tiny"
                         variant="ghost-muted"
-                        aria-label={gt("Remove {actionClass} from auto-allowed actions", {
-                          actionClass,
-                        })}
+                        aria-label={`Remove ${actionClass} from auto-allowed actions`}
                         onClick={() => removeAutoAllowedClass(actionClass)}
                       >
                         <XIcon />
@@ -328,17 +305,17 @@ export function BotAutonomyControls({
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1 text-xs font-medium text-foreground">
                 <LockIcon className="size-3 text-muted-foreground" />
-                <T>Protected domains</T>
+                Protected domains
               </span>
               {!disabled && !addingDomain ? (
                 <Button size="micro" variant="ghost-muted" onClick={() => setAddingDomain(true)}>
                   <PlusIcon />
-                  <T>Add</T>
+                  Add
                 </Button>
               ) : null}
             </div>
             <p className="text-xs text-muted-foreground">
-              <T>Actions touching these domains always require manual approval.</T>
+              Actions touching these domains always require manual approval.
             </p>
             <div className="flex flex-wrap gap-1.5" data-slot="bot-protected-domains">
               {policy.protectedDomains.map((domain) => {
@@ -358,7 +335,7 @@ export function BotAutonomyControls({
                       <Button
                         size="icon-tiny"
                         variant="ghost-muted"
-                        aria-label={gt("Remove {domain} from protected domains", { domain })}
+                        aria-label={`Remove ${domain} from protected domains`}
                         onClick={() => removeProtectedDomain(domain)}
                       >
                         <XIcon />
@@ -381,14 +358,14 @@ export function BotAutonomyControls({
                     size="compact"
                     autoFocus
                     maxLength={MAX_PROTECTED_DOMAIN_CHARS}
-                    aria-label={gt("Protected domain")}
-                    placeholder={gt("e.g. production, payments")}
+                    aria-label={"Protected domain"}
+                    placeholder={"e.g. production, payments"}
                     value={domainDraft}
                     onChange={(event) => setDomainDraft(event.target.value)}
                   />
                 </div>
                 <Button size="xs" type="submit" disabled={domainDraft.trim().length === 0}>
-                  <T>Add</T>
+                  Add
                 </Button>
                 <Button
                   size="xs"
@@ -398,7 +375,7 @@ export function BotAutonomyControls({
                     setAddingDomain(false);
                   }}
                 >
-                  <T>Cancel</T>
+                  Cancel
                 </Button>
               </form>
             ) : null}
@@ -406,19 +383,14 @@ export function BotAutonomyControls({
 
           <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                <T>Triggers</T>
-              </span>
+              <span className="text-xs font-medium text-foreground">Triggers</span>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {gt("{enabled}/{total} active", {
-                  enabled: enabledTriggersCount,
-                  total: triggers.length,
-                })}
+                {`${enabledTriggersCount}/${triggers.length} active`}
               </span>
             </div>
             {triggers.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                <T>No scheduled or webhook triggers configured.</T>
+                No scheduled or webhook triggers configured.
               </p>
             ) : (
               <ul className="flex flex-col gap-1.5" data-slot="bot-autonomy-triggers">
@@ -431,7 +403,7 @@ export function BotAutonomyControls({
                       </span>
                     </div>
                     <Badge variant={trigger.enabled ? "success" : "secondary"} size="sm">
-                      {trigger.enabled ? <T>On</T> : <T>Paused</T>}
+                      {trigger.enabled ? "On" : "Paused"}
                     </Badge>
                   </li>
                 ))}
@@ -441,17 +413,13 @@ export function BotAutonomyControls({
 
           <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                <T>Workers</T>
-              </span>
+              <span className="text-xs font-medium text-foreground">Workers</span>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {gt("{count} active", { count: activeWorkers.length })}
+                {`${activeWorkers.length} active`}
               </span>
             </div>
             {visibleWorkers.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                <T>No active workers.</T>
-              </p>
+              <p className="text-xs text-muted-foreground">No active workers.</p>
             ) : (
               <ul className="flex flex-col gap-1.5" data-slot="bot-autonomy-workers">
                 {visibleWorkers.map((worker) => {
@@ -470,7 +438,7 @@ export function BotAutonomyControls({
                         ) : null}
                       </div>
                       <Badge variant={badge.variant} size="sm">
-                        {m(badge.label)}
+                        {badge.label}
                       </Badge>
                     </li>
                   );

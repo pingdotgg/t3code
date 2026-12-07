@@ -8,7 +8,6 @@ import type {
   BotSignInCard as BotSignInCardValue,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -24,16 +23,16 @@ import { BotSignInCard } from "./BotSignInCard";
 const STATE_BADGES: Readonly<
   Record<BotMcpConnectionState, { label: string; variant: "success" | "warning" | "error" }>
 > = {
-  connected: { label: msg("Connected"), variant: "success" },
-  needs_sign_in: { label: msg("Needs sign-in"), variant: "warning" },
-  sign_in_expired: { label: msg("Sign-in expired"), variant: "warning" },
-  unreachable: { label: msg("Unreachable"), variant: "error" },
+  connected: { label: "Connected", variant: "success" },
+  needs_sign_in: { label: "Needs sign-in", variant: "warning" },
+  sign_in_expired: { label: "Sign-in expired", variant: "warning" },
+  unreachable: { label: "Unreachable", variant: "error" },
 };
 
 const AUTH_MODE_LABELS: Readonly<Record<Exclude<BotMcpAuthMode, "none">, string>> = {
-  oauth: msg("OAuth"),
-  bearer: msg("Bearer"),
-  headers: msg("Headers"),
+  oauth: "OAuth",
+  bearer: "Bearer",
+  headers: "Headers",
 };
 
 export function BotServiceRow({
@@ -53,8 +52,6 @@ export function BotServiceRow({
   /** A waiting card the bot started, shown until this row starts its own. */
   readonly liveCard?: BotSignInCardValue | null;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const [card, setCard] = useState<BotSignInCardValue | null>(null);
   const [busy, setBusy] = useState(false);
   const canOperate = useAtomValue(
@@ -92,9 +89,7 @@ export function BotServiceRow({
 
   const confirmRemove = async () => {
     const confirmed = await (requestConfirmDialog(
-      gt("Remove {name}? Every bot loses access and its sign-in is deleted.", {
-        name: connection.name,
-      }),
+      `Remove ${connection.name}? Every bot loses access and its sign-in is deleted.`,
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return;
@@ -110,11 +105,11 @@ export function BotServiceRow({
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{connection.name}</span>
             <Badge variant={badge.variant} size="sm">
-              {m(badge.label)}
+              {badge.label}
             </Badge>
             {authMode !== "none" ? (
               <Badge variant="outline" size="sm">
-                {m(AUTH_MODE_LABELS[authMode])}
+                {AUTH_MODE_LABELS[authMode]}
               </Badge>
             ) : null}
           </div>
@@ -122,9 +117,7 @@ export function BotServiceRow({
             {connection.serverUrl}
           </span>
           <span className="text-xs text-muted-foreground">
-            {gt("{count, plural, =1 {1 tool} other {{count} tools}}", {
-              count: connection.tools.length,
-            })}
+            {`${connection.tools.length === 1 ? "1 tool" : `${connection.tools.length} tools`}`}
           </span>
           {connection.lastError ? (
             <span className="text-xs text-destructive-foreground">{connection.lastError}</span>
@@ -135,7 +128,7 @@ export function BotServiceRow({
             size="icon-xs"
             variant="ghost"
             disabled={busy}
-            aria-label={gt("Refresh {name}", { name: connection.name })}
+            aria-label={`Refresh ${connection.name}`}
             onClick={() => void refreshConnection()}
           >
             <RefreshCwIcon />
@@ -143,7 +136,7 @@ export function BotServiceRow({
         ) : null}
         {canOperate && !isStaticAuth && connection.state !== "connected" && shownCard === null ? (
           <Button size="xs" variant="outline" disabled={busy} onClick={() => void startSignIn()}>
-            <T>Sign in</T>
+            Sign in
           </Button>
         ) : null}
         {canOperate && removable ? (
@@ -151,7 +144,7 @@ export function BotServiceRow({
             size="icon-xs"
             variant="ghost-destructive"
             disabled={busy}
-            aria-label={gt("Remove {name}", { name: connection.name })}
+            aria-label={`Remove ${connection.name}`}
             onClick={() => void confirmRemove()}
           >
             <Trash2Icon />
@@ -167,20 +160,11 @@ export function BotServiceRow({
             <li key={bot.id} className="flex items-center gap-2">
               <BotAvatar avatar={bot.avatar} size="xs" />
               <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                {onlyBot ? (
-                  <T>
-                    <Var>{bot.name}</Var> can use this service
-                  </T>
-                ) : (
-                  bot.name
-                )}
+                {onlyBot ? <>{bot.name} can use this service</> : bot.name}
               </span>
               <Switch
                 size="sm"
-                aria-label={gt("Let {bot} use {service}", {
-                  bot: bot.name,
-                  service: connection.name,
-                })}
+                aria-label={`Let ${bot.name} use ${connection.name}`}
                 checked={enabledFor(bot.id)}
                 disabled={!canOperate}
                 onCheckedChange={(enabled) =>

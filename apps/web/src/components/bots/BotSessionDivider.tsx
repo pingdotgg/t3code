@@ -1,5 +1,4 @@
 import type { BotProfile, BotSession, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -23,7 +22,6 @@ function BotSessionDividerBlock({
   readonly previousSession: BotSession | null;
   readonly showFreshNote: boolean;
 }) {
-  const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const { openThread } = useOpenBotConversation();
   const startedLabel = formatRelativeTimeLabel(session.startedAt, nowMs);
@@ -36,16 +34,12 @@ function BotSessionDividerBlock({
     <div className="flex w-full flex-col items-center gap-2 py-2" data-slot="bot-session-divider">
       <div className="w-full">
         <TimelineSystemDivider
-          label={gt("New session")}
-          detail={
-            linkPrevious !== null
-              ? gt("{time} · Previous session", { time: startedLabel })
-              : startedLabel
-          }
+          label={"New session"}
+          detail={linkPrevious !== null ? `${startedLabel} · Previous session` : startedLabel}
           icon={PlusIcon}
           {...(linkPrevious !== null
             ? {
-                actionLabel: gt("Open previous session"),
+                actionLabel: "Open previous session",
                 onAction: () => void openThread(environmentId, linkPrevious.threadId),
               }
             : {})}
@@ -53,10 +47,7 @@ function BotSessionDividerBlock({
       </div>
       {showFreshNote ? (
         <p className="max-w-sm text-center text-xs text-muted-foreground">
-          {gt(
-            "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
-            { name: bot.name },
-          )}
+          {`${bot.name} starts fresh from here. Memory and searchable history from earlier sessions stay available.`}
         </p>
       ) : null}
     </div>
@@ -147,7 +138,6 @@ export function BotSessionEmptyState({
   readonly threadId: ThreadId;
   readonly fallback: ReactNode;
 }) {
-  const gt = useGT();
   const match = useBotSessionForThread(environmentId, threadId);
   if (match === null) return <>{fallback}</>;
   const { bot, session, previousSession } = match;
@@ -181,7 +171,7 @@ export function BotSessionEmptyState({
         <BotAvatar avatar={bot.avatar} size="md" primary={bot.isPrimary} />
         <p className="text-sm font-medium text-foreground">{bot.name}</p>
         <p className="text-xs text-muted-foreground">
-          {bot.description.trim() || gt("Send a message to start chatting.")}
+          {bot.description.trim() || "Send a message to start chatting."}
         </p>
       </div>
       <div className="w-full">

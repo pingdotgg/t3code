@@ -91,13 +91,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         eligibleEnvironmentIds={targetAvailability.eligibleEnvironmentIds}
       >
         {targetAvailability.eligibleEnvironmentIds.length > 0
-          ? gt("{title} requires a supporting environment. Choose one to continue.", {
-              title: m(searchTarget.title),
-            })
-          : gt(
-              "{title} requires a supporting environment. Connect or update an environment to continue.",
-              { title: m(searchTarget.title) },
-            )}
+          ? gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`
+          : gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Connect or update an environment to continue.`}
       </SettingsScopeNotice>
     );
   }
@@ -114,10 +109,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         : "all";
     return (
       <SettingsScopeNotice target={target} targetId={hash}>
-        {gt(
-          "{title} is not available for the selected target. Choose its owning scope to continue.",
-          { title: m(searchTarget.title) },
-        )}
+        {gt`${{ title: m(searchTarget.title) }} is not available for the selected target. Choose its owning scope to continue.`}
       </SettingsScopeNotice>
     );
   }
@@ -146,18 +138,20 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 
 function SettingsContentLayout() {
   const gt = useGT();
-  const contentArea = workspaceAreaProps("settings", 1, gt("Settings content"));
+  const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
-    pathname === "/settings/diagnostics" || pathname === "/settings/providers"
+    pathname === "/settings/diagnostics" ||
+    pathname === "/settings/providers" ||
+    pathname === "/settings/tools"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
-    <AppRouteModal label={gt("Settings")}>
+    <AppRouteModal label={gt`Settings`}>
       <div className="relative flex min-h-0 flex-1">
         <SettingsSidebarNav pathname={navPathname} />
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -194,6 +188,7 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
+        pathname === "/settings/tools" ||
         // BEGIN LILBOT-HOOK: bot-settings
         pathname === "/settings/memory" ||
         pathname === "/settings/bot-services"

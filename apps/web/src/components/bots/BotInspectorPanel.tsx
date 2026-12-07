@@ -11,7 +11,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
 import { LayoutDashboardIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -63,7 +62,6 @@ function BotInspectorMemory({
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
   const facts = useEnvironmentQuery(
     botPlatformEnvironment.memoryList({
       environmentId,
@@ -74,9 +72,7 @@ function BotInspectorMemory({
   return (
     <>
       {view.facts.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {gt("{name} has no memories yet.", { name: bot.name })}
-        </p>
+        <p className="text-xs text-muted-foreground">{`${bot.name} has no memories yet.`}</p>
       ) : (
         <ul className="-mx-3 divide-y divide-border">
           {view.facts.map((fact) => (
@@ -86,9 +82,7 @@ function BotInspectorMemory({
       )}
       {view.counts.paused > 0 ? (
         <p className="text-xs text-muted-foreground">
-          {gt("{count, plural, =1 {1 paused memory} other {{count} paused memories}}", {
-            count: view.counts.paused,
-          })}
+          {`${view.counts.paused === 1 ? "1 paused memory" : `${view.counts.paused} paused memories`}`}
         </p>
       ) : null}
       <div className="-mx-3">
@@ -107,7 +101,6 @@ function BotInspectorServices({
   readonly bot: BotProfile;
   readonly threadId: ThreadId;
 }) {
-  const gt = useGT();
   const list = useEnvironmentQuery(
     botPlatformEnvironment.connectionsList({ environmentId, input: { botId: bot.id } }),
   ).data;
@@ -116,7 +109,7 @@ function BotInspectorServices({
   ).data;
   const liveCards = selectLiveBotSignInCards(cards?.cards ?? [], threadId);
   if (list === null || list.connections.length === 0) {
-    return <p className="text-xs text-muted-foreground">{gt("No services added yet.")}</p>;
+    return <p className="text-xs text-muted-foreground">{"No services added yet."}</p>;
   }
   return (
     <ul className="-mx-3 divide-y divide-border">
@@ -181,7 +174,6 @@ function BotInspectorAutonomy({
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
   const [saving, setSaving] = useState(false);
   const policyQuery = useEnvironmentQuery(
     botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId: bot.id } }),
@@ -207,9 +199,7 @@ function BotInspectorAutonomy({
   if (policyQuery.data === null) {
     return (
       <p className="text-xs text-muted-foreground">
-        {policyQuery.isPending
-          ? gt("Loading autonomy policy…")
-          : gt("Autonomy policy unavailable.")}
+        {policyQuery.isPending ? "Loading autonomy policy…" : "Autonomy policy unavailable."}
       </p>
     );
   }
@@ -227,14 +217,11 @@ function BotInspectorAutonomy({
 }
 
 export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const gt = useGT();
   const { environmentId, threadId } = threadRef;
   const match = useBotSessionForThread(environmentId, threadId);
   if (match === null) {
     return (
-      <p className="p-4 text-sm text-muted-foreground">
-        <T>This thread does not belong to a bot.</T>
-      </p>
+      <p className="p-4 text-sm text-muted-foreground">This thread does not belong to a bot.</p>
     );
   }
   const { bot } = match;
@@ -244,7 +231,7 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-slot="bot-inspector">
       <InspectorSection
-        title={gt("Bot")}
+        title={"Bot"}
         settingsLink={
           <Button
             size="micro"
@@ -252,46 +239,46 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
             onClick={() => useRightPanelStore.getState().open(threadRef, "bot-cockpit")}
           >
             <LayoutDashboardIcon />
-            <T>Cockpit</T>
+            Cockpit
           </Button>
         }
       >
         <BotInspectorIdentity environmentId={environmentId} bot={bot} />
       </InspectorSection>
-      <InspectorSection title={gt("Approvals")}>
+      <InspectorSection title={"Approvals"}>
         <BotInspectorDecisions
           environmentId={environmentId}
           bot={bot}
           targetThreadId={activeThreadId}
         />
       </InspectorSection>
-      <InspectorSection title={gt("Autonomy & loops")}>
+      <InspectorSection title={"Autonomy & loops"}>
         <BotInspectorAutonomy environmentId={environmentId} bot={bot} />
       </InspectorSection>
       <InspectorSection
-        title={gt("Memory")}
+        title={"Memory"}
         settingsLink={
           <Link to="/settings/memory" search={settingsSearch} className={SETTINGS_LINK_CLASS}>
-            <T>Manage</T>
+            Manage
           </Link>
         }
       >
         <BotInspectorMemory environmentId={environmentId} bot={bot} />
       </InspectorSection>
       <InspectorSection
-        title={gt("Services")}
+        title={"Services"}
         settingsLink={
           <Link to="/settings/bot-services" search={settingsSearch} className={SETTINGS_LINK_CLASS}>
-            <T>Manage</T>
+            Manage
           </Link>
         }
       >
         <BotInspectorServices environmentId={environmentId} bot={bot} threadId={threadId} />
       </InspectorSection>
-      <InspectorSection title={gt("Sessions & history")}>
+      <InspectorSection title={"Sessions & history"}>
         <BotInspectorSessions environmentId={environmentId} bot={bot} threadId={threadId} />
       </InspectorSection>
-      <InspectorSection title={gt("Permissions")}>
+      <InspectorSection title={"Permissions"}>
         <BotInspectorAppAccess environmentId={environmentId} bot={bot} />
       </InspectorSection>
     </div>

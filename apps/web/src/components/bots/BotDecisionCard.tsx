@@ -7,7 +7,6 @@ import {
   type BotDecisionRisk,
   type BotDecisionState,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
 import {
   CheckCircle2Icon,
   ClockIcon,
@@ -32,17 +31,17 @@ const RISK_BADGES: Readonly<
     { readonly label: string; readonly variant: "secondary" | "warning" | "error" }
   >
 > = {
-  low: { label: msg("Low risk"), variant: "secondary" },
-  medium: { label: msg("Medium risk"), variant: "warning" },
-  high: { label: msg("High risk"), variant: "error" },
+  low: { label: "Low risk", variant: "secondary" },
+  medium: { label: "Medium risk", variant: "warning" },
+  high: { label: "High risk", variant: "error" },
 };
 
 const ACTION_KIND_LABELS: Readonly<Record<BotDecisionActionKind, string>> = {
-  mcp_tool: msg("Service tool"),
-  launch_thread: msg("Worker thread"),
-  merge_pr: msg("Merge PR"),
-  deploy: msg("Deploy"),
-  custom: msg("Action"),
+  mcp_tool: "Service tool",
+  launch_thread: "Worker thread",
+  merge_pr: "Merge PR",
+  deploy: "Deploy",
+  custom: "Action",
 };
 
 type SettledDecisionState = Exclude<BotDecisionState, "pending">;
@@ -57,15 +56,15 @@ const SETTLED_PRESENTATION: Readonly<
     }
   >
 > = {
-  approved: { label: msg("Approved"), alertVariant: "success", badgeVariant: "success" },
+  approved: { label: "Approved", alertVariant: "success", badgeVariant: "success" },
   approved_auto: {
-    label: msg("Approved & auto-allowed"),
+    label: "Approved & auto-allowed",
     alertVariant: "success",
     badgeVariant: "success",
   },
-  tweaked: { label: msg("Tweaked"), alertVariant: "info", badgeVariant: "info" },
-  rejected: { label: msg("Rejected"), alertVariant: "default", badgeVariant: "secondary" },
-  expired: { label: msg("Expired"), alertVariant: "warning", badgeVariant: "warning" },
+  tweaked: { label: "Tweaked", alertVariant: "info", badgeVariant: "info" },
+  rejected: { label: "Rejected", alertVariant: "default", badgeVariant: "secondary" },
+  expired: { label: "Expired", alertVariant: "warning", badgeVariant: "warning" },
 };
 
 function isProtectedActionClass(
@@ -121,8 +120,6 @@ export function BotDecisionCard({
   protectedDomains = DEFAULT_BOT_PROTECTED_DOMAINS,
   surface = "default",
 }: BotDecisionCardProps) {
-  const gt = useGT();
-  const m = useMessages();
   const [tweakDraft, setTweakDraft] = useState<{
     readonly decisionId: BotDecisionId;
     readonly note: string;
@@ -151,7 +148,7 @@ export function BotDecisionCard({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="min-w-0 truncate">{decision.title}</span>
             <Badge variant={settled.badgeVariant} size="sm">
-              {m(settled.label)}
+              {settled.label}
             </Badge>
             <Badge variant="outline" size="sm">
               {decision.actionClass}
@@ -200,7 +197,7 @@ export function BotDecisionCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="min-w-0">{decision.title}</span>
           <Badge variant={riskBadge.variant} size="sm">
-            {m(riskBadge.label)}
+            {riskBadge.label}
           </Badge>
           <Badge variant="outline" size="sm">
             {decision.actionClass}
@@ -208,7 +205,7 @@ export function BotDecisionCard({
           {isProtected ? (
             <Badge variant="warning" size="sm">
               <LockIcon />
-              <T>Protected</T>
+              Protected
             </Badge>
           ) : null}
         </div>
@@ -222,16 +219,14 @@ export function BotDecisionCard({
           <Collapsible>
             <CollapsibleTrigger render={<Button size="xs" variant="ghost-muted" />}>
               {decision.evidence.length > 0
-                ? gt("Evidence & proposed action ({count})", { count: decision.evidence.length })
-                : gt("Proposed action")}
+                ? `Evidence & proposed action (${decision.evidence.length})`
+                : "Proposed action"}
             </CollapsibleTrigger>
             <CollapsiblePanel>
               <div className="flex flex-col gap-2 pt-2">
                 {evidenceItems.length > 0 ? (
                   <div className="flex flex-col gap-1">
-                    <span className="text-2xs font-medium text-foreground">
-                      <T>Evidence</T>
-                    </span>
+                    <span className="text-2xs font-medium text-foreground">Evidence</span>
                     <ul className="flex list-disc flex-col gap-1 ps-4 text-xs text-muted-foreground">
                       {evidenceItems.map((item) => (
                         <li key={item.key}>{item.text}</li>
@@ -242,11 +237,9 @@ export function BotDecisionCard({
                 {proposedPreview.length > 0 ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-2xs font-medium text-foreground">
-                        <T>Proposed action</T>
-                      </span>
+                      <span className="text-2xs font-medium text-foreground">Proposed action</span>
                       <Badge variant="secondary" size="sm">
-                        {m(ACTION_KIND_LABELS[decision.actionKind])}
+                        {ACTION_KIND_LABELS[decision.actionKind]}
                       </Badge>
                     </div>
                     <pre className="max-h-36 overflow-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
@@ -277,8 +270,8 @@ export function BotDecisionCard({
               <Input
                 size="sm"
                 autoFocus
-                aria-label={gt("Tweak instructions")}
-                placeholder={gt("Tell the bot what to adjust…")}
+                aria-label={"Tweak instructions"}
+                placeholder={"Tell the bot what to adjust…"}
                 value={tweakNote}
                 disabled={busy}
                 onChange={(event) =>
@@ -287,10 +280,10 @@ export function BotDecisionCard({
               />
             </div>
             <Button size="xs" type="submit" disabled={busy || trimmedNote.length === 0}>
-              <T>Send tweak</T>
+              Send tweak
             </Button>
             <Button size="xs" variant="ghost" disabled={busy} onClick={() => setTweakDraft(null)}>
-              <T>Cancel</T>
+              Cancel
             </Button>
           </form>
         ) : null}
@@ -301,7 +294,7 @@ export function BotDecisionCard({
             disabled={busy}
             onClick={() => onResolve({ decisionId: decision.id, resolution: "approve" })}
           >
-            <T>Approve</T>
+            Approve
           </Button>
           {canAutoAllow ? (
             <Button
@@ -310,7 +303,7 @@ export function BotDecisionCard({
               disabled={busy}
               onClick={() => onResolve({ decisionId: decision.id, resolution: "approve_auto" })}
             >
-              <T>Approve & auto-allow</T>
+              Approve & auto-allow
             </Button>
           ) : null}
           <Button
@@ -325,7 +318,7 @@ export function BotDecisionCard({
               )
             }
           >
-            <T>Tweak</T>
+            Tweak
           </Button>
           <Button
             size="xs"
@@ -333,7 +326,7 @@ export function BotDecisionCard({
             disabled={busy}
             onClick={() => onResolve({ decisionId: decision.id, resolution: "reject" })}
           >
-            <T>Reject</T>
+            Reject
           </Button>
         </div>
       </AlertDescription>

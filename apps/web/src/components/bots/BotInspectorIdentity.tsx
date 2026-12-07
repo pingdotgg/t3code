@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { PencilIcon, PinIcon, PinOffIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -22,7 +21,6 @@ function BotQuickEdit({
   readonly bot: BotProfile;
   readonly onDone: () => void;
 }) {
-  const gt = useGT();
   const [name, setName] = useState(bot.name);
   const [description, setDescription] = useState(bot.description);
   const [instructions, setInstructions] = useState(bot.instructions);
@@ -52,32 +50,28 @@ function BotQuickEdit({
     >
       <div className="flex items-center gap-3">
         <BotAvatar avatar={avatar} size="lg" />
-        <Input
-          aria-label={gt("Name")}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
+        <Input aria-label={"Name"} value={name} onChange={(event) => setName(event.target.value)} />
       </div>
       <BotAvatarPicker value={avatar} onChange={setAvatar} />
       <Input
-        aria-label={gt("Role")}
-        placeholder={gt("Role")}
+        aria-label={"Role"}
+        placeholder={"Role"}
         value={description}
         onChange={(event) => setDescription(event.target.value)}
       />
       <Textarea
-        aria-label={gt("Instructions")}
-        placeholder={gt("How this bot should work and talk.")}
+        aria-label={"Instructions"}
+        placeholder={"How this bot should work and talk."}
         rows={4}
         value={instructions}
         onChange={(event) => setInstructions(event.target.value)}
       />
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" onClick={onDone}>
-          <T>Cancel</T>
+          Cancel
         </Button>
         <Button size="xs" type="submit" disabled={busy || trimmedName.length === 0}>
-          <T>Save</T>
+          Save
         </Button>
       </div>
     </form>
@@ -91,7 +85,6 @@ export function BotInspectorIdentity({
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const canOperate = useAtomValue(botPlatformEnvironment.botsUpdate.permissionAtom(environmentId));
@@ -107,10 +100,9 @@ export function BotInspectorIdentity({
   };
 
   const confirmDelete = async () => {
-    const confirmed = await (requestConfirmDialog(
-      gt("Delete {name}? This cannot be undone.", { name: bot.name }),
-      { variant: "destructive" },
-    ) ?? Promise.resolve(false));
+    const confirmed = await (requestConfirmDialog(`Delete ${bot.name}? This cannot be undone.`, {
+      variant: "destructive",
+    }) ?? Promise.resolve(false));
     if (confirmed) await run(() => deleteBot({ environmentId, input: { botId: bot.id } }));
   };
 
@@ -140,7 +132,7 @@ export function BotInspectorIdentity({
         <div className="flex flex-wrap gap-1">
           <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
             <PencilIcon />
-            <T>Edit</T>
+            Edit
           </Button>
           <Button
             size="xs"
@@ -156,7 +148,7 @@ export function BotInspectorIdentity({
             }
           >
             {pinned ? <PinOffIcon /> : <PinIcon />}
-            {pinned ? <T>Unpin</T> : <T>Pin</T>}
+            {pinned ? "Unpin" : "Pin"}
           </Button>
           {bot.isPrimary ? null : (
             <Button
@@ -168,7 +160,7 @@ export function BotInspectorIdentity({
               }
             >
               <StarIcon />
-              <T>Make primary</T>
+              Make primary
             </Button>
           )}
           <Button
@@ -178,7 +170,7 @@ export function BotInspectorIdentity({
             onClick={() => void confirmDelete()}
           >
             <Trash2Icon />
-            <T>Delete</T>
+            Delete
           </Button>
         </div>
       ) : null}

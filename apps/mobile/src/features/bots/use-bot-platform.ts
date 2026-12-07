@@ -24,7 +24,6 @@ import {
   type BotTriggerId,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, useMessages } from "gt-react-native";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { botPlatformEnvironment } from "../../state/botPlatform";
@@ -135,7 +134,6 @@ export function useBotDecisionQueue(
   environmentId: EnvironmentId,
   botId: BotId | null,
 ): BotDecisionQueue {
-  const m = useMessages();
   const list = useEnvironmentQuery(
     botId === null
       ? null
@@ -169,7 +167,7 @@ export function useBotDecisionQueue(
       },
     }).then((result) => {
       setBusyDecisionId(null);
-      setError(botCommandError(result, m));
+      setError(botCommandError(result));
     });
   };
   return {
@@ -194,7 +192,6 @@ export interface BotAutonomyView {
 
 /** A bot's operating posture and the loops it runs, with the writes that change them. */
 export function useBotAutonomy(environmentId: EnvironmentId, botId: BotId | null): BotAutonomyView {
-  const m = useMessages();
   const policy = useEnvironmentQuery(
     botId === null
       ? null
@@ -225,7 +222,7 @@ export function useBotAutonomy(environmentId: EnvironmentId, botId: BotId | null
     setError(null);
     void setPolicyCommand({ environmentId, input: { botId, ...patch } }).then((result) => {
       setBusy(false);
-      setError(botCommandError(result, m));
+      setError(botCommandError(result));
     });
   };
   const runTriggerNow = (triggerId: BotTriggerId) => {
@@ -234,7 +231,7 @@ export function useBotAutonomy(environmentId: EnvironmentId, botId: BotId | null
     setError(null);
     void runNowCommand({ environmentId, input: { botId, triggerId } }).then((result) => {
       setBusyTriggerId(null);
-      setError(botCommandError(result, m));
+      setError(botCommandError(result));
     });
   };
   return {
@@ -335,15 +332,9 @@ export function useMarkBotRead(context: BotThreadContext | null): void {
   }, [readKey]);
 }
 
-export function botCommandError(
-  result: AtomCommandResult<unknown, unknown>,
-  resolve: ReturnType<typeof useMessages>,
-): string | null {
+export function botCommandError(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-  return (
-    errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
-    resolve(msg("That didn't work. Try again."))
-  );
+  return errorDisplayMessage(squashAtomCommandFailure(result)) ?? "That didn't work. Try again.";
 }
 
 /**
@@ -353,7 +344,6 @@ export function botCommandError(
 export function useOpenBotConversation() {
   const navigation = useNavigation();
   const registry = useContext(RegistryContext);
-  const m = useMessages();
   const startNewSession = useAtomCommand(botPlatformEnvironment.sessionsStartNewSession, {
     label: "start bot session",
     reportFailure: false,
@@ -375,7 +365,7 @@ export function useOpenBotConversation() {
     options: { readonly replace: boolean; readonly currentThreadId?: string },
   ): Promise<string | null> => {
     const started = await startNewSession({ environmentId, input: { botId: bot.id } });
-    if (started._tag !== "Success") return botCommandError(started, m);
+    if (started._tag !== "Success") return botCommandError(started);
     if (started.value.session.threadId !== options.currentThreadId) {
       openThread(environmentId, started.value.session, options.replace);
     }
@@ -396,7 +386,7 @@ export function useOpenBotConversation() {
       }),
       { refresh: true, reportFailure: false },
     );
-    if (main._tag !== "Success") return botCommandError(main, m);
+    if (main._tag !== "Success") return botCommandError(main);
     const active = main.value.sessions.find((session) => session.id === main.value.activeSessionId);
     if (active !== undefined) {
       openThread(environmentId, active, false);

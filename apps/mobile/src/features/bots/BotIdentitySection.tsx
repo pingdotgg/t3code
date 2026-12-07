@@ -1,5 +1,4 @@
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -21,8 +20,6 @@ export function BotIdentitySection(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const setPrefs = useAtomCommand(botPlatformEnvironment.botsSetRosterPrefs, COMMAND_OPTIONS);
   const setPrimary = useAtomCommand(botPlatformEnvironment.botsSetPrimary, COMMAND_OPTIONS);
   const update = useAtomCommand(botPlatformEnvironment.botsUpdate, COMMAND_OPTIONS);
@@ -34,10 +31,10 @@ export function BotIdentitySection(props: {
     botModelLabel(
       bot.modelSelection,
       botModelOptions(useEnvironmentServerConfig(environmentId)?.providers),
-    ) ?? gt("Default (Claude Haiku)");
+    ) ?? "Default (Claude Haiku)";
   const report = (result: Parameters<typeof botCommandError>[0]) => {
     setBusy(false);
-    setError(botCommandError(result, m));
+    setError(botCommandError(result));
     return result._tag === "Success";
   };
   const saveInstructions = async () => {
@@ -65,7 +62,7 @@ export function BotIdentitySection(props: {
           <Text
             className="text-xs text-foreground-muted"
             numberOfLines={1}
-            accessibilityLabel={gt("Model: {model}", { model: modelLabel })}
+            accessibilityLabel={`Model: ${modelLabel}`}
           >
             {modelLabel}
           </Text>
@@ -73,7 +70,7 @@ export function BotIdentitySection(props: {
       </View>
       <SettingsSection>
         <ListToggleRow
-          label={gt("Pinned", { $context: "bot is pinned to the top of the bot list" })}
+          label={"Pinned"}
           value={bot.pinnedAt !== null}
           disabled={busy}
           onValueChange={(pinned) => {
@@ -85,8 +82,8 @@ export function BotIdentitySection(props: {
         />
         <View className="border-t border-border-subtle">
           <ListToggleRow
-            label={gt("Primary bot")}
-            description={gt("The bot new chats and shortcuts go to.")}
+            label={"Primary bot"}
+            description={"The bot new chats and shortcuts go to."}
             value={bot.isPrimary}
             // The platform always has one primary: choosing another bot moves it.
             disabled={busy || bot.isPrimary}
@@ -98,11 +95,11 @@ export function BotIdentitySection(props: {
           />
         </View>
       </SettingsSection>
-      <SettingsSection title={gt("Instructions")}>
+      <SettingsSection title={"Instructions"}>
         <View className="gap-2 p-3">
           <TextInput
-            accessibilityLabel={gt("Instructions")}
-            placeholder={gt("How this bot should behave")}
+            accessibilityLabel={"Instructions"}
+            placeholder={"How this bot should behave"}
             value={instructions ?? bot.instructions}
             onChangeText={setInstructions}
             editable={!busy}
@@ -112,7 +109,7 @@ export function BotIdentitySection(props: {
           />
           {instructions !== null && instructions.trim() !== bot.instructions.trim() ? (
             <Button
-              label={gt("Save instructions")}
+              label={"Save instructions"}
               tone="primary"
               size="compact"
               loading={busy}

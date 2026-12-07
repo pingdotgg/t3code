@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
 import { LayoutDashboardIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -35,7 +34,6 @@ export function BotChatBanner({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const [busy, setBusy] = useState(false);
   const threadRef = scopeThreadRef(environmentId, threadId);
@@ -92,21 +90,16 @@ export function BotChatBanner({
         render={
           <button
             type="button"
-            aria-label={gt("Open {name} details", { name: bot.name })}
+            aria-label={`Open ${bot.name} details`}
             onClick={() => useRightPanelStore.getState().open(threadRef, "bot")}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full py-0.5 ps-0.5 pe-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
         label={
           ended ? (
-            <T>
-              Earlier session, started{" "}
-              <Var>{formatRelativeTimeLabel(session.startedAt, nowMs)}</Var>
-            </T>
+            <>Earlier session, started {formatRelativeTimeLabel(session.startedAt, nowMs)}</>
           ) : (
-            <T>
-              Session started <Var>{formatRelativeTimeLabel(session.startedAt, nowMs)}</Var>
-            </T>
+            <>Session started {formatRelativeTimeLabel(session.startedAt, nowMs)}</>
           )
         }
       >
@@ -129,12 +122,12 @@ export function BotChatBanner({
         }}
       >
         <LayoutDashboardIcon />
-        <T>Cockpit</T>
+        Cockpit
       </Button>
       {pendingCount > 0 ? (
         <Button size="xs" variant="ghost" onClick={scrollToInlineApprovals}>
           <ShieldCheckIcon />
-          <T>Approvals</T>
+          Approvals
           <Badge variant="warning" size="sm">
             {pendingCount}
           </Badge>
@@ -143,7 +136,7 @@ export function BotChatBanner({
       {ended ? (
         <>
           <Badge variant="secondary" size="sm">
-            <T>Earlier session</T>
+            Earlier session
           </Badge>
           <Button
             size="xs"
@@ -151,7 +144,7 @@ export function BotChatBanner({
             disabled={busy}
             onClick={() => void run(() => openConversation(environmentId, bot.id))}
           >
-            <T>Go to current session</T>
+            Go to current session
           </Button>
         </>
       ) : canStart ? (
@@ -169,7 +162,7 @@ export function BotChatBanner({
           }
         >
           <PlusIcon />
-          <T>New session</T>
+          New session
         </Button>
       ) : null}
     </div>

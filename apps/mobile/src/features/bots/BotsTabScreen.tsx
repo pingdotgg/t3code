@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { buildBotRosterView } from "@t3tools/client-runtime/state/bot-platform";
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,7 +36,6 @@ function EnvironmentRoster(props: {
   readonly busyBotId: string | null;
   readonly onOpen: (environmentId: EnvironmentId, bot: BotProfile) => void;
 }) {
-  const gt = useGT();
   const roster = useBotRoster(props.environmentId);
   const visible = roster.bots.filter((bot) => !bot.hidden && matchesQuery(bot, props.query));
   const view = buildBotRosterView({ bots: visible, sections: roster.sections });
@@ -50,7 +48,7 @@ function EnvironmentRoster(props: {
       ? [
           {
             key: "ungrouped",
-            title: view.groupedSections.length > 0 ? gt("Other bots") : undefined,
+            title: view.groupedSections.length > 0 ? "Other bots" : undefined,
             bots: view.ungroupedBots,
           },
         ]
@@ -60,8 +58,8 @@ function EnvironmentRoster(props: {
     return props.label === null ? (
       <EmptyState
         variant="plain"
-        title={gt("Bots aren't available here")}
-        detail={gt("This environment's server doesn't run the bot platform.")}
+        title={"Bots aren't available here"}
+        detail={"This environment's server doesn't run the bot platform."}
       />
     ) : null;
   }
@@ -88,10 +86,8 @@ function EnvironmentRoster(props: {
       {visible.length === 0 && props.query.trim().length === 0 && props.label === null ? (
         <EmptyState
           variant="plain"
-          title={gt("No bots yet")}
-          detail={gt(
-            "A bot keeps one ongoing chat, remembers what matters, and uses your services.",
-          )}
+          title={"No bots yet"}
+          detail={"A bot keeps one ongoing chat, remembers what matters, and uses your services."}
         />
       ) : null}
     </View>
@@ -100,7 +96,6 @@ function EnvironmentRoster(props: {
 
 /** The Bots tab: every bot on the connected environments, pinned ones first. */
 export function BotsTabScreen() {
-  const gt = useGT();
   const insets = useSafeAreaInsets();
   const searchRef = useRef<TextInputInstance>(null);
   const { environments } = useEnvironments();
@@ -131,11 +126,11 @@ export function BotsTabScreen() {
   };
   return (
     <SettingsScreen
-      title={gt("Bots", { $context: "screen title, list of personal chat bots" })}
+      title={"Bots"}
       workspaceRoot
       actions={[
         {
-          accessibilityLabel: gt("New bot"),
+          accessibilityLabel: "New bot",
           icon: "plus",
           disabled: targets.length === 0,
           onPress: () => setCreating(true),
@@ -154,9 +149,9 @@ export function BotsTabScreen() {
           <SearchField
             inputRef={searchRef}
             autoFocus={false}
-            accessibilityLabel={gt("Search bots")}
-            clearAccessibilityLabel={gt("Clear search")}
-            placeholder={gt("Search bots")}
+            accessibilityLabel={"Search bots"}
+            clearAccessibilityLabel={"Clear search"}
+            placeholder={"Search bots"}
             value={query}
             onChangeText={setQuery}
           />
@@ -165,14 +160,14 @@ export function BotsTabScreen() {
               tone="danger"
               message={error}
               onDismiss={() => setError(null)}
-              dismissLabel={gt("Dismiss")}
+              dismissLabel={"Dismiss"}
             />
           )}
           {environments.length === 0 ? (
             <EmptyState
               variant="plain"
-              title={gt("No environment connected")}
-              detail={gt("Connect an environment to chat with its bots.")}
+              title={"No environment connected"}
+              detail={"Connect an environment to chat with its bots."}
             />
           ) : (
             environments.map((environment) => (

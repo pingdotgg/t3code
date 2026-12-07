@@ -1,6 +1,5 @@
 import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { BotDecision, BotDecisionId, BotDecisionResolveInput } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -38,7 +37,6 @@ export function BotDecisionQueue({
   showFilter,
   defaultFilter = "pending",
 }: BotDecisionQueueProps) {
-  const gt = useGT();
   const nowMinute = useNowMinute();
   const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const [filter, setFilter] = useState<BotDecisionQueueFilter>(defaultFilter);
@@ -61,7 +59,7 @@ export function BotDecisionQueue({
       {filterVisible ? (
         <div className="flex items-center justify-between gap-2">
           <ToggleGroup
-            aria-label={gt("Decision filter")}
+            aria-label={"Decision filter"}
             value={[activeFilter]}
             onValueChange={(next) => {
               const value = next[0];
@@ -69,14 +67,10 @@ export function BotDecisionQueue({
             }}
           >
             <Toggle value="pending">
-              {pendingDecisions.length > 0
-                ? gt("Pending ({count})", { count: pendingDecisions.length })
-                : gt("Pending")}
+              {pendingDecisions.length > 0 ? `Pending (${pendingDecisions.length})` : "Pending"}
             </Toggle>
             <Toggle value="recent">
-              {recentDecisions.length > 0
-                ? gt("Recent ({count})", { count: recentDecisions.length })
-                : gt("Recent")}
+              {recentDecisions.length > 0 ? `Recent (${recentDecisions.length})` : "Recent"}
             </Toggle>
           </ToggleGroup>
         </div>
@@ -84,11 +78,9 @@ export function BotDecisionQueue({
 
       {visibleDecisions.length === 0 ? (
         <p className="py-2 text-xs text-muted-foreground">
-          {activeFilter === "pending" ? (
-            <T>No decisions waiting for review.</T>
-          ) : (
-            <T>No recent decisions yet.</T>
-          )}
+          {activeFilter === "pending"
+            ? "No decisions waiting for review."
+            : "No recent decisions yet."}
         </p>
       ) : (
         <div className="flex flex-col gap-2">

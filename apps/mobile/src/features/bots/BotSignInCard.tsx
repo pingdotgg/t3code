@@ -6,7 +6,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -34,8 +33,6 @@ export function BotSignInCard(props: {
   readonly liveCard?: BotSignInCardValue | null;
   readonly onConnected?: () => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const start = useAtomCommand(botPlatformEnvironment.signInStart, COMMAND_OPTIONS);
   const open = useAtomCommand(botPlatformEnvironment.signInOpen, COMMAND_OPTIONS);
   const finish = useAtomCommand(botPlatformEnvironment.signInFinish, COMMAND_OPTIONS);
@@ -62,9 +59,9 @@ export function BotSignInCard(props: {
   };
   const openPage = async (card: BotSignInCardValue) => {
     const page = await open({ environmentId, input: { cardId: card.id } });
-    if (page._tag !== "Success") return setError(botCommandError(page, m));
+    if (page._tag !== "Success") return setError(botCommandError(page));
     if (!(await tryOpenExternalUrl(page.value.url, "provider-auth"))) {
-      setError(gt("Could not open the sign-in page."));
+      setError("Could not open the sign-in page.");
     }
   };
   const run = async (step: () => Promise<void>) => {
@@ -83,13 +80,13 @@ export function BotSignInCard(props: {
           ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
         },
       });
-      if (started._tag !== "Success") return setError(botCommandError(started, m));
+      if (started._tag !== "Success") return setError(botCommandError(started));
       if (show(started.value.card) === "waiting") await openPage(started.value.card);
     });
   const tryAgain = (card: BotSignInCardValue) =>
     run(async () => {
       const restarted = await restart({ environmentId, input: { cardId: card.id } });
-      if (restarted._tag !== "Success") return setError(botCommandError(restarted, m));
+      if (restarted._tag !== "Success") return setError(botCommandError(restarted));
       setCallback("");
       if (show(restarted.value.card) === "waiting") await openPage(restarted.value.card);
     });
@@ -98,13 +95,13 @@ export function BotSignInCard(props: {
       const callbackUrl = pastedCallbackUrl(callback);
       if (callbackUrl === null) return;
       const finished = await finish({ environmentId, input: { cardId: card.id, callbackUrl } });
-      if (finished._tag !== "Success") return setError(botCommandError(finished, m));
+      if (finished._tag !== "Success") return setError(botCommandError(finished));
       show(finished.value.card);
     });
   const stop = (card: BotSignInCardValue) =>
     run(async () => {
       const cancelled = await cancel({ environmentId, input: { cardId: card.id } });
-      if (cancelled._tag !== "Success") return setError(botCommandError(cancelled, m));
+      if (cancelled._tag !== "Success") return setError(botCommandError(cancelled));
       show(cancelled.value.card);
     });
 
@@ -122,35 +119,31 @@ export function BotSignInCard(props: {
           type="monochrome"
         />
         <Text className="min-w-0 flex-1 font-t3-medium text-base text-foreground" numberOfLines={1}>
-          {phase === "connected"
-            ? gt("Signed in to {service}", { service })
-            : gt("Sign in to {service}", { service })}
+          {phase === "connected" ? `Signed in to ${service}` : `Sign in to ${service}`}
         </Text>
       </View>
       {phase === "idle" ? (
         <Text className="text-sm leading-5 text-foreground-muted">
-          <T>Your bots can use this service once you approve access in your browser.</T>
+          Your bots can use this service once you approve access in your browser.
         </Text>
       ) : phase === "waiting" ? (
         <Text className="text-sm leading-5 text-foreground-muted">
-          <T>
-            After you approve, your browser opens a page that may not load on this phone. Copy that
-            page's address and paste it here.
-          </T>
+          After you approve, your browser opens a page that may not load on this phone. Copy that
+          page's address and paste it here.
         </Text>
       ) : phase === "retry" ? (
         <Text className="text-sm leading-5 text-foreground-muted">
           {card?.state === "cancelled"
-            ? gt("Sign-in was cancelled.")
+            ? "Sign-in was cancelled."
             : card?.state === "failed"
-              ? (card.error ?? gt("Sign-in failed."))
-              : gt("This sign-in expired.")}
+              ? (card.error ?? "Sign-in failed.")
+              : "This sign-in expired."}
         </Text>
       ) : null}
       {phase === "waiting" && card !== null ? (
         <>
           <TextInput
-            accessibilityLabel={gt("Address of the page your browser opened")}
+            accessibilityLabel={"Address of the page your browser opened"}
             placeholder="http://127.0.0.1:…/callback?code=…"
             value={callback}
             onChangeText={setCallback}
@@ -163,7 +156,7 @@ export function BotSignInCard(props: {
             onSubmitEditing={() => void complete(card)}
           />
           <Button
-            label={gt("Complete sign-in")}
+            label={"Complete sign-in"}
             tone="primary"
             loading={busy}
             disabled={busy || pastedCallbackUrl(callback) === null}
@@ -173,7 +166,7 @@ export function BotSignInCard(props: {
           <View className="flex-row gap-3">
             <View className="flex-1">
               <Button
-                label={view.card === null ? gt("Open sign-in page") : gt("Open page again")}
+                label={view.card === null ? "Open sign-in page" : "Open page again"}
                 tone="secondary"
                 size="compact"
                 disabled={busy}
@@ -188,7 +181,7 @@ export function BotSignInCard(props: {
             </View>
             <View className="flex-1">
               <Button
-                label={gt("Cancel")}
+                label={"Cancel"}
                 tone="secondary"
                 size="compact"
                 disabled={busy}
@@ -200,7 +193,7 @@ export function BotSignInCard(props: {
         </>
       ) : phase === "retry" && card !== null ? (
         <Button
-          label={gt("Try again")}
+          label={"Try again"}
           tone="secondary"
           loading={busy}
           disabled={busy}
@@ -209,7 +202,7 @@ export function BotSignInCard(props: {
         />
       ) : phase === "idle" ? (
         <Button
-          label={gt("Sign in")}
+          label={"Sign in"}
           icon="globe"
           tone="primary"
           loading={busy}

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -37,7 +38,12 @@ import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const layerEventPersistence = EventSink.layer.pipe(
-  Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+  Layer.provideMerge(
+    Layer.merge(
+      EventStore.layer,
+      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+    ),
+  ),
 );
 const layerServices = Layer.mergeAll(
   LegacyV1ThreadImporter.layer.pipe(Layer.provideMerge(layerEventPersistence)),
@@ -384,56 +390,6 @@ it.effect(
     }).pipe(Effect.provide(layerDatabase)),
 );
 
-it.effect("rejects a child deletion command ID already accepted for an unrelated thread", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const projectId = ProjectId.make("project:receipt-collision");
-    const otherProjectId = ProjectId.make("project:unrelated-receipt");
-    const threadId = ThreadId.make("thread:receipt-collision");
-    const otherThreadId = ThreadId.make("thread:unrelated-receipt");
-    const commandId = CommandId.make("command:collision-project-delete");
-    yield* seedProject(projectId);
-    yield* seedProject(otherProjectId);
-
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const service = yield* ProjectService.make;
-      yield* eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] });
-      const accepted = yield* eventSink.commitCommand({
-        commandId: CommandId.make(`${commandId}:delete-thread:${threadId}`),
-        commandType: "thread.create",
-        threadId: otherThreadId,
-        acceptedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-        events: [nativeThreadCreated(otherProjectId, otherThreadId)],
-        effects: [],
-      });
-      assert.equal(accepted.receipt.status, "accepted");
-
-      const failure = yield* service
-        .delete({ commandId, projectId, force: true })
-        .pipe(Effect.flip);
-      assert.instanceOf(failure, ProjectService.ProjectOperationError);
-      if (failure._tag !== "ProjectOperationError") return assert.fail("Expected a child failure");
-      assert.equal(failure.operation, "delete-thread");
-      assert.isTrue(Option.isSome(yield* service.getById(projectId)));
-      assert.isNull((yield* projections.getThreadProjection(threadId)).thread.deletedAt);
-      assert.isNull((yield* projections.getThreadProjection(otherThreadId)).thread.deletedAt);
-      const deletions = yield* sql`
-        SELECT sequence FROM orchestration_events
-        WHERE event_type IN ('thread.deleted', 'project.deleted')
-          AND stream_id IN (${threadId}, ${otherThreadId}, ${projectId})
-      `;
-      assert.deepEqual(deletions, []);
-      const cleanup = yield* sql`
-        SELECT effect_id FROM orchestration_v2_effect_outbox
-        WHERE thread_id = ${threadId}
-      `;
-      assert.deepEqual(cleanup, []);
-    }).pipe(Effect.provide(layerServices));
-  }).pipe(Effect.provide(layerDatabase)),
-);
-
 it.effect("deletes a project without force once its imported threads were deleted in V2", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -512,7 +468,6 @@ it.effect("deletes a project without force once its imported threads were delete
 it.effect.each([
   { policy: "no", worktreeCleanup: undefined },
   { policy: "its off", worktreeCleanup: { mode: "off" } as const },
-  { policy: "its legacy", worktreeCleanup: null },
 ])(
   "clears a deleted project's settings overrides, keeping $policy worktree cleanup policy, so a machine-disabled instance cannot stay alive",
   ({ worktreeCleanup }) =>

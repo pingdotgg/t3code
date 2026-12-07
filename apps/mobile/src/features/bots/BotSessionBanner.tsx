@@ -6,7 +6,6 @@ import {
 import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
@@ -25,7 +24,6 @@ export function BotSessionBanner(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
 }) {
-  const gt = useGT();
   const navigation = useNavigation();
   const iconColor = useResolveClassNames("text-icon-subtle").color ?? "gray";
   const context = useBotThread(props.environmentId, props.threadId);
@@ -34,11 +32,11 @@ export function BotSessionBanner(props: {
   const previous = index > 0 ? context.mainSessions[index - 1] : undefined;
   if (previous === undefined || previous.threadId === context.session.threadId) return null;
   return (
-    <ThreadContextDivider label={gt("New session")} icon="plus.bubble" iconColor={iconColor}>
+    <ThreadContextDivider label={"New session"} icon="plus.bubble" iconColor={iconColor}>
       <Text className="text-xs text-foreground-muted">·</Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Open previous session")}
+        accessibilityLabel={"Open previous session"}
         onPress={() =>
           navigation.dispatch(
             StackActions.push("Thread", {
@@ -50,7 +48,7 @@ export function BotSessionBanner(props: {
         className="justify-center px-3 active:opacity-70"
         style={{ minHeight: 44 }}
       >
-        <Text className="font-t3-medium text-xs text-foreground">{gt("Previous session")}</Text>
+        <Text className="font-t3-medium text-xs text-foreground">{"Previous session"}</Text>
       </Pressable>
     </ThreadContextDivider>
   );
@@ -64,7 +62,6 @@ export function BotThreadDecisionCards(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
 }) {
-  const gt = useGT();
   const context = useBotThread(props.environmentId, props.threadId);
   const nowMs = useNowMinuteMs();
   const queue = useBotDecisionQueue(props.environmentId, context?.bot.id ?? null);
@@ -75,7 +72,7 @@ export function BotThreadDecisionCards(props: {
     <View className="mb-3 gap-3">
       {pending.length === 0 ? null : (
         <View className="flex-row items-center justify-between px-1">
-          <Text className="font-t3-bold text-sm text-foreground">{gt("Waiting on you")}</Text>
+          <Text className="font-t3-bold text-sm text-foreground">{"Waiting on you"}</Text>
           <Text className="text-xs text-foreground-muted">{pending.length}</Text>
         </View>
       )}
@@ -113,7 +110,6 @@ export function BotFeedPlaceholder(props: {
     readonly horizontal: number;
   };
 }) {
-  const gt = useGT();
   const context = useBotThread(props.environmentId, props.threadId);
   if (context === null) return null;
   const { insets } = props;
@@ -143,18 +139,15 @@ export function BotFeedPlaceholder(props: {
         </View>
         {hasPreviousSession ? (
           <Text className="text-center text-xs leading-normal text-foreground-muted">
-            {gt(
-              "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
-              { name: context.bot.name },
-            )}
+            {`${context.bot.name} starts fresh from here. Memory and searchable history from earlier sessions stay available.`}
           </Text>
         ) : (
           <>
             <Text className="text-center font-t3-bold text-lg text-foreground">
-              {gt("Chat with {name}", { name: context.bot.name })}
+              {`Chat with ${context.bot.name}`}
             </Text>
             <Text className="text-center text-sm leading-normal text-foreground-secondary">
-              {context.bot.description.trim() || gt("Send a message to get started.")}
+              {context.bot.description.trim() || "Send a message to get started."}
             </Text>
           </>
         )}
@@ -171,7 +164,6 @@ export function BotThreadSignInCards(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
 }) {
-  const gt = useGT();
   const iconColor = useResolveClassNames("text-icon-subtle").color ?? "gray";
   const context = useBotThread(props.environmentId, props.threadId);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -224,17 +216,10 @@ export function BotThreadSignInCards(props: {
       {showPendingFreshDivider ? (
         <View className="items-center gap-1.5 py-1">
           <View className="w-full">
-            <ThreadContextDivider
-              label={gt("New session")}
-              icon="plus.bubble"
-              iconColor={iconColor}
-            />
+            <ThreadContextDivider label={"New session"} icon="plus.bubble" iconColor={iconColor} />
           </View>
           <Text className="px-4 text-center text-xs leading-normal text-foreground-muted">
-            {gt(
-              "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
-              { name: context.bot.name },
-            )}
+            {`${context.bot.name} starts fresh from here. Memory and searchable history from earlier sessions stay available.`}
           </Text>
         </View>
       ) : null}
@@ -253,9 +238,7 @@ export function BotThreadSignInCards(props: {
             onPress={() => setDismissed(new Set([...dismissed, row.connection.id]))}
             className="self-end px-1 active:opacity-70"
           >
-            <Text className="text-xs text-foreground-muted">
-              {gt("Not now", { $context: "dismisses a sign-in prompt" })}
-            </Text>
+            <Text className="text-xs text-foreground-muted">{"Not now"}</Text>
           </Pressable>
         </View>
       ))}

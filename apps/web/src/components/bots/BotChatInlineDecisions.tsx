@@ -9,7 +9,6 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -132,10 +131,9 @@ function DecisionCardList({
   readonly protectedDomains: ReadonlyArray<string> | undefined;
   readonly onResolve: (input: BotDecisionResolveInput) => void;
 }) {
-  const gt = useGT();
   return (
     <section
-      aria-label={gt("Pending approvals for {name}", { name: botName })}
+      aria-label={`Pending approvals for ${botName}`}
       data-slot="bot-inline-decisions"
       className="mt-3 mb-1 flex flex-col gap-2"
     >

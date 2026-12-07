@@ -1,5 +1,4 @@
 import type { BotProfile } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -9,13 +8,8 @@ function UnreadDot() {
   return <View className="size-2.5 rounded-full bg-primary" />;
 }
 
-function useBotAccessibilityLabel(bot: BotProfile) {
-  const gt = useGT();
-  return [
-    bot.name,
-    bot.isPrimary ? gt("Primary bot") : null,
-    bot.unread ? gt("Unread", { $context: "bot has unread messages" }) : null,
-  ]
+function botAccessibilityLabel(bot: BotProfile) {
+  return [bot.name, bot.isPrimary ? "Primary bot" : null, bot.unread ? "Unread" : null]
     .filter(Boolean)
     .join(", ");
 }
@@ -26,7 +20,7 @@ function BotTile(props: {
   readonly busy: boolean;
   readonly onPress: () => void;
 }) {
-  const label = useBotAccessibilityLabel(props.bot);
+  const label = botAccessibilityLabel(props.bot);
   return (
     <Pressable
       accessibilityRole="button"
@@ -81,7 +75,7 @@ export function BotRow(props: {
   readonly separated: boolean;
   readonly onPress: () => void;
 }) {
-  const label = useBotAccessibilityLabel(props.bot);
+  const label = botAccessibilityLabel(props.bot);
   const subtitle = props.bot.description.trim();
   return (
     <Pressable

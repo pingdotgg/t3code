@@ -1,7 +1,6 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { BotSession } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -59,7 +58,6 @@ export function BotInspectorPane(props: {
   readonly startingSession: boolean;
   readonly onNewSession: () => void;
 }) {
-  const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
@@ -88,10 +86,7 @@ export function BotInspectorPane(props: {
   const closeToChat = closeSheet === null ? undefined : () => closeSheet();
   return (
     <SheetPane surface="screen">
-      <AppBar
-        title={context.bot.name}
-        subtitle={view === "cockpit" ? gt("Cockpit") : gt("Bot details")}
-      />
+      <AppBar title={context.bot.name} subtitle={view === "cockpit" ? "Cockpit" : "Bot details"} />
       <ScreenContent insetHorizontal>
         <View className="flex-1">
           {/* iOS lays content under the glass bar, so the toggle pads itself clear of it. */}
@@ -100,13 +95,10 @@ export function BotInspectorPane(props: {
               role="tab"
               size="compact"
               options={[
-                { value: "details", label: gt("Details") },
+                { value: "details", label: "Details" },
                 {
                   value: "cockpit",
-                  label:
-                    pending.length === 0
-                      ? gt("Cockpit")
-                      : gt("Cockpit · {count}", { count: pending.length }),
+                  label: pending.length === 0 ? "Cockpit" : `Cockpit · ${pending.length}`,
                 },
               ]}
               selected={view}
@@ -133,11 +125,11 @@ export function BotInspectorPane(props: {
               contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
             >
               <BotIdentitySection environmentId={context.environmentId} bot={context.bot} />
-              <PaneSection title={gt("Autonomy")}>
+              <PaneSection title={"Autonomy"}>
                 {policy === null ? (
                   autonomy.error === null ? (
                     <Text className="px-1 text-sm text-foreground-muted">
-                      {gt("Loading autonomy…")}
+                      {"Loading autonomy…"}
                     </Text>
                   ) : null
                 ) : (
@@ -171,10 +163,10 @@ export function BotInspectorPane(props: {
                 )}
               </PaneSection>
               <PaneSection
-                title={gt("Memory")}
+                title={"Memory"}
                 footer={
                   <Button
-                    label={gt("Manage all memory")}
+                    label={"Manage all memory"}
                     tone="text"
                     size="compact"
                     onPress={() => afterSheet(() => openSettings(navigation, "SettingsMemory"))}
@@ -184,10 +176,10 @@ export function BotInspectorPane(props: {
                 <BotMemoryPanel environmentId={context.environmentId} botId={context.bot.id} />
               </PaneSection>
               <PaneSection
-                title={gt("Services")}
+                title={"Services"}
                 footer={
                   <Button
-                    label={gt("Manage bot services")}
+                    label={"Manage bot services"}
                     tone="text"
                     size="compact"
                     onPress={() =>
@@ -203,7 +195,7 @@ export function BotInspectorPane(props: {
                   threadId={context.session.threadId}
                 />
               </PaneSection>
-              <PaneSection title={gt("Sessions")}>
+              <PaneSection title={"Sessions"}>
                 <BotSessionsSection
                   context={context}
                   startingSession={props.startingSession}
@@ -211,7 +203,7 @@ export function BotInspectorPane(props: {
                   onNewSession={() => afterSheet(props.onNewSession)}
                 />
               </PaneSection>
-              <PaneSection title={gt("Permissions")}>
+              <PaneSection title={"Permissions"}>
                 <BotAppAccessSection environmentId={context.environmentId} bot={context.bot} />
               </PaneSection>
               <BotDeleteButton

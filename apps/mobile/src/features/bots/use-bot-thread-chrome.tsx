@@ -1,6 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { useState } from "react";
 
 import type { AppBarMenu } from "../../components/ui/AppBar.types";
@@ -23,7 +22,6 @@ export function useBotThreadChrome(input: {
   readonly threadId: string | null;
   readonly onOpenInspector: () => void;
 }) {
-  const gt = useGT();
   const context = useBotThread(input.environmentId, input.threadId);
   const conversation = useOpenBotConversation();
   const navigation = useNavigation();
@@ -48,7 +46,7 @@ export function useBotThreadChrome(input: {
       currentThreadId: context.session.threadId,
     });
     setStartingSession(false);
-    if (failure !== null) alert(gt("Couldn't start a new session"), failure);
+    if (failure !== null) alert("Couldn't start a new session", failure);
   };
   const headerMenu: AppBarMenu = {
     title: context.bot.name,
@@ -57,14 +55,14 @@ export function useBotThreadChrome(input: {
     items: [
       {
         id: "bot-new-session",
-        title: gt("New session"),
+        title: "New session",
         icon: "plus.bubble",
         disabled: startingSession,
         onPress: () => void startNewSession(),
       },
       {
         id: "bot-details",
-        title: gt("Bot details"),
+        title: "Bot details",
         icon: "sidebar.right",
         onPress: input.onOpenInspector,
       },
@@ -76,7 +74,7 @@ export function useBotThreadChrome(input: {
     subtitle:
       context.bot.description.trim() ||
       botModelLabel(context.bot.modelSelection, botModelOptions(providers)) ||
-      gt("Default (Claude Haiku)"),
+      "Default (Claude Haiku)",
     backToBots,
     headerMenu,
     renderInspector: () => (

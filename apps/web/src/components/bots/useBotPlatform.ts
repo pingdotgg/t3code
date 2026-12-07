@@ -15,7 +15,6 @@ import type {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react";
 import { useContext, useEffect } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -152,8 +151,6 @@ export function useMarkBotReadWhenUnread(
 
 /** Opens a bot's current main session, starting one when it has none yet. */
 export function useOpenBotConversation() {
-  const gt = useGT();
-  const m = useMessages();
   const router = useRouter();
   const registry = useContext(RegistryContext);
   const getMainConversation = useAtomQueryRunner(
@@ -198,11 +195,11 @@ export function useOpenBotConversation() {
     const started = await startNewSession({ environmentId, input: { botId } });
     if (started._tag !== "Success") {
       if (!isAtomCommandInterrupted(started)) {
-        const detail = errorDisplayMessage(squashAtomCommandFailure(started), m);
+        const detail = errorDisplayMessage(squashAtomCommandFailure(started));
         toastManager.add({
           type: "error",
-          title: gt("Couldn't start a new session"),
-          description: detail ?? gt("Try again or check this bot's engine in Bot details."),
+          title: "Couldn't start a new session",
+          description: detail ?? "Try again or check this bot's engine in Bot details.",
         });
       }
       return false;
@@ -214,12 +211,10 @@ export function useOpenBotConversation() {
     if (options?.silent !== true) {
       toastManager.add({
         type: "success",
-        title: gt("New session started"),
+        title: "New session started",
         description: options?.botName
-          ? gt("{name} starts fresh here. Memory and past session history stay available.", {
-              name: options.botName,
-            })
-          : gt("Starting fresh here. Memory and past session history stay available."),
+          ? `${options.botName} starts fresh here. Memory and past session history stay available.`
+          : "Starting fresh here. Memory and past session history stay available.",
       });
     }
     return true;

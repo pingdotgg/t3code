@@ -1,6 +1,5 @@
 import { filterBotMemoryFacts } from "@t3tools/client-runtime/state/bot-platform";
 import type { BotMemoryScope, BotMemoryState } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -20,7 +19,6 @@ const STATES = ["active", "paused", "forgotten"] as const;
 const MEMORY_PAGE_LIMIT = 200;
 
 export function BotMemorySettingsPanel() {
-  const gt = useGT();
   const environmentId = useSettingsScope().environment?.environmentId ?? null;
   const [scope, setScope] = useState<(typeof SCOPES)[number]>("all");
   const [state, setState] = useState<BotMemoryState>("active");
@@ -36,7 +34,7 @@ export function BotMemorySettingsPanel() {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
-          <T>Bot memory needs an environment that runs bots.</T>
+          Bot memory needs an environment that runs bots.
         </p>
       </SettingsPageContainer>
     );
@@ -49,26 +47,26 @@ export function BotMemorySettingsPanel() {
     ...(scope === "all" ? {} : { scope: scope as BotMemoryScope }),
   });
   const scopeLabels = {
-    all: gt("All", { $context: "memory scope filter" }),
-    shared: gt("Shared", { $context: "memory scope filter" }),
-    bot: gt("Bot", { $context: "memory scope filter" }),
-    project: gt("Project", { $context: "memory scope filter" }),
+    all: "All",
+    shared: "Shared",
+    bot: "Bot",
+    project: "Project",
   };
   const stateLabels = {
-    active: gt("Active ({count})", { count: view.counts.active }),
-    paused: gt("Paused ({count})", { count: view.counts.paused }),
-    forgotten: gt("Forgotten ({count})", { count: view.counts.forgotten }),
+    active: `Active (${view.counts.active})`,
+    paused: `Paused (${view.counts.paused})`,
+    forgotten: `Forgotten (${view.counts.forgotten})`,
   };
 
   return (
     <SettingsPageContainer>
-      <SettingsSection title={gt("Memory")}>
+      <SettingsSection title={"Memory"}>
         <BotMemoryAddFact environmentId={environmentId} bots={liveBots} />
       </SettingsSection>
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4">
           <ToggleGroup
-            aria-label={gt("Memory scope")}
+            aria-label={"Memory scope"}
             value={[scope]}
             onValueChange={(next) => {
               const value = SCOPES.find((candidate) => candidate === next[0]);
@@ -82,7 +80,7 @@ export function BotMemorySettingsPanel() {
             ))}
           </ToggleGroup>
           <ToggleGroup
-            aria-label={gt("Memory state")}
+            aria-label={"Memory state"}
             value={[state]}
             onValueChange={(next) => {
               const value = STATES.find((candidate) => candidate === next[0]);
@@ -99,16 +97,16 @@ export function BotMemorySettingsPanel() {
             size="sm"
             type="search"
             className="ms-auto max-w-56"
-            aria-label={gt("Search memories")}
-            placeholder={gt("Search memories")}
+            aria-label={"Search memories"}
+            placeholder={"Search memories"}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <SettingsSection title={gt("Memories")} hideTitle>
+        <SettingsSection title={"Memories"} hideTitle>
           {view.facts.length === 0 ? (
             <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-              {facts.isPending ? gt("Loading memories…") : gt("No memories here yet.")}
+              {facts.isPending ? "Loading memories…" : "No memories here yet."}
             </p>
           ) : (
             <ul className="divide-y divide-border">

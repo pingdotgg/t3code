@@ -1,5 +1,4 @@
 import type { BotProfile, BotSession, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -26,7 +25,6 @@ function SessionButton({
   readonly excerpt?: string;
   readonly onOpen: () => void;
 }) {
-  const gt = useGT();
   return (
     <li>
       <button
@@ -37,8 +35,7 @@ function SessionButton({
       >
         <span className="flex w-full items-center gap-2 text-xs text-foreground">
           <span className="min-w-0 flex-1 truncate">
-            {session.title ??
-              (session.endedAt === null ? gt("Current session") : gt("Earlier session"))}
+            {session.title ?? (session.endedAt === null ? "Current session" : "Earlier session")}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {formatRelativeTimeLabel(session.startedAt, nowMs)}
@@ -61,7 +58,6 @@ export function BotInspectorSessions({
   readonly bot: BotProfile;
   readonly threadId: ThreadId;
 }) {
-  const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -102,8 +98,8 @@ export function BotInspectorSessions({
         <Input
           size="sm"
           type="search"
-          aria-label={gt("Search past sessions")}
-          placeholder={gt("Search past sessions")}
+          aria-label={"Search past sessions"}
+          placeholder={"Search past sessions"}
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -114,7 +110,7 @@ export function BotInspectorSessions({
       {query.length > 0 ? (
         hits.data === null || hits.data.hits.length === 0 ? (
           <p className="px-2 text-xs text-muted-foreground">
-            {hits.isPending ? gt("Searching…") : gt("Nothing found in past sessions.")}
+            {hits.isPending ? "Searching…" : "Nothing found in past sessions."}
           </p>
         ) : (
           <ul className="flex flex-col">
@@ -145,7 +141,7 @@ export function BotInspectorSessions({
       )}
       <Button size="xs" variant="outline" disabled={starting} onClick={() => void startNew()}>
         <PlusIcon />
-        <T>Start new session</T>
+        Start new session
       </Button>
     </div>
   );

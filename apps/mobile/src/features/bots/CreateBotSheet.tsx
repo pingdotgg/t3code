@@ -1,5 +1,4 @@
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -34,8 +33,6 @@ export function CreateBotSheet(props: {
   readonly onClose: () => void;
   readonly onCreated: (environmentId: EnvironmentId, bot: BotProfile) => void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const insets = useSafeAreaInsets();
   const create = useAtomCommand(botPlatformEnvironment.botsCreate, {
     label: "create bot",
@@ -75,10 +72,10 @@ export function CreateBotSheet(props: {
     });
     setBusy(false);
     if (result._tag === "Success") props.onCreated(environmentId, result.value.bot);
-    else setError(botCommandError(result, m));
+    else setError(botCommandError(result));
   };
   return (
-    <Sheet title={gt("New bot")} onClose={props.onClose} dismissDisabled={busy}>
+    <Sheet title={"New bot"} onClose={props.onClose} dismissDisabled={busy}>
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
@@ -90,12 +87,12 @@ export function CreateBotSheet(props: {
           <BotAvatar
             avatar={avatar}
             size={88}
-            accessibilityLabel={gt("Preview of {name}", { name: trimmedName || gt("New bot") })}
+            accessibilityLabel={`Preview of ${trimmedName || "New bot"}`}
           />
         </View>
         {props.targets.length > 1 ? (
           <View className="gap-2">
-            <FieldLabel>{gt("Environment")}</FieldLabel>
+            <FieldLabel>{"Environment"}</FieldLabel>
             <View className="flex-row flex-wrap gap-2">
               {props.targets.map((target) => (
                 <Chip
@@ -114,10 +111,10 @@ export function CreateBotSheet(props: {
           </View>
         ) : null}
         <View className="gap-2">
-          <FieldLabel>{gt("Name")}</FieldLabel>
+          <FieldLabel>{"Name"}</FieldLabel>
           <TextInput
-            accessibilityLabel={gt("Bot name")}
-            placeholder={gt("Bot name")}
+            accessibilityLabel={"Bot name"}
+            placeholder={"Bot name"}
             value={name}
             onChangeText={setName}
             editable={!busy}
@@ -125,20 +122,20 @@ export function CreateBotSheet(props: {
           />
         </View>
         <View className="gap-2">
-          <FieldLabel>{gt("Description")}</FieldLabel>
+          <FieldLabel>{"Description"}</FieldLabel>
           <TextInput
-            accessibilityLabel={gt("Description")}
-            placeholder={gt("What this bot helps with")}
+            accessibilityLabel={"Description"}
+            placeholder={"What this bot helps with"}
             value={description}
             onChangeText={setDescription}
             editable={!busy}
           />
         </View>
         <View className="gap-2">
-          <FieldLabel>{gt("Instructions")}</FieldLabel>
+          <FieldLabel>{"Instructions"}</FieldLabel>
           <TextInput
-            accessibilityLabel={gt("Instructions")}
-            placeholder={gt("How this bot should behave")}
+            accessibilityLabel={"Instructions"}
+            placeholder={"How this bot should behave"}
             value={instructions}
             onChangeText={setInstructions}
             editable={!busy}
@@ -148,15 +145,15 @@ export function CreateBotSheet(props: {
           />
         </View>
         <View className="gap-2">
-          <FieldLabel>{gt("Face", { $context: "bot avatar shape picker" })}</FieldLabel>
+          <FieldLabel>{"Face"}</FieldLabel>
           <BotFacePicker avatar={avatar} onChange={setAvatar} />
         </View>
         <View className="gap-2">
-          <FieldLabel>{gt("Color")}</FieldLabel>
+          <FieldLabel>{"Color"}</FieldLabel>
           <BotColorPicker avatar={avatar} onChange={setAvatar} />
         </View>
         <View className="gap-2">
-          <FieldLabel>{gt("Engine", { $context: "the agent a bot runs on" })}</FieldLabel>
+          <FieldLabel>{"Engine"}</FieldLabel>
           <SegmentedControl
             options={BOT_ENGINE_OPTIONS.filter(
               (option) =>
@@ -164,7 +161,7 @@ export function CreateBotSheet(props: {
                 modelOptions.some((model) => model.engine === option.value),
             ).map((option) => ({
               value: option.value,
-              label: option.translated ? m(option.label) : option.label,
+              label: option.translated ? option.label : option.label,
             }))}
             selected={engine}
             onSelect={(next) => {
@@ -173,14 +170,12 @@ export function CreateBotSheet(props: {
             }}
           />
           {engine === "default" ? (
-            <Text className="px-1 text-xs text-foreground-muted">
-              {gt("Runs on Claude Haiku.")}
-            </Text>
+            <Text className="px-1 text-xs text-foreground-muted">{"Runs on Claude Haiku."}</Text>
           ) : null}
         </View>
         {engineModels.length > 1 ? (
           <View className="gap-2">
-            <FieldLabel>{gt("Model")}</FieldLabel>
+            <FieldLabel>{"Model"}</FieldLabel>
             <View className="flex-row flex-wrap gap-2">
               {engineModels.map((option) => (
                 <Chip
@@ -201,7 +196,7 @@ export function CreateBotSheet(props: {
         <View className="flex-row gap-3">
           <View className="flex-1">
             <Button
-              label={gt("Cancel")}
+              label={"Cancel"}
               tone="secondary"
               disabled={busy}
               onPress={props.onClose}
@@ -210,7 +205,7 @@ export function CreateBotSheet(props: {
           </View>
           <View className="flex-1">
             <Button
-              label={gt("Create", { $context: "verb, creates a bot" })}
+              label={"Create"}
               tone="primary"
               loading={busy}
               disabled={busy || environmentId === null || trimmedName.length === 0}

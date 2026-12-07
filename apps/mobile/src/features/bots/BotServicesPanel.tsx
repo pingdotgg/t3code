@@ -7,7 +7,6 @@ import type {
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -23,10 +22,10 @@ import { BotSignInCard } from "./BotSignInCard";
 import { botCommandError } from "./use-bot-platform";
 
 const STATE_LABELS = {
-  needs_sign_in: msg("Needs sign-in"),
-  connected: msg("Connected", { $context: "service connection state" }),
-  sign_in_expired: msg("Sign-in expired"),
-  unreachable: msg("Unreachable", { $context: "service connection state" }),
+  needs_sign_in: "Needs sign-in",
+  connected: "Connected",
+  sign_in_expired: "Sign-in expired",
+  unreachable: "Unreachable",
 } as const;
 
 function ConnectionCard(props: {
@@ -39,8 +38,6 @@ function ConnectionCard(props: {
   readonly threadId?: ThreadId;
   readonly removable: boolean;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const setSwitch = useAtomCommand(botPlatformEnvironment.connectionsSetBotSwitch, {
     reportFailure: false,
   });
@@ -62,7 +59,7 @@ function ConnectionCard(props: {
     setError(null);
     const result = await refresh({ environmentId, input: { connectionId: connection.id } });
     setRefreshing(false);
-    setError(botCommandError(result, m));
+    setError(botCommandError(result));
   };
   const toggle = async (botId: BotId, enabled: boolean) => {
     setError(null);
@@ -70,17 +67,17 @@ function ConnectionCard(props: {
       environmentId,
       input: { botId, connectionId: connection.id, enabled },
     });
-    setError(botCommandError(result, m));
+    setError(botCommandError(result));
   };
   const removeService = () =>
     confirm({
-      title: gt("Remove {service}?", { service: connection.name }),
-      message: gt("Every bot loses access to this service and its sign-in is deleted."),
-      confirmText: gt("Remove"),
+      title: `Remove ${connection.name}?`,
+      message: "Every bot loses access to this service and its sign-in is deleted.",
+      confirmText: "Remove",
       destructive: true,
       onConfirm: () => {
         void remove({ environmentId, input: { connectionId: connection.id } }).then((result) =>
-          setError(botCommandError(result, m)),
+          setError(botCommandError(result)),
         );
       },
     });
@@ -90,7 +87,7 @@ function ConnectionCard(props: {
         title={connection.name}
         trailing={
           <Text className="px-2 text-xs text-foreground-muted">
-            {m(STATE_LABELS[connection.state])}
+            {STATE_LABELS[connection.state]}
           </Text>
         }
         footer={connection.lastError ?? undefined}
@@ -109,7 +106,7 @@ function ConnectionCard(props: {
           return (
             <View key={bot.id} className="border-t border-border-subtle">
               <ListToggleRow
-                label={props.bots.length === 1 ? gt("Use with this bot") : bot.name}
+                label={props.bots.length === 1 ? "Use with this bot" : bot.name}
                 value={row?.enabled ?? false}
                 onValueChange={(enabled) => void toggle(bot.id, enabled)}
               />
@@ -128,7 +125,7 @@ function ConnectionCard(props: {
       <View className="flex-row gap-2">
         <View className="flex-1">
           <Button
-            label={gt("Refresh tools")}
+            label={"Refresh tools"}
             tone="secondary"
             size="compact"
             loading={refreshing}
@@ -138,12 +135,7 @@ function ConnectionCard(props: {
         </View>
         {props.removable ? (
           <View className="flex-1">
-            <Button
-              label={gt("Remove service")}
-              tone="danger"
-              size="compact"
-              onPress={removeService}
-            />
+            <Button label={"Remove service"} tone="danger" size="compact" onPress={removeService} />
           </View>
         ) : null}
       </View>
@@ -164,7 +156,6 @@ export function BotServicesPanel(props: {
   readonly bot?: BotProfile;
   readonly threadId?: ThreadId;
 }) {
-  const gt = useGT();
   const list = useEnvironmentQuery(
     botPlatformEnvironment.connectionsList({
       environmentId: props.environmentId,
@@ -177,9 +168,7 @@ export function BotServicesPanel(props: {
   }
   if (connections.length === 0) {
     return (
-      <Text className="px-1 py-2 text-sm text-foreground-muted">
-        {gt("No services added yet.")}
-      </Text>
+      <Text className="px-1 py-2 text-sm text-foreground-muted">{"No services added yet."}</Text>
     );
   }
   return (

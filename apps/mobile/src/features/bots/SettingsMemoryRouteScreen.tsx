@@ -1,5 +1,4 @@
 import type { BotId, BotMemoryScope, EnvironmentId } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View, type TextInputInstance } from "react-native";
 
@@ -15,15 +14,13 @@ const SCOPE_FILTERS: ReadonlyArray<{
   readonly scope: BotMemoryScope | null;
   readonly label: string;
 }> = [
-  { scope: null, label: msg("All", { $context: "memory scope filter, every scope" }) },
-  { scope: "shared", label: msg("Shared", { $context: "memory scope, shared by every bot" }) },
-  { scope: "bot", label: msg("One bot", { $context: "memory scope filter" }) },
-  { scope: "project", label: msg("Project", { $context: "memory scope, one project" }) },
+  { scope: null, label: "All" },
+  { scope: "shared", label: "Shared" },
+  { scope: "bot", label: "One bot" },
+  { scope: "project", label: "Project" },
 ];
 
 function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const m = useMessages();
   const searchRef = useRef<TextInputInstance>(null);
   const roster = useBotRoster(props.environmentId);
   const [scope, setScope] = useState<BotMemoryScope | null>(null);
@@ -33,7 +30,7 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
   if (roster.unavailable) {
     return (
       <Text className="px-1 text-sm text-foreground-muted">
-        {gt("This environment's server doesn't run the bot platform.")}
+        {"This environment's server doesn't run the bot platform."}
       </Text>
     );
   }
@@ -42,9 +39,9 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
       <SearchField
         inputRef={searchRef}
         autoFocus={false}
-        accessibilityLabel={gt("Search memory")}
-        clearAccessibilityLabel={gt("Clear search")}
-        placeholder={gt("Search memory")}
+        accessibilityLabel={"Search memory"}
+        clearAccessibilityLabel={"Clear search"}
+        placeholder={"Search memory"}
         value={search}
         onChangeText={setSearch}
       />
@@ -56,7 +53,7 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
         {SCOPE_FILTERS.map((filter) => (
           <Chip
             key={filter.scope ?? "all"}
-            label={m(filter.label)}
+            label={filter.label}
             selected={scope === filter.scope}
             onPress={() => setScope(filter.scope)}
           />
@@ -68,7 +65,7 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
           showsHorizontalScrollIndicator={false}
           contentContainerClassName="gap-2"
         >
-          <Chip label={gt("Every bot")} selected={botId === null} onPress={() => setBotId(null)} />
+          <Chip label={"Every bot"} selected={botId === null} onPress={() => setBotId(null)} />
           {bots.map((bot) => (
             <Chip
               key={bot.id}
@@ -89,7 +86,7 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
       )}
       {botId === null ? (
         <Text className="px-1 text-sm text-foreground-muted">
-          {gt("Choose a bot to set up its after-chat review.")}
+          {"Choose a bot to set up its after-chat review."}
         </Text>
       ) : (
         <BotReviewSettingsSection environmentId={props.environmentId} botId={botId} />
@@ -100,9 +97,8 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
 
 /** Settings → Memory: everything the bots remember, and when they review chats. */
 export function SettingsMemoryRouteScreen() {
-  const gt = useGT();
   return (
-    <BotSettingsScaffold title={gt("Memory", { $context: "settings page, what bots remember" })}>
+    <BotSettingsScaffold title={"Memory"}>
       {(environmentId) => <MemoryManager key={environmentId} environmentId={environmentId} />}
     </BotSettingsScaffold>
   );

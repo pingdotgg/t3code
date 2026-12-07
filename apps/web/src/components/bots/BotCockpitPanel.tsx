@@ -9,7 +9,6 @@ import type {
   BotStateEntry,
   BotStateUpdatedBy,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, LayoutDashboardIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -41,9 +40,9 @@ import {
 type CockpitViewMode = "cockpit" | "state";
 
 const UPDATED_BY_LABELS: Readonly<Record<BotStateUpdatedBy, string>> = {
-  bot: msg("Bot"),
-  user: msg("User"),
-  system: msg("System"),
+  bot: "Bot",
+  user: "User",
+  system: "System",
 };
 
 const BUILD_COCKPIT_PROMPT =
@@ -80,38 +79,27 @@ function BotCockpitStateTable({
   readonly entries: ReadonlyArray<BotStateEntry>;
   readonly assets?: ReadonlyArray<BotCockpitAssetSummary>;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-
   return (
     <div className="flex flex-col gap-4 p-3" data-slot="bot-cockpit-state">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-foreground">
-            <T>Live state</T>
-          </h3>
+          <h3 className="text-xs font-semibold text-foreground">Live state</h3>
           <span className="text-xs text-muted-foreground tabular-nums">
-            {gt("{count, plural, =1 {1 key} other {{count} keys}}", { count: entries.length })}
+            {`${entries.length === 1 ? "1 key" : `${entries.length} keys`}`}
           </span>
         </div>
         {entries.length === 0 ? (
           <p className="rounded-lg border border-border px-3 py-4 text-center text-xs text-muted-foreground">
-            <T>No state entries written yet.</T>
+            No state entries written yet.
           </p>
         ) : (
           <div className="overflow-hidden rounded-lg border border-border">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>
-                    <T>Key</T>
-                  </TableHead>
-                  <TableHead>
-                    <T>Value</T>
-                  </TableHead>
-                  <TableHead>
-                    <T>Source</T>
-                  </TableHead>
+                  <TableHead>Key</TableHead>
+                  <TableHead>Value</TableHead>
+                  <TableHead>Source</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -129,7 +117,7 @@ function BotCockpitStateTable({
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <Badge variant="outline" size="sm">
-                          {m(UPDATED_BY_LABELS[entry.updatedBy])}
+                          {UPDATED_BY_LABELS[entry.updatedBy]}
                         </Badge>
                       </TableCell>
                     </TableRow>
@@ -144,9 +132,7 @@ function BotCockpitStateTable({
       {assets.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-foreground">
-              <T>Workspace app files</T>
-            </h3>
+            <h3 className="text-xs font-semibold text-foreground">Workspace app files</h3>
             <span className="text-xs text-muted-foreground tabular-nums">{assets.length}</span>
           </div>
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
@@ -193,7 +179,6 @@ export function BotCockpitPanel({
   busyDecisionId = null,
   protectedDomains,
 }: BotCockpitPanelProps) {
-  const gt = useGT();
   const nowMinute = useNowMinute();
   const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -281,7 +266,7 @@ export function BotCockpitPanel({
           {hasApp ? (
             <>
               <Badge variant="success" size="sm">
-                <T>Live</T>
+                Live
               </Badge>
               {shortHash ? (
                 <Badge variant="outline" size="sm">
@@ -291,7 +276,7 @@ export function BotCockpitPanel({
             </>
           ) : (
             <Badge variant="secondary" size="sm">
-              <T>No cockpit</T>
+              No cockpit
             </Badge>
           )}
         </div>
@@ -299,26 +284,22 @@ export function BotCockpitPanel({
         <div className="flex shrink-0 items-center gap-1.5">
           {hasApp ? (
             <ToggleGroup
-              aria-label={gt("Cockpit view")}
+              aria-label={"Cockpit view"}
               value={[activeView]}
               onValueChange={(next) => {
                 const selected = next[0];
                 if (selected === "cockpit" || selected === "state") setView(selected);
               }}
             >
-              <Toggle value="cockpit">
-                <T>Cockpit</T>
-              </Toggle>
-              <Toggle value="state">
-                <T>State</T>
-              </Toggle>
+              <Toggle value="cockpit">Cockpit</Toggle>
+              <Toggle value="state">State</Toggle>
             </ToggleGroup>
           ) : null}
           <Button
             size="icon-xs"
             variant="ghost"
             disabled={loading}
-            aria-label={gt("Refresh cockpit")}
+            aria-label={"Refresh cockpit"}
             onClick={onRefresh}
           >
             <RefreshIcon refreshing={loading} />
@@ -338,9 +319,7 @@ export function BotCockpitPanel({
           >
             <span className="flex items-center gap-1.5">
               <span>
-                {gt("{count, plural, =1 {1 decision waiting} other {{count} decisions waiting}}", {
-                  count: pendingDecisions.length,
-                })}
+                {`${pendingDecisions.length === 1 ? "1 decision waiting" : `${pendingDecisions.length} decisions waiting`}`}
               </span>
               <Badge variant="warning" size="sm">
                 {pendingDecisions.length}
@@ -370,16 +349,14 @@ export function BotCockpitPanel({
         {loading && snapshot === null ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
             <Spinner size="md" tone="muted" />
-            <span>
-              <T>Loading cockpit…</T>
-            </span>
+            <span>Loading cockpit…</span>
           </div>
         ) : hasApp && snapshot !== null && hardenedSrcDoc !== null ? (
           activeView === "cockpit" ? (
             <iframe
               ref={iframeRef}
               key={`${snapshot.botId}:${snapshot.versionHash ?? "inline"}`}
-              title={gt("{name} cockpit", { name: bot.name })}
+              title={`${bot.name} cockpit`}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
               srcDoc={hardenedSrcDoc}
@@ -399,25 +376,19 @@ export function BotCockpitPanel({
                 <EmptyMedia variant="icon">
                   <LayoutDashboardIcon />
                 </EmptyMedia>
-                <EmptyTitle>
-                  <T>
-                    No Living Cockpit for <Var>{bot.name}</Var> yet
-                  </T>
-                </EmptyTitle>
+                <EmptyTitle>No Living Cockpit for {bot.name} yet</EmptyTitle>
                 <EmptyDescription>
-                  <T>
-                    Bots can author an interactive dashboard at{" "}
-                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
-                      app/index.html
-                    </code>{" "}
-                    inside their workspace to surface live state, drafts, and one-tap decisions.
-                  </T>
+                  Bots can author an interactive dashboard at{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+                    app/index.html
+                  </code>{" "}
+                  inside their workspace to surface live state, drafts, and one-tap decisions.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 <Button size="sm" onClick={() => onSendPrompt(BUILD_COCKPIT_PROMPT)}>
                   <PlusIcon />
-                  <T>Ask bot to build a Cockpit</T>
+                  Ask bot to build a Cockpit
                 </Button>
               </EmptyContent>
             </Empty>

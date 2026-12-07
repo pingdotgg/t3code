@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -72,7 +71,6 @@ function AddServiceForm({
   readonly environmentId: EnvironmentId;
   readonly bots: ReadonlyArray<BotProfile>;
 }) {
-  const gt = useGT();
   const [name, setName] = useState("");
   const [serverUrl, setServerUrl] = useState("");
   const [bearerToken, setBearerToken] = useState("");
@@ -120,28 +118,28 @@ function AddServiceForm({
     >
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input
-          aria-label={gt("Service name")}
-          placeholder={gt("For example, Linear")}
+          aria-label={"Service name"}
+          placeholder={"For example, Linear"}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
         <Input
-          aria-label={gt("MCP server URL")}
+          aria-label={"MCP server URL"}
           placeholder="https://mcp.example.com/mcp"
           value={serverUrl}
           onChange={(event) => setServerUrl(event.target.value)}
           aria-invalid={serverUrl.trim().length > 0 && url === null ? true : undefined}
         />
         <Button type="submit" disabled={!canAdd}>
-          <T>Add service</T>
+          Add service
         </Button>
       </div>
       <div className="flex items-center gap-2">
         <Input
           type="password"
           autoComplete="off"
-          aria-label={gt("Bearer token (optional)")}
-          placeholder={gt("Bearer token (optional, leave empty for OAuth or Tailnet)")}
+          aria-label={"Bearer token (optional)"}
+          placeholder={"Bearer token (optional, leave empty for OAuth or Tailnet)"}
           value={bearerToken}
           onChange={(event) => setBearerToken(event.target.value)}
         />
@@ -151,14 +149,14 @@ function AddServiceForm({
           variant="ghost"
           onClick={() => setShowAdvanced((open) => !open)}
         >
-          {showAdvanced ? gt("Hide headers") : gt("Custom headers")}
+          {showAdvanced ? "Hide headers" : "Custom headers"}
         </Button>
       </div>
       {showAdvanced ? (
         <Textarea
           rows={3}
-          aria-label={gt("Custom headers")}
-          placeholder={gt("One header per line, e.g. X-API-Key: secret")}
+          aria-label={"Custom headers"}
+          placeholder={"One header per line, e.g. X-API-Key: secret"}
           value={headersText}
           onChange={(event) => setHeadersText(event.target.value)}
           aria-invalid={parsedHeaders === null ? true : undefined}
@@ -178,14 +176,13 @@ function BotsUnavailable() {
   return (
     <SettingsPageContainer>
       <p className="text-sm text-muted-foreground">
-        <T>Bot services need an environment that runs bots.</T>
+        Bot services need an environment that runs bots.
       </p>
     </SettingsPageContainer>
   );
 }
 
 function BotServicesForEnvironment({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
   const bots = useBotList(environmentId);
   const connections = useEnvironmentQuery(
     bots.supported ? botPlatformEnvironment.connectionsList({ environmentId, input: {} }) : null,
@@ -199,20 +196,18 @@ function BotServicesForEnvironment({ environmentId }: { readonly environmentId: 
   return (
     <SettingsPageContainer>
       <p className="px-3 text-sm text-muted-foreground sm:px-4">
-        <T>
-          Services are shared MCP servers. Sign in once, then choose which bots may use each one.
-          Bots reach them through T3 Code, never directly, and sign-in tokens stay on this server.
-        </T>
+        Services are shared MCP servers. Sign in once, then choose which bots may use each one. Bots
+        reach them through T3 Code, never directly, and sign-in tokens stay on this server.
       </p>
       {canAdd ? (
-        <SettingsSection title={gt("Add a service")}>
+        <SettingsSection title={"Add a service"}>
           <AddServiceForm environmentId={environmentId} bots={liveBots} />
         </SettingsSection>
       ) : null}
-      <SettingsSection title={gt("Services")}>
+      <SettingsSection title={"Services"}>
         {list === null || list.connections.length === 0 ? (
           <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {connections.isPending ? gt("Loading services…") : gt("No services yet.")}
+            {connections.isPending ? "Loading services…" : "No services yet."}
           </p>
         ) : (
           <ul className="divide-y divide-border">

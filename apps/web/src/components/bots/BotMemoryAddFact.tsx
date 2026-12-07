@@ -5,7 +5,6 @@ import {
   type BotProfile,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -27,7 +26,6 @@ export function BotMemoryAddFact({
   /** Preselects this bot; without it a new memory is shared with every bot. */
   readonly defaultBotId?: BotId;
 }) {
-  const gt = useGT();
   const [text, setText] = useState("");
   const [owner, setOwner] = useState<string>(defaultBotId ?? SHARED);
   const [tier, setTier] = useState<BotMemoryTier>("essential");
@@ -63,21 +61,21 @@ export function BotMemoryAddFact({
       }}
     >
       <Input
-        aria-label={gt("New memory")}
-        placeholder={gt("Something every chat should know, like “I prefer short answers”")}
+        aria-label={"New memory"}
+        placeholder={"Something every chat should know, like “I prefer short answers”"}
         maxLength={BOT_MEMORY_FACT_MAX_CHARS}
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
       <div className="flex flex-wrap items-center gap-2">
         <Select value={owner} onValueChange={(value) => value !== null && setOwner(value)}>
-          <SelectTrigger size="sm" aria-label={gt("Who remembers it")}>
+          <SelectTrigger size="sm" aria-label={"Who remembers it"}>
             <SelectValue>
-              {() => (ownerBot === undefined ? gt("Shared with all bots") : ownerBot.name)}
+              {() => (ownerBot === undefined ? "Shared with all bots" : ownerBot.name)}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
-            <SelectItem value={SHARED}>{gt("Shared with all bots")}</SelectItem>
+            <SelectItem value={SHARED}>{"Shared with all bots"}</SelectItem>
             {bots.map((bot) => (
               <SelectItem key={bot.id} value={bot.id}>
                 {bot.name}
@@ -86,22 +84,18 @@ export function BotMemoryAddFact({
           </SelectPopup>
         </Select>
         <ToggleGroup
-          aria-label={gt("When it is used")}
+          aria-label={"When it is used"}
           value={[tier]}
           onValueChange={(next) => {
             const value = next[0];
             if (value === "essential" || value === "searchable") setTier(value);
           }}
         >
-          <Toggle value="essential">
-            <T>Always</T>
-          </Toggle>
-          <Toggle value="searchable">
-            <T>When relevant</T>
-          </Toggle>
+          <Toggle value="essential">Always</Toggle>
+          <Toggle value="searchable">When relevant</Toggle>
         </ToggleGroup>
         <Button size="sm" type="submit" className="ms-auto" disabled={busy || trimmed.length === 0}>
-          <T>Add memory</T>
+          Add memory
         </Button>
       </div>
     </form>

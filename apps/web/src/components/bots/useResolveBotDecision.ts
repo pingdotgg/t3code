@@ -13,7 +13,6 @@ import type {
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { newMessageId } from "~/lib/utils";
@@ -35,8 +34,6 @@ export interface ResolveBotDecisionTarget {
 }
 
 export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
-  const gt = useGT();
-  const m = useMessages();
   const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
   const threadShell = useQuietThreadShell(
     target === null ? null : scopeThreadRef(target.environmentId, target.targetThreadId),
@@ -71,10 +68,10 @@ export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
 
     if (result._tag !== "Success") {
       if (!isAtomCommandInterrupted(result)) {
-        const detail = errorDisplayMessage(squashAtomCommandFailure(result), m);
+        const detail = errorDisplayMessage(squashAtomCommandFailure(result));
         toastManager.add({
           type: "error",
-          title: gt("Couldn't update approval"),
+          title: "Couldn't update approval",
           ...(detail !== null ? { description: detail } : {}),
         });
       }
@@ -84,7 +81,7 @@ export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
     if (input.resolution === "tweak") {
       const note = input.note?.trim() ?? "";
       if (note.length > 0) {
-        const title = decision?.title ?? gt("pending action");
+        const title = decision?.title ?? "pending action";
         const prompt = `Tweak requested for "${title}": ${note}`;
         const turnResult = await startThreadTurn({
           environmentId,
@@ -97,10 +94,10 @@ export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
           },
         });
         if (turnResult._tag !== "Success" && !isAtomCommandInterrupted(turnResult)) {
-          const detail = errorDisplayMessage(squashAtomCommandFailure(turnResult), m);
+          const detail = errorDisplayMessage(squashAtomCommandFailure(turnResult));
           toastManager.add({
             type: "error",
-            title: gt("Couldn't send message to {name}", { name: botName }),
+            title: `Couldn't send message to ${botName}`,
             ...(detail !== null ? { description: detail } : {}),
           });
         }
@@ -111,7 +108,7 @@ export function useResolveBotDecision(target: ResolveBotDecisionTarget | null) {
     if (input.resolution === "approve" || input.resolution === "approve_auto") {
       toastManager.add({
         type: "success",
-        title: input.resolution === "approve_auto" ? gt("Approved & auto-allowed") : gt("Approved"),
+        title: input.resolution === "approve_auto" ? "Approved & auto-allowed" : "Approved",
         ...(decision !== undefined ? { description: decision.title } : {}),
       });
     }

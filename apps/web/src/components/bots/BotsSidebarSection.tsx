@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { buildBotRosterView } from "@t3tools/client-runtime/state/bot-platform";
 import type { BotProfile, EnvironmentId } from "@t3tools/contracts";
 import { useParams } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -17,11 +16,10 @@ import { CreateBotDialog } from "./CreateBotDialog";
 import { useBotList, useBotSessions, useOpenBotConversation } from "./useBotPlatform";
 
 function UnreadDot({ className }: { readonly className?: string }) {
-  const gt = useGT();
   return (
     <span
       role="status"
-      aria-label={gt("Unread")}
+      aria-label={"Unread"}
       className={cn("size-1.5 shrink-0 rounded-full bg-primary", className)}
     />
   );
@@ -80,7 +78,6 @@ function BotRow({
 }
 
 export function BotsSidebarSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
   const [expanded, setExpanded] = useState(true);
   const [creating, setCreating] = useState(false);
   const bots = useBotList(environmentId);
@@ -108,19 +105,19 @@ export function BotsSidebarSection({ environmentId }: { readonly environmentId: 
   if (isEmpty && !canCreate) return null;
 
   return (
-    <SidebarGroup role="region" aria-label={gt("Bots")}>
+    <SidebarGroup role="region" aria-label={"Bots"}>
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">
             <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              <T>Bots</T>
+              Bots
             </CollapsibleSectionHeader>
           </div>
           {canCreate ? (
             <Button
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("New bot")}
+              aria-label={"New bot"}
               onClick={() => setCreating(true)}
             >
               <PlusIcon />
@@ -132,7 +129,7 @@ export function BotsSidebarSection({ environmentId }: { readonly environmentId: 
             {isEmpty && canCreate ? (
               <Button size="sm" variant="ghost-muted" onClick={() => setCreating(true)}>
                 <PlusIcon />
-                <T>New bot</T>
+                New bot
               </Button>
             ) : null}
             {roster.pinnedBots.length > 0 ? (

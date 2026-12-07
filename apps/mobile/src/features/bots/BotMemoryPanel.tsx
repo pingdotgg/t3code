@@ -6,7 +6,6 @@ import {
   type BotMemoryState,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -32,8 +31,6 @@ export function BotMemoryPanel(props: {
   readonly scope?: BotMemoryScope;
   readonly search?: string;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const [status, setStatus] = useState<BotMemoryState>("active");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,7 +66,7 @@ export function BotMemoryPanel(props: {
     if (result._tag === "Success") {
       setDraft("");
       setStatus("active");
-    } else setError(botCommandError(result, m));
+    } else setError(botCommandError(result));
   };
   return (
     <View className="gap-3">
@@ -79,15 +76,15 @@ export function BotMemoryPanel(props: {
         options={[
           {
             value: "active",
-            label: gt("Active · {count}", { count: view.counts.active }),
+            label: `Active · ${view.counts.active}`,
           },
           {
             value: "paused",
-            label: gt("Paused · {count}", { count: view.counts.paused }),
+            label: `Paused · ${view.counts.paused}`,
           },
           {
             value: "forgotten",
-            label: gt("Forgotten · {count}", { count: view.counts.forgotten }),
+            label: `Forgotten · ${view.counts.forgotten}`,
           },
         ]}
         selected={status}
@@ -98,10 +95,10 @@ export function BotMemoryPanel(props: {
       ) : view.facts.length === 0 ? (
         <Text className="px-1 py-2 text-sm text-foreground-muted">
           {status === "active"
-            ? gt("Nothing remembered yet.")
+            ? "Nothing remembered yet."
             : status === "paused"
-              ? gt("No paused memories.")
-              : gt("No forgotten memories.")}
+              ? "No paused memories."
+              : "No forgotten memories."}
         </Text>
       ) : (
         <SettingsSection>
@@ -117,11 +114,9 @@ export function BotMemoryPanel(props: {
       )}
       <View className="gap-2">
         <TextInput
-          accessibilityLabel={gt("New memory")}
+          accessibilityLabel={"New memory"}
           placeholder={
-            props.botId === null
-              ? gt("Something every bot should know")
-              : gt("Something to remember")
+            props.botId === null ? "Something every bot should know" : "Something to remember"
           }
           value={draft}
           onChangeText={setDraft}
@@ -131,7 +126,7 @@ export function BotMemoryPanel(props: {
           onSubmitEditing={() => void add()}
         />
         <Button
-          label={gt("Add memory")}
+          label={"Add memory"}
           icon="plus"
           tone="secondary"
           size="compact"

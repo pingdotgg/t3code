@@ -1,5 +1,4 @@
 import type { BotAvatar, BotAvatarColor, BotAvatarShape } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
 
 type Point = readonly [number, number];
 
@@ -185,30 +184,30 @@ export const BOT_AVATAR_SHAPES: ReadonlyArray<{
   readonly shape: BotAvatarShape;
   readonly label: string;
 }> = [
-  { shape: "circle", label: msg("Pebble", { $context: "bot face shape, a rounded pebble" }) },
-  { shape: "squircle", label: msg("Buddy", { $context: "bot face shape, a cushion with ears" }) },
-  { shape: "square", label: msg("Cushion", { $context: "bot face shape, a rounded square" }) },
-  { shape: "hexagon", label: msg("Bean", { $context: "bot face shape, a softened hexagon" }) },
-  { shape: "diamond", label: msg("Pillow", { $context: "bot face shape, a rounded diamond" }) },
-  { shape: "bell", label: msg("Bell", { $context: "bot face shape, a rounded dome" }) },
+  { shape: "circle", label: "Pebble" },
+  { shape: "squircle", label: "Buddy" },
+  { shape: "square", label: "Cushion" },
+  { shape: "hexagon", label: "Bean" },
+  { shape: "diamond", label: "Pillow" },
+  { shape: "bell", label: "Bell" },
 ];
 
 export const BOT_AVATAR_SWATCHES: ReadonlyArray<{
   readonly color: BotAvatarColor;
   readonly label: string;
 }> = [
-  { color: "sky", label: msg("Sky", { $context: "bot avatar color" }) },
-  { color: "indigo", label: msg("Indigo", { $context: "bot avatar color" }) },
-  { color: "violet", label: msg("Violet", { $context: "bot avatar color" }) },
-  { color: "pink", label: msg("Pink", { $context: "bot avatar color" }) },
-  { color: "red", label: msg("Red", { $context: "bot avatar color" }) },
-  { color: "orange", label: msg("Orange", { $context: "bot avatar color" }) },
-  { color: "amber", label: msg("Amber", { $context: "bot avatar color" }) },
-  { color: "lime", label: msg("Lime", { $context: "bot avatar color" }) },
-  { color: "emerald", label: msg("Emerald", { $context: "bot avatar color" }) },
-  { color: "teal", label: msg("Teal", { $context: "bot avatar color" }) },
-  { color: "gray", label: msg("Gray", { $context: "bot avatar color" }) },
-  { color: "black", label: msg("Black", { $context: "bot avatar color" }) },
+  { color: "sky", label: "Sky" },
+  { color: "indigo", label: "Indigo" },
+  { color: "violet", label: "Violet" },
+  { color: "pink", label: "Pink" },
+  { color: "red", label: "Red" },
+  { color: "orange", label: "Orange" },
+  { color: "amber", label: "Amber" },
+  { color: "lime", label: "Lime" },
+  { color: "emerald", label: "Emerald" },
+  { color: "teal", label: "Teal" },
+  { color: "gray", label: "Gray" },
+  { color: "black", label: "Black" },
 ];
 
 export function botAvatarWithCover(avatar: BotAvatar, coverColor: BotAvatarColor): BotAvatar {

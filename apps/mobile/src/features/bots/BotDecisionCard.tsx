@@ -1,7 +1,6 @@
 import { isActionClassProtected } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import type { BotDecision, BotDecisionResolution } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -33,7 +32,6 @@ export function BotDecisionCard(props: {
   readonly busy?: boolean;
   readonly onResolve: (resolution: BotDecisionResolution, note?: string) => void;
 }) {
-  const gt = useGT();
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [tweakOpen, setTweakOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -44,10 +42,10 @@ export function BotDecisionCard(props: {
     !protectedClass && decision.risk !== "high" && decision.actionKind !== "custom";
   const riskLabel =
     decision.risk === "high"
-      ? gt("High risk")
+      ? "High risk"
       : decision.risk === "medium"
-        ? gt("Medium risk")
-        : gt("Low risk");
+        ? "Medium risk"
+        : "Low risk";
   const resolve = (resolution: BotDecisionResolution, resolutionNote?: string) => {
     if (busy) return;
     void Haptics.notificationAsync(
@@ -97,7 +95,7 @@ export function BotDecisionCard(props: {
               type="monochrome"
             />
             <Text className="font-t3-medium text-xs text-foreground-muted">
-              {gt("Evidence ({count})", { count: decision.evidence.length })}
+              {`Evidence (${decision.evidence.length})`}
             </Text>
           </Pressable>
           {evidenceOpen ? (
@@ -117,8 +115,8 @@ export function BotDecisionCard(props: {
       {tweakOpen ? (
         <View className="gap-2">
           <TextInput
-            accessibilityLabel={gt("What should change")}
-            placeholder={gt("Tell the bot what to adjust")}
+            accessibilityLabel={"What should change"}
+            placeholder={"Tell the bot what to adjust"}
             value={note}
             onChangeText={setNote}
             editable={!busy}
@@ -129,7 +127,7 @@ export function BotDecisionCard(props: {
           <View className="flex-row gap-3">
             <View className="flex-1">
               <Button
-                label={gt("Send tweak")}
+                label={"Send tweak"}
                 tone="primary"
                 size="compact"
                 disabled={busy || note.trim().length === 0}
@@ -139,7 +137,7 @@ export function BotDecisionCard(props: {
             </View>
             <View className="flex-1">
               <Button
-                label={gt("Cancel")}
+                label={"Cancel"}
                 tone="secondary"
                 size="compact"
                 disabled={busy}
@@ -156,7 +154,7 @@ export function BotDecisionCard(props: {
         <View className="flex-row flex-wrap gap-2">
           <View className="flex-1">
             <Button
-              label={gt("Approve")}
+              label={"Approve"}
               icon="checkmark.circle"
               tone="primary"
               size="compact"
@@ -168,7 +166,7 @@ export function BotDecisionCard(props: {
           {autoAllowAvailable ? (
             <View className="flex-1">
               <Button
-                label={gt("Auto-allow")}
+                label={"Auto-allow"}
                 tone="secondary"
                 size="compact"
                 disabled={busy}
@@ -179,7 +177,7 @@ export function BotDecisionCard(props: {
           ) : null}
           <View className="flex-1">
             <Button
-              label={gt("Tweak")}
+              label={"Tweak"}
               tone="secondary"
               size="compact"
               disabled={busy}
@@ -189,7 +187,7 @@ export function BotDecisionCard(props: {
           </View>
           <View className="flex-1">
             <Button
-              label={gt("Reject")}
+              label={"Reject"}
               tone="secondary"
               size="compact"
               disabled={busy}
@@ -202,8 +200,8 @@ export function BotDecisionCard(props: {
       {autoAllowAvailable || tweakOpen || (!protectedClass && decision.risk !== "high") ? null : (
         <Text className="text-2xs text-foreground-muted">
           {protectedClass
-            ? gt("Auto-allow stays off for protected classes.")
-            : gt("Auto-allow stays off for high-risk decisions.")}
+            ? "Auto-allow stays off for protected classes."
+            : "Auto-allow stays off for high-risk decisions."}
         </Text>
       )}
     </View>

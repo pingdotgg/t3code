@@ -1,5 +1,4 @@
 import type { BotId, EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
@@ -27,8 +26,6 @@ export function BotReviewSettingsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const [error, setError] = useState<string | null>(null);
   const save = useAtomCommand(botPlatformEnvironment.memorySetReviewSettings, {
     reportFailure: false,
@@ -49,40 +46,36 @@ export function BotReviewSettingsSection(props: {
       environmentId: props.environmentId,
       input: { botId: props.botId, ...patch },
     });
-    setError(botCommandError(result, m));
+    setError(botCommandError(result));
   };
   return (
     <View className="gap-2">
       <SettingsSection
-        title={gt("After-chat review")}
-        footer={gt(
-          "After a chat goes quiet, the bot reviews it and saves what's worth remembering.",
-        )}
+        title={"After-chat review"}
+        footer={"After a chat goes quiet, the bot reviews it and saves what's worth remembering."}
       >
         <ListToggleRow
-          label={gt("Review chats")}
+          label={"Review chats"}
           value={settings?.enabled ?? false}
           disabled={settings === null}
           onValueChange={(enabled) => void write({ enabled })}
         />
         {settings?.enabled ? (
           <>
-            <ReviewNumberRow label={gt("Review every")}>
+            <ReviewNumberRow label={"Review every"}>
               <NumberField
-                label={gt("Review every")}
+                label={"Review every"}
                 min={1}
                 max={50}
                 value={settings.turnThreshold}
                 disabled={false}
-                formatValue={(count) =>
-                  gt("{count, plural, =1 {{count} turn} other {{count} turns}}", { count })
-                }
+                formatValue={(count) => `${count === 1 ? `${count} turn` : `${count} turns`}`}
                 onValueChange={(turnThreshold) => void write({ turnThreshold })}
               />
             </ReviewNumberRow>
-            <ReviewNumberRow label={gt("Wait for quiet turns")}>
+            <ReviewNumberRow label={"Wait for quiet turns"}>
               <NumberField
-                label={gt("Wait for quiet turns")}
+                label={"Wait for quiet turns"}
                 min={0}
                 max={20}
                 value={settings.quietTurns}

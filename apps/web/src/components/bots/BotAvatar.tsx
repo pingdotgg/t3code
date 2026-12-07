@@ -3,7 +3,6 @@ import type {
   BotAvatarColor,
   BotAvatarShape,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -134,12 +133,10 @@ export function BotAvatar({
   readonly primary?: boolean;
   readonly className?: string;
 }) {
-  const gt = useGT();
   const face = FACES[avatar.shape];
   const body = BOT_AVATAR_COLOR_HEX[avatar.coverColor];
   const eye = DARK_COVERS.has(avatar.coverColor) ? IVORY : OBSIDIAN;
-  const label =
-    name === undefined ? undefined : primary ? gt("{name}, primary bot", { name }) : name;
+  const label = name === undefined ? undefined : primary ? `${name}, primary bot` : name;
   return (
     <svg
       viewBox="0 0 64 64"

@@ -12,7 +12,6 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
 import { useEffect } from "react";
 
 import { newMessageId } from "~/lib/utils";
@@ -43,9 +42,6 @@ function ConnectedBotCockpit({
   readonly targetThreadId: ThreadId;
   readonly bot: BotProfile;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-
   useMarkBotReadWhenUnread(environmentId, bot);
 
   const threadShell = useQuietThreadShell(scopeThreadRef(environmentId, targetThreadId));
@@ -124,10 +120,10 @@ function ConnectedBotCockpit({
       payload: { chars: text.length },
     });
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
-      const detail = errorDisplayMessage(squashAtomCommandFailure(result), m);
+      const detail = errorDisplayMessage(squashAtomCommandFailure(result));
       toastManager.add({
         type: "error",
-        title: gt("Couldn't send message to {name}", { name: bot.name }),
+        title: `Couldn't send message to ${bot.name}`,
         ...(detail !== null ? { description: detail } : {}),
       });
     }
@@ -155,20 +151,20 @@ function ConnectedBotCockpit({
     if (result.value.run.status === "started") {
       toastManager.add({
         type: "info",
-        title: gt("Loop run started"),
-        description: gt("{name} is running this trigger in the background.", { name: bot.name }),
+        title: "Loop run started",
+        description: `${bot.name} is running this trigger in the background.`,
       });
     } else if (result.value.run.status === "skipped_cooldown") {
       toastManager.add({
         type: "info",
-        title: gt("Trigger is cooling down"),
-        description: gt("Wait for the cooldown window before running this loop again."),
+        title: "Trigger is cooling down",
+        description: "Wait for the cooldown window before running this loop again.",
       });
     } else if (result.value.run.status === "skipped_budget") {
       toastManager.add({
         type: "warning",
-        title: gt("Daily run cap reached"),
-        description: gt("Raise the max runs per day in Bot details to run more loops today."),
+        title: "Daily run cap reached",
+        description: "Raise the max runs per day in Bot details to run more loops today.",
       });
     }
   };
@@ -196,9 +192,7 @@ export function BotCockpitSurface({ threadRef }: { readonly threadRef: ScopedThr
   const match = useBotSessionForThread(environmentId, threadId);
   if (match === null) {
     return (
-      <p className="p-4 text-sm text-muted-foreground">
-        <T>This thread does not belong to a bot.</T>
-      </p>
+      <p className="p-4 text-sm text-muted-foreground">This thread does not belong to a bot.</p>
     );
   }
   const activeThreadId =

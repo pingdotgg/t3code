@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotMemoryFact, EnvironmentId } from "@t3tools/contracts";
 import { BOT_MEMORY_FACT_MAX_CHARS } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
 import {
   LockIcon,
   PauseIcon,
@@ -29,7 +28,6 @@ export function BotMemoryFactRow({
   /** Whose memory this is, such as a bot's name; omitted where the list is already one bot's. */
   readonly ownerLabel?: string;
 }) {
-  const gt = useGT();
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canEdit = useAtomValue(botPlatformEnvironment.memoryUpdate.permissionAtom(environmentId));
@@ -56,7 +54,7 @@ export function BotMemoryFactRow({
 
   const confirmForget = async () => {
     const confirmed = await (requestConfirmDialog(
-      gt("Forget this memory? Bots stop seeing it right away."),
+      "Forget this memory? Bots stop seeing it right away.",
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (confirmed) await run(() => forget(target));
@@ -74,7 +72,7 @@ export function BotMemoryFactRow({
         >
           <Textarea
             autoFocus
-            aria-label={gt("Memory text")}
+            aria-label={"Memory text"}
             rows={2}
             maxLength={BOT_MEMORY_FACT_MAX_CHARS}
             value={draft}
@@ -82,10 +80,10 @@ export function BotMemoryFactRow({
           />
           <div className="flex justify-end gap-1">
             <Button size="xs" variant="ghost" onClick={() => setDraft(null)}>
-              <T>Cancel</T>
+              Cancel
             </Button>
             <Button size="xs" type="submit" disabled={busy}>
-              <T>Save</T>
+              Save
             </Button>
           </div>
         </form>
@@ -94,18 +92,18 @@ export function BotMemoryFactRow({
       )}
       <div className="flex flex-wrap items-center gap-1">
         <Badge variant="outline" size="sm">
-          {fact.tier === "essential" ? gt("Always remembered") : gt("Looked up when relevant")}
+          {fact.tier === "essential" ? "Always remembered" : "Looked up when relevant"}
         </Badge>
         <Badge variant="secondary" size="sm">
           {fact.scope === "shared"
-            ? gt("Shared with all bots")
+            ? "Shared with all bots"
             : fact.scope === "project"
-              ? gt("Project")
-              : (ownerLabel ?? gt("This bot"))}
+              ? "Project"
+              : (ownerLabel ?? "This bot")}
         </Badge>
         {fact.author === "bot" ? (
           <Badge variant="info" size="sm">
-            <T>Learned by the bot</T>
+            Learned by the bot
           </Badge>
         ) : null}
         {canEdit && draft === null ? (
@@ -114,9 +112,7 @@ export function BotMemoryFactRow({
               size="icon-xs"
               variant="ghost-muted"
               disabled={busy}
-              aria-label={
-                fact.userLocked ? gt("Let bots update this memory") : gt("Lock this memory")
-              }
+              aria-label={fact.userLocked ? "Let bots update this memory" : "Lock this memory"}
               onClick={() =>
                 void run(() =>
                   update({
@@ -133,7 +129,7 @@ export function BotMemoryFactRow({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={busy}
-                aria-label={gt("Edit memory")}
+                aria-label={"Edit memory"}
                 onClick={() => setDraft(fact.text)}
               >
                 <PencilIcon />
@@ -144,7 +140,7 @@ export function BotMemoryFactRow({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={busy}
-                aria-label={gt("Pause memory")}
+                aria-label={"Pause memory"}
                 onClick={() => void run(() => pause(target))}
               >
                 <PauseIcon />
@@ -154,7 +150,7 @@ export function BotMemoryFactRow({
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={busy}
-                aria-label={gt("Restore memory")}
+                aria-label={"Restore memory"}
                 onClick={() => void run(() => restore(target))}
               >
                 <RotateCcwIcon />
@@ -165,7 +161,7 @@ export function BotMemoryFactRow({
                 size="icon-xs"
                 variant="ghost-destructive"
                 disabled={busy}
-                aria-label={gt("Forget memory")}
+                aria-label={"Forget memory"}
                 onClick={() => void confirmForget()}
               >
                 <Trash2Icon />

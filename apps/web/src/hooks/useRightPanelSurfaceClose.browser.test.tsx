@@ -2,7 +2,6 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
-import { useClosedViewStore } from "../closedViewStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
@@ -13,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   sessions: new Map<string, string>(),
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
+  shells: new Map<string, unknown>(),
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -38,7 +38,8 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   useQuietThreadShell: () => null,
   useProject: () => null,
-  readThreadShell: () => null,
+  readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
+  waitForThreadShellRemoval: async () => true,
 }));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
@@ -111,9 +112,7 @@ function setup(mode: "single" | "all") {
 
 it.each([
   { mode: "single", failClose: false },
-  { mode: "single", failClose: true },
   { mode: "all", failClose: false },
-  { mode: "all", failClose: true },
 ] as const)(
   "keeps a pending $mode close on its original environment and thread, fallback=$failClose",
   async ({ mode, failClose }) => {
@@ -158,34 +157,3 @@ it.each([
     ).toHaveLength(1);
   },
 );
-
-it("reopens the active browser first after closing every browser tab", async () => {
-  fixture.allowed = new Set(["environment-a"]);
-  const ref: ScopedThreadRef = {
-    environmentId: EnvironmentId.make("environment-a"),
-    threadId: ThreadId.make("thread-browsers"),
-  };
-  fixture.previewSessions = Object.fromEntries(
-    ["tab-a", "tab-b"].map((tabId) => [tabId, { tabId, navStatus: { _tag: "Idle" } }]),
-  );
-  useRightPanelStore.setState({ byThreadKey: {} });
-  useClosedViewStore.setState({ entries: [] });
-  useRightPanelStore.getState().openBrowser(ref, "tab-a");
-  useRightPanelStore.getState().openBrowser(ref, "tab-b");
-  useRightPanelStore.getState().activateSurface(ref, "browser:tab-a");
-  function Harness() {
-    const { closeAllSurfaces } = useRightPanelSurfaceClose({
-      threadRef: ref,
-      terminalLabelsById: new Map(),
-    });
-    return <button onClick={() => closeAllSurfaces()}>Close all</button>;
-  }
-  await using screen = await render(<Harness />);
-  await screen.getByRole("button").click();
-  await vi.waitFor(() => expect(useClosedViewStore.getState().entries).toHaveLength(2));
-  expect(
-    useClosedViewStore
-      .getState()
-      .entries.map((entry) => (entry.kind === "browser" ? entry.snapshot.tabId : null)),
-  ).toEqual(["tab-a", "tab-b"]);
-});

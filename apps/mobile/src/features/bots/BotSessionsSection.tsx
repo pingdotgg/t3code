@@ -1,5 +1,4 @@
 import type { BotSession } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View, type TextInputInstance } from "react-native";
 
@@ -22,10 +21,8 @@ function SessionRow(props: {
   readonly separated: boolean;
   readonly onOpen: () => void;
 }) {
-  const gt = useGT();
   const title =
-    props.session.title ??
-    (props.session.endedAt === null ? gt("Current session") : gt("Earlier session"));
+    props.session.title ?? (props.session.endedAt === null ? "Current session" : "Earlier session");
   return (
     <Pressable
       accessibilityRole="button"
@@ -63,7 +60,6 @@ export function BotSessionsSection(props: {
   readonly onNewSession: () => void;
   readonly startingSession: boolean;
 }) {
-  const gt = useGT();
   const searchRef = useRef<TextInputInstance>(null);
   const [query, setQuery] = useState("");
   const { context } = props;
@@ -92,7 +88,7 @@ export function BotSessionsSection(props: {
   return (
     <View className="gap-3">
       <Button
-        label={gt("Start new session")}
+        label={"Start new session"}
         icon="plus"
         tone="secondary"
         size="compact"
@@ -103,19 +99,19 @@ export function BotSessionsSection(props: {
       <SearchField
         inputRef={searchRef}
         autoFocus={false}
-        accessibilityLabel={gt("Search this bot's history")}
-        clearAccessibilityLabel={gt("Clear search")}
-        placeholder={gt("Search history")}
+        accessibilityLabel={"Search this bot's history"}
+        clearAccessibilityLabel={"Clear search"}
+        placeholder={"Search history"}
         value={query}
         onChangeText={setQuery}
       />
       {rows.length === 0 ? (
         <Text className="px-1 py-2 text-sm text-foreground-muted">
           {trimmed.length === 0
-            ? gt("No sessions yet.")
+            ? "No sessions yet."
             : search.isPending || searchText !== trimmed
-              ? gt("Searching…")
-              : gt("Nothing matches “{query}”.", { query: trimmed })}
+              ? "Searching…"
+              : `Nothing matches “${trimmed}”.`}
         </Text>
       ) : (
         <SettingsSection>
