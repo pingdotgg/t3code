@@ -72,6 +72,7 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
         serverVersion: null,
       })
       .loaded("repositories", { choices: [], tracksGitRepositories: false })
+      .keepPending("status")
       .expectExact(MintDraftThread)
       .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
 

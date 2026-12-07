@@ -12,7 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
-import { GetPullRequest } from "./pullRequestWrites.ts";
+import { GetPullRequestDetail } from "./pullRequestWrites.ts";
 
 const reference = {
   environmentId: memoryEnvironmentId,
@@ -31,7 +31,7 @@ const appsWebKey = `t3.pullRequests.detail:${JSON.stringify([
 ])}`;
 
 layer(
-  Layer.mergeAll(GetPullRequest.layer, GetCachedPullRequestDetail.layer).pipe(
+  Layer.mergeAll(GetPullRequestDetail.layer, GetCachedPullRequestDetail.layer).pipe(
     Layer.provideMerge(Layer.mergeAll(SourceControlApiFixtures.layerMemory, Query.layer())),
   ),
 )("pull request detail snapshots", (it) => {
@@ -42,15 +42,15 @@ layer(
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
       assert.isNull(yield* GetCachedPullRequestDetail.get({ reference }));
 
-      const read = yield* GetPullRequest.get({ reference });
+      const read = yield* GetPullRequestDetail.get({ reference });
       assert.deepStrictEqual(JSON.parse(values.get("t3.pullRequests.recentDetails") ?? "[]"), [
         appsWebKey,
       ]);
       assert.strictEqual(JSON.parse(values.get(appsWebKey) ?? "null").headSha, "deadbeef142");
 
       const cached = yield* GetCachedPullRequestDetail.get({ reference });
-      assert.strictEqual(cached?.number, read.detail.number);
-      assert.strictEqual(cached?.headSha, read.detail.headSha);
+      assert.strictEqual(cached?.number, read.number);
+      assert.strictEqual(cached?.headSha, read.headSha);
       // The panel paints the snapshot while the host's read is still on its way, as apps/web.
       const scene = yield* HtmlScene.make(PullRequestDetailPanel, { reference, theme: "dark" });
       scene
@@ -60,11 +60,12 @@ layer(
         .keepPending("linked")
         .keepPending("guides")
         .keepPending("config")
+        .keepPending("activity")
         .loaded("cached", cached);
       scene.resolve(ReadPullRequestReviewDraft, { comments: [], body: null, summary: null });
       assert.isAbove(
         HtmlLocator.queryAllByRole(scene.current.root, "heading", {
-          name: read.detail.title,
+          name: read.title,
           hidden: true,
         }).length,
         0,

@@ -545,6 +545,10 @@ it.effect("an unsent pull request comment survives leaving the pull request", ()
 );
 
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
+
+/** A shell whose quiet changes are its changes. */
+const shellsOf = (changes: EnvironmentShells.EnvironmentShells["Service"]["changes"]) =>
+  EnvironmentShells.EnvironmentShells.of({ changes, quietChanges: changes });
 // A machine that is not connected now, whose shell and server config are kept from an earlier
 // session.
 const offlineBox = EnvironmentId.make("build-box");
@@ -584,39 +588,38 @@ const boxLayer = (phase: "offline" | "connecting") =>
         }),
         Layer.succeed(
           EnvironmentShells.EnvironmentShells,
-          EnvironmentShells.EnvironmentShells.of({
-            changes: (environmentId) =>
-              Stream.make({
-                ...EMPTY_SHELL_STATE,
-                snapshot: Option.some(
-                  decodeShellSnapshot({
-                    schemaVersion: 1,
-                    snapshotSequence: 1,
-                    threads: [],
-                    archivedThreads: [],
-                    projects: [environmentId === offlineBox ? "infra" : "t3code"].map((id) => ({
-                      id,
-                      title: id,
-                      workspaceRoot: `/workspace/${id}`,
-                      repositoryIdentity: {
-                        canonicalKey: `github.com/pingdotgg/${id}`,
-                        locator: {
-                          source: "git-remote",
-                          remoteName: "origin",
-                          remoteUrl: `https://github.com/pingdotgg/${id}.git`,
-                        },
-                        displayName: id,
-                        provider: "github",
+          shellsOf((environmentId) =>
+            Stream.make({
+              ...EMPTY_SHELL_STATE,
+              snapshot: Option.some(
+                decodeShellSnapshot({
+                  schemaVersion: 1,
+                  snapshotSequence: 1,
+                  threads: [],
+                  archivedThreads: [],
+                  projects: [environmentId === offlineBox ? "infra" : "t3code"].map((id) => ({
+                    id,
+                    title: id,
+                    workspaceRoot: `/workspace/${id}`,
+                    repositoryIdentity: {
+                      canonicalKey: `github.com/pingdotgg/${id}`,
+                      locator: {
+                        source: "git-remote",
+                        remoteName: "origin",
+                        remoteUrl: `https://github.com/pingdotgg/${id}.git`,
                       },
-                      defaultModelSelection: null,
-                      scripts: [],
-                      createdAt: "2026-12-01T00:00:00.000Z",
-                      updatedAt: "2026-12-01T00:00:00.000Z",
-                    })),
-                  }),
-                ),
-              }),
-          }),
+                      displayName: id,
+                      provider: "github",
+                    },
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-12-01T00:00:00.000Z",
+                    updatedAt: "2026-12-01T00:00:00.000Z",
+                  })),
+                }),
+              ),
+            }),
+          ),
         ),
       ),
     ),

@@ -73,6 +73,10 @@ const shellWith = (projects: ReadonlyArray<{ readonly id: string; readonly key: 
   });
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
 
+/** A shell whose quiet changes are its changes. */
+const shellsOf = (changes: EnvironmentShells.EnvironmentShells["Service"]["changes"]) =>
+  EnvironmentShells.EnvironmentShells.of({ changes, quietChanges: changes });
+
 const twoMachines = (
   boxProjects: ReadonlyArray<{ readonly id: string; readonly key: string }>,
   box: { readonly phase: "connected" | "offline" | "connecting" } = { phase: "connected" },
@@ -120,19 +124,18 @@ const twoMachines = (
     Layer.provideMerge(
       Layer.succeed(
         EnvironmentShells.EnvironmentShells,
-        EnvironmentShells.EnvironmentShells.of({
-          changes: (environmentId) =>
-            Stream.make({
-              ...EMPTY_SHELL_STATE,
-              snapshot: Option.some(
-                shellWith(
-                  environmentId === "build-box"
-                    ? boxProjects
-                    : [{ id: "t3code", key: "github.com/pingdotgg/t3code" }],
-                ),
+        shellsOf((environmentId) =>
+          Stream.make({
+            ...EMPTY_SHELL_STATE,
+            snapshot: Option.some(
+              shellWith(
+                environmentId === "build-box"
+                  ? boxProjects
+                  : [{ id: "t3code", key: "github.com/pingdotgg/t3code" }],
               ),
-            }),
-        }),
+            ),
+          }),
+        ),
       ),
     ),
   );

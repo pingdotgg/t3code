@@ -60,7 +60,8 @@ const story = (loadBalancingEnabled: boolean) =>
       .loaded("clientSettings", { ...DEFAULT_CLIENT_SETTINGS, loadBalancingEnabled })
       .loaded("config", ServerConfigFixtures.serverConfig({}))
       .keepPending("catalog")
-      .keepPending("repositories");
+      .keepPending("repositories")
+      .keepPending("status");
     return s;
   });
 

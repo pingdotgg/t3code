@@ -266,6 +266,7 @@ describe("NewThreadView", () => {
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
           .send(NewThreadMessage.SelectedComposerInteractionMode({ interactionMode: "plan" }))
           .send(submitted)
           .expectExact(LaunchThreads);
@@ -491,6 +492,7 @@ describe("NewThreadView", () => {
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
           .send(submitted)
           .expectExact(LaunchThreads);
         assert.deepStrictEqual(launched(s), ["codex/gpt-5 in second"]);

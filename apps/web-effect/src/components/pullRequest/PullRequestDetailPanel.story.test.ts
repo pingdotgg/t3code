@@ -2,12 +2,9 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 
-import {
-  askOf,
-  PullRequestDetailPanel,
-  ReadPullRequestCommentDraft,
-} from "./PullRequestDetailPanel.ts";
+import { askOf, PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { explainPullRequestHandoff } from "./pullRequestHandoff.ts";
+import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
 import {
   PullRequestDetailPanelEvents,
   PullRequestDetailPanelMessage,
@@ -25,12 +22,13 @@ it("a panel opened on Guide reads the activity only once another tab opens, as a
   const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "guide" });
   const readsActivity = () =>
     s.queryInfo.find((query) => query.name === "activity")?.args !== undefined;
-  s.keepPending(ReadPullRequestCommentDraft)
+  s.keepPending(ReadPullRequestReviewDraft)
     .keepPending("detail")
     .keepPending("stack")
     .keepPending("linked")
     .keepPending("guides")
-    .keepPending("config");
+    .keepPending("config")
+    .keepPending("cached");
   assert.strictEqual(s.model.tab, "guide");
   assert.isFalse(readsActivity());
   s.send(PullRequestDetailPanelMessage.SelectedTab({ tab: "summary" })).emitted(
@@ -45,12 +43,13 @@ it("a panel opened on Guide reads the activity only once another tab opens, as a
 
 it("resting on a tab that shows the activity reads it ahead of the press, as apps/web", () => {
   const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "guide" })
-    .keepPending(ReadPullRequestCommentDraft)
+    .keepPending(ReadPullRequestReviewDraft)
     .keepPending("detail")
     .keepPending("stack")
     .keepPending("linked")
     .keepPending("guides")
-    .keepPending("config");
+    .keepPending("config")
+    .keepPending("cached");
   const prefetched = () =>
     s.pending
       .filter(({ command }) => command.name === "pullRequests/PrefetchPullRequestActivity")

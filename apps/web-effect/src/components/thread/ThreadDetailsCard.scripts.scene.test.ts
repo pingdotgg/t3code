@@ -9,6 +9,10 @@ import { I18n } from "../../i18n/I18n.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
+import {
+  ThreadDetailsIssuesExpanded,
+  ThreadDetailsPullRequestsExpanded,
+} from "./threadDetailsExpanded.ts";
 import { ThreadDetailsCard } from "./ThreadDetailsCard.ts";
 
 const KEY = "t3code:last-invoked-script-by-project";
@@ -46,6 +50,8 @@ it.effect("the scripts row leads with the script the project ran last", () =>
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
       .shared(StoredLastInvokedScripts, { "project-1": "test" })
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
