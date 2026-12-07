@@ -618,3 +618,17 @@ export const MAX_CUSTOM_MODEL_LENGTH = 256;
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return configValue(config, "setupMode") === "managed" ? "managed" : "existing";
 }
+
+/** Settings' provider model filter: by name or slug, however an accent was typed or stored. */
+export function filterModelEntries<Entry extends { readonly name: string; readonly slug: string }>(
+  entries: ReadonlyArray<Entry>,
+  filter: string,
+): ReadonlyArray<Entry> {
+  const needle = filter.trim().normalize("NFC").toLowerCase();
+  if (needle.length === 0) return entries;
+  return entries.filter(
+    (entry) =>
+      entry.name.normalize("NFC").toLowerCase().includes(needle) ||
+      entry.slug.normalize("NFC").toLowerCase().includes(needle),
+  );
+}

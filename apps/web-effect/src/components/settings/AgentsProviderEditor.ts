@@ -18,6 +18,7 @@ import {
   commandArguments,
   configValue,
   displayModels,
+  filterModelEntries,
   genericVariables,
   runtimeFields,
   showsCommandArguments,
@@ -567,14 +568,8 @@ export const ModelsList = (
   const all = displayModels(row, order);
   // apps/web's FILTER_THRESHOLD: a short list needs no filter.
   const showFilter = all.length > 8;
-  const filter = showFilter ? model.modelFilter.trim().toLowerCase() : "";
-  const shown =
-    filter.length === 0
-      ? all
-      : all.filter(
-          (entry) =>
-            entry.name.toLowerCase().includes(filter) || entry.slug.toLowerCase().includes(filter),
-        );
+  const filter = showFilter ? model.modelFilter.trim() : "";
+  const shown = filterModelEntries(all, filter);
   const builtIn = all.filter((entry) => !entry.isCustom);
   const allHidden = builtIn.length > 0 && builtIn.every((entry) => hidden.includes(entry.slug));
   const hiddenCount = builtIn.filter((entry) => hidden.includes(entry.slug)).length;
