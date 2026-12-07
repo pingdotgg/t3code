@@ -328,6 +328,10 @@
       "types": "./src/paletteSearch.ts",
       "import": "./src/paletteSearch.ts"
     },
+    "./threadGroupInput": {
+      "types": "./src/threadGroupInput.ts",
+      "import": "./src/threadGroupInput.ts"
+    },
     "./threadPullRequests": {
       "types": "./src/threadPullRequests.ts",
       "import": "./src/threadPullRequests.ts"

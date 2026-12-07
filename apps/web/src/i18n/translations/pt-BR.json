@@ -7990,13 +7990,113 @@
   "3f6d72fd4277b411": "Adicionar ao grupo",
   "565ac00557312a36": "Nenhuma correspondência encontrada.",
   "7a9756464e988024": "Escolha as threads que deseja agrupar. Cada grupo novo precisa de pelo menos duas threads.",
-  "7089b7b946e60cd7": "Nenhuma thread sem grupo para organizar.",
-  "3c92817d4631a922": [
-    "Um modelo em ",
+  "e4040ba96672e316": [
     ["machine"],
-    " sugere grupos para até 100 threads sem grupo. Apenas títulos e nomes de grupos existentes são enviados, não mensagens. Nada muda até você revisar e aplicar."
+    " usa uma versão antiga do T3 Code que não consegue organizar pelo conteúdo das threads. Atualize-a ou escolha outro servidor T3."
   ],
-  "d634e0b3e7f8e8db": "Um modelo sugere grupos para até 100 threads sem grupo. Apenas títulos e nomes de grupos existentes são enviados, não mensagens. Nada muda até você revisar e aplicar.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread em ", ["machine"]],
+        "other": [["count"], " threads em ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread em ", ["machines"], " máquinas"],
+        "other": [["count"], " threads em ", ["machines"], " máquinas"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fora desta execução: ", ["count"], " thread em ", ["machines"], "."],
+        "other": ["Fora desta execução: ", ["count"], " threads em ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "As primeiras ",
+    ["count"],
+    " de ",
+    ["total"],
+    " threads sem grupo em Ativo, Trabalhando e Fixados."
+  ],
+  "7ba9211034e72be2": "Servidor T3",
+  "dbc91efa955f7a7d": "Nenhum disponível",
+  "0f1660729db4c036": [
+    "Sugerir grupos envia os títulos das threads, trechos curtos de mensagens, detalhes de pull requests e quais threads trocaram mensagens para ",
+    ["model"],
+    " de ",
+    ["provider"],
+    ", por meio de ",
+    ["machine"],
+    ". Nada é enviado antes disso, e nenhuma thread se move até você aplicar."
+  ],
+  "5cbe4fe86d786806": [
+    "Nenhum provedor em ",
+    ["machine"],
+    " consegue gerar texto. Escolha outro servidor T3 ou ative um em Configurações."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lendo ", ["count"], " thread…"],
+        "other": ["Lendo ", ["count"], " threads…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Aguardando ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Não foi possível ler ",
+          ["count"],
+          " thread em ",
+          ["machines"],
+          ". Nada foi enviado."
+        ],
+        "other": [
+          "Não foi possível ler ",
+          ["count"],
+          " threads em ",
+          ["machines"],
+          ". Nada foi enviado."
+        ]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Continuar sem elas",
+  "71dae24a2b62f2ab": "Mesmo pull request",
+  "4c65568b241fe97d": "Trocaram mensagens",
+  "22e1f3cb84cf753b": "Mostrar motivo",
+  "6894a7a89d8339a3": "Recebido de outra thread deste grupo:",
+  "a7e1ed68d0b7c248": "Lendo threads…",
+  "7089b7b946e60cd7": "Nenhuma thread sem grupo para organizar.",
   "a61dc07afc3a3014": "Modelo (desta vez)",
   "1d712cbfb1c36bc6": "Nome do grupo",
   "b68706ca63264fd4": "Sugerindo grupos…",

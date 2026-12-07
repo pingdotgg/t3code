@@ -7990,13 +7990,101 @@
   "3f6d72fd4277b411": "Añadir a un grupo",
   "565ac00557312a36": "No se encontraron coincidencias claras.",
   "7a9756464e988024": "Elige los hilos que quieres agrupar. Cada grupo nuevo debe tener al menos dos hilos.",
-  "7089b7b946e60cd7": "No hay hilos sin agrupar para organizar.",
-  "3c92817d4631a922": [
-    "Un modelo en ",
+  "e4040ba96672e316": [
     ["machine"],
-    " sugiere grupos para hasta 100 hilos sin agrupar. Solo se envían títulos y nombres de grupos existentes, no mensajes. Nada cambia hasta que revises y apliques."
+    " usa una versión anterior de T3 Code que no puede organizar por el contenido de los hilos. Actualízala o elige otro servidor de T3."
   ],
-  "d634e0b3e7f8e8db": "Un modelo sugiere grupos para hasta 100 hilos sin agrupar. Solo se envían títulos y nombres de grupos existentes, no mensajes. Nada cambia hasta que revises y apliques.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo"],
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo en ", ["machine"]],
+        "other": [["count"], " hilos en ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo en ", ["machines"], " máquinas"],
+        "other": [["count"], " hilos en ", ["machines"], " máquinas"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Omitido: ", ["count"], " hilo en ", ["machines"], "."],
+        "other": ["Omitido: ", ["count"], " hilos en ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "Los primeros ",
+    ["count"],
+    " de ",
+    ["total"],
+    " hilos sin agrupar en Activo, Trabajando y Fijados."
+  ],
+  "7ba9211034e72be2": "Servidor de T3",
+  "dbc91efa955f7a7d": "Ninguno disponible",
+  "0f1660729db4c036": [
+    "Sugerir grupos envía los títulos de los hilos, extractos breves de mensajes, detalles de pull requests y qué hilos se enviaron mensajes a ",
+    ["model"],
+    " de ",
+    ["provider"],
+    ", a través de ",
+    ["machine"],
+    ". Antes no se envía nada, y ningún hilo se mueve hasta que apliques."
+  ],
+  "5cbe4fe86d786806": [
+    "Ningún proveedor de ",
+    ["machine"],
+    " puede generar texto. Elige otro servidor de T3 o activa uno en Ajustes."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyendo ", ["count"], " hilo…"],
+        "other": ["Leyendo ", ["count"], " hilos…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Esperando a ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo leer ", ["count"], " hilo en ", ["machines"], ". No se envió nada."],
+        "other": ["No se pudo leer ", ["count"], " hilos en ", ["machines"], ". No se envió nada."]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Continuar sin ellos",
+  "71dae24a2b62f2ab": "Mismo pull request",
+  "4c65568b241fe97d": "Intercambiaron mensajes",
+  "22e1f3cb84cf753b": "Mostrar motivo",
+  "6894a7a89d8339a3": "Recibido de otro hilo de este grupo:",
+  "a7e1ed68d0b7c248": "Leyendo hilos…",
+  "7089b7b946e60cd7": "No hay hilos sin agrupar para organizar.",
   "a61dc07afc3a3014": "Modelo (esta vez)",
   "1d712cbfb1c36bc6": "Nombre del grupo",
   "b68706ca63264fd4": "Sugiriendo grupos…",

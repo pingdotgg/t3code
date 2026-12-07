@@ -8037,13 +8037,113 @@
   "3f6d72fd4277b411": "Ajouter à un groupe",
   "565ac00557312a36": "Aucune correspondance pertinente.",
   "7a9756464e988024": "Choisissez les fils à regrouper. Chaque nouveau groupe doit contenir au moins deux fils.",
-  "7089b7b946e60cd7": "Aucun fil non groupé à organiser.",
-  "3c92817d4631a922": [
-    "Un modèle sur ",
+  "e4040ba96672e316": [
     ["machine"],
-    " suggère des groupes pour jusqu’à 100 fils non groupés. Seuls les titres et les noms de groupes existants sont envoyés, pas les messages. Rien ne change avant vérification et application."
+    " utilise une ancienne version de T3 Code qui ne peut pas organiser selon le contenu des fils. Mettez-la à jour ou choisissez un autre serveur T3."
   ],
-  "d634e0b3e7f8e8db": "Un modèle suggère des groupes pour jusqu’à 100 fils non groupés. Seuls les titres et les noms de groupes existants sont envoyés, pas les messages. Rien ne change avant vérification et application.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil sur ", ["machine"]],
+        "other": [["count"], " fils sur ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil sur ", ["machines"], " machines"],
+        "other": [["count"], " fils sur ", ["machines"], " machines"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Exclu : ", ["count"], " fil sur ", ["machines"], "."],
+        "other": ["Exclu : ", ["count"], " fils sur ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "Les ",
+    ["count"],
+    " premiers des ",
+    ["total"],
+    " fils non groupés dans Actif, En cours et Épinglés."
+  ],
+  "7ba9211034e72be2": "Serveur T3",
+  "dbc91efa955f7a7d": "Aucun disponible",
+  "0f1660729db4c036": [
+    "Suggérer des groupes envoie les titres des fils, de courts extraits de messages, les détails des pull requests et les fils qui se sont envoyé des messages à ",
+    ["model"],
+    " de ",
+    ["provider"],
+    ", via ",
+    ["machine"],
+    ". Rien n’est envoyé avant, et aucun fil ne bouge tant que vous n’appliquez pas."
+  ],
+  "5cbe4fe86d786806": [
+    "Aucun fournisseur sur ",
+    ["machine"],
+    " ne peut générer du texte. Choisissez un autre serveur T3 ou activez-en un dans les Paramètres."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lecture de ", ["count"], " fil…"],
+        "other": ["Lecture de ", ["count"], " fils…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["En attente de ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Impossible de lire ",
+          ["count"],
+          " fil sur ",
+          ["machines"],
+          ". Rien n’a été envoyé."
+        ],
+        "other": [
+          "Impossible de lire ",
+          ["count"],
+          " fils sur ",
+          ["machines"],
+          ". Rien n’a été envoyé."
+        ]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Continuer sans eux",
+  "71dae24a2b62f2ab": "Même pull request",
+  "4c65568b241fe97d": "Messages échangés",
+  "22e1f3cb84cf753b": "Afficher la raison",
+  "6894a7a89d8339a3": "Reçu d’un autre fil de ce groupe :",
+  "a7e1ed68d0b7c248": "Lecture des fils…",
+  "7089b7b946e60cd7": "Aucun fil non groupé à organiser.",
   "a61dc07afc3a3014": "Modèle (cette fois)",
   "1d712cbfb1c36bc6": "Nom du groupe",
   "b68706ca63264fd4": "Suggestion de groupes…",

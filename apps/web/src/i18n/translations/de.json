@@ -8053,13 +8053,112 @@
   "3f6d72fd4277b411": "Zur Gruppe hinzufügen",
   "565ac00557312a36": "Keine passenden Threads gefunden.",
   "7a9756464e988024": "Wähle die zu gruppierenden Threads aus. Neue Gruppen brauchen mindestens zwei Threads.",
-  "7089b7b946e60cd7": "Keine ungruppierten Threads zum Organisieren.",
-  "3c92817d4631a922": [
-    "Ein Modell auf ",
+  "e4040ba96672e316": [
+    "Auf ",
     ["machine"],
-    " schlägt Gruppen für bis zu 100 ungruppierte Threads vor. Es werden nur Titel und vorhandene Gruppennamen gesendet, keine Nachrichten. Nichts ändert sich, bis du prüfst und übernimmst."
+    " läuft ein älteres T3 Code, das nicht nach Thread-Inhalt organisieren kann. Aktualisiere es oder wähle einen anderen T3-Server."
   ],
-  "d634e0b3e7f8e8db": "Ein Modell schlägt Gruppen für bis zu 100 ungruppierte Threads vor. Es werden nur Titel und vorhandene Gruppennamen gesendet, keine Nachrichten. Nichts ändert sich, bis du prüfst und übernimmst.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread auf ", ["machine"]],
+        "other": [["count"], " Threads auf ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread auf ", ["machines"], " Rechnern"],
+        "other": [["count"], " Threads auf ", ["machines"], " Rechnern"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ausgelassen: ", ["count"], " Thread auf ", ["machines"], "."],
+        "other": ["Ausgelassen: ", ["count"], " Threads auf ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "Die ersten ",
+    ["count"],
+    " von ",
+    ["total"],
+    " nicht gruppierten Threads in Aktiv, Arbeitet und Angeheftet."
+  ],
+  "7ba9211034e72be2": "T3-Server",
+  "dbc91efa955f7a7d": "Keines verfügbar",
+  "0f1660729db4c036": [
+    "„Gruppen vorschlagen“ sendet Thread-Titel, kurze Nachrichtenauszüge, Pull-Request-Details und welche Threads einander Nachrichten geschickt haben über ",
+    ["machine"],
+    " an ",
+    ["model"],
+    " von ",
+    ["provider"],
+    ". Vorher wird nichts gesendet, und kein Thread wird verschoben, bis du übernimmst."
+  ],
+  "5cbe4fe86d786806": [
+    "Kein Anbieter auf ",
+    ["machine"],
+    " kann Text generieren. Wähle einen anderen T3-Server oder aktiviere einen in den Einstellungen."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread werden gelesen…"],
+        "other": [["count"], " Threads werden gelesen…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Warten auf ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Thread auf ",
+          ["machines"],
+          " konnten nicht gelesen werden. Es wurde nichts gesendet."
+        ],
+        "other": [
+          ["count"],
+          " Threads auf ",
+          ["machines"],
+          " konnten nicht gelesen werden. Es wurde nichts gesendet."
+        ]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Ohne sie fortfahren",
+  "71dae24a2b62f2ab": "Derselbe Pull-Request",
+  "4c65568b241fe97d": "Nachrichten ausgetauscht",
+  "22e1f3cb84cf753b": "Grund anzeigen",
+  "6894a7a89d8339a3": "Von einem anderen Thread dieser Gruppe erhalten:",
+  "a7e1ed68d0b7c248": "Threads werden gelesen…",
+  "7089b7b946e60cd7": "Keine ungruppierten Threads zum Organisieren.",
   "a61dc07afc3a3014": "Modell (dieser Lauf)",
   "1d712cbfb1c36bc6": "Gruppenname",
   "b68706ca63264fd4": "Gruppen werden vorgeschlagen…",

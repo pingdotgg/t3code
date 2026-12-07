@@ -484,6 +484,10 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./state/thread-group-context": {
+      "types": "./src/state/threadGroupContext.ts",
+      "default": "./src/state/threadGroupContext.ts"
+    },
     "./state/thread-groups": {
       "types": "./src/state/threadGroups.ts",
       "default": "./src/state/threadGroups.ts"

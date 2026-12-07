@@ -556,6 +556,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:suggest-groups",
       tag: WS_METHODS.threadsSuggestGroups,
     }),
+    groupEvidence: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:group-evidence",
+      tag: WS_METHODS.threadsGroupEvidence,
+    }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",
       tag: WS_METHODS.providerUploadFeedback,

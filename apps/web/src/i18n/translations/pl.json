@@ -8763,13 +8763,137 @@
   "3f6d72fd4277b411": "Dodaj do grupy",
   "565ac00557312a36": "Nie znaleziono pasujących wątków.",
   "7a9756464e988024": "Wybierz wątki do pogrupowania. Nowa grupa musi zawierać co najmniej dwa wątki.",
-  "7089b7b946e60cd7": "Brak wątków bez grupy do uporządkowania.",
-  "3c92817d4631a922": [
-    "Model na urządzeniu ",
+  "e4040ba96672e316": [
     ["machine"],
-    " zaproponuje grupy dla maksymalnie 100 wątków bez grupy. Wysyłane są tylko tytuły i nazwy istniejących grup, bez wiadomości. Nic się nie zmieni, dopóki nie sprawdzisz i nie zastosujesz."
+    " ma starszą wersję T3 Code, która nie potrafi porządkować według treści wątków. Zaktualizuj ją lub wybierz inny serwer T3."
   ],
-  "d634e0b3e7f8e8db": "Model zaproponuje grupy dla maksymalnie 100 wątków bez grupy. Wysyłane są tylko tytuły i nazwy istniejących grup, bez wiadomości. Nic się nie zmieni, dopóki nie sprawdzisz i nie zastosujesz.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek"],
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek na ", ["machine"]],
+        "few": [["count"], " wątki na ", ["machine"]],
+        "many": [["count"], " wątków na ", ["machine"]],
+        "other": [["count"], " wątku na ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek na ", ["machines"], " komputerach"],
+        "few": [["count"], " wątki na ", ["machines"], " komputerach"],
+        "many": [["count"], " wątków na ", ["machines"], " komputerach"],
+        "other": [["count"], " wątku na ", ["machines"], " komputerach"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pominięto: ", ["count"], " wątek na ", ["machines"], "."],
+        "few": ["Pominięto: ", ["count"], " wątki na ", ["machines"], "."],
+        "many": ["Pominięto: ", ["count"], " wątków na ", ["machines"], "."],
+        "other": ["Pominięto: ", ["count"], " wątku na ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "Pierwsze ",
+    ["count"],
+    " z ",
+    ["total"],
+    " niepogrupowanych wątków w sekcjach Aktywny, Pracuje i Przypięte."
+  ],
+  "7ba9211034e72be2": "Serwer T3",
+  "dbc91efa955f7a7d": "Brak dostępnych",
+  "0f1660729db4c036": [
+    "Zaproponuj grupy wysyła tytuły wątków, krótkie fragmenty wiadomości, szczegóły pull requestów oraz informację, które wątki wysyłały do siebie wiadomości, do ",
+    ["model"],
+    " od ",
+    ["provider"],
+    ", przez ",
+    ["machine"],
+    ". Wcześniej nic nie jest wysyłane, a żaden wątek nie zostanie przeniesiony, dopóki nie zastosujesz zmian."
+  ],
+  "5cbe4fe86d786806": [
+    "Żaden dostawca na ",
+    ["machine"],
+    " nie może generować tekstu. Wybierz inny serwer T3 lub włącz dostawcę w Ustawieniach."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytywanie: ", ["count"], " wątek…"],
+        "few": ["Odczytywanie: ", ["count"], " wątki…"],
+        "many": ["Odczytywanie: ", ["count"], " wątków…"],
+        "other": ["Odczytywanie: ", ["count"], " wątku…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Oczekiwanie na ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Nie udało się odczytać: ",
+          ["count"],
+          " wątek na ",
+          ["machines"],
+          ". Nic nie wysłano."
+        ],
+        "few": [
+          "Nie udało się odczytać: ",
+          ["count"],
+          " wątki na ",
+          ["machines"],
+          ". Nic nie wysłano."
+        ],
+        "many": [
+          "Nie udało się odczytać: ",
+          ["count"],
+          " wątków na ",
+          ["machines"],
+          ". Nic nie wysłano."
+        ],
+        "other": [
+          "Nie udało się odczytać: ",
+          ["count"],
+          " wątku na ",
+          ["machines"],
+          ". Nic nie wysłano."
+        ]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Kontynuuj bez nich",
+  "71dae24a2b62f2ab": "Ten sam pull request",
+  "4c65568b241fe97d": "Wymieniły wiadomości",
+  "22e1f3cb84cf753b": "Pokaż powód",
+  "6894a7a89d8339a3": "Otrzymano z innego wątku w tej grupie:",
+  "a7e1ed68d0b7c248": "Odczytywanie wątków…",
+  "7089b7b946e60cd7": "Brak wątków bez grupy do uporządkowania.",
   "a61dc07afc3a3014": "Model (tym razem)",
   "1d712cbfb1c36bc6": "Nazwa grupy",
   "b68706ca63264fd4": "Proponowanie grup…",

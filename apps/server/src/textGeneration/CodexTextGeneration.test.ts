@@ -487,6 +487,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       model: "z-ai/glm-5.3-flash",
       options: [{ id: "thinking", value: false }],
     };
+    const groupCalls: ProviderInstanceId[] = [];
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
@@ -570,7 +571,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("unused"),
-          generateThreadGroups: () => Effect.die("unused"),
+          generateThreadGroups: (input) =>
+            Effect.sync(() => {
+              groupCalls.push(input.modelSelection.instanceId);
+              return { suggestions: [] };
+            }),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
             Effect.sync(() => {
@@ -624,6 +629,17 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
+    // Organize sends message excerpts, so it fails instead of running on another provider.
+    yield* service
+      .generateThreadGroups({
+        cwd: "/tmp",
+        prompt: "",
+        modelSelection: selection,
+        exactProvider: true,
+      })
+      .pipe(Effect.exit);
+    expect(groupCalls.every((instanceId) => instanceId === primary)).toBe(true);
+    expect(groupCalls.length).toBe(primaryState === "ready" || primaryState === "pending" ? 1 : 0);
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);

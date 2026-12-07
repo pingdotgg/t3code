@@ -3773,6 +3773,7 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsReviewGuide]: (input) =>
           withPullRequestViewer(input, reviewGuides.get(input)),
         [WS_METHODS.threadsSuggestGroups]: (input) => organizer.suggest(input),
+        [WS_METHODS.threadsGroupEvidence]: (input) => organizer.evidence(input),
         [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>
           withPullRequestViewer(input, reviewGuides.generate(input)),
         [WS_METHODS.pullRequestsThreadComments]: (input) =>

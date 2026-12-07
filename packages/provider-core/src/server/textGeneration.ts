@@ -124,6 +124,8 @@ export interface ProviderTextGeneration {
     cwd: string;
     prompt: string;
     modelSelection: ModelSelection;
+    /** Fail when this provider cannot run, instead of running on another one. */
+    exactProvider?: boolean;
   }) => Effect.Effect<ThreadGroupSuggestions, TextGenerationError>;
 
   readonly generateTranscriptionPostProcessing: (

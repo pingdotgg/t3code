@@ -5,7 +5,12 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
-import { ThreadGroupCandidates, ThreadGroupSuggestions } from "./threadGroups.ts";
+import {
+  ThreadGroupCandidates,
+  ThreadGroupEvidenceInput,
+  ThreadGroupEvidenceResult,
+  ThreadGroupSuggestionsResult,
+} from "./threadGroups.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -531,6 +536,7 @@ export const WS_METHODS = {
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
   threadsSuggestGroups: "threads.suggestGroups",
+  threadsGroupEvidence: "threads.groupEvidence",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1429,8 +1435,23 @@ const WsPullRequestsReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsReviewGuide
 
 const WsThreadsSuggestGroupsRpc = Rpc.make(WS_METHODS.threadsSuggestGroups, {
   payload: ThreadGroupCandidates,
-  success: ThreadGroupSuggestions,
+  success: ThreadGroupSuggestionsResult,
   error: TextGenerationError,
+});
+
+export class ThreadGroupEvidenceError extends Schema.TaggedError<ThreadGroupEvidenceError>()(
+  "ThreadGroupEvidenceError",
+  { cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return "Could not read the threads.";
+  }
+}
+
+const WsThreadsGroupEvidenceRpc = Rpc.make(WS_METHODS.threadsGroupEvidence, {
+  payload: ThreadGroupEvidenceInput,
+  success: ThreadGroupEvidenceResult,
+  error: ThreadGroupEvidenceError,
 });
 
 const WsPullRequestsGenerateReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsGenerateReviewGuide, {
@@ -2822,6 +2843,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsActivityRpc,
   WsPullRequestsReviewGuideRpc,
   WsThreadsSuggestGroupsRpc,
+  WsThreadsGroupEvidenceRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,
   WsPullRequestsDiffFileContentsRpc,

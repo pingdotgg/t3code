@@ -25,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { makeThreadGroupEvidence } from "./ThreadGroupEvidence.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
 
 const layerTest = Layer.mergeAll(
@@ -745,6 +746,96 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
         [recent],
       );
       assert.deepEqual((yield* searchMessages([])).matches, []);
+    }),
+  );
+
+  it.effect("reads bounded Organize evidence from stored threads, with who sent what", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const read = makeThreadGroupEvidence(yield* SqlClient.SqlClient);
+      const project = ProjectId.make("project:evidence");
+      yield* createProject(project);
+      const receiver = ThreadId.make("thread:evidence");
+      const deleted = ThreadId.make("thread:evidence-deleted");
+      const local = ThreadId.make("thread:evidence-local-sender");
+      const linked = {
+        environmentId: EnvironmentId.make("environment-other"),
+        threadId: ThreadId.make("thread:elsewhere"),
+        title: "Elsewhere",
+      };
+      const sent = (
+        event: OrchestrationV2DomainEvent,
+        sender: { senderThreadId: ThreadId } | { linkedSender: typeof linked },
+      ): OrchestrationV2DomainEvent =>
+        event.type === "message.updated"
+          ? { ...event, payload: { ...event.payload, ...sender } }
+          : event;
+      const agent = { createdBy: "agent" } as const;
+      const goal = "Make saved articles readable in airplane mode. ".repeat(40);
+      yield* Effect.forEach(
+        [
+          thread(receiver, project),
+          message(receiver, "e-goal", "user", `${goal}\n\`\`\`ts\nconst secret = 1;\n\`\`\``, {
+            minute: 1,
+          }),
+          message(receiver, "e-answer-old", "assistant", "An earlier answer.", { minute: 2 }),
+          sent(
+            message(
+              receiver,
+              "e-linked",
+              "user",
+              "Return cached article bodies after the connection drops.",
+              { minute: 3, ...agent },
+            ),
+            { linkedSender: linked },
+          ),
+          sent(message(receiver, "e-linked-ping", "user", "Status?", { minute: 4, ...agent }), {
+            linkedSender: linked,
+          }),
+          sent(
+            message(receiver, "e-local", "user", "Use the same cache key as the reader thread.", {
+              minute: 5,
+              ...agent,
+            }),
+            { senderThreadId: local },
+          ),
+          message(receiver, "e-request", "user", "Also cover articles with images in the test.", {
+            minute: 6,
+          }),
+          message(receiver, "e-continue", "user", "continue", { minute: 7 }),
+          message(receiver, "e-answer", "assistant", "Cached bodies now open offline.", {
+            minute: 8,
+          }),
+          message(receiver, "e-streaming", "assistant", "Still writing", {
+            minute: 9,
+            streaming: true,
+          }),
+          message(receiver, "e-system", "system", "A system notice", { minute: 10 }),
+          thread(deleted, project, { deletedAt: at(1) }),
+          message(deleted, "e-deleted", "user", "A request in a deleted thread"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const { threads } = yield* read([receiver, deleted, ThreadId.make("thread:missing")]);
+      assert.lengthOf(threads, 1);
+      const evidence = threads[0]!;
+      assert.isTrue(evidence.goal!.startsWith("Make saved articles readable in airplane mode."));
+      assert.isAtMost(Array.from(evidence.goal!).length, 320);
+      assert.notInclude(evidence.goal!, "secret");
+      // A bare "continue" is not the newest request.
+      assert.strictEqual(evidence.request, "Also cover articles with images in the test.");
+      assert.strictEqual(evidence.outcome, "Cached bodies now open offline.");
+      assert.deepStrictEqual(evidence.senders, [
+        { threadId: local, count: 1, text: "Use the same cache key as the reader thread." },
+        {
+          environmentId: linked.environmentId,
+          threadId: linked.threadId,
+          count: 2,
+          text: "Return cached article bodies after the connection drops.",
+        },
+      ]);
     }),
   );
 });

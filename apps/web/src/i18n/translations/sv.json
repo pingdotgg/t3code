@@ -7928,13 +7928,101 @@
   "3f6d72fd4277b411": "Lägg till i grupp",
   "565ac00557312a36": "Inga tydliga matchningar hittades.",
   "7a9756464e988024": "Välj vilka trådar som ska grupperas. Nya grupper behöver minst två trådar.",
-  "7089b7b946e60cd7": "Inga ogrupperade trådar att ordna.",
-  "3c92817d4631a922": [
-    "En modell på ",
+  "e4040ba96672e316": [
     ["machine"],
-    " föreslår grupper för upp till 100 ogrupperade trådar. Bara titlar och befintliga gruppnamn skickas, inga meddelanden. Inget ändras förrän du granskar och använder förslagen."
+    " kör en äldre T3 Code som inte kan ordna efter trådarnas innehåll. Uppdatera den eller välj en annan T3-server."
   ],
-  "d634e0b3e7f8e8db": "En modell föreslår grupper för upp till 100 ogrupperade trådar. Bara titlar och befintliga gruppnamn skickas, inga meddelanden. Inget ändras förrän du granskar och använder förslagen.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd på ", ["machine"]],
+        "other": [["count"], " trådar på ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd på ", ["machines"], " datorer"],
+        "other": [["count"], " trådar på ", ["machines"], " datorer"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utelämnat: ", ["count"], " tråd på ", ["machines"], "."],
+        "other": ["Utelämnat: ", ["count"], " trådar på ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "De första ",
+    ["count"],
+    " av ",
+    ["total"],
+    " ogrupperade trådar i Aktiv, Arbetar och Fästa."
+  ],
+  "7ba9211034e72be2": "T3-server",
+  "dbc91efa955f7a7d": "Ingen tillgänglig",
+  "0f1660729db4c036": [
+    "Föreslå grupper skickar trådtitlar, korta utdrag ur meddelanden, uppgifter om pull requests och vilka trådar som har skickat meddelanden till varandra till ",
+    ["model"],
+    " från ",
+    ["provider"],
+    ", via ",
+    ["machine"],
+    ". Inget skickas innan dess, och ingen tråd flyttas förrän du tillämpar."
+  ],
+  "5cbe4fe86d786806": [
+    "Ingen leverantör på ",
+    ["machine"],
+    " kan generera text. Välj en annan T3-server eller aktivera en i Inställningar."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läser ", ["count"], " tråd…"],
+        "other": ["Läser ", ["count"], " trådar…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Väntar på ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte läsa ", ["count"], " tråd på ", ["machines"], ". Inget skickades."],
+        "other": ["Kunde inte läsa ", ["count"], " trådar på ", ["machines"], ". Inget skickades."]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Fortsätt utan dem",
+  "71dae24a2b62f2ab": "Samma pull request",
+  "4c65568b241fe97d": "Har utbytt meddelanden",
+  "22e1f3cb84cf753b": "Visa varför",
+  "6894a7a89d8339a3": "Mottaget från en annan tråd i gruppen:",
+  "a7e1ed68d0b7c248": "Läser trådar…",
+  "7089b7b946e60cd7": "Inga ogrupperade trådar att ordna.",
   "a61dc07afc3a3014": "Modell (denna gång)",
   "1d712cbfb1c36bc6": "Gruppnamn",
   "b68706ca63264fd4": "Föreslår grupper…",

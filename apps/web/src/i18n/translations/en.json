@@ -7851,13 +7851,101 @@
   "3f6d72fd4277b411": "Add to group",
   "565ac00557312a36": "No close matches found.",
   "7a9756464e988024": "Choose which threads to group. New groups need at least two threads.",
-  "7089b7b946e60cd7": "No ungrouped threads to organize.",
-  "3c92817d4631a922": [
-    "A model on ",
+  "e4040ba96672e316": [
     ["machine"],
-    " suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply."
+    " runs an older T3 Code that cannot organize by thread content. Update it, or choose another T3 server."
   ],
-  "d634e0b3e7f8e8db": "A model suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply.",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4f7e34ad845d70e7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread on ", ["machine"]],
+        "other": [["count"], " threads on ", ["machine"]]
+      }
+    ]
+  ],
+  "3fb93099aed7444c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread on ", ["machines"], " machines"],
+        "other": [["count"], " threads on ", ["machines"], " machines"]
+      }
+    ]
+  ],
+  "fce8fd7e0b1c8502": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Left out: ", ["count"], " thread on ", ["machines"], "."],
+        "other": ["Left out: ", ["count"], " threads on ", ["machines"], "."]
+      }
+    ]
+  ],
+  "2eaa550c10a0ee5d": [
+    "The first ",
+    ["count"],
+    " of ",
+    ["total"],
+    " ungrouped threads in Active, Working, and Pinned."
+  ],
+  "7ba9211034e72be2": "T3 server",
+  "dbc91efa955f7a7d": "None available",
+  "0f1660729db4c036": [
+    "Suggest groups sends thread titles, short message excerpts, pull request details, and which threads messaged each other to ",
+    ["model"],
+    " from ",
+    ["provider"],
+    ", through ",
+    ["machine"],
+    ". Nothing is sent before that, and no thread moves until you apply."
+  ],
+  "5cbe4fe86d786806": [
+    "No provider on ",
+    ["machine"],
+    " can generate text. Choose another T3 server, or enable one in Settings."
+  ],
+  "5acf34d19d61acca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reading ", ["count"], " thread…"],
+        "other": ["Reading ", ["count"], " threads…"]
+      }
+    ]
+  ],
+  "b50f7d679c2932b5": ["Waiting for ", ["model"], "…"],
+  "9c564e4f26bb48b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not read ", ["count"], " thread on ", ["machines"], ". Nothing was sent."],
+        "other": ["Could not read ", ["count"], " threads on ", ["machines"], ". Nothing was sent."]
+      }
+    ]
+  ],
+  "8003e2cfd7f9fa6c": "Continue without them",
+  "71dae24a2b62f2ab": "Same pull request",
+  "4c65568b241fe97d": "Exchanged messages",
+  "22e1f3cb84cf753b": "Show why",
+  "6894a7a89d8339a3": "Received from another thread in this group:",
+  "a7e1ed68d0b7c248": "Reading threads…",
+  "7089b7b946e60cd7": "No ungrouped threads to organize.",
   "a61dc07afc3a3014": "Model (this run)",
   "1d712cbfb1c36bc6": "Group name",
   "b68706ca63264fd4": "Suggesting groups…",
