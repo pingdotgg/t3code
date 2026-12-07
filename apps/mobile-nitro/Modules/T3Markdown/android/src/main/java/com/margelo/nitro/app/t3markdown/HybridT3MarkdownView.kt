@@ -75,6 +75,7 @@ private constructor(
   override val nativeState: ViewState,
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
+  private var showsPlaceholder = false
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
@@ -230,6 +231,7 @@ private constructor(
       }
     }
     val built = if (timed) System.nanoTime() else 0L
+    showsPlaceholder = rendered.missingImages
     container.setDocument(rendered, style, keepUnchanged)
     nativeState.layoutNode.markDirty()
     if (timed) {
@@ -239,11 +241,10 @@ private constructor(
     }
   }
 
+  // Every view waiting for the image is told. Only one that still shows a placeholder draws again,
+  // and the first to do so leaves the finished document in the cache for the others.
   private fun onImageBitmapLoaded() {
-    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
-    val density = container.resources.displayMetrics.density
-    val key = cacheKey(styleJson, linksJson, density, preserveSoftBreaks, shownMarkdown())
-    renderedCache.remove(key)
+    if (!showsPlaceholder) return
     applyRenderedMarkdown(false)
     onLayoutInvalidatedListener?.callAndForget()
   }
@@ -713,6 +714,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      val awaited = HashSet<String>()
 
       fun dp(value: Float): Int = (value * density).roundToInt()
 
@@ -1553,7 +1555,8 @@ private constructor(
             }
           }
           imgUrl != null -> {
-            val bitmap = requestImage(imgUrl, context.onImageLoaded)
+            // One wait per image and render, however often the document shows it.
+            val bitmap = requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
             if (bitmap == null) context.missingImages = true
             sb.append("\uFFFC")
             sb.setSpan(
