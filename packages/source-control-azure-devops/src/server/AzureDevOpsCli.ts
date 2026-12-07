@@ -331,9 +331,21 @@ function normalizeRepositoryCloneUrls(
 }
 
 function parseRepositorySpecifier(repository: string): {
+  readonly organization: string | null;
   readonly project: string | null;
   readonly name: string;
 } {
+  const parsedUrl = parseAzureDevOpsUrl(repository, {
+    allowWebSuffix: true,
+    allowAtPrefix: true,
+  });
+  if (parsedUrl !== null) {
+    return {
+      organization: parsedUrl.organization,
+      project: parsedUrl.project,
+      name: parsedUrl.repository,
+    };
+  }
   const parts: Array<string> = [];
   for (const part of repository.split("/")) {
     const trimmed = part.trim();
@@ -342,6 +354,7 @@ function parseRepositorySpecifier(repository: string): {
     }
   }
   return {
+    organization: null,
     project: parts.length > 1 ? (parts.at(-2) ?? null) : null,
     name: parts.at(-1) ?? repository.trim(),
   };
@@ -387,37 +400,62 @@ export function primaryRemoteUrl(output: string) {
   );
 }
 
-function scopeFromRemoteUrl(remote: string) {
+function parseAzureDevOpsUrl(
+  raw: string,
+  options: { readonly allowWebSuffix: boolean; readonly allowAtPrefix: boolean },
+) {
   try {
-    const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/u.exec(remote);
-    const url = new URL(
-      remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote,
-    );
-    if (url.search || url.hash) return null;
-    const legacy = url.hostname.endsWith(".visualstudio.com");
+    const trimmed = raw.trim();
+    const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/u.exec(trimmed);
+    const urlInput = trimmed.includes("://")
+      ? trimmed
+      : scp?.[1] && scp[2]
+        ? `ssh://${scp[1]}/${scp[2].replace(/^\/+/u, "")}`
+        : options.allowWebSuffix &&
+            /^(?:[^@/]+@)?(?:dev\.azure\.com|[^./]+\.visualstudio\.com)\//iu.test(trimmed)
+          ? `https://${trimmed}`
+          : trimmed;
+    const url = new URL(urlInput);
+    if (!options.allowWebSuffix && (url.search || url.hash)) return null;
+    const hostname = url.hostname.toLowerCase();
+    const legacy = hostname.endsWith(".visualstudio.com");
     const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
     let organization: string | undefined;
+    let project: string | undefined;
+    let repository: string | undefined;
     if (
       url.protocol === "ssh:" &&
-      (url.hostname === "ssh.dev.azure.com" || url.hostname === "vs-ssh.visualstudio.com")
+      (hostname === "ssh.dev.azure.com" || hostname === "vs-ssh.visualstudio.com")
     ) {
       if (parts.length !== 4 || parts.shift() !== "v3") return null;
       organization = parts.shift();
+      [project, repository] = parts;
     } else if (url.protocol === "https:") {
-      if (url.hostname === "dev.azure.com") organization = parts.shift();
+      if (hostname === "dev.azure.com") organization = parts.shift();
       else {
-        organization = /^([^.]+)\.visualstudio\.com$/u.exec(url.hostname)?.[1];
+        organization = /^([^.]+)\.visualstudio\.com$/u.exec(hostname)?.[1];
         if (!organization) return null;
         if (parts[0]?.toLowerCase() === "defaultcollection") parts.shift();
       }
-      if (parts.length === 2 && parts[0] === "_git" && parts[1]) parts.unshift(parts[1]);
-      if (parts.length !== 3 || parts[1] !== "_git") return null;
-      parts.splice(1, 1);
+      if (options.allowWebSuffix) {
+        if (parts[0] === "_git" && parts[1]) {
+          project = parts[1];
+          repository = parts[1];
+        } else if (parts[1] === "_git" && parts[0] && parts[2]) {
+          project = parts[0];
+          repository = parts[2];
+        } else return null;
+      } else {
+        if (parts.length === 2 && parts[0] === "_git" && parts[1]) parts.unshift(parts[1]);
+        if (parts.length !== 3 || parts[1] !== "_git") return null;
+        [project, , repository] = parts;
+      }
     } else return null;
-    const [project, repository] = parts;
     if (!organization || !project || !repository) return null;
+    if (/^@|[\p{Cc}/\\]/u.test(organization)) return null;
     // `az` replaces a value starting with `@` by the contents of that local file.
-    if ([organization, project, repository].some((part) => /^@|[\p{Cc}/\\]/u.test(part))) {
+    const invalidSegment = options.allowAtPrefix ? /[\p{Cc}/\\]/u : /^@|[\p{Cc}/\\]/u;
+    if ([project, repository].some((part) => invalidSegment.test(part))) {
       return null;
     }
     if (legacy && !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/u.test(organization))
@@ -433,6 +471,10 @@ function scopeFromRemoteUrl(remote: string) {
   } catch {
     return null;
   }
+}
+
+function scopeFromRemoteUrl(remote: string) {
+  return parseAzureDevOpsUrl(remote, { allowWebSuffix: false, allowAtPrefix: false });
 }
 
 const remoteOf = (input: { readonly remoteUrl?: string }) =>
@@ -605,24 +647,28 @@ export const make = Effect.gen(function* () {
       args: [...input.args, "--only-show-errors", "--output", "json"],
     });
 
-  /** The options naming a `project/name` repository, each a `textOption` so neither reads a file. */
+  /** The options naming a `project/name` or URL repository, each a `textOption` so neither reads a file. */
   const repositoryOptions = Effect.fn("AzureDevOpsCli.repositoryOptions")(function* (
     input: { readonly cwd: string; readonly repository: string; readonly remoteUrl?: string },
     nameOption: "--repository" | "--name",
     operation: typeof AzureDevOpsRepositoryDecodeOperation.Type,
   ) {
     const repository = parseRepositorySpecifier(input.repository);
+    const scopeArgs =
+      repository.organization === null
+        ? ["--detect", "true"]
+        : ["--detect", "false", "--organization", repository.organization];
     const name = textOption(nameOption, repository.name);
-    if (repository.project === null) return { args: [name.arg], stdin: name.stdin };
+    if (repository.project === null) return { args: [...scopeArgs, name.arg], stdin: name.stdin };
     const project = textOption("--project", repository.project);
     if (name.stdin === undefined || project.stdin === undefined) {
-      return { args: [name.arg, project.arg], stdin: name.stdin ?? project.stdin };
+      return { args: [...scopeArgs, name.arg, project.arg], stdin: name.stdin ?? project.stdin };
     }
     // az has one stdin, so the project is read in a call of its own and named by its ID here.
     const { id } = yield* executeJson({
       cwd: input.cwd,
-      ...remoteOf(input),
-      args: ["devops", "project", "show", "--detect", "true", project.arg],
+      ...(repository.organization === null ? remoteOf(input) : {}),
+      args: ["devops", "project", "show", ...scopeArgs, project.arg],
       stdin: project.stdin,
     }).pipe(
       Effect.flatMap((result) =>
@@ -634,7 +680,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
-    return { args: [name.arg, `--project=${id}`], stdin: name.stdin };
+    return { args: [...scopeArgs, name.arg, `--project=${id}`], stdin: name.stdin };
   });
 
   return AzureDevOpsCli.of({
@@ -732,7 +778,7 @@ export const make = Effect.gen(function* () {
       return yield* executeJson({
         cwd: input.cwd,
         ...remoteOf(input),
-        args: ["repos", "show", "--detect", "true", ...repository.args],
+        args: ["repos", "show", ...repository.args],
         ...(repository.stdin === undefined ? {} : { stdin: repository.stdin }),
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -752,7 +798,7 @@ export const make = Effect.gen(function* () {
       // Project/organization permissions control visibility; `az repos create` has no flag.
       return yield* executeJson({
         cwd: input.cwd,
-        args: ["repos", "create", "--detect", "true", ...repository.args],
+        args: ["repos", "create", ...repository.args],
         ...(repository.stdin === undefined ? {} : { stdin: repository.stdin }),
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -791,7 +837,7 @@ export const make = Effect.gen(function* () {
       return yield* executeJson({
         cwd: input.cwd,
         ...remoteOf(input),
-        args: ["repos", "show", "--detect", "true", ...repository.args],
+        args: ["repos", "show", ...repository.args],
         ...(repository.stdin === undefined ? {} : { stdin: repository.stdin }),
       }).pipe(
         Effect.map((result) => result.stdout.trim()),

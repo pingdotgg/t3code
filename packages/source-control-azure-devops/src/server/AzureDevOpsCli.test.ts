@@ -195,6 +195,94 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "looks up full Azure DevOps HTTPS and SSH repository URLs with organization scope",
+    () =>
+      Effect.gen(function* () {
+        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+        for (const [repository, organization, project, name, stdin] of [
+          [
+            "https://acme@dev.azure.com/acme/My%20Project/_git/My%20Repo?version=GBmain",
+            "https://dev.azure.com/acme",
+            "My Project",
+            "My Repo",
+            undefined,
+          ],
+          [
+            "https://dev.azure.com/acme/_git/My%20Repo",
+            "https://dev.azure.com/acme",
+            "My Repo",
+            "My Repo",
+            undefined,
+          ],
+          [
+            "https://acme.visualstudio.com/DefaultCollection/My%20Project/_git/My%20Repo",
+            "https://acme.visualstudio.com",
+            "My Project",
+            "My Repo",
+            undefined,
+          ],
+          [
+            "git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo",
+            "https://dev.azure.com/acme",
+            "My Project",
+            "My Repo",
+            undefined,
+          ],
+          [
+            "ssh://git@vs-ssh.visualstudio.com:22/v3/acme/My%20Project/My%20Repo",
+            "https://acme.visualstudio.com",
+            "My Project",
+            "My Repo",
+            undefined,
+          ],
+          [
+            "https://dev.azure.com/acme/My%20Project/_git/%40repo",
+            "https://dev.azure.com/acme",
+            "My Project",
+            "@-",
+            "@repo",
+          ],
+        ] as const) {
+          mockRun.mockReturnValueOnce(
+            Effect.succeed(
+              processOutput(
+                JSON.stringify({
+                  name: stdin ?? name,
+                  webUrl: "https://dev.azure.com/acme/My%20Project/_git/My%20Repo",
+                  remoteUrl: "https://dev.azure.com/acme/My%20Project/_git/My%20Repo",
+                  sshUrl: "git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo",
+                  project: { name: project },
+                }),
+              ),
+            ),
+          );
+
+          yield* az.getRepositoryCloneUrls({ cwd: "/somewhere", repository });
+
+          const call = mockRun.mock.calls.at(-1)?.[0];
+          assert.deepStrictEqual(
+            call?.args,
+            [
+              "repos",
+              "show",
+              "--detect",
+              "false",
+              "--organization",
+              organization,
+              `--repository=${name}`,
+              `--project=${project}`,
+              "--only-show-errors",
+              "--output",
+              "json",
+            ],
+            repository,
+          );
+          assert.strictEqual(call?.stdin, stdin, repository);
+        }
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("runs az only for a reference that holds a pull request number", () =>
     Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
