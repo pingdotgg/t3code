@@ -243,7 +243,7 @@
   "packageOverrides": [
     {
       "name": "@microsoft/copilot-sdk",
-      "version": "2.0.8",
+      "version": "2.0.9",
       "sourceUrl": "https://github.com/microsoft/copilot-sdk",
       "generatedNotice": {
         "licenseId": "MIT",

@@ -21,7 +21,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@microsoft/copilot-sdk": "2.0.8",
+    "@microsoft/copilot-sdk": "2.0.9",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
