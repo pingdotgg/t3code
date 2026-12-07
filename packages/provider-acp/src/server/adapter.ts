@@ -1925,6 +1925,7 @@ export interface AcpAdapterV2Options {
     readonly beforeInterruptPermit?: () => Effect.Effect<void>;
     readonly onBusyPromptRetrySleep?: () => Effect.Effect<void>;
     readonly beforeCommitHiddenOutcomeFailure?: () => Effect.Effect<void>;
+    readonly beforeFinalizeCommit?: () => Effect.Effect<void>;
     readonly beforePermissionAdmissionPermit?: () => Effect.Effect<void>;
     readonly onSessionUpdateInPermit?: (
       notification: EffectAcpSchema.SessionNotification,
@@ -18186,7 +18187,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 return "rearm_unresolved_ownership" as const;
               }
-              hiddenFailure ??= unevaluatedBoundedEntry.failure;
+              exhaustedUnresolvedFailure ??= unevaluatedBoundedEntry.failure;
             }
             if (
               context.lastCheckedOutcomeFailure !== undefined &&
@@ -18242,6 +18243,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (finalizeOptions?.holdsRuntimeCallbackPermit === true) {
             return yield* commit;
           }
+          yield* options.testHooks?.beforeFinalizeCommit?.() ?? Effect.void;
           const committed = yield* runRuntimeCallbackAtGeneration(generation, commit);
           return Option.getOrElse(committed, () => "stale" as const);
         });

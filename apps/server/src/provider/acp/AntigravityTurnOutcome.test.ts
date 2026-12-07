@@ -7386,6 +7386,303 @@ describe("watchAntigravityPromptOutcome", () => {
         2,
         "clean-prefix fallback after failed alignment on trailing D must skip absent B and select C",
       );
+
+      // Failed alignment with an unsettled predecessor B in [A, B unsettled, C, D] and log
+      // [A, C, 503, unrecognized D, reply] must NOT count B as a guaranteed input or shift C onto
+      // D's row and hide C's 503.
+      const unsettledPredSessionId = "session-failed-align-unsettled-pred";
+      const unsettledPredDbPath = path.join(conversations, `${unsettledPredSessionId}.db`);
+      let unsettledPredNextIdx = 0;
+      const writeUnsettledPredSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(unsettledPredDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(unsettledPredNextIdx, type, status, payload);
+            unsettledPredNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeUnsettledPredSteps([]);
+      const unsettledPredEntryA = {
+        needle: "unsettled-pred-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const unsettledPredEntryB = {
+        needle: "unsettled-pred-b",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const unsettledPredEntryC = {
+        needle: "unsettled-pred-c",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const unsettledPredEntryD = {
+        needle: "unsettled-pred-d-expected",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const unsettledPredChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          unsettledPredEntryA,
+          unsettledPredEntryB,
+          unsettledPredEntryC,
+          unsettledPredEntryD,
+        ],
+      };
+      const unsettledPredCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        unsettledPredSessionId,
+      );
+      unsettledPredCheckA.attachPromptSequence!({
+        chain: unsettledPredChain,
+        targetEntry: unsettledPredEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeUnsettledPredSteps([
+        [USER_INPUT, 3, Buffer.from("unsettled-pred-a")],
+        [USER_INPUT, 3, Buffer.from("unsettled-pred-c")],
+        [ERROR_MESSAGE, 3, compactedDelta503],
+        [USER_INPUT, 3, Buffer.from("unrecognized-d-payload")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* unsettledPredCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: unsettledPredEntryC,
+        }),
+        "failed alignment with unsettled predecessor B must leave C's ownership unresolved instead of claiming D's row",
+      );
+      assert.equal(
+        yield* unsettledPredCheckA.errorExclusionIndex!(2, {
+          targetSequenceEntry: unsettledPredEntryC,
+        }),
+        0,
+        "failed alignment with unsettled predecessor B must preserve A's proven predecessor boundary",
+      );
+      assert.equal(
+        failureOf(
+          yield* unsettledPredCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              requireUserInputBeforeComplete: true,
+              userInputOffsetDelta: 2,
+              targetSequenceEntry: unsettledPredEntryC,
+            },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "failed alignment with unsettled predecessor B must catch C's 503 instead of completing on D's reply",
+      );
+
+      // Alignment overflow (> 128 entries) with unsettled predecessor B in a 131-entry chain must
+      // likewise keep C's ownership unresolved and catch C's 503 instead of shifting onto D.
+      const overflowUnsettledSessionId = "session-overflow-unsettled-pred";
+      const overflowUnsettledDbPath = path.join(conversations, `${overflowUnsettledSessionId}.db`);
+      let overflowUnsettledNextIdx = 0;
+      const writeOverflowUnsettledSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(overflowUnsettledDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(overflowUnsettledNextIdx, type, status, payload);
+            overflowUnsettledNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeOverflowUnsettledSteps([]);
+      const overflowEntries = Array.from({ length: 131 }, (_, idx) => ({
+        needle: `overflow-unsettled-${idx}`,
+        settled: idx !== 1,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      }));
+      const overflowUnsettledChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: overflowEntries,
+      };
+      const overflowCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowUnsettledSessionId,
+      );
+      overflowCheckA.attachPromptSequence!({
+        chain: overflowUnsettledChain,
+        targetEntry: overflowEntries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeOverflowUnsettledSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-unsettled-0")],
+        [USER_INPUT, 3, Buffer.from("overflow-unsettled-2")],
+        [ERROR_MESSAGE, 3, compactedDelta503],
+        [USER_INPUT, 3, Buffer.from("unrecognized-overflow-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* overflowCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: overflowEntries[2]!,
+        }),
+        "131-entry alignment overflow with unsettled predecessor B must leave C's ownership unresolved",
+      );
+      assert.equal(
+        yield* overflowCheckA.errorExclusionIndex!(2, {
+          targetSequenceEntry: overflowEntries[2]!,
+        }),
+        0,
+        "131-entry alignment overflow with unsettled predecessor B must preserve A's proven predecessor boundary",
+      );
+      assert.equal(
+        failureOf(
+          yield* overflowCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              requireUserInputBeforeComplete: true,
+              userInputOffsetDelta: 2,
+              targetSequenceEntry: overflowEntries[2]!,
+            },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "131-entry alignment overflow must still catch C's 503 instead of completing on D's reply",
+      );
+
+      // Failed alignment on [X, A, B maybeRejected, C confirmedAbsent, D] with unrecognized D must
+      // retain the proven clean prefix [X, A] as C's error exclusion boundary so C excludes X's 502.
+      const partialPrefixSessionId = "session-failed-align-partial-prefix-absent";
+      const partialPrefixDbPath = path.join(conversations, `${partialPrefixSessionId}.db`);
+      let partialPrefixNextIdx = 0;
+      const writePartialPrefixSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(partialPrefixDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(partialPrefixNextIdx, type, status, payload);
+            partialPrefixNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writePartialPrefixSteps([]);
+      const partialPrefixEntryX = {
+        needle: "partial-prefix-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialPrefixEntryA = {
+        needle: "partial-prefix-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialPrefixEntryB = {
+        needle: "partial-prefix-b",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const partialPrefixEntryC = {
+        needle: "partial-prefix-c-absent",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: true,
+      };
+      const partialPrefixEntryD = {
+        needle: "partial-prefix-d-expected",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const partialPrefixChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [
+          partialPrefixEntryX,
+          partialPrefixEntryA,
+          partialPrefixEntryB,
+          partialPrefixEntryC,
+          partialPrefixEntryD,
+        ],
+      };
+      const partialPrefixCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        partialPrefixSessionId,
+      );
+      partialPrefixCheckA.attachPromptSequence!({
+        chain: partialPrefixChain,
+        targetEntry: partialPrefixEntryA,
+        targetIndex: 1,
+      });
+      writePartialPrefixSteps([
+        [USER_INPUT, 3, Buffer.from("partial-prefix-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("partial-prefix-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("unrecognized-d-payload")],
+      ]);
+      assert.isUndefined(
+        yield* partialPrefixCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: partialPrefixEntryC,
+        }),
+        "confirmed-absent C must keep ownUserInputIndex undefined on failed alignment",
+      );
+      assert.equal(
+        yield* partialPrefixCheckA.errorExclusionIndex!(2, {
+          targetSequenceEntry: partialPrefixEntryC,
+        }),
+        2,
+        "failed alignment encountering maybeRejected B must retain proven clean prefix [X, A] boundary",
+      );
+      assert.isUndefined(
+        failureOf(
+          yield* partialPrefixCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              userInputOffsetDelta: 2,
+              targetSequenceEntry: partialPrefixEntryC,
+            },
+          ),
+        ),
+        "confirmed-absent C must exclude X's older 502 even when alignment fails on D after maybeRejected B",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

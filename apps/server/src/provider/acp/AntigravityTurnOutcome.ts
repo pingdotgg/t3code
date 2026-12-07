@@ -1703,9 +1703,20 @@ const resolvePromptSequenceUserInputIndex = (
       const isFallbackSteerTarget =
         delta > 0 ||
         (sequence.targetEntry !== undefined && activeTargetEntry !== sequence.targetEntry);
-      const hasAbsentOrCompacted =
-        chain.baseIndex > 0 || chain.entries.some((entry) => entry.confirmedAbsent);
-      if (hasAbsentOrCompacted) {
+      const isZeroOffsetDetachedSelf =
+        !isFallbackSteerTarget &&
+        effectiveSequenceExtraCompletionCount(sequence) === 0 &&
+        baseline.ownUserInputOffset === 0 &&
+        baseline.completionUserInputOffset === 0;
+      const hasUnsafeSequenceState =
+        chain.baseIndex > 0 ||
+        chain.entries.some(
+          (entry) =>
+            entry.confirmedAbsent ||
+            entry.maybeRejected ||
+            (!entry.settled && !isZeroOffsetDetachedSelf),
+        );
+      if (hasUnsafeSequenceState) {
         return {
           index: undefined,
           provenOwnIndex: undefined,
@@ -1868,39 +1879,24 @@ const resolvePromptSequenceUserInputIndex = (
     (selfLocal >= 0 ? effectiveTarget > selfLocal : sequence.targetIndex < chain.baseIndex);
   const fallbackWhenAlignmentUnavailable = () => {
     const fallbackAnchor = chain.anchorStartIndex ?? anchorStartIndex;
-    let cleanPrefix:
-      | {
-          readonly activeBeforeTarget: number;
-          readonly predecessorFloor: number | undefined;
-        }
-      | undefined = undefined;
-    if (effectiveExtraCompletion === 0 && hasChainAnchor && effectiveTarget >= 0) {
+    let provenPredecessorFloor: number | undefined = undefined;
+    if (hasChainAnchor && effectiveTarget >= 0) {
       const checkLimit = Math.min(effectiveTarget, chain.entries.length);
-      let activeBeforeTarget = 0;
-      let prefixIsClean = true;
+      let provenActivePrefix = 0;
       for (let i = 0; i < checkLimit; i += 1) {
         const entry = chain.entries[i]!;
         if (entry.maybeRejected || (!entry.settled && !entry.confirmedAbsent)) {
-          prefixIsClean = false;
           break;
         }
-        if (!entry.confirmedAbsent) activeBeforeTarget += 1;
+        if (!entry.confirmedAbsent) provenActivePrefix += 1;
       }
-      if (prefixIsClean) {
-        if (effectiveTarget > chain.entries.length) {
-          activeBeforeTarget += effectiveTarget - chain.entries.length;
-        }
-        cleanPrefix = {
-          activeBeforeTarget,
-          predecessorFloor: maxDefined(
-            activeBeforeTarget > 0
-              ? selectLastWithinLimit(database, fallbackAnchor, activeBeforeTarget, exclusiveUpper)
-              : undefined,
-            currentCompactedAnchorFloor(),
-            filterUpper(currentPinnedSelfFloorIdx()),
-            filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
-          ),
-        };
+      if (provenActivePrefix > 0) {
+        provenPredecessorFloor = maxDefined(
+          selectLastWithinLimit(database, fallbackAnchor, provenActivePrefix, exclusiveUpper),
+          currentCompactedAnchorFloor(),
+          filterUpper(currentPinnedSelfFloorIdx()),
+          filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
+        );
       }
     }
     const unresolvedOwnership = () => ({
@@ -1909,7 +1905,7 @@ const resolvePromptSequenceUserInputIndex = (
       completionIndex: undefined,
       errorExclusionIndex: isStrictlyAfterSelf
         ? maxDefined(
-            cleanPrefix?.predecessorFloor,
+            provenPredecessorFloor,
             filterUpper(currentPinnedSelfFloorIdx()),
             filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),
             currentCompactedAnchorFloor(),
@@ -1931,9 +1927,6 @@ const resolvePromptSequenceUserInputIndex = (
       resolvedTargetEntry !== undefined &&
       !resolvedTargetEntry.settled &&
       effectiveTarget < chain.entries.length - 1;
-    if (hasMaybeRejectedAtOrBeforeTarget) {
-      return unresolvedOwnership();
-    }
     let activeBeforeTarget = 0;
     let hasConfirmedAbsentBeforeTarget = false;
     let hasUnsettledBeforeTarget = false;
@@ -1954,16 +1947,30 @@ const resolvePromptSequenceUserInputIndex = (
     for (let i = effectiveTarget + 1; i < chain.entries.length; i += 1) {
       if (chain.entries[i]!.confirmedAbsent) confirmedAbsentAfterTarget += 1;
     }
+    const canUseRawBaseline =
+      chain.baseIndex === 0 && !hasConfirmedAbsentBeforeTarget && confirmedAbsentAfterTarget === 0;
+    const isZeroOffsetSelfTail =
+      canUseRawBaseline &&
+      delta === 0 &&
+      (targetSequenceEntry === undefined || targetSequenceEntry === sequence.targetEntry) &&
+      effectiveTarget >= chain.entries.length - 1 &&
+      effectiveExtraCompletion === 0 &&
+      baseline.ownUserInputOffset === 0 &&
+      baseline.completionUserInputOffset === 0;
+    // Guard both raw and adjusted positional fallbacks against rejected entries, unsettled
+    // predecessors (except a zero-offset raw self tail whose baseline already passed them), and
+    // unsettled targets preceding later entries so ownership never shifts onto a later row.
     if (
-      chain.baseIndex === 0 &&
-      !hasConfirmedAbsentBeforeTarget &&
-      confirmedAbsentAfterTarget === 0
+      hasMaybeRejectedAtOrBeforeTarget ||
+      isUnsettledBeforeLaterEntry ||
+      (hasUnsettledBeforeTarget && !isZeroOffsetSelfTail)
     ) {
+      return unresolvedOwnership();
+    }
+    if (canUseRawBaseline) {
       return undefined;
     }
-    // When confirmed absences or compaction invalidate raw baseline offsets and an unsettled
-    // target precedes a later entry, leave ownership unresolved instead of claiming a later row.
-    if (isUnsettledBeforeLaterEntry || !hasChainAnchor || effectiveTarget < 0) {
+    if (!hasChainAnchor || effectiveTarget < 0) {
       return unresolvedOwnership();
     }
     if (effectiveExtraCompletion === 0) {
@@ -1972,8 +1979,7 @@ const resolvePromptSequenceUserInputIndex = (
         index: baseIdx,
         provenOwnIndex: baseIdx,
         completionIndex: baseIdx,
-        errorExclusionIndex:
-          baseIdx ?? (isStrictlyAfterSelf ? cleanPrefix?.predecessorFloor : undefined),
+        errorExclusionIndex: baseIdx ?? (isStrictlyAfterSelf ? provenPredecessorFloor : undefined),
       };
     }
     const ownOffset = activeBeforeTarget;
@@ -1998,6 +2004,7 @@ const resolvePromptSequenceUserInputIndex = (
             !hasUnsettledBeforeTarget && ownOffset > 0
               ? selectLastWithinLimit(database, fallbackAnchor, ownOffset, exclusiveUpper)
               : undefined,
+            provenPredecessorFloor,
             currentCompactedAnchorFloor(),
             filterUpper(currentPinnedSelfFloorIdx()),
             filterUpper(resolvedTargetEntry?.resolvedPredecessorIndex),

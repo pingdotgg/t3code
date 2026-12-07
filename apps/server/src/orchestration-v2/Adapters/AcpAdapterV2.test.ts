@@ -10946,7 +10946,7 @@ describe("AcpAdapterV2", () => {
                   if (isUnavailableRefreshRealSqliteMode && promptCalls === 2) {
                     // Turn 2 prompt 1 answers in SQLite, then pauses so a user steer can follow.
                     appendRealSteps([
-                      [14, Buffer.from("Turn 2 prompt")],
+                      [14, Buffer.from("test prompt")],
                       [15, Buffer.from("Turn 2 initial planner reply")],
                     ]);
                     yield* sessionUpdateHandler!({
@@ -23502,6 +23502,277 @@ describe("AcpAdapterV2", () => {
         }
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "preserves a late bounded wake failure arriving after finalize candidate evaluation",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const promptSettledWithBg = yield* Deferred.make<void>();
+        const initialUsageCheckApplied = yield* Deferred.make<void>();
+        const permitHeld = yield* Deferred.make<void>();
+        const permitRelease = yield* Deferred.make<void>();
+        const lateUsageCheckStarted = yield* Deferred.make<void>();
+        const lateUsageCheckRelease = yield* Deferred.make<void>();
+        const finalizeCommitEntered = yield* Deferred.make<void>();
+        const finalizeCommitRelease = yield* Deferred.make<void>();
+        const lateUsageCheckApplied = yield* Deferred.make<void>();
+        const scheduledDebounces = yield* Queue.unbounded<Duration.Input>();
+        let inInitialUsageWindow = false;
+        let inLateUsageWindow = false;
+        let exhaustedRearms = false;
+        let holdSessionInfoPermit = false;
+        const badGateway = {
+          class: "provider_error",
+          code: "502",
+          message: "Bad Gateway",
+          retryable: true,
+        } as const;
+        const lateServiceUnavailable = {
+          class: "provider_error",
+          code: "503",
+          message: "Service Unavailable",
+          retryable: true,
+        } as const;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: true,
+            replyEndsWithUsageUpdate: true,
+            toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-bg-late-bounded",
+            watchPromptOutcome: () =>
+              Effect.succeed(
+                Object.assign(
+                  (
+                    _result: EffectAcpSchema.PromptResponse,
+                    checkOptions?: {
+                      readonly onOwnUserInputIndex?: (stepIndex: number) => void;
+                    },
+                  ) => {
+                    if (inInitialUsageWindow) {
+                      return Effect.succeed({
+                        failure: badGateway,
+                        threadDisposition: "reusable" as const,
+                        evidenceId: 2,
+                      });
+                    }
+                    if (inLateUsageWindow) {
+                      inLateUsageWindow = false;
+                      // Late bounded usage check finishes without observed ownUserInputIndex, so
+                      // its callback upserts a fresh unevaluated entry into boundedWakeFailures
+                      // once runtimeCallbackPermit is released before finalize commit.
+                      return Deferred.succeed(lateUsageCheckStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(lateUsageCheckRelease)),
+                        Effect.as({
+                          failure: lateServiceUnavailable,
+                          threadDisposition: "reusable" as const,
+                          evidenceId: 5,
+                        }),
+                      );
+                    }
+                    if (!exhaustedRearms) {
+                      return Effect.succeed("inconclusive" as const);
+                    }
+                    checkOptions?.onOwnUserInputIndex?.(10);
+                    return Effect.succeed("completed" as const);
+                  },
+                  {
+                    ownUserInputIndex: () => Effect.succeed(10),
+                    errorOwnedAfterOwnUserInput: true as const,
+                    boundedBeforeUserInput: true as const,
+                  },
+                ),
+              ),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (_payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    return yield* Deferred.await(promptGate);
+                  }),
+              }),
+            }),
+          },
+          selfInvocation,
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              Deferred.succeed(promptSettledWithBg, undefined).pipe(Effect.asVoid),
+            onDeferredFinalizeScheduled: (debounce) =>
+              Queue.offer(scheduledDebounces, debounce).pipe(Effect.asVoid),
+            afterUsageOutcomeCheck: () =>
+              inInitialUsageWindow
+                ? Deferred.succeed(initialUsageCheckApplied, undefined).pipe(Effect.asVoid)
+                : exhaustedRearms
+                  ? Deferred.succeed(lateUsageCheckApplied, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+            onSessionUpdateInPermit: (notification) =>
+              holdSessionInfoPermit && notification.update.sessionUpdate === "session_info_update"
+                ? Deferred.succeed(permitHeld, undefined).pipe(
+                    Effect.andThen(Deferred.await(permitRelease)),
+                  )
+                : Effect.void,
+            beforeFinalizeCommit: () =>
+              exhaustedRearms
+                ? Deferred.succeed(finalizeCommitEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(finalizeCommitRelease)),
+                  )
+                : Effect.void,
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-late-bounded-finalize-502");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-late-bounded-finalize-502"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg-late-bounded",
+            title: "Background job",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+        yield* Deferred.await(promptSettledWithBg);
+
+        // Open a reply chunk then send usage_update so triggerDeferredUsageOutcomeCheck records
+        // an initial bounded candidate (evidenceId 2 <= 10) while the background job is open.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Working on it." },
+          },
+        });
+        inInitialUsageWindow = true;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 10 },
+        });
+        yield* Deferred.await(initialUsageCheckApplied);
+        inInitialUsageWindow = false;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-bg-late-bounded",
+            status: "completed",
+          },
+        });
+        // Three deferred finalize passes exhaust unresolvedOwnershipRearms (0 -> 1 -> 2 -> 3).
+        for (let pass = 0; pass < 3; pass += 1) {
+          const debounce = yield* Queue.take(scheduledDebounces);
+          yield* TestClock.adjust(debounce);
+        }
+        // Drain the 4th rearm schedule without firing it yet; unresolvedOwnershipRearms is now 3.
+        yield* Queue.take(scheduledDebounces);
+        exhaustedRearms = true;
+
+        // Start a second bounded usage outcome check, hold runtimeCallbackPermit so its upsert
+        // runs after the final pass's readPhase clears the initial candidate, then fire finalize.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Done." },
+          },
+        });
+        yield* Queue.take(scheduledDebounces);
+        inLateUsageWindow = true;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 20 },
+        });
+        const finalPassDebounce = yield* Queue.take(scheduledDebounces);
+        yield* Deferred.await(lateUsageCheckStarted);
+
+        holdSessionInfoPermit = true;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "session_info_update", title: "Hold callback permit" },
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(permitHeld);
+        yield* Deferred.succeed(lateUsageCheckRelease, undefined);
+
+        // Final pass runs readPhase outside runtimeCallbackPermit, clears the initial 502 entry,
+        // and pauses right before commit.
+        yield* TestClock.adjust(finalPassDebounce);
+        yield* Deferred.await(finalizeCommitEntered);
+
+        // Release runtimeCallbackPermit so the late usage check upserts its unevaluated 503 entry
+        // before commit runs with unresolvedOwnershipRearms already exhausted.
+        holdSessionInfoPermit = false;
+        yield* Deferred.succeed(permitRelease, undefined);
+        yield* Deferred.await(lateUsageCheckApplied);
+        yield* Deferred.succeed(finalizeCommitRelease, undefined);
+
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(
+              event.status,
+              "failed",
+              "late bounded wake failure arriving after exhausted rearms must survive computeHiddenFailures",
+            );
+            assert.equal(event.failure?.code, "503");
+            break;
+          }
+        }
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each([
