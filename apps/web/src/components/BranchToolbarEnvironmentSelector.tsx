@@ -55,6 +55,9 @@ function EnvironmentStatusGlyph(props: {
         />
       );
     }
+    if (props.sleepState === "deleted") {
+      return <BoxIcon className="size-3 shrink-0 text-error-foreground" aria-hidden="true" />;
+    }
     return <BoxIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />;
   }
   return <EnvironmentMachineIcon kind={props.machine} className="size-3 shrink-0" />;
@@ -92,7 +95,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       ? gt`Asleep`
       : effectiveSleepState === "waking"
         ? gt`Waking…`
-        : null;
+        : effectiveSleepState === "deleted"
+          ? gt`Deleted`
+          : null;
   const tooltipBaseLabel = statusSuffix ? `${baseLabel} · ${statusSuffix}` : baseLabel;
 
   const environmentItems = [
@@ -127,7 +132,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             className={
               effectiveSleepState === "asleep"
                 ? "shrink-0 text-warning-foreground"
-                : "shrink-0 text-primary"
+                : effectiveSleepState === "deleted"
+                  ? "shrink-0 text-error-foreground"
+                  : "shrink-0 text-primary"
             }
           >
             · {statusSuffix}
@@ -184,7 +191,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             className={
               effectiveSleepState === "asleep"
                 ? "shrink-0 text-warning-foreground"
-                : "shrink-0 text-primary"
+                : effectiveSleepState === "deleted"
+                  ? "shrink-0 text-error-foreground"
+                  : "shrink-0 text-primary"
             }
           >
             · {statusSuffix}

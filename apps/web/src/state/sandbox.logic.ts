@@ -336,13 +336,19 @@ export function formatSandboxDisplayLabel(label: string | null | undefined): str
   return stripped.length > 0 ? stripped : trimmed;
 }
 
-export type SandboxSleepState = "awake" | "asleep" | "waking";
+export type SandboxSleepState = "awake" | "asleep" | "waking" | "deleted";
 
 const SANDBOX_ASLEEP_ERROR_PATTERNS = [
   /\bis asleep\b/i,
   /\bno-wake\b/i,
   /\bsandbox\b.*\basleep\b/i,
   /\bsbx up\b/i,
+] as const;
+
+const SANDBOX_DELETED_ERROR_PATTERNS = [
+  /\bno sandbox named\b/i,
+  /\bsandbox\b.*\b(not found|does not exist|deleted|removed)\b/i,
+  /\bcould not resolve hostname sbx-/i,
 ] as const;
 
 /**
@@ -355,6 +361,15 @@ export function isSandboxAsleepErrorMessage(error: string | null | undefined): b
 }
 
 /**
+ * Recognizes connection errors emitted when a sandbox has been deleted (`sbx rm`) so the UI can
+ * mark it deleted immediately before cached `sbx status` refreshes.
+ */
+export function isSandboxDeletedErrorMessage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return SANDBOX_DELETED_ERROR_PATTERNS.some((pattern) => pattern.test(error));
+}
+
+/**
  * Resolves the UI sleep state for an existing sandbox from local waking overrides, live
  * connection state, cached `sbx status` output, and no-wake SSH error hints.
  */
@@ -363,12 +378,16 @@ export function resolveSandboxSleepState(input: {
   readonly connectionPhase?: EnvironmentConnectionPresentation["phase"] | null | undefined;
   readonly connectionError?: string | null | undefined;
   readonly isWaking?: boolean | undefined;
+  readonly isDeleted?: boolean | undefined;
 }): SandboxSleepState | null {
   if (input.isWaking) {
     return "waking";
   }
   if (input.connectionPhase === "connected") {
     return "awake";
+  }
+  if (isSandboxDeletedErrorMessage(input.connectionError)) {
+    return "deleted";
   }
   if (input.sandboxStatus === "asleep") {
     return "asleep";
@@ -382,7 +401,26 @@ export function resolveSandboxSleepState(input: {
   if (input.sandboxStatus === "awake") {
     return "awake";
   }
+  if (input.isDeleted && input.connectionPhase !== "connecting") {
+    return "deleted";
+  }
   return null;
+}
+
+/**
+ * Determines whether a deleted sandbox environment can be removed from the connection catalog.
+ * Disabled entries and hydrated environments with zero threads are cleaned up automatically;
+ * enabled environments that still hold cached threads (or have not hydrated yet) are kept so
+ * chat history stays readable with a deleted indicator.
+ */
+export function shouldForgetDeletedSandboxEnvironment(input: {
+  readonly enabled: boolean;
+  readonly shellLoaded: boolean;
+  readonly threadCount: number;
+}): boolean {
+  if (!input.enabled) return true;
+  if (!input.shellLoaded) return false;
+  return input.threadCount === 0;
 }
 
 /**

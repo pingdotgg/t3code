@@ -2997,7 +2997,10 @@ export default function ChatView(props: ChatViewProps) {
         formatSandboxDisplayLabel(activeEnvironment?.label))
       : null;
   const canWakeActiveSandbox =
-    isActiveSandboxEnvironment && activeSandboxName !== null && sandboxHostEnvironmentId !== null;
+    isActiveSandboxEnvironment &&
+    activeSandboxName !== null &&
+    sandboxHostEnvironmentId !== null &&
+    activeSandboxSleepState !== "deleted";
   const allowSendWhileSleeping =
     canWakeActiveSandbox &&
     (activeSandboxSleepState === "asleep" ||
@@ -4761,7 +4764,6 @@ export default function ChatView(props: ChatViewProps) {
                   availableEnvironments={logicalProjectEnvironments}
                   isSandboxEnvironment={isActiveSandboxEnvironment}
                   sandboxSleepState={activeSandboxSleepState}
-                  onWakeSandbox={canWakeActiveSandbox ? handleWakeActiveSandbox : undefined}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&

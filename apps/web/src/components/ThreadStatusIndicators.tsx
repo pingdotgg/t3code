@@ -1228,9 +1228,13 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         ? sandboxName
           ? gt`Sandbox · ${{ sandbox: sandboxName }} · Waking…`
           : gt`Sandbox · Waking…`
-        : sandboxName
-          ? gt`Sandbox · ${{ sandbox: sandboxName }}`
-          : gt`Sandbox`
+        : sandboxSleepState === "deleted"
+          ? sandboxName
+            ? gt`Sandbox · ${{ sandbox: sandboxName }} · Deleted`
+            : gt`Sandbox · Deleted`
+          : sandboxName
+            ? gt`Sandbox · ${{ sandbox: sandboxName }}`
+            : gt`Sandbox`
     : isRemoteThread
       ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
       : null;
@@ -1276,6 +1280,8 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
               <MoonIcon className="size-3 text-warning-foreground" />
             ) : sandboxSleepState === "waking" ? (
               <LoaderCircleIcon className="size-3 animate-spin text-primary" />
+            ) : sandboxSleepState === "deleted" ? (
+              <BoxIcon className="size-3 text-error-foreground" />
             ) : (
               <BoxIcon className="size-3 text-primary" />
             )

@@ -228,9 +228,13 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         ? props.sandboxIndicator.label
           ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Waking…`
           : gt`Sandbox · Waking…`
-        : props.sandboxIndicator.label
-          ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
-          : gt`Sandbox`
+        : props.sandboxIndicator.sleepState === "deleted"
+          ? props.sandboxIndicator.label
+            ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Deleted`
+            : gt`Sandbox · Deleted`
+          : props.sandboxIndicator.label
+            ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
+            : gt`Sandbox`
     : null;
   return (
     <li className="list-none py-0.5">

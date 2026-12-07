@@ -229,12 +229,17 @@ const SANDBOX_ASLEEP_BADGE_CLASS_NAME =
 
 const SANDBOX_WAKING_BADGE_CLASS_NAME = SANDBOX_BADGE_CLASS_NAME;
 
+const SANDBOX_DELETED_BADGE_CLASS_NAME =
+  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-error/30 bg-error-surface text-error-foreground";
+
 export function sandboxBadgeClassName(sleepState: SandboxSleepState | null | undefined): string {
   switch (sleepState) {
     case "asleep":
       return SANDBOX_ASLEEP_BADGE_CLASS_NAME;
     case "waking":
       return SANDBOX_WAKING_BADGE_CLASS_NAME;
+    case "deleted":
+      return SANDBOX_DELETED_BADGE_CLASS_NAME;
     default:
       return SANDBOX_BADGE_CLASS_NAME;
   }
@@ -426,7 +431,11 @@ function SidebarThreadTooltip({
               sleepState={sandboxSleepState}
               className={cn(
                 "size-3",
-                sandboxSleepState === "asleep" ? "text-warning-foreground" : "text-primary",
+                sandboxSleepState === "asleep"
+                  ? "text-warning-foreground"
+                  : sandboxSleepState === "deleted"
+                    ? "text-error-foreground"
+                    : "text-primary",
               )}
             />
             <div className="min-w-0 truncate text-foreground/85">
@@ -441,6 +450,11 @@ function SidebarThreadTooltip({
                   return sandboxDisplayLabel
                     ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Waking…`
                     : gt`Sandbox · Waking…`;
+                }
+                if (sandboxSleepState === "deleted") {
+                  return sandboxDisplayLabel
+                    ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Deleted`
+                    : gt`Sandbox · Deleted`;
                 }
                 return sandboxDisplayLabel
                   ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
@@ -1094,9 +1108,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? sandboxDisplayLabel
           ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Waking…`
           : gt`Sandbox · Waking…`
-        : sandboxDisplayLabel
-          ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
-          : gt`Sandbox`
+        : sandboxSleepState === "deleted"
+          ? sandboxDisplayLabel
+            ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Deleted`
+            : gt`Sandbox · Deleted`
+          : sandboxDisplayLabel
+            ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
+            : gt`Sandbox`
     : props.environmentLabel;
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
@@ -1516,6 +1534,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <MoonIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
     ) : sandboxSleepState === "waking" ? (
       <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+    ) : sandboxSleepState === "deleted" ? (
+      <BoxIcon aria-hidden className="size-3.5 shrink-0 text-error-foreground" />
     ) : (
       <BoxIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
     )
@@ -2355,6 +2375,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           return displayName
             ? gt`Sandbox · ${{ sandbox: displayName }} · Waking…`
             : gt`Sandbox · Waking…`;
+        }
+        if (searchSandboxSleepState === "deleted") {
+          return displayName
+            ? gt`Sandbox · ${{ sandbox: displayName }} · Deleted`
+            : gt`Sandbox · Deleted`;
         }
         return displayName ? gt`Sandbox · ${{ sandbox: displayName }}` : gt`Sandbox`;
       })()

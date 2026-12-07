@@ -266,18 +266,26 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           formatSandboxDisplayLabel(activeSandboxEnvironmentFallback?.label) ??
           sleepStates.sandboxNameByEnvironmentId.get(environmentId) ??
           null);
+  const existingSandboxMissing =
+    target.mode === "existing" &&
+    activeSandboxName !== null &&
+    statusData?.available === true &&
+    statusData.error === null &&
+    !sandboxes.some((entry) => entry.name === activeSandboxName);
   const selectedSandboxSleepState: SandboxSleepState | null =
     triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot
       ? ((activeSandboxName ? sleepStates.bySandboxName.get(activeSandboxName) : undefined) ??
         (target.mode === "local" ? sleepStates.byEnvironmentId.get(environmentId) : undefined) ??
-        (triggerSummary.isAwake ? "awake" : "asleep"))
+        (existingSandboxMissing ? "deleted" : triggerSummary.isAwake ? "awake" : "asleep"))
       : null;
   const triggerSleepLabel =
     selectedSandboxSleepState === "asleep"
       ? gt`Asleep`
       : selectedSandboxSleepState === "waking"
         ? gt`Waking…`
-        : null;
+        : selectedSandboxSleepState === "deleted"
+          ? gt`Deleted`
+          : null;
 
   const nameValidationMessage =
     target.mode === "new" ? validateDraftSandboxName(target.sandboxName ?? "", messages) : null;
@@ -495,6 +503,8 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         />
       ) : selectedSandboxSleepState === "asleep" ? (
         <MoonIcon className="size-3 shrink-0 text-warning-foreground" aria-hidden="true" />
+      ) : selectedSandboxSleepState === "deleted" ? (
+        <span aria-hidden="true" className="size-1.75 shrink-0 rounded-full bg-error" />
       ) : (
         <span aria-hidden="true" className="size-1.75 shrink-0 rounded-full bg-success" />
       )
@@ -598,7 +608,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               className={
                 selectedSandboxSleepState === "asleep"
                   ? "shrink-0 text-warning-foreground"
-                  : "shrink-0 text-primary"
+                  : selectedSandboxSleepState === "deleted"
+                    ? "shrink-0 text-error-foreground"
+                    : "shrink-0 text-primary"
               }
             >
               · {triggerSleepLabel}

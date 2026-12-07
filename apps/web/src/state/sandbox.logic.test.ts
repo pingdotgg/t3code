@@ -19,10 +19,12 @@ import {
   formatSandboxDisplayLabel,
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
   parseSandboxImageCommandsText,
   resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
+  shouldForgetDeletedSandboxEnvironment,
   validateSandboxImageCommands,
 } from "./sandbox.logic";
 
@@ -579,5 +581,104 @@ describe("sandbox image commands parsing and validation", () => {
         connectionError: null,
       }),
     ).toBeNull();
+  });
+
+  it("recognizes sandbox deleted error messages", () => {
+    expect(isSandboxDeletedErrorMessage("sbx: no sandbox named foo")).toBe(true);
+    expect(
+      isSandboxDeletedErrorMessage(
+        "ssh: Could not resolve hostname sbx-foo: nodename nor servname provided, or not known",
+      ),
+    ).toBe(true);
+    expect(isSandboxDeletedErrorMessage("Sandbox foo was deleted")).toBe(true);
+    expect(isSandboxDeletedErrorMessage("Connection refused")).toBe(false);
+    expect(isSandboxDeletedErrorMessage(null)).toBe(false);
+    expect(isSandboxDeletedErrorMessage(undefined)).toBe(false);
+  });
+
+  it("resolves deleted sandbox state while respecting waking, connected, and initial connecting phases", () => {
+    for (const connectionPhase of ["reconnecting", "error", "offline", "available"] as const) {
+      expect(
+        resolveSandboxSleepState({
+          sandboxStatus: null,
+          connectionPhase,
+          isDeleted: true,
+        }),
+      ).toBe("deleted");
+    }
+
+    // Do not flash deleted while a brand-new sandbox is connecting before status refreshes.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: null,
+        connectionPhase: "connecting",
+        isDeleted: true,
+      }),
+    ).toBeNull();
+
+    // Live connected session beats stale deleted flag.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: null,
+        connectionPhase: "connected",
+        isDeleted: true,
+      }),
+    ).toBe("awake");
+
+    // Local waking override beats deleted flag.
+    expect(
+      resolveSandboxSleepState({
+        isWaking: true,
+        connectionPhase: "reconnecting",
+        isDeleted: true,
+      }),
+    ).toBe("waking");
+
+    // Deleted error message beats stale awake or asleep status.
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "awake",
+        connectionPhase: "error",
+        connectionError: "sbx: no sandbox named foo",
+      }),
+    ).toBe("deleted");
+    expect(
+      resolveSandboxSleepState({
+        sandboxStatus: "asleep",
+        connectionPhase: "reconnecting",
+        connectionError: "sbx: no sandbox named foo",
+      }),
+    ).toBe("deleted");
+  });
+
+  it("retains deleted sandbox catalog entries that still hold chats", () => {
+    expect(
+      shouldForgetDeletedSandboxEnvironment({
+        enabled: false,
+        shellLoaded: false,
+        threadCount: 3,
+      }),
+    ).toBe(true);
+    expect(
+      shouldForgetDeletedSandboxEnvironment({
+        enabled: true,
+        shellLoaded: false,
+        threadCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      shouldForgetDeletedSandboxEnvironment({
+        enabled: true,
+        shellLoaded: true,
+        threadCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      shouldForgetDeletedSandboxEnvironment({
+        enabled: true,
+        shellLoaded: true,
+        threadCount: 2,
+      }),
+    ).toBe(false);
   });
 });

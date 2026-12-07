@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { LoaderCircleIcon, MoonIcon, WifiOffIcon } from "lucide-react";
+import { BoxIcon, LoaderCircleIcon, MoonIcon, WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
@@ -248,6 +248,22 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         title: activeSandboxName
           ? gt`Waking sandbox ${{ sandbox: activeSandboxName }}…`
           : gt`Waking sandbox…`,
+      });
+    } else if (
+      !sandboxDispatchBusy &&
+      activeEnvironmentUnavailableState !== null &&
+      activeSandboxSleepState === "deleted"
+    ) {
+      items.push({
+        id: `sandbox-deleted:${activeEnvironmentUnavailableState.environmentId}`,
+        variant: "error",
+        group: "environment",
+        icon: <BoxIcon className="text-error-foreground" />,
+        title: activeSandboxName
+          ? gt`Sandbox ${{ sandbox: activeSandboxName }} was deleted`
+          : gt`Sandbox was deleted`,
+        description: gt`This chat is read-only because its sandbox no longer exists.`,
+        actions: disconnectAction,
       });
     } else if (showUnavailableBanner) {
       items.push({

@@ -72,6 +72,7 @@ import { useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
 import { ComposerControl } from "./chat/ComposerControl";
@@ -298,9 +299,11 @@ const RunContextSelector = memo(function RunContextSelector({
       ? gt`Asleep`
       : effectiveSleepState === "waking"
         ? gt`Waking…`
-        : effectiveSleepState === "awake"
-          ? gt`Awake`
-          : null;
+        : effectiveSleepState === "deleted"
+          ? gt`Deleted`
+          : effectiveSleepState === "awake"
+            ? gt`Awake`
+            : null;
   const environmentTooltipBase = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const environmentIcon = (
     <SharedTooltipTrigger
@@ -317,30 +320,22 @@ const RunContextSelector = memo(function RunContextSelector({
           aria-hidden="true"
         />
       ) : isSandbox ? (
-        effectiveSleepState === "asleep" ? (
-          <MoonIcon
-            className={cn(
-              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
-              "text-warning-foreground",
-            )}
+        isPanel ? (
+          <BoxIcon
+            className={cn(THREAD_DETAILS_PANEL_ICON_CLASS, "text-primary")}
             aria-hidden="true"
           />
+        ) : effectiveSleepState === "asleep" ? (
+          <MoonIcon className="size-3 shrink-0 text-warning-foreground" aria-hidden="true" />
         ) : effectiveSleepState === "waking" ? (
           <LoaderCircleIcon
-            className={cn(
-              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
-              "animate-spin text-primary",
-            )}
+            className="size-3 shrink-0 animate-spin text-primary"
             aria-hidden="true"
           />
+        ) : effectiveSleepState === "deleted" ? (
+          <BoxIcon className="size-3 shrink-0 text-error-foreground" aria-hidden="true" />
         ) : (
-          <BoxIcon
-            className={cn(
-              isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
-              "text-primary",
-            )}
-            aria-hidden="true"
-          />
+          <BoxIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
         )
       ) : (
         <EnvironmentMachineIcon
@@ -351,23 +346,96 @@ const RunContextSelector = memo(function RunContextSelector({
       )}
     </SharedTooltipTrigger>
   );
+  const panelSandboxStatusLabel =
+    effectiveSleepState === "asleep"
+      ? gt`Sandbox asleep`
+      : effectiveSleepState === "waking"
+        ? gt`Waking sandbox…`
+        : effectiveSleepState === "deleted"
+          ? gt`Sandbox deleted`
+          : effectiveSleepState === "awake"
+            ? gt`Sandbox awake`
+            : null;
+  const panelSandboxStatusDotClass =
+    effectiveSleepState === "awake"
+      ? "bg-success"
+      : effectiveSleepState === "asleep"
+        ? "bg-warning"
+        : effectiveSleepState === "waking"
+          ? "bg-warning motion-safe:animate-status-pulse"
+          : effectiveSleepState === "deleted"
+            ? "bg-error"
+            : null;
+  const panelSandboxStatusDot =
+    isPanel &&
+    effectiveSleepState !== null &&
+    panelSandboxStatusLabel !== null &&
+    panelSandboxStatusDotClass !== null ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={panelSandboxStatusLabel}
+            data-testid="right-panel-sandbox-status"
+            data-sandbox-status={effectiveSleepState}
+            className="inline-flex shrink-0 items-center justify-center p-0.5"
+          />
+        }
+        label={panelSandboxStatusLabel}
+      >
+        <span
+          aria-hidden="true"
+          className={cn("size-2 shrink-0 rounded-full", panelSandboxStatusDotClass)}
+        />
+      </SharedTooltipTrigger>
+    ) : null;
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
+  const environmentDisplayLabel =
+    autoEnvironmentLabel ??
+    (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel);
   const triggerContent = (
     <>
       {icon}
-      <ComposerContextLabel displayMode={displayMode}>
-        {autoEnvironmentLabel ??
-          (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel)}
-      </ComposerContextLabel>
-      {effectiveSleepState === "asleep" ? (
+      {panelSandboxStatusDot ? (
+        <span
+          data-composer-label
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip overflow-y-visible text-left"
+        >
+          <span
+            data-composer-label-motion
+            className={cn("min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+          >
+            {environmentDisplayLabel}
+          </span>
+          {panelSandboxStatusDot}
+        </span>
+      ) : (
+        <ComposerContextLabel displayMode={displayMode}>
+          {environmentDisplayLabel}
+        </ComposerContextLabel>
+      )}
+      {!isPanel && effectiveSleepState === "asleep" ? (
         <span className="shrink-0 text-warning-foreground">· {gt`Asleep`}</span>
-      ) : effectiveSleepState === "waking" ? (
+      ) : !isPanel && effectiveSleepState === "waking" ? (
         <span className="shrink-0 text-primary">· {gt`Waking…`}</span>
+      ) : !isPanel && effectiveSleepState === "deleted" ? (
+        <span className="shrink-0 text-error-foreground">· {gt`Deleted`}</span>
       ) : null}
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? workspaceIcon : null}
     </>
   );
+  const panelAriaLabel = isPanel
+    ? gt`Run context: ${{
+        context: [
+          autoEnvironmentLabel ?? activeEnvironment?.label,
+          environmentTooltipSuffix,
+          workspaceLabel,
+        ]
+          .filter(Boolean)
+          .join(", "),
+      }}`
+    : undefined;
 
   if (isLocked) {
     return (
@@ -378,15 +446,7 @@ const RunContextSelector = memo(function RunContextSelector({
           isPanel && THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
         )}
         onContextMenu={handleContextMenu}
-        aria-label={
-          isPanel
-            ? gt`Run context: ${{
-                context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
-                  .filter(Boolean)
-                  .join(", "),
-              }}`
-            : undefined
-        }
+        aria-label={panelAriaLabel}
         data-composer-context-control
       >
         {triggerContent}
@@ -407,15 +467,7 @@ const RunContextSelector = memo(function RunContextSelector({
               }
             : undefined
         }
-        aria-label={
-          isPanel
-            ? gt`Run context: ${{
-                context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
-                  .filter(Boolean)
-                  .join(", "),
-              }}`
-            : undefined
-        }
+        aria-label={panelAriaLabel}
         data-composer-context-control
         data-composer-shortcut={[
           showEnvironmentPicker && !envLocked ? "composer.host" : "",

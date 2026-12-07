@@ -39,7 +39,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import { useEffect } from "react";
@@ -67,9 +67,11 @@ import {
   formatSandboxDisplayLabel,
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
   LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
   resolveSandboxSleepState,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+  shouldForgetDeletedSandboxEnvironment,
   type SandboxSleepState,
 } from "./sandbox.logic";
 import { serverEnvironment } from "./server";
@@ -169,6 +171,35 @@ function prunePersistedSandboxIds(
   if (!next) return;
   appAtomRegistry.set(persistedSandboxIdsAtom, next);
   writePersistedSandboxIdsToStorage(next);
+}
+
+function filterForgettableDeletedSandboxIds(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+): EnvironmentId[] {
+  const forgettable: EnvironmentId[] = [];
+  for (const environmentId of environmentIds) {
+    const entry = catalogEntries.get(environmentId);
+    if (!entry || entry.target._tag === "PrimaryConnectionTarget") continue;
+    const shellResult = appAtomRegistry.get(environmentShell.stateAtom(environmentId));
+    const shellLoaded = AsyncResult.isSuccess(shellResult);
+    const threadCount = shellLoaded
+      ? Option.match(shellResult.value.snapshot, {
+          onNone: () => 0,
+          onSome: (snapshot) => snapshot.threads.length,
+        })
+      : 0;
+    if (
+      shouldForgetDeletedSandboxEnvironment({
+        enabled: entry.enabled,
+        shellLoaded,
+        threadCount,
+      })
+    ) {
+      forgettable.push(environmentId);
+    }
+  }
+  return forgettable;
 }
 
 function forgetDeletedSandboxEnvironments(environmentIds: ReadonlyArray<EnvironmentId>): void {
@@ -346,9 +377,10 @@ export const sandboxEnvironment = {
                 liveSandboxes: result.sandboxes,
                 hostEnvironmentId,
               });
-              forgetDeletedSandboxEnvironments(deletedIds);
+              const forgettableIds = filterForgettableDeletedSandboxIds(deletedIds, entries);
+              forgetDeletedSandboxEnvironments(forgettableIds);
               if (entries.size > 0) {
-                prunePersistedSandboxIds(deletedIds, new Set(entries.keys()));
+                prunePersistedSandboxIds(forgettableIds, new Set(entries.keys()));
               }
             }
           }),
@@ -374,7 +406,8 @@ export const sandboxEnvironment = {
           catalogEntries: entries,
           hostEnvironmentId: target.environmentId,
         });
-        forgetDeletedSandboxEnvironments(matchedIds);
+        const forgettableIds = filterForgettableDeletedSandboxIds(matchedIds, entries);
+        forgetDeletedSandboxEnvironments(forgettableIds);
         bumpSandboxStatusRevision(registry, target.environmentId, true);
       }),
   }),
@@ -741,7 +774,7 @@ export interface SandboxSleepStateSnapshot {
 
 /**
  * Combines live connection presentations, local waking overrides, and cached `sbx status` results
- * into uniform per-environment and per-sandbox sleep states (`awake`, `asleep`, `waking`).
+ * into uniform per-environment and per-sandbox sleep states (`awake`, `asleep`, `waking`, `deleted`).
  */
 export function useSandboxSleepStates(
   hostEnvironmentId: EnvironmentId | null,
@@ -758,6 +791,7 @@ export function useSandboxSleepStates(
         }),
     selectEnvironmentQueryData,
   );
+  const statusAuthoritative = statusData?.available === true && statusData.error === null;
 
   const sandboxEntryByName = new Map<string, SandboxEntry>();
   for (const sandbox of statusData?.sandboxes ?? []) {
@@ -806,11 +840,13 @@ export function useSandboxSleepStates(
   const bySandboxName = new Map<string, SandboxSleepState>();
   for (const name of knownSandboxNames) {
     const presentation = bestPresentationByName.get(name);
+    const sandboxStatus = sandboxEntryByName.get(name)?.status ?? null;
     const sleepState = resolveSandboxSleepState({
-      sandboxStatus: sandboxEntryByName.get(name)?.status ?? null,
+      sandboxStatus,
       connectionPhase: presentation?.connection.phase ?? null,
       connectionError: presentation?.connection.error ?? null,
       isWaking: wakingNames.has(name),
+      isDeleted: statusAuthoritative && sandboxStatus === null,
     });
     if (sleepState !== null) {
       bySandboxName.set(name, sleepState);
@@ -818,7 +854,7 @@ export function useSandboxSleepStates(
   }
 
   const byEnvironmentId = new Map<EnvironmentId, SandboxSleepState>();
-  let asleepRefreshTarget: string | null = null;
+  let statusRefreshTarget: string | null = null;
   for (const [envId, name] of sandboxNameByEnvironmentId) {
     const presentation = presentations.get(envId);
     const sandboxStatus = sandboxEntryByName.get(name)?.status ?? null;
@@ -827,30 +863,32 @@ export function useSandboxSleepStates(
       connectionPhase: presentation?.connection.phase ?? null,
       connectionError: presentation?.connection.error ?? null,
       isWaking: wakingNames.has(name),
+      isDeleted: statusAuthoritative && sandboxStatus === null,
     });
     if (sleepState !== null) {
       byEnvironmentId.set(envId, sleepState);
     }
     if (
-      asleepRefreshTarget === null &&
+      statusRefreshTarget === null &&
       presentation?.connection.phase !== "connected" &&
-      isSandboxAsleepErrorMessage(presentation?.connection.error) &&
-      sandboxStatus !== "asleep"
+      ((isSandboxAsleepErrorMessage(presentation?.connection.error) &&
+        sandboxStatus !== "asleep") ||
+        (isSandboxDeletedErrorMessage(presentation?.connection.error) && sandboxStatus !== null))
     ) {
-      asleepRefreshTarget = name;
+      statusRefreshTarget = name;
     }
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status once when SSH reports a sandbox is asleep
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status once when SSH reports a sandbox is asleep or deleted
   useEffect(() => {
-    if (hostEnvironmentId === null || asleepRefreshTarget === null) return;
-    const key = `${hostEnvironmentId}:${asleepRefreshTarget}`;
+    if (hostEnvironmentId === null || statusRefreshTarget === null) return;
+    const key = `${hostEnvironmentId}:${statusRefreshTarget}`;
     const now = Date.now();
     const lastRefreshAt = sandboxAsleepStatusRefreshTimestamps.get(key) ?? 0;
     if (now - lastRefreshAt < SANDBOX_ASLEEP_STATUS_REFRESH_COOLDOWN_MS) return;
     sandboxAsleepStatusRefreshTimestamps.set(key, now);
     invalidateSandboxStatus(hostEnvironmentId, true);
-  }, [hostEnvironmentId, asleepRefreshTarget]);
+  }, [hostEnvironmentId, statusRefreshTarget]);
 
   return {
     byEnvironmentId,
