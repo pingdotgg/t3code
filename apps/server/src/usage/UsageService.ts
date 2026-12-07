@@ -715,6 +715,13 @@ export const make = Effect.gen(function* () {
         };
         return instanceConfig;
       }),
+    ).pipe(
+      Effect.map((instances) => {
+        const include = driver.usage?.includeInstance;
+        return include === undefined
+          ? instances
+          : instances.filter((instance) => include(instance.config));
+      }),
     );
   });
 

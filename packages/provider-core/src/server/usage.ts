@@ -121,35 +121,42 @@ interface ProviderUsageRateModel {
   readonly rateModel?: (model: string) => string;
 }
 
+interface ProviderUsageInstanceFilter<Config> {
+  /** When set, only matching instances ask for usage access and contribute scans. */
+  readonly includeInstance?: (config: Config | undefined) => boolean;
+}
+
 export type ProviderUsageReader<Config, R> =
-  | (ProviderUsageRateModel & {
-      readonly kind: "transcripts";
-      readonly provider: UsageProviderKind;
-      readonly format: TranscriptUsageFormat<unknown>;
-      readonly resolveServiceTiers?: (
-        records: readonly UsageRecord[],
-      ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
-      /** A `refreshing` entry is not scanned; it reports its source as still being located. */
-      readonly directories: (
-        instance: ProviderUsageInstance<Config>,
-        options: { readonly awaitRefresh: boolean },
-      ) => Effect.Effect<
-        ReadonlyArray<{
-          readonly dir: string;
-          readonly fileName?: string;
-          readonly refreshing?: true;
-        }>,
-        never,
-        R
-      >;
-    })
-  | (ProviderUsageRateModel & {
-      readonly kind: "scan";
-      readonly provider: UsageProviderKind;
-      /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
-      readonly scan: (
-        input: ProviderUsageScanInput<Config>,
-      ) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError, R>;
-      /** Flushes any debounced disk cache associated with this scan reader. */
-      readonly awaitPersisted?: (stateDir: string) => Effect.Effect<void, never, R>;
-    });
+  | (ProviderUsageRateModel &
+      ProviderUsageInstanceFilter<Config> & {
+        readonly kind: "transcripts";
+        readonly provider: UsageProviderKind;
+        readonly format: TranscriptUsageFormat<unknown>;
+        readonly resolveServiceTiers?: (
+          records: readonly UsageRecord[],
+        ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
+        /** A `refreshing` entry is not scanned; it reports its source as still being located. */
+        readonly directories: (
+          instance: ProviderUsageInstance<Config>,
+          options: { readonly awaitRefresh: boolean },
+        ) => Effect.Effect<
+          ReadonlyArray<{
+            readonly dir: string;
+            readonly fileName?: string;
+            readonly refreshing?: true;
+          }>,
+          never,
+          R
+        >;
+      })
+  | (ProviderUsageRateModel &
+      ProviderUsageInstanceFilter<Config> & {
+        readonly kind: "scan";
+        readonly provider: UsageProviderKind;
+        /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
+        readonly scan: (
+          input: ProviderUsageScanInput<Config>,
+        ) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError, R>;
+        /** Flushes any debounced disk cache associated with this scan reader. */
+        readonly awaitPersisted?: (stateDir: string) => Effect.Effect<void, never, R>;
+      });
