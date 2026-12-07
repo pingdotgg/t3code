@@ -1,0 +1,154 @@
+diff --git a/lib/Service.d.ts b/lib/Service.d.ts
+index 061d37699c26dab5da89dcbaf5b20541db119515..b02a664993d8bf0fe6522bacf6a901cd2d4a7719 100644
+--- a/lib/Service.d.ts
++++ b/lib/Service.d.ts
+@@ -31,9 +31,29 @@ export interface ServiceProps extends PlatformProps {
+      * bundled `main`: built on the deploying machine for the Server's
+      * architecture (`cax` types are arm64), copied over SSH, and run under
+      * systemd with Docker (installed if missing) on the host network. The
+-     * image's own `CMD` runs, with {@link env}. Set this or {@link main}.
++     * image's own `CMD` runs, with {@link env}. Set exactly one of this,
++     * {@link main} and {@link image}.
+      */
+     context?: string;
++    /**
++     * A published image the Server pulls and runs the same way as a
++     * {@link context} build, e.g. `ghcr.io/org/app:beta`. Every deploy
++     * pulls it again, so a moved tag is picked up.
++     */
++    image?: string;
++    /**
++     * Arguments passed to the container in place of the image's `CMD`.
++     * For a {@link context} or {@link image} Service.
++     */
++    command?: ReadonlyArray<string>;
++    /**
++     * Host paths or named Docker volumes mounted into the container of a
++     * {@link context} or {@link image} Service.
++     */
++    volumes?: ReadonlyArray<{
++        source: string;
++        destination: string;
++    }>;
+     /**
+      * The Dockerfile for {@link context}, relative to it unless absolute.
+      * @default "Dockerfile"
+diff --git a/lib/Service.js b/lib/Service.js
+index 92333edc968e1e1acebffb29910b6d146362fcce..29a2a998f6a2bcc8890728c87a3fa1bb030f926f 100644
+--- a/lib/Service.js
++++ b/lib/Service.js
+@@ -8,6 +8,7 @@ import { Platform } from "alchemy/Platform";
+ import * as Provider from "alchemy/Provider";
+ import { Resource } from "alchemy/Resource";
+ import { Stack } from "alchemy/Stack";
++import { sha256Object } from "alchemy/Util/sha256";
+ import * as Data from "effect/Data";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
+@@ -154,6 +155,10 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+             if (output !== undefined && nextServer !== undefined && output.serverId !== nextServer) {
+                 return { action: "replace" };
+             }
++            // A published tag can move, so every deploy pulls it again.
++            if (output !== undefined && news.image !== undefined) {
++                return { action: "update" };
++            }
+             if (output !== undefined && news.context !== undefined) {
+                 const hash = yield* hashImageArchive(archiveSource(news));
+                 if (hash !== output.code.hash) {
+@@ -197,11 +202,12 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     message: "Service requires the Server to have a public IPv4",
+                 });
+             }
+-            if ((news.main === undefined) === (news.context === undefined)) {
++            if ([news.main, news.context, news.image].filter((source) => source !== undefined).length !== 1) {
+                 return yield* new ServiceError({
+-                    message: "Service takes exactly one of 'main' and 'context'",
++                    message: "Service takes exactly one of 'main', 'context' and 'image'",
+                 });
+             }
++            const run = { image: news.image, command: news.command, volumes: news.volumes };
+             const port = news.port ?? DEFAULT_PORT;
+             const unitName = yield* createUnitName(id, output?.unitName);
+             const { env: bindingEnv, volumes } = collectBindingState(bindings);
+@@ -226,10 +232,11 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     };
+                 }).pipe(Effect.scoped, Effect.provideService(Docker, docker))
+                 : undefined;
+-            const program = image === undefined
++            const program = image === undefined && news.image === undefined
+                 ? yield* hosted.bundleProgram(id, { ...news, main: news.main ?? "" })
+                 : undefined;
+-            const { archive, hash } = image ?? program;
++            const { archive, hash } = image ??
++                program ?? { archive: undefined, hash: yield* sha256Object(run) };
+             const entryRel = program?.entryRel;
+             const ssh = yield* openSession(news);
+             yield* Effect.ensuring(Effect.gen(function* () {
+@@ -242,8 +249,8 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+                     serverId,
+                     volumes,
+                 });
+-                if (image !== undefined) {
+-                    yield* hosted.deployImageUnit({ ssh, unitName, archive, env });
++                if (program === undefined) {
++                    yield* hosted.deployImageUnit({ ssh, unitName, archive, env, ...run });
+                 }
+                 else {
+                     yield* hosted.deployUnit({
+diff --git a/lib/hosted.js b/lib/hosted.js
+index 3d143ef7e7038634554abf5c99fb7c36751ff36c..9414d0f203a82cab8700ba22224b639762304da0 100644
+--- a/lib/hosted.js
++++ b/lib/hosted.js
+@@ -419,7 +419,9 @@ WantedBy=multi-user.target
+             `exit 1`,
+         ].join("\n"));
+     });
+-    const renderImageUnit = (unitName, appDir) => `[Unit]
++    // systemd splits ExecStart on spaces and expands `$` and `%`.
++    const unitArg = (value) => `"${value.replace(/[\\"]/g, "\\$&").replace(/\$/g, "$$$$").replace(/%/g, "%%")}"`;
++    const renderImageUnit = (unitName, appDir, run = {}) => `[Unit]
+ Description=Alchemy Hetzner Service ${unitName}
+ After=network-online.target docker.service
+ Wants=network-online.target
+@@ -429,7 +431,7 @@ Requires=docker.service
+ Type=simple
+ ExecStartPre=-/usr/bin/docker rm -f ${unitName}
+ EnvironmentFile=-${appDir}/env
+-ExecStart=/usr/bin/docker run --rm --name ${unitName} --network host $${DOCKER_ENV} alchemy-${unitName}:latest
++ExecStart=/usr/bin/docker run --rm --name ${unitName} --network host $${DOCKER_ENV}${(run.volumes ?? []).map((v) => ` -v ${unitArg(`${v.source}:${v.destination}`)}`).join("")} ${run.image !== undefined ? unitArg(run.image) : `alchemy-${unitName}:latest`}${(run.command ?? []).map((arg) => ` ${unitArg(arg)}`).join("")}
+ ExecStop=/usr/bin/docker stop ${unitName}
+ Restart=always
+ RestartSec=5
+@@ -438,8 +440,9 @@ RestartSec=5
+ WantedBy=multi-user.target
+ `;
+     /**
+-     * Run an image archive as the unit: install Docker, copy the archive
+-     * over SSH, load it, and run it on the host network under systemd.
++     * Run an image as the unit: install Docker, then either copy the
++     * archive over SSH and load it, or pull the published `image`, and
++     * run it on the host network under systemd.
+      */
+     const deployImageUnit = Effect.fn(function* (input) {
+         const appDir = `/opt/${input.unitName}`;
+@@ -466,12 +469,16 @@ WantedBy=multi-user.target
+             `fi`,
+             `systemctl enable --now docker`,
+         ].join("\n"));
+-        yield* input.ssh.scp(input.archive, `${appDir}/image.tar`);
++        if (input.image === undefined) {
++            yield* input.ssh.scp(input.archive, `${appDir}/image.tar`);
++        }
+         yield* input.ssh.scp(new TextEncoder().encode(envFile), `${appDir}/env`);
+-        yield* input.ssh.scp(new TextEncoder().encode(renderImageUnit(input.unitName, appDir)), `/etc/systemd/system/${input.unitName}.service`);
++        yield* input.ssh.scp(new TextEncoder().encode(renderImageUnit(input.unitName, appDir, input)), `/etc/systemd/system/${input.unitName}.service`);
+         yield* input.ssh.exec([
+             `set -euo pipefail`,
+-            loadImageArchiveScript(`${appDir}/image.tar`),
++            input.image === undefined
++                ? loadImageArchiveScript(`${appDir}/image.tar`)
++                : `docker pull ${JSON.stringify(input.image)}`,
+             `systemctl daemon-reload`,
+             `systemctl enable ${input.unitName}.service`,
+             `systemctl restart ${input.unitName}.service`,

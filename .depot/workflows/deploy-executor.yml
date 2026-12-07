@@ -1,0 +1,80 @@
+name: Deploy Plana Executor
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "infra/executor/**"
+      - "patches/@alchemy.run__hetzner*"
+      - ".depot/workflows/deploy-executor.yml"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Redeploy every resource, including ones with no detected changes.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: plana-executor-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy_executor:
+    name: Deploy Plana Executor (prod)
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    # Same Infisical login as deploy-plana-policy.yml. Every other login the stack needs,
+    # Cloudflare and Hetzner, is read from Infisical by the stack itself.
+    env:
+      INFISICAL_API_URL: https://eu.infisical.com
+      INFISICAL_OIDC_AUDIENCE: infisical
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
+      ALCHEMY_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-plana-executor...
+
+      - name: Mint Depot OIDC token for Infisical
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "ACTIONS_ID_TOKEN_REQUEST_URL is unset"
+            exit 1
+          fi
+          SEP="?"
+          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && SEP="&"
+          RESP=$(curl -sS -w "\n%{http_code}" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical")
+          HTTP_CODE=$(printf '%s' "$RESP" | tail -n1)
+          BODY=$(printf '%s' "$RESP" | sed '$d')
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "OIDC request failed with HTTP ${HTTP_CODE}: ${BODY}"
+            exit 1
+          fi
+          OIDC_TOKEN=$(printf '%s' "$BODY" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
+          echo "::add-mask::${OIDC_TOKEN}"
+          echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
+
+      - name: Deploy Plana Executor stack
+        run: vp run --filter t3code-plana-executor deploy --yes --no-input ${{ inputs.force && '--force' || '' }}
