@@ -18,7 +18,11 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
+import {
+  CitedContextRecord,
+  ModelOptionSelection,
+  ThreadMention,
+} from "../../domain/composer/composerSchemas.ts";
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
 import { QuestionAnswers, QuestionAttachments, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
@@ -104,7 +108,11 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedStopComposer: {},
   /** The composer's "Resume thread", or Enter in its empty draft. */
   RequestedResumeComposer: {},
-  SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  SelectedComposerModel: {
+    provider: ProviderInstanceId,
+    model: Schema.String,
+    options: Schema.optional(Schema.Array(ModelOptionSelection)),
+  },
   /** The thread took the draft's model pick, which the draft then lets go of. */
   AppliedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
   /** The thread refused the pick; the draft keeps it for the next message to carry. */

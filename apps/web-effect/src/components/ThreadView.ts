@@ -203,8 +203,8 @@ import {
   isImageAttachment,
 } from "../domain/thread/timeline.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ModelChoice, RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
-import { draftPickOf, SaveDraftPick } from "./composer/draftPicks.ts";
+import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
+import { DraftModelPick, draftPickOf, SaveDraftPick } from "./composer/draftPicks.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -480,7 +480,7 @@ export const ThreadViewModel = Schema.Struct({
    * apps/web's draft model pick: shown and sent in place of the thread's model until the thread
    * takes it. A pick of another provider instance waits for the next message.
    */
-  heldModel: Schema.NullOr(ModelChoice),
+  heldModel: Schema.NullOr(DraftModelPick),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -1399,6 +1399,10 @@ const sendTarget = (snapshot: ThreadSnapshot | null) => ({
   provider: snapshot?.detail.provider ?? FALLBACK_PROVIDER,
   model: snapshot?.detail.model ?? "showcase",
 });
+
+/** Where a send goes: the draft's held model, else the thread's. */
+const heldOrThreadModel = (held: DraftModelPick | null, snapshot: ThreadSnapshot | null) =>
+  held === null ? sendTarget(snapshot) : { provider: held.provider, model: held.model };
 
 /** The draft's key for the thread, as its composer keeps the draft under. */
 const draftKeyOf = (props: Pick<ThreadViewProps, "environmentId" | "threadId">) =>
@@ -2319,7 +2323,7 @@ const ThreadViewBase = Html.component({
           SendMessage.make({
             threadId: $.props.threadId,
             text,
-            ...($.model.heldModel ?? sendTarget(snapshotOf($.queries.thread))),
+            ...heldOrThreadModel($.model.heldModel, snapshotOf($.queries.thread)),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
@@ -2346,9 +2350,10 @@ const ThreadViewBase = Html.component({
       },
       // apps/web's onProviderModelSelect: the pick goes into the draft, and the thread takes it
       // now only on its own provider instance, since another one replaces the live session.
-      SelectedComposerModel: ($, { provider, model }) => {
-        const step = $.evolve({ actionError: null, heldModel: { provider, model } }).run(
-          SaveDraftPick.make({ key: draftKeyOf($.props), model: { provider, model } }),
+      SelectedComposerModel: ($, { provider, model, options }) => {
+        const pick = { provider, model, ...(options === undefined ? {} : { options }) };
+        const step = $.evolve({ actionError: null, heldModel: pick }).run(
+          SaveDraftPick.make({ key: draftKeyOf($.props), model: pick }),
         );
         const threadProvider =
           snapshotOf($.queries.thread)?.detail.provider ?? $.props.fallbackThread?.provider;
@@ -3597,13 +3602,15 @@ const ThreadViewBase = Html.component({
                               "default",
                             modelOptions: h.props.modelOptions,
                             lockedProviderInstance: meta?.lockedProvider ?? null,
-                            // A held pick of another model starts without the thread's traits.
+                            // A held pick has the traits picked with it; without them, another
+                            // model starts without the thread's.
                             modelSelectionOptions:
-                              model.heldModel === null ||
+                              model.heldModel?.options ??
+                              (model.heldModel === null ||
                               (model.heldModel.provider === detail?.provider &&
                                 model.heldModel.model === detail.model)
                                 ? (detail?.modelOptions ?? [])
-                                : [],
+                                : []),
                             sendsDirectly: true,
                             // A queued message can still be edited; sending, steering or resuming waits.
                             ...(missingWorkspace !== null && model.editingQueuedRunId === null
@@ -3734,6 +3741,9 @@ const ThreadViewBase = Html.component({
                                 return ThreadViewMessage.SelectedComposerModel({
                                   provider: event.provider,
                                   model: event.model,
+                                  ...(event.options === undefined
+                                    ? {}
+                                    : { options: event.options }),
                                 });
                               case "SelectedInteractionMode":
                                 return ThreadViewMessage.SelectedComposerInteractionMode({

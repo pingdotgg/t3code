@@ -185,6 +185,7 @@ import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
+import { SaveDraftPickOptions } from "./composer/draftPicks.ts";
 import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
@@ -6320,6 +6321,7 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
   // apps/web's rememberedOptions: a picked model starts with the traits last chosen for it.
   const key = modelKey(provider, model);
   const remembered = $.model.stickyOptions[key];
+  const options = $.model.optionsByModel[key] ?? remembered ?? [];
   // apps/web focuses the composer after a pick, which opens a resting one.
   const step = $.evolve({
     ...(remembered === undefined || $.model.optionsByModel[key] !== undefined
@@ -6332,9 +6334,13 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
   }).run(focusPrompt());
   return provider === $.props.provider && model === $.props.model
     ? step
-    : step
-        .run(StickyModel.save({ provider, model }))
-        .emit(ComposerEvents.SelectedModel({ provider, model }));
+    : step.run(StickyModel.save({ provider, model })).emit(
+        ComposerEvents.SelectedModel({
+          provider,
+          model,
+          ...(options.length > 0 ? { options: [...options] } : {}),
+        }),
+      );
 };
 
 const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
@@ -6342,10 +6348,21 @@ const selectModelOption = ($: ComposerStep, id: string, value: string | boolean)
   const next = withSelection(optionsFor($.model, $.props), id, value);
   // apps/web's persistSticky: the model's traits are remembered for its next pick.
   const sticky = withStickyOptions($.model.stickyOptions, key, next);
-  return $.evolve({
+  const step = $.evolve({
     optionsByModel: (map) => ({ ...map, [key]: next }),
     stickyOptions: sticky,
   }).run(StickyModelOptions.save(sticky));
+  // apps/web keeps a draft's picked traits with its model pick, so a reload starts with them.
+  const draftKey = $.props.threadId === undefined ? null : storageKeyOf($.props);
+  return draftKey === null
+    ? step
+    : step.run(
+        SaveDraftPickOptions.make({
+          key: draftKey,
+          choice: { provider: $.props.provider, model: $.props.model },
+          options: next,
+        }),
+      );
 };
 
 const stashDraft = ($: ComposerStep) => {

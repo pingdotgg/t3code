@@ -2,7 +2,11 @@ import { Command, Component } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { InteractionModeValue, ModelChoice } from "../../domain/composer/composerSchemas.ts";
+import {
+  InteractionModeValue,
+  ModelChoice,
+  ModelOptionSelection,
+} from "../../domain/composer/composerSchemas.ts";
 import { storedJson } from "../../lib/storage.ts";
 
 /**
@@ -10,8 +14,15 @@ import { storedJson } from "../../lib/storage.ts";
  * `interactionMode` for a thread composer, by draft key. A send clears the draft's text but keeps
  * these, as apps/web's composerDraftContent leaves them out of what it clears.
  */
+/** The picked model with the traits picked for it, as apps/web's draft `modelSelectionByProvider`. */
+export const DraftModelPick = Schema.Struct({
+  ...ModelChoice.fields,
+  options: Schema.optionalKey(Schema.Array(ModelOptionSelection)),
+});
+export type DraftModelPick = typeof DraftModelPick.Type;
+
 export const DraftPick = Schema.Struct({
-  model: Schema.optionalKey(ModelChoice),
+  model: Schema.optionalKey(DraftModelPick),
   interactionMode: Schema.optionalKey(InteractionModeValue),
 });
 export type DraftPick = typeof DraftPick.Type;
@@ -29,7 +40,7 @@ export const SaveDraftPick = Command.make(
   {
     args: {
       key: Schema.String,
-      model: Schema.optionalKey(Schema.NullOr(ModelChoice)),
+      model: Schema.optionalKey(Schema.NullOr(DraftModelPick)),
       interactionMode: Schema.optionalKey(InteractionModeValue),
     },
   },
@@ -50,6 +61,24 @@ export const SaveDraftPick = Command.make(
       };
       const { [key]: _, ...others } = all;
       DraftPicks.write(Object.keys(next).length === 0 ? others : { ...others, [key]: next });
+      return Component.noop;
+    }),
+);
+
+/** The composer's traits for the model the draft holds; a pick of another model is left alone. */
+export const SaveDraftPickOptions = Command.make(
+  "SaveDraftPickOptions",
+  {
+    args: { key: Schema.String, choice: ModelChoice, options: Schema.Array(ModelOptionSelection) },
+  },
+  ({ key, choice, options }) =>
+    Effect.sync(() => {
+      const all = DraftPicks.readOr({});
+      const pick = all[key];
+      const held = pick?.model;
+      if (pick !== undefined && held?.provider === choice.provider && held.model === choice.model) {
+        DraftPicks.write({ ...all, [key]: { ...pick, model: { ...held, options } } });
+      }
       return Component.noop;
     }),
 );

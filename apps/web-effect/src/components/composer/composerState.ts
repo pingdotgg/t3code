@@ -1238,7 +1238,12 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   DismissedHandoff: { handoffId: Schema.String },
   /** ArrowUp went past the oldest loaded prompt; load `promptHistoryEarlier`. */
   RequestedEarlierPrompts: {},
-  SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** `options` are the traits last chosen for the model, which it starts with. */
+  SelectedModel: {
+    provider: ProviderInstanceId,
+    model: Schema.String,
+    options: Schema.optional(Schema.Array(ModelOptionSelection)),
+  },
   /** Shift-picked models to also start the prompt on, each in its own thread. */
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
   SelectedInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },

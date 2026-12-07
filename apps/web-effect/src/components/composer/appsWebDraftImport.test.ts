@@ -96,7 +96,11 @@ it.effect("a composer opened with only apps/web's drafts in storage shows its un
     });
     assert.strictEqual(runtimeModePickOf(`${environmentId}\u0000thread-1`), "approval-required");
     assert.deepStrictEqual(draftPickOf(`${environmentId}\u0000thread-1`), {
-      model: { provider: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      model: {
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+        options: [{ id: "reasoningEffort", value: "low" }],
+      },
       interactionMode: "plan",
     });
     // apps/web's own copy stays, for going back to apps/web.

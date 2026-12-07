@@ -100,7 +100,13 @@ export const appsWebComposerDrafts = {
         terminalContexts: [terminalContext],
         threadContexts: [mentionedThread],
         environmentContexts: [mentionedMachine],
-        modelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.4" } },
+        modelSelectionByProvider: {
+          codex: {
+            instanceId: "codex",
+            model: "gpt-5.4",
+            options: [{ id: "reasoningEffort", value: "low" }],
+          },
+        },
         activeProvider: "codex",
         modelSelectionExplicit: true,
         runtimeMode: "approval-required",

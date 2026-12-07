@@ -10,12 +10,13 @@ import {
   TurnItemId,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
+import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import { citationPath } from "../lib/markdown/citations.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
@@ -1210,7 +1211,9 @@ describe("ThreadView progressive find", () => {
     it.effect("a model of another provider instance waits for the next message", () =>
       Effect.gen(function* () {
         const s = yield* loaded();
-        const pick = { provider: ProviderInstanceId.make("codex"), model: "gpt-5" };
+        const choice = { provider: ProviderInstanceId.make("codex"), model: "gpt-5" };
+        // The traits it starts with are kept with it, as apps/web's draft keeps them.
+        const pick = { ...choice, options: [{ id: "reasoningEffort", value: "low" }] };
         s.send(ThreadViewMessage.SelectedComposerModel(pick)).expectExact(
           SaveDraftPick.make({ key, model: pick }),
         );
@@ -1219,9 +1222,26 @@ describe("ThreadView progressive find", () => {
 
         // A message the composer hands over goes on the held model.
         s.send(ThreadViewMessage.SubmittedComposerPrompt({ text: "go" })).expectExact(
-          SendMessage.make({ threadId, text: "go", ...pick }),
+          SendMessage.make({ threadId, text: "go", ...choice }),
         );
         s.resolve(SendMessage, Component.noop);
+      }),
+    );
+
+    it.effect("a reloaded thread starts on the held pick with the traits picked for it", () =>
+      Effect.gen(function* () {
+        const pick = {
+          provider: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
+        const { storage } = memoryStorage({
+          "t3code.effect.composer.draftPicks": JSON.stringify({ [key]: { model: pick } }),
+        });
+        vi.stubGlobal("window", { localStorage: storage });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+        const s = yield* loaded();
+        assert.deepStrictEqual(s.model.heldModel, pick);
       }),
     );
 

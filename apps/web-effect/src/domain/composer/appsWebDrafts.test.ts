@@ -109,7 +109,11 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
   // The thread's explicit model pick and interaction mode wait in its draft, as in apps/web.
   assert.deepStrictEqual(imported.picks, {
     [threadComposerKey]: {
-      model: { provider: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      model: {
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+        options: [{ id: "reasoningEffort", value: "low" }],
+      },
       interactionMode: "plan",
     },
   });

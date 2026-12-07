@@ -20,7 +20,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DraftPick } from "../../components/composer/draftPicks.ts";
+import type { DraftModelPick, DraftPick } from "../../components/composer/draftPicks.ts";
 import { ReviewCommentContext } from "../../components/panel/reviewCommentContext.ts";
 import { previewAnnotationContextRecord } from "../../components/preview/previewAnnotation.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
@@ -194,6 +194,9 @@ const decodeComposerDrafts = Schema.decodeUnknownOption(AppsWebComposerDrafts);
 const ModelSelection = Schema.Struct({ model: Schema.String });
 const decodeSelections = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSelection = Schema.decodeUnknownOption(ModelSelection);
+const decodeSelectionOptions = Schema.decodeUnknownOption(
+  Schema.Struct({ options: Schema.optional(Schema.Unknown) }),
+);
 
 /** apps/web's draft model: the active provider's selection. */
 const modelOf = (activeProvider: unknown, selections: unknown): ModelChoice | null => {
@@ -204,6 +207,21 @@ const modelOf = (activeProvider: unknown, selections: unknown): ModelChoice | nu
       Option.flatMap(({ model }) => decodeModelChoice({ provider: activeProvider, model })),
     ),
   );
+};
+
+/** apps/web's draft model pick with the traits picked for it. */
+const pickOf = (activeProvider: unknown, selections: unknown): DraftModelPick | null => {
+  const choice = modelOf(activeProvider, selections);
+  if (choice === null) return null;
+  const options = Option.match(decodeSelections(selections), {
+    onNone: () => [],
+    onSome: (byProvider) =>
+      Option.match(decodeSelectionOptions(byProvider[choice.provider]), {
+        onNone: () => [],
+        onSome: (selection) => each(selection.options, decodeOptionSelection),
+      }),
+  });
+  return options.length === 0 ? choice : { ...choice, options };
 };
 
 interface Staged {
@@ -430,7 +448,7 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
       // draftModelSelectionApplies).
       const model =
         draft.modelSelectionExplicit === true
-          ? modelOf(draft.activeProvider, draft.modelSelectionByProvider)
+          ? pickOf(draft.activeProvider, draft.modelSelectionByProvider)
           : null;
       const interactionMode = Option.getOrNull(decodeInteractionMode(draft.interactionMode));
       if (model !== null || interactionMode !== null) {

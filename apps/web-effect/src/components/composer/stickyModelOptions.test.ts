@@ -49,10 +49,12 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
     assert.deepStrictEqual(s.current.model.optionsByModel["codex::gpt-5.5"], [
       { id: "reasoningEffort", value: "xhigh" },
     ]);
+    // The pick carries them, so the draft holding it keeps them across a reload.
     s.emitted(
       ComposerEvents.SelectedModel({
         provider: ProviderInstanceId.make("codex"),
         model: "gpt-5.5",
+        options: [{ id: "reasoningEffort", value: "xhigh" }],
       }),
     );
     for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -65,5 +67,15 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
     assert.deepStrictEqual(JSON.parse(saved?.value ?? "null")["codex::gpt-5"], [
       { id: "fastMode", value: true },
     ]);
+    // A draft holding a pick of this model keeps the traits with it.
+    assert.deepStrictEqual(
+      s.current.pending.find((pending) => pending.command.name === "SaveDraftPickOptions")?.command
+        .args,
+      {
+        key: `${memoryEnvironmentId}\u0000thread-1`,
+        choice: { provider: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        options: [{ id: "fastMode", value: true }],
+      },
+    );
   }),
 );
