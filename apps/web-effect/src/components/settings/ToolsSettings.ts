@@ -58,6 +58,7 @@ import {
   type McpVariableDraft,
 } from "./mcpServerForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { isAgentMcpServerInT3 } from "./toolsSettingsLogic.ts";
 
 // Port of apps/web/src/components/settings/ToolsSettingsPanel.tsx and McpServerDialog.tsx.
 
@@ -278,22 +279,6 @@ const updateVariable = (
 
 const takenNames = (form: Form, configs: McpServerSettings["configs"]) =>
   new Set(Object.keys(configs).filter((name) => form.kind !== "edit" || name !== form.name));
-
-/**
- * Added when T3 has it at the same address under the agent's name, or the suffixed name an
- * import picks when that one is taken; another server sharing the name is offered.
- */
-const inT3 = (server: AgentMcpServer, configs: McpServerSettings["configs"]) => {
-  if (server.transport === undefined) return false;
-  const base = suggestMcpServerName(server.name, new Set());
-  const summary = mcpServerTransportSummary(server.transport);
-  return Object.entries(configs).some(
-    ([name, config]) =>
-      (name === base ||
-        (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
-      mcpServerTransportSummary(config.transport) === summary,
-  );
-};
 
 const agentServerKey = (server: AgentMcpServer) =>
   `${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`;
@@ -1482,7 +1467,10 @@ const AgentServersSection = (
     .filter(
       (server) => shown === ALL_AGENTS || server.sources.some((source) => source.driver === shown),
     )
-    .toSorted((left, right) => Number(inT3(left, configs)) - Number(inT3(right, configs)));
+    .toSorted(
+      (left, right) =>
+        Number(isAgentMcpServerInT3(left, configs)) - Number(isAgentMcpServerInT3(right, configs)),
+    );
   if (servers.length === 0) {
     return section(
       [
@@ -1556,7 +1544,7 @@ const AgentServersSection = (
         source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
       )
       .join(", ");
-    const added = inT3(server, configs);
+    const added = isAgentMcpServerInT3(server, configs);
     const key = agentServerKey(server);
     return h.div.key(key).children(
       Settings.Row(h, {

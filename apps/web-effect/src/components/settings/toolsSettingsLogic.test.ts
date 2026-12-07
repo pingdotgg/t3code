@@ -1,0 +1,31 @@
+import type { AgentMcpServer, McpServerConfig, McpServerTransport } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+
+import { isAgentMcpServerInT3 } from "./toolsSettingsLogic.ts";
+
+const found = (transport: McpServerTransport): AgentMcpServer => ({
+  name: "tracker",
+  transport,
+  valuesToEnter: [],
+  dropped: [],
+  sources: [],
+});
+
+const saved = (transport: McpServerTransport): Record<string, McpServerConfig> => ({
+  tracker: { enabled: true, transport },
+});
+
+describe("isAgentMcpServerInT3", () => {
+  it("offers another project's server with different variables", () => {
+    const stdio = (env: string) =>
+      ({
+        type: "stdio",
+        command: "tracker-mcp",
+        args: [],
+        env: [{ name: "TRACKER_TEAM", value: env, sensitive: false }],
+      }) satisfies McpServerTransport;
+    const configs = saved(stdio("${TEAM_A}"));
+    assert.isTrue(isAgentMcpServerInT3(found(stdio("${TEAM_A}")), configs));
+    assert.isFalse(isAgentMcpServerInT3(found(stdio("${TEAM_B}")), configs));
+  });
+});
