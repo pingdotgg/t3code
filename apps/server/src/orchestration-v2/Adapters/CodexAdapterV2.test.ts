@@ -3039,17 +3039,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               : [
                   ...preamble.slice(0, 5),
                   {
-                    type: "expect_outbound",
+                    type: "expect_outbound" as const,
                     label: "thread/compact/start",
                     frame: { id: 3, method: startMethod, params: { threadId: nativeThreadId } },
                   },
                   {
-                    type: "emit_inbound",
+                    type: "emit_inbound" as const,
                     label: "thread/compact/start",
                     frame: { id: 3, result: {} },
                   },
                   {
-                    type: "emit_inbound",
+                    type: "emit_inbound" as const,
                     label: "turn/started",
                     frame: {
                       method: "turn/started",
