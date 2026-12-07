@@ -851,6 +851,7 @@ it("keeps adding and sending open when the page's instance serves it", async () 
     Atom.make<ReviewResult>(
       AsyncResult.success({
         ...snapshot,
+        sessions: snapshot.sessions.map((session) => ({ ...session, instanceId: "main" })),
         instances: [{ id: "main", label: ".iter8", canRead: true, canWrite: true }],
         pages: [{ ...page, instanceId: "main", served: true }],
       }),
@@ -864,6 +865,7 @@ it("keeps adding and sending open when the page's instance serves it", async () 
 
 const servedSnapshot = (generation: number, notes: ReadonlyArray<Iter8Note> = page.notes) => ({
   ...snapshot,
+  sessions: snapshot.sessions.map((session) => ({ ...session, instanceId: "dev" })),
   instances: [{ id: "dev", label: ".iter8-dev", canRead: true, canWrite: true }],
   pages: [{ ...page, notes: [...notes], instanceId: "dev", served: true, generation }],
 });

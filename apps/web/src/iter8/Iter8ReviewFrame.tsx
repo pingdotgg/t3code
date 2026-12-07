@@ -37,6 +37,7 @@ import {
   groupNotesByPath,
   type Iter8Binding,
   pageBinding,
+  pageSessions,
   regionNoteInput,
   reviewPins,
   roundStatus,
@@ -69,7 +70,7 @@ interface SeenLoad {
 
 /** What a session refusal was about: it stops applying once any of this changes. */
 function refusalStateKey(snapshot: Iter8ReviewSnapshot, page: Iter8Page, binding: Iter8Binding) {
-  const owner = snapshot.sessions.find((session) => session.ownerId === page.ownerId);
+  const owner = pageSessions(snapshot, page).find((session) => session.ownerId === page.ownerId);
   return JSON.stringify([
     page.ownerId,
     owner?.state ?? null,

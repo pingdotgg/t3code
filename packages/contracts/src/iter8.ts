@@ -122,6 +122,7 @@ export const Iter8Session = Schema.Struct({
   cwd: Schema.String,
   state: Iter8SessionState,
   pageIds: Schema.Array(Schema.String),
+  instanceId: Schema.optionalKey(Schema.String),
 });
 export type Iter8Session = typeof Iter8Session.Type;
 

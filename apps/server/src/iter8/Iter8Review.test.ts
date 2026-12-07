@@ -143,6 +143,7 @@ const readiness = (label = ".iter8", canRead = true, canWrite = false) => ({
 const readableSnapshot = {
   ...expectedSnapshot,
   instances: [readiness()],
+  sessions: expectedSnapshot.sessions.map((session) => ({ ...session, instanceId })),
   pages: expectedSnapshot.pages.map((page) => ({
     ...page,
     instanceId,
@@ -281,16 +282,7 @@ it.effect("sends a changed WAL snapshot at 500 ms and suppresses an identical re
     yield* TestClock.adjust("1 millis");
     expect(yield* Queue.take(seen)).toEqual({
       ...readableSnapshot,
-      sessions: [
-        {
-          ownerId: "owner-a",
-          agent: "agent",
-          label: "Checkout",
-          cwd: projectRoot,
-          state: "busy",
-          pageIds: ["pg1"],
-        },
-      ],
+      sessions: [{ ...readableSnapshot.sessions[0], state: "busy" }],
     });
 
     yield* notify("iter8.db-wal");
@@ -615,6 +607,10 @@ it.live(
       ).toEqual([
         ["pg1", primary?.id, 7, false],
         ["pg1", alternate?.id, 51, true],
+      ]);
+      expect(snapshot.sessions.map(({ ownerId, instanceId }) => [ownerId, instanceId])).toEqual([
+        ["owner-a", primary?.id],
+        ["owner-a", alternate?.id],
       ]);
       if (primary === undefined || alternate === undefined)
         return yield* Effect.die("Expected both instances");

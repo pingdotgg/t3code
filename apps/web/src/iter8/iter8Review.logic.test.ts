@@ -293,6 +293,33 @@ describe("pageBinding", () => {
     ).toEqual({ kind: "bound", ownerId: "owner-1", label: "Polish" });
   });
 
+  it("offers only sessions of the instance that serves the page", () => {
+    const current = page({ ownerId: null, instanceId: "home-a" });
+    const own = session({ ownerId: "owner-2", cwd, instanceId: "home-a" });
+    const other = session({ ownerId: "owner-3", cwd, instanceId: "home-b" });
+    expect(pageBinding(snapshot([current], [other, own]), current, cwd)).toEqual({
+      kind: "will-pair",
+      ownerId: "owner-2",
+      label: "Checkout",
+    });
+    expect(pageBinding(snapshot([current], [other]), current, cwd)).toEqual({
+      kind: "none",
+      ownerEnded: false,
+      command: "iter8 attach pg1",
+    });
+  });
+
+  it("binds a page to the owner in its own instance when owner ids repeat", () => {
+    const current = page({ ownerId: "owner-1", instanceId: "home-b" });
+    const first = session({ label: "Home A", state: "live", instanceId: "home-a" });
+    const second = session({ label: "Home B", state: "live", instanceId: "home-b" });
+    expect(pageBinding(snapshot([current], [first, second]), current, cwd)).toEqual({
+      kind: "bound",
+      ownerId: "owner-1",
+      label: "Home B",
+    });
+  });
+
   it.each([
     { case: "has no owner", ownerId: null, sessions: [] },
     {
@@ -663,6 +690,17 @@ describe("groupNotesByPath and reviewPins", () => {
 });
 
 describe("sessionRows", () => {
+  it("lists only the pages of the session's own instance when page ids repeat", () => {
+    const first = page({ instanceId: "home-a", notes: [note("a")] });
+    const second = page({ instanceId: "home-b", notes: [note("b"), note("c")] });
+    const rows = sessionRows(
+      snapshot([first, second], [session({ instanceId: "home-a", pageIds: ["pg1"] })]),
+    );
+    expect(rows.map((row) => row.pages.map((entry) => entry.page.instanceId))).toEqual([
+      ["home-a"],
+    ]);
+  });
+
   it("keeps session and page order, ignores unknown pages and counts open notes across pages", () => {
     const first = page({
       notes: [

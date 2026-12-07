@@ -60,6 +60,20 @@ it("preserves a legacy snapshot through decoding", () => {
   expect(decodeSnapshot(snapshot)).toStrictEqual(snapshot);
 });
 
+it("preserves a session with and without its instance id through decoding", () => {
+  const session = {
+    ownerId: "owner-1",
+    agent: "agent",
+    label: "Checkout",
+    cwd: "/work/app",
+    state: "live",
+    pageIds: ["pg1"],
+  };
+  for (const sessions of [[session], [{ ...session, instanceId: "instance-a" }]]) {
+    expect(decodeSnapshot({ ...snapshot, sessions })).toStrictEqual({ ...snapshot, sessions });
+  }
+});
+
 it("preserves instance readiness, page generation and anchor identity through decoding", () => {
   const updated = {
     ...snapshot,

@@ -681,6 +681,53 @@ it.layer(NodeServices.layer)("iter8 source", (it) => {
     }),
   );
 
+  it.effect("draws no card for a round id that two homes both hold", () =>
+    Effect.gen(function* () {
+      const { resolve, addStore } = yield* setup();
+      yield* addStore(".iter8-dev", { port: 4198 });
+      expect(yield* resolve("R12")).toBeNull();
+      expect(yield* resolve("note:N1")).toBeNull();
+    }),
+  );
+
+  it.effect("follows an ITER8_HOME assignment on the command when two homes hold the round", () =>
+    Effect.gen(function* () {
+      const { source, resolve, addStore, asPlaced, runAction, calls } = yield* setup();
+      const sibling = yield* addStore(".iter8-dev", { port: 4198 });
+      for (const text of [
+        `ITER8_HOME=${sibling} iter8 show R12`,
+        `env ITER8_HOME=${sibling} iter8 show R12 --json`,
+      ]) {
+        const [ref] = source.recognize(command(text));
+        const card = (yield* resolve(ref!.key))!;
+        expect(card.data).toMatchObject({ round: 12, page: "http://pg1.localhost:4198" });
+        expect(yield* runAction(asPlaced(card, ref!.key), "resolve:N1")).toEqual(
+          Exit.succeed(undefined),
+        );
+      }
+      expect(calls.map(({ env }) => env?.ITER8_HOME)).toEqual([sibling, sibling]);
+    }),
+  );
+
+  it.effect("draws no card when the command's ITER8_HOME is not a readable home", () =>
+    Effect.gen(function* () {
+      const { source, resolve, addStore, root } = yield* setup();
+      yield* addStore(".iter8-dev", { port: 4198 });
+      const [ref] = source.recognize(command(`ITER8_HOME=${root}/elsewhere iter8 show R12`));
+      expect(yield* resolve(ref!.key)).toBeNull();
+    }),
+  );
+
+  it.effect("refuses Resolve once a second home holds the card's round", () =>
+    Effect.gen(function* () {
+      const { resolve, addStore, asPlaced, runAction, calls } = yield* setup();
+      const card = asPlaced((yield* resolve())!);
+      yield* addStore(".iter8-dev", {});
+      expectActionError(yield* runAction(card, "resolve:N1"), "unavailable");
+      expect(calls).toEqual([]);
+    }),
+  );
+
   it.effect("draws no card, with one warning naming the path, when the store is missing", () =>
     Effect.gen(function* () {
       const { resolve, dbPath, realFs } = yield* setup({ store: "none" });
@@ -834,8 +881,8 @@ it.layer(NodeServices.layer)("iter8 source", (it) => {
   it.effect("refuses a stale note when its id is still open on another port", () =>
     Effect.gen(function* () {
       const { resolve, addStore, asPlaced, runAction, dbPath, calls } = yield* setup();
-      yield* addStore(".iter8-dev", { port: 4198 });
       const card = asPlaced((yield* resolve())!);
+      yield* addStore(".iter8-dev", { port: 4198 });
       setNoteResolution(dbPath, "N1", "done");
       expectActionError(yield* runAction(card, "resolve:N1"), "unknown-action");
       expect(calls).toEqual([]);
@@ -859,15 +906,15 @@ it.layer(NodeServices.layer)("iter8 source", (it) => {
   it.effect("does not switch homes when a round card's note is removed", () =>
     Effect.gen(function* () {
       const { resolve, addStore, asPlaced, runAction, dbPath, calls } = yield* setup();
-      yield* addStore(".iter8-dev", {});
       const card = asPlaced((yield* resolve())!);
+      yield* addStore(".iter8-dev", {});
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec("DELETE FROM notes WHERE id = 'N1'");
       } finally {
         db.close();
       }
-      expectActionError(yield* runAction(card, "resolve:N1"), "unknown-action");
+      expectActionError(yield* runAction(card, "resolve:N1"), "unavailable");
       expect(calls).toEqual([]);
     }),
   );
@@ -875,8 +922,8 @@ it.layer(NodeServices.layer)("iter8 source", (it) => {
   it.effect("refuses to switch ports when a round card's store disappears", () =>
     Effect.gen(function* () {
       const { resolve, addStore, asPlaced, runAction, realFs, dbPath, calls } = yield* setup();
-      yield* addStore(".iter8-dev", { port: 4198 });
       const card = asPlaced((yield* resolve())!);
+      yield* addStore(".iter8-dev", { port: 4198 });
       yield* realFs.remove(dbPath);
       expectActionError(yield* runAction(card, "resolve:N1"), "unavailable");
       expect(calls).toEqual([]);

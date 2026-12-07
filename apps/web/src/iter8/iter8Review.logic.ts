@@ -170,17 +170,26 @@ function trimTrailingSlashes(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path;
 }
 
+/** Owner ids repeat across iter8 homes, and only the page's own home can pair with it. */
+export function pageSessions(
+  snapshot: Iter8ReviewSnapshot,
+  page: Iter8Page,
+): ReadonlyArray<Iter8Session> {
+  return snapshot.sessions.filter((session) => session.instanceId === page.instanceId);
+}
+
 export function pageBinding(
   snapshot: Iter8ReviewSnapshot,
   page: Iter8Page,
   threadCwd: string | null,
 ): Iter8Binding {
-  const owner = snapshot.sessions.find((session) => session.ownerId === page.ownerId);
+  const sessions = pageSessions(snapshot, page);
+  const owner = sessions.find((session) => session.ownerId === page.ownerId);
   if (page.ownerId !== null && owner !== undefined && owner.state !== "gone") {
     return { kind: "bound", ownerId: owner.ownerId, label: sessionLabel(owner) };
   }
   const cwd = threadCwd === null ? null : trimTrailingSlashes(threadCwd);
-  const candidates = snapshot.sessions.filter(
+  const candidates = sessions.filter(
     (session) =>
       session.state !== "gone" && cwd !== null && trimTrailingSlashes(session.cwd) === cwd,
   );
@@ -259,11 +268,16 @@ const sessionStatuses = {
   gone: "ended",
 } as const satisfies Record<Iter8Session["state"], Iter8SessionStatus>;
 
+const pageKey = (instanceId: string | undefined, pageId: string) =>
+  JSON.stringify([instanceId, pageId]);
+
 export function sessionRows(snapshot: Iter8ReviewSnapshot): ReadonlyArray<Iter8SessionRow> {
-  const pagesById = new Map(snapshot.pages.map((page) => [page.id, page]));
+  const pagesById = new Map(
+    snapshot.pages.map((page) => [pageKey(page.instanceId, page.id), page]),
+  );
   return snapshot.sessions.map((session) => {
     const pages = session.pageIds.flatMap((id) => {
-      const page = pagesById.get(id);
+      const page = pagesById.get(pageKey(session.instanceId, id));
       return page === undefined ? [] : [page];
     });
     const notes = pages.flatMap((page) => page.notes);

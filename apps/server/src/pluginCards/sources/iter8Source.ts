@@ -23,7 +23,7 @@ import type {
   RecognizableCommand,
 } from "../core/PluginCardSource.ts";
 import { type Iter8Round, readPageCard, readRound, readRoundForNote } from "./iter8Store.ts";
-import { commandSegments, invokes, positionals } from "./shared/commandText.ts";
+import { commandSegments, invokes, positionals, resolvePath } from "./shared/commandText.ts";
 import { makeDirectoryWatcher } from "./shared/directoryWatcher.ts";
 import { makeUpdatedAtStamper } from "./shared/updatedAtStamper.ts";
 
@@ -41,6 +41,17 @@ const NO_FLAG_VALUES: ReadonlySet<string> = new Set();
 const decodeOpenedPage = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ url: Schema.String })),
 );
+
+const HOME_SEPARATOR = "@";
+const withHome = (key: string, home: string | null) =>
+  home === null ? key : `${key}${HOME_SEPARATOR}${home}`;
+const splitHome = (key: string) => {
+  const at = key.indexOf(HOME_SEPARATOR);
+  return at === -1
+    ? { key, home: null }
+    : { key: key.slice(0, at), home: key.slice(at + HOME_SEPARATOR.length) };
+};
+const UNRESOLVABLE_HOME = /[$`~]/u;
 
 const firstLine = (text: string) =>
   text
@@ -101,6 +112,7 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
 
   const findInHomes = Effect.fn("PluginCards.iter8.findInHomes")(function* <A>(
     read: (dbPath: string) => Effect.Effect<A | null>,
+    only: string | null,
   ) {
     const instances = yield* discoverIter8Homes({ home, iter8Home });
     const stores = yield* Effect.filter(instances, (instance) =>
@@ -109,11 +121,16 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
     // Keep the missing-store warning limited to the preferred home.
     const candidates = stores.length > 0 ? stores : instances.slice(0, 1);
     for (const instance of instances) yield* watcher.watch(instance.home);
+    const wanted =
+      only === null ? null : yield* fs.realPath(only).pipe(Effect.orElseSucceed(() => only));
+    const found = [];
     for (const instance of candidates) {
+      if (wanted !== null && instance.home !== wanted) continue;
       const value = yield* read(instance.dbPath);
-      if (value !== null) return { instance, value };
+      if (value !== null) found.push({ instance, value });
     }
-    return null;
+    // Ids repeat across homes, so a hit in several homes cannot be attributed to one.
+    return found.length === 1 ? found[0]! : null;
   });
 
   const recognize = (command: RecognizableCommand): ReadonlyArray<PluginCardRef> => {
@@ -121,11 +138,16 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
     for (const segment of commandSegments(command.command, command.cwd)) {
       if (!invokes(segment.words, "iter8")) continue;
       const [verb, argument] = positionals(segment.words, NO_FLAG_VALUES);
+      const assigned = segment.assignments.get("ITER8_HOME");
+      const chosenHome =
+        assigned === undefined || assigned === "" || UNRESOLVABLE_HOME.test(assigned)
+          ? null
+          : resolvePath(segment.cwd, assigned);
       if (verb === "show" && argument !== undefined && ROUND_ID.test(argument)) {
-        keys.add(argument);
+        keys.add(withHome(argument, chosenHome));
       } else if (verb === "done" && argument !== undefined && NOTE_ID.test(argument)) {
         const match = command.output === null ? null : OUTPUT_ROUND.exec(command.output);
-        keys.add(match?.[1] ?? match?.[2] ?? `${NOTE_KEY_PREFIX}${argument}`);
+        keys.add(withHome(match?.[1] ?? match?.[2] ?? `${NOTE_KEY_PREFIX}${argument}`, chosenHome));
       } else if (verb === "open" && command.output !== null) {
         const json = segment.words.includes("--json")
           ? decodeOpenedPage(command.output)
@@ -146,8 +168,9 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
       if (opened !== null) {
         const address = iter8PageAddress(opened.url);
         if (address === null) return null;
-        const found = yield* findInHomes((dbPath) =>
-          readPageCard(dbPath, address.pageId, address.port),
+        const found = yield* findInHomes(
+          (dbPath) => readPageCard(dbPath, address.pageId, address.port),
+          null,
         );
         if (found === null) return null;
         const url = new URL(opened.url);
@@ -168,7 +191,8 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
         return { kind: KIND, updatedAt, actions, data } as const;
       }
 
-      const found = yield* findInHomes((dbPath) => readRoundCard(dbPath, ref.key));
+      const target = splitHome(ref.key);
+      const found = yield* findInHomes((dbPath) => readRoundCard(dbPath, target.key), target.home);
       if (found === null) return null;
       const data = toCardData(found.value);
       const actions = data.notes.flatMap((note) =>
@@ -201,17 +225,19 @@ export const iter8Source: PluginCardSourceFactory = Effect.gen(function* () {
       card.data.notes.some((note) => note.id === noteId && note.state === "open");
     if (!open) return yield* new PluginCardError({ reason: "unknown-action" });
 
-    const key = card.id.slice(KIND.length + 1);
-    const found = yield* findInHomes((dbPath) =>
-      readRoundCard(dbPath, key).pipe(
-        Effect.map((round) =>
-          round !== null &&
-          round.id === `R${card.data.round}` &&
-          pageOrigin(round) === card.data.page
-            ? round
-            : null,
+    const target = splitHome(card.id.slice(KIND.length + 1));
+    const found = yield* findInHomes(
+      (dbPath) =>
+        readRoundCard(dbPath, target.key).pipe(
+          Effect.map((round) =>
+            round !== null &&
+            round.id === `R${card.data.round}` &&
+            pageOrigin(round) === card.data.page
+              ? round
+              : null,
+          ),
         ),
-      ),
+      target.home,
     );
     if (found === null) return yield* new PluginCardError({ reason: "unavailable" });
     if (!found.value.notes.some((note) => note.id === noteId && note.open)) {

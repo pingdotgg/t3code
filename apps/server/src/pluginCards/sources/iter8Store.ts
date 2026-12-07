@@ -304,12 +304,16 @@ const toSnapshotNote = (row: Row): Iter8ReviewNote | null => {
   };
 };
 
-const toSession = (row: Row, pageIds: ReadonlyArray<string>): Iter8Session | null => {
+const toSession = (
+  row: Row,
+  pageIds: ReadonlyArray<string>,
+  instanceId: string,
+): Iter8Session | null => {
   const { id, agent, label, cwd, busy, gone_reason } = row;
   if (typeof id !== "string" || typeof agent !== "string") return null;
   if (typeof label !== "string" || typeof cwd !== "string") return null;
   const state = gone_reason !== null ? "gone" : busy === 1 ? "busy" : "live";
-  return { ownerId: id, agent, label, cwd, state, pageIds };
+  return { ownerId: id, agent, label, cwd, state, pageIds, instanceId };
 };
 
 export const readInstanceSnapshot = Effect.fn("PluginCards.iter8.readInstanceSnapshot")(function* (
@@ -403,7 +407,7 @@ export const readInstanceSnapshot = Effect.fn("PluginCards.iter8.readInstanceSna
   const sessions: Array<Iter8Session> = [];
   for (const row of found.owners) {
     const pageIds = pages.flatMap((page) => (page.ownerId === row.id ? [page.id] : []));
-    const session = toSession(row, pageIds);
+    const session = toSession(row, pageIds, instanceId);
     if (session === null) {
       yield* Effect.logWarning("iter8 session skipped: unreadable record", {
         path: dbPath,

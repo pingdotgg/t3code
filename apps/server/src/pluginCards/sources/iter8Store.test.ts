@@ -369,6 +369,7 @@ const EXPECTED: Iter8ReviewSnapshot = {
       label: "label-own_a",
       cwd: "/work/acme-app",
       state: "busy",
+      instanceId: "instance-a",
       pageIds: ["pg1"],
     },
     {
@@ -377,6 +378,7 @@ const EXPECTED: Iter8ReviewSnapshot = {
       label: "label-own_b",
       cwd: "/work/acme-app",
       state: "gone",
+      instanceId: "instance-a",
       pageIds: ["pg2"],
     },
     {
@@ -385,6 +387,7 @@ const EXPECTED: Iter8ReviewSnapshot = {
       label: "label-own_c",
       cwd: "/work/acme-app",
       state: "live",
+      instanceId: "instance-a",
       pageIds: [],
     },
   ],

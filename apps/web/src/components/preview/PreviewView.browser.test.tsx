@@ -14,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 
+import type { ExternalPageRoute } from "~/browser/browserTargetResolver";
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
@@ -41,10 +42,18 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  desktopUrl: "http://example.com/",
+  resolveIter8PageExternalUrl: vi.fn(
+    (_environmentId: unknown, _url: string): ExternalPageRoute => ({
+      kind: "unavailable",
+      reason: "unreachable",
+    }),
+  ),
   iter8Frames: [] as Array<{
     pageLoadKey: string | null;
     pickNote: unknown;
     composeNote: unknown;
+    openExternallyUnavailable: string | null;
   }>,
 }));
 
@@ -112,7 +121,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
         hasWebContents: true,
         navStatus: mocks.idleDesktopOverlay
           ? { _tag: "Idle" }
-          : { _tag: "Success", url: "http://example.com/", title: "Example" },
+          : { _tag: "Success", url: mocks.desktopUrl, title: "Example" },
         canGoBack: false,
         canGoForward: false,
         loading: mocks.loading,
@@ -178,6 +187,10 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
+vi.mock(import("~/browser/browserTargetResolver"), async (original) => ({
+  ...(await original()),
+  resolveIter8PageExternalUrl: mocks.resolveIter8PageExternalUrl as never,
+}));
 // Only what the view hands the dock matters here; the dock has its own tests.
 vi.mock(import("~/iter8/Iter8ReviewFrame"), async (original) => ({
   ...(await original()),
@@ -186,11 +199,13 @@ vi.mock(import("~/iter8/Iter8ReviewFrame"), async (original) => ({
     pageLoadKey: string | null;
     pickNote: unknown;
     composeNote: unknown;
+    openExternallyUnavailable: string | null;
   }) => {
     mocks.iter8Frames.push({
       pageLoadKey: props.pageLoadKey,
       pickNote: props.pickNote,
       composeNote: props.composeNote,
+      openExternallyUnavailable: props.openExternallyUnavailable,
     });
     return props.children;
   }) as never,
@@ -269,6 +284,8 @@ function setup() {
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
   mocks.iter8Frames = [];
+  mocks.desktopUrl = "http://example.com/";
+  mocks.resolveIter8PageExternalUrl.mockClear();
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -557,6 +574,30 @@ describe("PreviewView", () => {
       pickNote: null,
       composeNote: expect.any(Function),
     });
+  });
+
+  it("routes an iter8 page in a desktop tab through the iter8 forwarding, as a streamed tab does", async () => {
+    setup();
+    const pageUrl = "http://pg1.localhost:4173/cart";
+    mocks.desktopUrl = pageUrl;
+    mocks.resolveIter8PageExternalUrl.mockReturnValue({
+      kind: "unavailable",
+      reason: "no-forward",
+    });
+    await using _screen = await render(view());
+
+    expect(mocks.resolveIter8PageExternalUrl).toHaveBeenCalledWith(
+      TEST_THREAD_REF.environmentId,
+      pageUrl,
+    );
+    expect(mocks.iter8Frames.at(-1)?.openExternallyUnavailable).toContain("4173");
+  });
+
+  it("leaves an ordinary page in a desktop tab out of the iter8 forwarding", async () => {
+    setup();
+    await using _screen = await render(view());
+    expect(mocks.resolveIter8PageExternalUrl).not.toHaveBeenCalled();
+    expect(mocks.iter8Frames.at(-1)?.openExternallyUnavailable).toBeNull();
   });
 
   it("does not reopen find when the user returns to a tab they left with find open", async () => {

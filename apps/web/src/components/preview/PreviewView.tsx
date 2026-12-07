@@ -488,9 +488,7 @@ export function PreviewView({
   };
 
   const iter8ExternalRoute =
-    isServerTab && url && iter8PageAddress(url)
-      ? resolveIter8PageExternalUrl(threadRef.environmentId, url)
-      : null;
+    url && iter8PageAddress(url) ? resolveIter8PageExternalUrl(threadRef.environmentId, url) : null;
   const iter8OpenUnavailable =
     iter8ExternalRoute?.kind !== "unavailable"
       ? null
