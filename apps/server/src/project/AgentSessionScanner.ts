@@ -39,8 +39,14 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import { resolveManagedCodexHomeLayout } from "../provider/CodexManagedHome.ts";
-import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  MANAGED_CODEX_MODEL_PROVIDER,
+  resolveManagedCodexHomeLayout,
+} from "../provider/CodexManagedHome.ts";
+import {
+  readCodexRolloutSessionMeta,
+  resolveCodexHomeLayout,
+} from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
@@ -257,6 +263,12 @@ export class AgentSessionScanner extends Context.Service<
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 
+interface LegacyCompletedLookup {
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly filePath: string;
+  readonly identity: TranscriptIdentity;
+}
+
 interface RawCandidate {
   readonly cwd: string;
   readonly source: AgentSessionSource;
@@ -266,6 +278,9 @@ interface RawCandidate {
   readonly lastActiveAtMs: number | null;
   readonly transcripts: ReadonlyArray<{
     readonly filePath: string;
+    readonly homePath: string;
+    readonly legacyHomePath?: string | undefined;
+    readonly legacyCompletedLookups?: ReadonlyArray<LegacyCompletedLookup> | undefined;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
   }>;
@@ -276,6 +291,8 @@ interface TranscriptCandidate {
   readonly mtimeMs: number;
   readonly providerInstanceId: ProviderInstanceId;
   readonly homePath: string;
+  readonly legacyHomePath?: string | undefined;
+  readonly legacyCompletedLookups?: ReadonlyArray<LegacyCompletedLookup> | undefined;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
 }
@@ -1965,6 +1982,8 @@ export const make = Effect.gen(function* () {
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const legacyHomes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
+      const homeIdByPath = new Map<string, string>();
+      const sharedHomeIdByManagedShadowId = new Map<string, string>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -1974,6 +1993,7 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        let managedLegacySharedHomePath: string | undefined;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -2002,6 +2022,7 @@ export const make = Effect.gen(function* () {
             ).pipe(Effect.provideService(Path.Path, path));
             homePath = layout.effectiveHomePath ?? layout.sharedHomePath;
             if (layout.sharedHomePath !== homePath) {
+              managedLegacySharedHomePath = layout.sharedHomePath;
               legacyHomes.push({ homePath: layout.sharedHomePath, providerInstanceId: instanceId });
             }
           } else {
@@ -2019,14 +2040,24 @@ export const make = Effect.gen(function* () {
           }
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+        const dirId = yield* directoryIdentity(homePath);
+        homeIdByPath.set(homePath, dirId);
+        if (managedLegacySharedHomePath !== undefined) {
+          const sharedDirId = yield* directoryIdentity(managedLegacySharedHomePath);
+          homeIdByPath.set(managedLegacySharedHomePath, sharedDirId);
+          sharedHomeIdByManagedShadowId.set(dirId, sharedDirId);
+        }
+        const homeKey = `${source}\0${dirId}`;
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
       }
       // Keep pre-upgrade managed history discoverable when no CLI Codex instance owns sharedHome.
       for (const legacy of legacyHomes) {
-        const homeKey = `${source}\0${yield* directoryIdentity(legacy.homePath)}`;
+        const dirId =
+          homeIdByPath.get(legacy.homePath) ?? (yield* directoryIdentity(legacy.homePath));
+        homeIdByPath.set(legacy.homePath, dirId);
+        const homeKey = `${source}\0${dirId}`;
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push(legacy);
@@ -2072,19 +2103,90 @@ export const make = Effect.gen(function* () {
         }
         starved = starved.filter((index) => discovered[index]!.truncated);
       }
-      const seenCodexRelativePaths = new Set<string>();
+      const rawDiscoveredTranscripts: Array<TranscriptCandidate> = [];
       for (const result of discovered) {
         truncated ||= result.truncated;
-        for (const transcript of result.transcripts) {
-          if (source === "codex") {
-            // Managed upgrade copies legacy rollouts into effectiveHomePath at the same relative
-            // path; primary homes are scanned first, so keep the managed copy once per owner.
-            const dedupeKey = `${transcript.providerInstanceId}\0${path.relative(transcript.homePath, transcript.filePath)}`;
-            if (seenCodexRelativePaths.has(dedupeKey)) continue;
-            seenCodexRelativePaths.add(dedupeKey);
-          }
-          transcriptCandidates.push(transcript);
+        rawDiscoveredTranscripts.push(...result.transcripts);
+      }
+      if (source === "codex" && sharedHomeIdByManagedShadowId.size > 0) {
+        const normalizedRelKey = (transcript: TranscriptCandidate) => {
+          const rel = path.relative(transcript.homePath, transcript.filePath).replaceAll("\\", "/");
+          return isCompressedTranscript(rel) ? rel.slice(0, -".zst".length) : rel;
+        };
+        const sharedByHomeAndRel = new Map<
+          string,
+          Array<{ index: number; transcript: TranscriptCandidate }>
+        >();
+        for (const [index, transcript] of rawDiscoveredTranscripts.entries()) {
+          const dirId = homeIdByPath.get(transcript.homePath);
+          if (dirId === undefined) continue;
+          const key = `${dirId}\0${normalizedRelKey(transcript)}`;
+          const bucket = sharedByHomeAndRel.get(key);
+          if (bucket) bucket.push({ index, transcript });
+          else sharedByHomeAndRel.set(key, [{ index, transcript }]);
         }
+        const replacedSharedIndices = new Set<number>();
+        const mergedByShadowIndex = new Map<number, TranscriptCandidate>();
+        for (const [shadowIndex, shadowTranscript] of rawDiscoveredTranscripts.entries()) {
+          const shadowDirId = homeIdByPath.get(shadowTranscript.homePath);
+          if (shadowDirId === undefined) continue;
+          const pairedSharedDirId = sharedHomeIdByManagedShadowId.get(shadowDirId);
+          if (pairedSharedDirId === undefined) continue;
+          const matches = sharedByHomeAndRel.get(
+            `${pairedSharedDirId}\0${normalizedRelKey(shadowTranscript)}`,
+          );
+          if (matches === undefined || matches.length === 0) continue;
+          const shadowMeta = yield* readCodexRolloutSessionMeta(shadowTranscript.filePath);
+          if (
+            shadowMeta._tag !== "Meta" ||
+            shadowMeta.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
+            !shadowMeta.id
+          ) {
+            continue;
+          }
+          for (const { index: sharedIndex, transcript: sharedTranscript } of matches) {
+            if (replacedSharedIndices.has(sharedIndex)) continue;
+            const sharedMeta = yield* readCodexRolloutSessionMeta(sharedTranscript.filePath);
+            if (
+              sharedMeta._tag !== "Meta" ||
+              sharedMeta.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
+              sharedMeta.id !== shadowMeta.id
+            ) {
+              continue;
+            }
+            replacedSharedIndices.add(sharedIndex);
+            const current = mergedByShadowIndex.get(shadowIndex) ?? shadowTranscript;
+            const legacyCompletedLookups: Array<LegacyCompletedLookup> = [
+              ...(current.legacyCompletedLookups ?? []),
+              {
+                providerInstanceId: sharedTranscript.providerInstanceId,
+                filePath: sharedTranscript.filePath,
+                identity: sharedTranscript.identity,
+              },
+              ...(sharedTranscript.providerInstanceId !== shadowTranscript.providerInstanceId
+                ? [
+                    {
+                      providerInstanceId: shadowTranscript.providerInstanceId,
+                      filePath: sharedTranscript.filePath,
+                      identity: sharedTranscript.identity,
+                    },
+                  ]
+                : []),
+            ];
+            mergedByShadowIndex.set(shadowIndex, {
+              ...current,
+              legacyHomePath: current.legacyHomePath ?? sharedTranscript.homePath,
+              projectRoots: current.projectRoots ?? sharedTranscript.projectRoots,
+              legacyCompletedLookups,
+            });
+          }
+        }
+        for (const [index, transcript] of rawDiscoveredTranscripts.entries()) {
+          if (replacedSharedIndices.has(index)) continue;
+          transcriptCandidates.push(mergedByShadowIndex.get(index) ?? transcript);
+        }
+      } else {
+        transcriptCandidates.push(...rawDiscoveredTranscripts);
       }
 
       transcriptCandidates.sort(
@@ -2374,16 +2476,20 @@ export const make = Effect.gen(function* () {
     // them the rollout is imported on its own, as before.
     const readCodexHistoryBase = Effect.fn("AgentSessionScanner.readCodexHistoryBase")(function* (
       providerInstanceId: ProviderInstanceId,
-      homePath: string,
+      homePaths: ReadonlyArray<string>,
       records: ReadonlyArray<DecodedTranscriptRecord>,
       historyBytes: number,
     ) {
       const prefixes: Array<ReadonlyArray<DecodedTranscriptRecord>> = [];
       const visited = new Set<string>();
       for (let base = codexHistoryBase(records); base !== undefined;) {
-        const filePath = visited.has(base.thread_id)
-          ? undefined
-          : yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
+        let filePath: string | undefined;
+        if (!visited.has(base.thread_id)) {
+          for (const homePath of homePaths) {
+            filePath = yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
+            if (filePath !== undefined) break;
+          }
+        }
         if (filePath === undefined) return null;
         const compressed = isCompressedTranscript(filePath);
         if (
@@ -2416,7 +2522,17 @@ export const make = Effect.gen(function* () {
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
-          if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+          const legacyCompletedCandidates = (transcript.legacyCompletedLookups ?? []).flatMap(
+            (legacy) =>
+              (completedByFile.get(`${legacy.providerInstanceId}\0${legacy.filePath}`) ?? []).map(
+                (source) => ({ source, identity: legacy.identity }),
+              ),
+          );
+          if (
+            completed === undefined &&
+            legacyCompletedCandidates.length === 0 &&
+            (transcriptsRemaining === 0 || bytesRemaining === 0)
+          ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const stats = yield* statOption(transcript.filePath);
@@ -2424,10 +2540,17 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const identity = transcriptIdentity(transcript.filePath, stats.value);
-          const completedSource = completed?.find(
-            (source) =>
-              source.provider === candidate.source && sameTranscriptIdentity(source, identity),
-          );
+          const completedSource =
+            completed?.find(
+              (source) =>
+                source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+            ) ??
+            legacyCompletedCandidates.find(
+              ({ source, identity: legacyIdentity }) =>
+                source.provider === candidate.source &&
+                sameTranscriptIdentity(source, legacyIdentity) &&
+                identity.size === legacyIdentity.size,
+            )?.source;
           if (completedSource !== undefined) {
             const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
             if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
@@ -2469,11 +2592,16 @@ export const make = Effect.gen(function* () {
           }
           const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
+          const codexLookupHomes =
+            transcript.legacyHomePath !== undefined &&
+            transcript.legacyHomePath !== transcript.homePath
+              ? [transcript.homePath, transcript.legacyHomePath]
+              : [transcript.homePath];
           const inheritedRecords =
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
                   candidate.providerInstanceId,
-                  candidate.homePath,
+                  codexLookupHomes,
                   snapshot.records,
                   snapshot.historyBytes,
                 )
@@ -2511,11 +2639,13 @@ export const make = Effect.gen(function* () {
           transcriptsRemaining -= 1;
           let savedTitle: string | undefined;
           if (candidate.source === "codex") {
-            const names =
-              codexThreadNamesByHome.get(candidate.homePath) ??
-              (yield* readCodexThreadNames(candidate.homePath));
-            codexThreadNamesByHome.set(candidate.homePath, names);
-            savedTitle = names.get(parsedThread.providerSessionId);
+            for (const lookupHome of codexLookupHomes) {
+              const names =
+                codexThreadNamesByHome.get(lookupHome) ?? (yield* readCodexThreadNames(lookupHome));
+              codexThreadNamesByHome.set(lookupHome, names);
+              savedTitle = names.get(parsedThread.providerSessionId);
+              if (savedTitle !== undefined) break;
+            }
           }
 
           const source: AgentSessionImportSource = {

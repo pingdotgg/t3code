@@ -504,13 +504,56 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ].join("\n"),
             mtimeMs: nowMs - 2 * 24 * 60 * 60 * 1000,
           });
+          const migratedId = "019a5f00-0000-7000-8000-000000000002";
+          const migratedRollout = [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: migratedId,
+                cwd: migratedWorkspace,
+                model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-08-23T10:00:00.000Z",
+              payload: { type: "user_message", message: "Migrated prompt" },
+            }),
+          ].join("\n");
           for (const home of [sharedCodexHome, managedShadowHome]) {
             yield* writeTranscript({
               filePath: path.join(home, "sessions", "2026", "08", "23", "rollout-migrated.jsonl"),
-              contents: codexRolloutLine(migratedWorkspace),
+              contents: migratedRollout,
               mtimeMs: nowMs - 24 * 60 * 60 * 1000,
             });
           }
+          // Unrelated rollouts that happen to share a relative filename must NOT be collapsed.
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "sessions",
+              "2026",
+              "08",
+              "24",
+              "rollout-same-name.jsonl",
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: "019a5f00-0000-7000-8000-000000000003",
+                  cwd: freshManagedWorkspace,
+                  model_provider: "openai",
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-08-24T10:00:00.000Z",
+                payload: { type: "user_message", message: "Standard CLI prompt" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 2 * 60 * 60 * 1000,
+          });
           yield* writeTranscript({
             filePath: path.join(
               managedShadowHome,
@@ -518,9 +561,23 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               "2026",
               "08",
               "24",
-              "rollout-fresh.jsonl",
+              "rollout-same-name.jsonl",
             ),
-            contents: codexRolloutLine(freshManagedWorkspace),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: "019a5f00-0000-7000-8000-000000000004",
+                  cwd: freshManagedWorkspace,
+                  model_provider: "openai_token_sharing",
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-08-24T11:00:00.000Z",
+                payload: { type: "user_message", message: "Fresh managed prompt" },
+              }),
+            ].join("\n"),
             mtimeMs: nowMs - 60 * 60 * 1000,
           });
 
@@ -548,6 +605,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             result.candidates.find((candidate) => candidate.path === migratedWorkspace)
               ?.threadCount,
           ).toBe(1);
+          // Unrelated same-name rollouts are both preserved.
+          expect(
+            result.candidates.find((candidate) => candidate.path === freshManagedWorkspace)
+              ?.threadCount,
+          ).toBe(2);
 
           // Managed instance discovers legacy recent threads when no separate CLI instance exists.
           const legacyThreadsManagedOnly = yield* runRecentThreads({
@@ -568,32 +630,350 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           expect(legacyThreadsManagedOnly).toHaveLength(1);
           expect(legacyThreadsManagedOnly[0]?.providerInstanceId).toBe(managedId);
 
-          // When a separate CLI Codex instance owns sharedCodexHome, it retains ownership there.
+          // When a separate CLI Codex instance owns sharedCodexHome, it retains ownership of
+          // non-migrated shared history, while a verified migrated managed rollout is deduplicated
+          // to a single managed-owned entry (not duplicated under cliId).
           const cliId = ProviderInstanceId.make("codex-cli");
+          const bothInstances = {
+            [managedId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                setupMode: "managed" as const,
+                homePath: sharedCodexHome,
+                shadowHomePath: managedShadowHome,
+              },
+            },
+            [cliId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                setupMode: "existing" as const,
+                homePath: sharedCodexHome,
+              },
+            },
+          };
           const legacyThreadsWithCli = yield* runRecentThreads({
             claudeHomePath,
             codexHomePath: sharedCodexHome,
             workspaceRoot: legacyOnlyWorkspace,
-            providerInstances: {
-              [managedId]: {
-                driver: ProviderDriverKind.make("codex"),
-                config: {
-                  setupMode: "managed",
-                  homePath: sharedCodexHome,
-                  shadowHomePath: managedShadowHome,
-                },
-              },
-              [cliId]: {
-                driver: ProviderDriverKind.make("codex"),
-                config: {
-                  setupMode: "existing",
-                  homePath: sharedCodexHome,
-                },
-              },
-            },
+            providerInstances: bothInstances,
           });
           expect(legacyThreadsWithCli).toHaveLength(1);
           expect(legacyThreadsWithCli[0]?.providerInstanceId).toBe(cliId);
+
+          const migratedThreadsWithCli = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            workspaceRoot: migratedWorkspace,
+            providerInstances: bothInstances,
+          });
+          expect(migratedThreadsWithCli).toHaveLength(1);
+          expect(migratedThreadsWithCli[0]?.providerInstanceId).toBe(managedId);
+          expect(migratedThreadsWithCli[0]?.providerSessionId).toBe(migratedId);
+        }),
+    );
+
+    it.effect(
+      "preserves legacy saved titles, history bases, project roots, and completed-import identity across managed Codex migration",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-mig-meta-");
+          const sharedCodexHome = yield* makeTempDir("t3code-codex-mig-meta-shared-");
+          const managedShadowHome = yield* makeTempDir("t3code-codex-mig-meta-shadow-");
+          const homeDir = yield* makeTempDir("t3code-home-mig-meta-");
+          const workspace = path.join(homeDir, "code", "project-mig");
+          const scratchDir = path.join(homeDir, "Documents", "Codex", "2026-11-08", "scratch-chat");
+          yield* fileSystem.makeDirectory(workspace, { recursive: true });
+          yield* fileSystem.makeDirectory(scratchDir, { recursive: true });
+
+          const managedId = ProviderInstanceId.make("codex");
+          const legacyThreadId = "019a5f00-0000-7000-8000-0000000000a1";
+          const migratedThreadId = "019a5f00-0000-7000-8000-0000000000a2";
+          const newerShadowThreadId = "019a5f00-0000-7000-8000-0000000000a3";
+
+          // Saved titles exist only in sharedCodexHome/session_index.jsonl.
+          yield* writeTranscript({
+            filePath: path.join(sharedCodexHome, "session_index.jsonl"),
+            contents: [
+              JSON.stringify({ id: legacyThreadId, thread_name: "Legacy Saved Title" }),
+              JSON.stringify({ id: migratedThreadId, thread_name: "Migrated Saved Title" }),
+            ].join("\n"),
+            mtimeMs: nowMs - 10_000,
+          });
+
+          // Archived history base exists only in sharedCodexHome/archived_sessions.
+          const baseHistory = `${[
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: legacyThreadId, cwd: workspace },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T08:00:00.000Z",
+              payload: { type: "user_message", message: "Archived base prompt" },
+            }),
+          ].join("\n")}\n`;
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "archived_sessions",
+              `rollout-2026-11-08T08-00-00-${legacyThreadId}.jsonl`,
+            ),
+            contents: baseHistory,
+            mtimeMs: nowMs - 3 * 60 * 60 * 1000,
+          });
+
+          // Legacy rewound thread only in sharedCodexHome, referencing its archived history_base.
+          const legacyRewoundRolloutId = "019a5f00-0000-7000-8000-0000000000b1";
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T09-00-00-${legacyThreadId}_${legacyRewoundRolloutId}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: legacyThreadId,
+                  cwd: workspace,
+                  history_mode: "paginated",
+                  history_base: {
+                    thread_id: legacyThreadId,
+                    end_ordinal_exclusive: 2,
+                    end_byte_offset: Buffer.byteLength(baseHistory),
+                  },
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-11-08T09:00:00.000Z",
+                payload: { type: "user_message", message: "Followup legacy prompt" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 2 * 60 * 60 * 1000,
+          });
+
+          // Migrated managed thread whose cwd is scratchDir, mapped to workspace only in shared state_5.sqlite.
+          const migratedRollout = [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: migratedThreadId,
+                cwd: scratchDir,
+                model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T10:00:00.000Z",
+              payload: { type: "user_message", message: "Migrated scratch prompt" },
+            }),
+          ].join("\n");
+          const sharedMigratedPath = path.join(
+            sharedCodexHome,
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T10-00-00-${migratedThreadId}.jsonl`,
+          );
+          const shadowMigratedPath = path.join(
+            managedShadowHome,
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T10-00-00-${migratedThreadId}.jsonl`,
+          );
+          yield* writeTranscript({
+            filePath: sharedMigratedPath,
+            contents: migratedRollout,
+            mtimeMs: nowMs - 90 * 60 * 1000,
+          });
+          yield* writeTranscript({
+            filePath: shadowMigratedPath,
+            contents: migratedRollout,
+            mtimeMs: nowMs - 80 * 60 * 1000,
+          });
+
+          // Newer shadow rollout in the same workspace so candidate.homePath becomes managedShadowHome.
+          yield* writeTranscript({
+            filePath: path.join(
+              managedShadowHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T11-00-00-${newerShadowThreadId}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: newerShadowThreadId,
+                  cwd: workspace,
+                  model_provider: "openai_token_sharing",
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-11-08T11:00:00.000Z",
+                payload: { type: "user_message", message: "Newest shadow prompt" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 30 * 60 * 1000,
+          });
+
+          yield* Effect.sync(() => {
+            const db = new NodeSqlite.DatabaseSync(path.join(sharedCodexHome, "state_5.sqlite"));
+            try {
+              db.exec(`
+                CREATE TABLE projects (
+                  id TEXT PRIMARY KEY,
+                  name TEXT NOT NULL,
+                  metadata TEXT NOT NULL DEFAULT '{}',
+                  position INTEGER NOT NULL,
+                  created_at_ms INTEGER NOT NULL,
+                  updated_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE project_roots (
+                  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                  position INTEGER NOT NULL,
+                  path TEXT NOT NULL,
+                  PRIMARY KEY (project_id, position)
+                );
+                CREATE TABLE threads (
+                  id TEXT PRIMARY KEY,
+                  rollout_path TEXT NOT NULL,
+                  cwd TEXT NOT NULL,
+                  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
+                );
+              `);
+              db.prepare("INSERT INTO projects VALUES (?, ?, '{}', 0, ?, ?)").run(
+                "proj-mig",
+                "project-mig",
+                nowMs,
+                nowMs,
+              );
+              db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run("proj-mig", workspace);
+              db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)").run(
+                migratedThreadId,
+                sharedMigratedPath,
+                scratchDir,
+                "proj-mig",
+              );
+            } finally {
+              db.close();
+            }
+          });
+
+          const providerInstances = {
+            [managedId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                setupMode: "managed" as const,
+                homePath: sharedCodexHome,
+                shadowHomePath: managedShadowHome,
+              },
+            },
+          };
+
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath: sharedCodexHome,
+            workspaceRoot: workspace,
+            providerInstances,
+          }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+          const byId = new Map(threads.map((thread) => [thread.providerSessionId, thread]));
+          expect(byId.get(legacyThreadId)?.title).toBe("Legacy Saved Title");
+          expect(byId.get(legacyThreadId)?.messages.map((message) => message.text)).toEqual([
+            "Archived base prompt",
+            "Followup legacy prompt",
+          ]);
+          // Migrated shadow copy inherits legacy projectRoots (matching workspace) and saved title.
+          expect(byId.get(migratedThreadId)?.title).toBe("Migrated Saved Title");
+          expect(byId.get(newerShadowThreadId)?.title).toBe("Newest shadow prompt");
+
+          // A previously imported legacy source (pointing at sharedMigratedPath) marks the
+          // unmodified migrated shadow copy as AlreadyImported instead of re-importing.
+          const sharedStat = yield* fileSystem.stat(sharedMigratedPath);
+          const legacyCompletedSource = decodeImportSource({
+            provider: "codex",
+            providerInstanceId: managedId,
+            providerSessionId: migratedThreadId,
+            filePath: sharedMigratedPath,
+            size: Number(sharedStat.size),
+            mtimeMs: Option.isSome(sharedStat.mtime) ? sharedStat.mtime.value.getTime() : null,
+            device: Number(sharedStat.dev),
+            inode: Option.match(sharedStat.ino, { onNone: () => null, onSome: String }),
+            birthtimeMs: Option.isSome(sharedStat.birthtime)
+              ? sharedStat.birthtime.value.getTime()
+              : null,
+          });
+          const outcomesWithCompleted = yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            return yield* scanner.recentThreads(workspace, [legacyCompletedSource]).pipe(
+              Stream.runCollect,
+              Effect.map((items) => Array.from(items)),
+            );
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath: sharedCodexHome,
+                providerInstances,
+              }),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
+          expect(
+            outcomesWithCompleted.find(
+              (outcome) =>
+                outcome._tag === "AlreadyImported" &&
+                outcome.source.providerSessionId === migratedThreadId,
+            ),
+          ).toBeDefined();
+
+          // Once the shadow copy grows with a new turn, it becomes Importable again.
+          yield* writeTranscript({
+            filePath: shadowMigratedPath,
+            contents: `${migratedRollout}\n${encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T10:30:00.000Z",
+              payload: { type: "user_message", message: "Continued after migration" },
+            })}`,
+            mtimeMs: nowMs - 20 * 60 * 1000,
+          });
+          const outcomesAfterContinuation = yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            return yield* scanner.recentThreads(workspace, [legacyCompletedSource]).pipe(
+              Stream.runCollect,
+              Effect.map((items) => Array.from(items)),
+            );
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath: sharedCodexHome,
+                providerInstances,
+              }),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
+          expect(
+            outcomesAfterContinuation.find(
+              (outcome) =>
+                outcome._tag === "Importable" &&
+                outcome.thread.providerSessionId === migratedThreadId,
+            ),
+          ).toBeDefined();
         }),
     );
 

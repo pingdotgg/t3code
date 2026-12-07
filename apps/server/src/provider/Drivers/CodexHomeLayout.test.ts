@@ -1,6 +1,9 @@
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -8,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomeFileSystemError,
@@ -89,11 +93,31 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           continuationKey: `codex:home:${shadowHome}:provider:openai_token_sharing`,
           modelProvider: "openai_token_sharing",
         });
-        expect(codexHomeLaunchArgs(path, layout, "")).toContain(
-          "marketplaces.openai-bundled.source=",
+        const launchArgs = codexHomeLaunchArgs(path, layout, "");
+        const expectedSource = path.join(
+          shadowHome,
+          ".tmp",
+          "bundled-marketplaces",
+          "openai-bundled",
         );
-        expect(codexHomeLaunchArgs(path, layout, "")).toContain(
-          path.join(shadowHome, ".tmp", "bundled-marketplaces", "openai-bundled"),
+        expect(codexAppServerArgs(launchArgs)).toContain(
+          `marketplaces.openai-bundled.source=${JSON.stringify(expectedSource)}`,
+        );
+
+        const winPath = {
+          ...path,
+          join: (...segments: ReadonlyArray<string>) => segments.join("\\"),
+        } as Path.Path;
+        const winShadowHome = "C:\\Users\\dev\\.t3\\codex-shadow";
+        const winLaunchArgs = codexHomeLaunchArgs(
+          winPath,
+          { ...layout, effectiveHomePath: winShadowHome },
+          "",
+        );
+        expect(codexAppServerArgs(winLaunchArgs)).toContain(
+          `marketplaces.openai-bundled.source=${JSON.stringify(
+            `${winShadowHome}\\.tmp\\bundled-marketplaces\\openai-bundled`,
+          )}`,
         );
       }),
     );
@@ -480,6 +504,98 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(yield* realFs.exists(path.join(shadowHome, "AGENTS.md"))).toBe(false);
 
+          // Deleting a tracked shadow copy recreates it instead of failing to read it.
+          yield* realFs.remove(path.join(shadowHome, "config.toml"));
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.5"\n',
+          );
+
+          // Locally edited copied files stay owned across shared deletion and re-creation.
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Recreated rules\n");
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          yield* writeTextFile(path.join(shadowHome, "AGENTS.md"), "# User local override\n");
+          yield* realFs.remove(path.join(sharedHome, "AGENTS.md"));
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# User local override\n",
+          );
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Shared again\n");
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# User local override\n",
+          );
+
+          // A failed manifest write leaves no untracked shadow copy that breaks retry.
+          const retryShadow = path.join(shadowRoot, "retry-shadow");
+          const retryLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: retryShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          let failManifestOnce = true;
+          const flakyManifestFs: FileSystem.FileSystem = {
+            ...epermFs,
+            writeFileString: (target, data, options) => {
+              if (failManifestOnce && target.endsWith(".t3-shared-config-copies.json")) {
+                failManifestOnce = false;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "writeFileString",
+                    pathOrDescriptor: target,
+                  }),
+                );
+              }
+              return realFs.writeFileString(target, data, options);
+            },
+          };
+          const manifestErr = yield* materializeCodexShadowHome(retryLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, flakyManifestFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(manifestErr).toBeInstanceOf(CodexShadowHomeFileSystemError);
+          yield* materializeCodexShadowHome(retryLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(retryShadow, "config.toml"))).toBe(
+            'model = "gpt-5.5"\n',
+          );
+
+          // An unrelated pre-existing untracked shadow file still raises an entry conflict.
+          const conflictShadow = path.join(shadowRoot, "conflict-shadow");
+          yield* writeTextFile(path.join(conflictShadow, "config.toml"), 'model = "untracked"\n');
+          const conflictLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: conflictShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          const conflictErr = yield* materializeCodexShadowHome(conflictLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(conflictErr).toBeInstanceOf(CodexShadowHomeEntryConflictError);
+
           // Junction creation errors must propagate rather than being silently ignored.
           const brokenShadow = path.join(shadowRoot, "broken-shadow");
           const brokenLayout = yield* resolveCodexHomeLayout(
@@ -556,6 +672,226 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* realFs.readLink(path.join(shadowHome, "config.toml"))).toBe(
             path.join(sharedHome, "config.toml"),
           );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "migrates compressed .jsonl.zst rollouts and >64 KiB session_meta headers, and retries after transient read errors",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-mig-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-mig-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          const zstManagedPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            "rollout-zst-managed.jsonl.zst",
+          );
+          const zstStandardPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            "rollout-zst-standard.jsonl.zst",
+          );
+          const largeHeaderPath = path.join(
+            sharedHome,
+            "sessions",
+            "2026",
+            "12",
+            "06",
+            "rollout-large-meta.jsonl",
+          );
+
+          yield* realFs.makeDirectory(path.dirname(zstManagedPath), { recursive: true });
+          yield* realFs.writeFile(
+            zstManagedPath,
+            NodeZlib.zstdCompressSync(
+              Buffer.from(
+                `${JSON.stringify({
+                  type: "session_meta",
+                  payload: { id: "zst-managed-1", model_provider: "openai_token_sharing" },
+                })}\n{"type":"event_msg"}\n`,
+                "utf8",
+              ),
+            ),
+          );
+          yield* realFs.writeFile(
+            zstStandardPath,
+            NodeZlib.zstdCompressSync(
+              Buffer.from(
+                `${JSON.stringify({
+                  type: "session_meta",
+                  payload: { id: "zst-std-1", model_provider: "openai" },
+                })}\n`,
+                "utf8",
+              ),
+            ),
+          );
+          yield* writeTextFile(
+            largeHeaderPath,
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: {
+                id: "large-meta-1",
+                base_instructions: { text: "x".repeat(72 * 1024) },
+                model_provider: "openai_token_sharing",
+              },
+            })}\n{"type":"event_msg"}\n`,
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          // Fail reading sharedHome/sessions once: migration must not write its completion marker.
+          let failSessionsReadOnce = true;
+          const flakyFs: FileSystem.FileSystem = {
+            ...realFs,
+            readDirectory: (target, options) => {
+              if (failSessionsReadOnce && target === path.join(sharedHome, "sessions")) {
+                failSessionsReadOnce = false;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "readDirectory",
+                    pathOrDescriptor: target,
+                  }),
+                );
+              }
+              return realFs.readDirectory(target, options);
+            },
+          };
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, flakyFs),
+          );
+          expect(
+            yield* realFs.exists(path.join(shadowHome, ".t3-legacy-rollouts-migrated.json")),
+          ).toBe(false);
+          expect(
+            yield* realFs.exists(
+              path.join(
+                shadowHome,
+                "sessions",
+                "2026",
+                "12",
+                "06",
+                "rollout-zst-managed.jsonl.zst",
+              ),
+            ),
+          ).toBe(false);
+
+          // Retry succeeds: migrates .jsonl.zst and >64 KiB header, skips standard .jsonl.zst, writes marker.
+          yield* materializeCodexShadowHome(layout);
+          expect(
+            yield* realFs.exists(path.join(shadowHome, ".t3-legacy-rollouts-migrated.json")),
+          ).toBe(true);
+          expect(
+            yield* realFs.exists(
+              path.join(
+                shadowHome,
+                "sessions",
+                "2026",
+                "12",
+                "06",
+                "rollout-zst-managed.jsonl.zst",
+              ),
+            ),
+          ).toBe(true);
+          expect(
+            yield* realFs.exists(
+              path.join(shadowHome, "sessions", "2026", "12", "06", "rollout-large-meta.jsonl"),
+            ),
+          ).toBe(true);
+          expect(
+            yield* realFs.exists(
+              path.join(
+                shadowHome,
+                "sessions",
+                "2026",
+                "12",
+                "06",
+                "rollout-zst-standard.jsonl.zst",
+              ),
+            ),
+          ).toBe(false);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "publishes migrated rollouts exclusively and serializes concurrent materialization without overwriting newer turns",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-excl-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-excl-shadow-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          const relPath = path.join("sessions", "2026", "12", "06", "rollout-concurrent.jsonl");
+          const oldTurn = `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: "conc-1", model_provider: "openai_token_sharing" },
+          })}\n{"type":"turn","seq":1}\n`;
+          const newerTurn = `${oldTurn}{"type":"turn","seq":2}\n`;
+          yield* writeTextFile(path.join(sharedHome, relPath), oldTurn);
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          // Pause right before publish (when ensuring the rollout destination directory) and write
+          // a newer turn at the destination before NodeFSP.copyFile / NodeFSP.link executes.
+          const stagingReached = yield* Deferred.make<void>();
+          const releaseStaging = yield* Deferred.make<void>();
+          const destRolloutPath = path.join(shadowHome, relPath);
+          const pausedFs: FileSystem.FileSystem = {
+            ...realFs,
+            makeDirectory: (target, options) =>
+              Effect.gen(function* () {
+                const result = yield* realFs.makeDirectory(target, options);
+                if (target === path.dirname(destRolloutPath)) {
+                  yield* Deferred.succeed(stagingReached, undefined);
+                  yield* Deferred.await(releaseStaging);
+                }
+                return result;
+              }),
+          };
+
+          const firstFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, pausedFs),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(stagingReached);
+
+          // A second materialization for the same shadow home waits behind the semaphore,
+          // while an external writer creates the destination with a newer turn.
+          const secondFiber = yield* materializeCodexShadowHome(layout).pipe(Effect.forkChild);
+          yield* writeTextFile(destRolloutPath, newerTurn);
+          yield* Deferred.succeed(releaseStaging, undefined);
+
+          yield* Fiber.join(firstFiber);
+          yield* Fiber.join(secondFiber);
+
+          // Exclusive publication must never clobber the newer destination file.
+          expect(yield* realFs.readFileString(destRolloutPath)).toBe(newerTurn);
         }),
     );
   });
