@@ -544,12 +544,29 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e4148
      guard removedCount > 0 else { return }
      notifyPop(removedCount)
    }
+diff --git a/Sources/NitroUINavigation/HybridNavigationTabs.swift b/Sources/NitroUINavigation/HybridNavigationTabs.swift
+index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d82b6173b6 100644
+--- a/Sources/NitroUINavigation/HybridNavigationTabs.swift
++++ b/Sources/NitroUINavigation/HybridNavigationTabs.swift
+@@ -28,6 +28,12 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
+ 
+   func attachTo(parent: any HybridViewControllerSpec) throws {
+     let parentController = parent.viewController
++    // T3 Code draws its own tab bar on iPad (T3UIKit's ComposeTab) and hides this one, but only
++    // once it finds the controller. A split view that appears under the bar first keeps the bar's
++    // height in its columns' safe area, and tabs remounted on screen appear before that.
++    if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
++      tabBarController.setTabBarHidden(true, animated: false)
++    }
+     parentController.addChild(tabBarController)
+     tabBarController.view.frame = view.bounds
+     tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c44984088ac4a28
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,339 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -615,10 +632,6 @@ index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c449840
 +
 +  @Volatile
 +  var hasConnections: Boolean = true
-+    private set
-+
-+  @Volatile
-+  var chatsTabIndex: Int = 0
 +    private set
 +
 +  @Volatile
@@ -806,7 +819,7 @@ index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c449840
 +
 +  /**
 +   * Accepts either `"one-ui"` / `"material"` or a JSON payload carrying nav style, theme colors,
-+   * chats tab index, and connection state.
++   * and connection state.
 +   */
 +  fun applyNavigationConfig(raw: String, activity: FragmentActivity?) {
 +    val trimmed = raw.trim()
@@ -850,9 +863,6 @@ index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c449840
 +      explicitPalette = nextPalette
 +      if (json.has("hasConnections")) {
 +        hasConnections = json.optBoolean("hasConnections", true)
-+      }
-+      if (json.has("chatsTabIndex")) {
-+        chatsTabIndex = json.optInt("chatsTabIndex", 0)
 +      }
 +      activity?.let { applyWindowChrome(it) }
 +      notifyAllListeners()
@@ -1349,7 +1359,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    }
  
    private fun updateBadge(itemId: Int, badge: String?) {
-@@ -204,6 +340,439 @@ private constructor(
+@@ -204,6 +340,436 @@ private constructor(
      selectingFromCode = false
    }
  
@@ -1397,7 +1407,6 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
 +    val count = screens.size.coerceAtLeast(1)
 +    val widthPx = if (container.width > 0) container.width else context.resources.displayMetrics.widthPixels
 +    val widthDp = widthPx / density
-+    val isChatsTab = selected == AndroidNavigationChrome.chatsTabIndex
 +    val hasCompose = AndroidNavigationChrome.composeCallback != null
 +
 +    container.setBackgroundColor(palette.headerBg)
@@ -1467,12 +1476,11 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
 +      renderFloatingPill(palette, fabSizePx)
 +    }
 +
-+    // 4. Floating Compose FAB (One UI compact/expanded on Chats, Material compact on Chats).
++    // 4. Floating Compose FAB (One UI compact/expanded, Material compact).
 +    // Matches RN AndroidHomeFab: only shown when a connection exists (rail shows dimmed FAB instead).
 +    val showComposeFab =
 +      hasCompose &&
 +        AndroidNavigationChrome.hasConnections &&
-+        isChatsTab &&
 +        !hidden &&
 +        !imeVisible &&
 +        (showFloatingPill || showDockedBar)
@@ -1663,12 +1671,11 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
 +    menuRow.addView(menuBtn, FrameLayout.LayoutParams(itemH, itemH, Gravity.CENTER_VERTICAL or Gravity.START))
 +    railColumn.addView(menuRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
 +
-+    // 2. Compose FAB slot (keeps height on non-Chats tabs so destinations never jump).
-+    val isChatsTab = selected == AndroidNavigationChrome.chatsTabIndex
++    // 2. Compose FAB slot (keeps height when compose is unavailable so destinations never jump).
 +    val fabSize = dp(RAIL_FAB_SIZE_DP)
 +    val expandedInnerW = (expandedPx - inset * 2).coerceAtLeast(fabSize)
 +    val fabW = (fabSize + (expandedInnerW - fabSize) * fraction).roundToInt()
-+    if (isChatsTab && AndroidNavigationChrome.composeCallback != null) {
++    if (AndroidNavigationChrome.composeCallback != null) {
 +      val fab = LinearLayout(context).apply {
 +        orientation = LinearLayout.HORIZONTAL
 +        gravity = Gravity.CENTER_VERTICAL
@@ -1789,7 +1796,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    private fun updateScreens() {
      val parent = parentController ?: return
      if (!parent.fragment.isAdded) return
-@@ -234,18 +803,98 @@ private constructor(
+@@ -234,18 +800,98 @@ private constructor(
    companion object : HybridNavigationTabsSpec.Companion {
      override fun constructor(): HybridNavigationTabs {
        val context = AndroidHost.context

@@ -1237,6 +1237,62 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("carries unstaged edits to a force-added ignored file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/force-added"]);
+        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\n");
+        yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "staged content\n");
+        yield* sh(laptop, ["add", "-f", "fixture.txt"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "unstaged content\n");
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "force-added", outDir });
+        const worktree = path.join(root, "box-force-added");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "force-added",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+
+        assert.equal(yield* sh(worktree, ["show", ":fixture.txt"]), "staged content");
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "fixture.txt")),
+          "unstaged content\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("leaves ignored files behind when a force-added file became a directory", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture\n");
+        yield* fileSystem.writeFileString(path.join(laptop, "fixture"), "staged content\n");
+        yield* sh(laptop, ["add", "-f", "fixture"]);
+        yield* fileSystem.remove(path.join(laptop, "fixture"));
+        yield* fileSystem.makeDirectory(path.join(laptop, "fixture"));
+        yield* fileSystem.writeFileString(path.join(laptop, "fixture", "secret.env"), "token\n");
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "force-dir", outDir });
+
+        const files = yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]);
+        assert.notInclude(files.split("\n"), "fixture/secret.env");
+      }),
+    ),
+  );
+
   it.effect("applies a retried move over the ref an interrupted try left behind", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1408,17 +1464,36 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const handoff = yield* HandoffGit.HandoffGit;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        // A developer's global core.hooksPath must not receive the hooks this test installs.
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-home-" });
+        const globalHooks = path.join(home, "global-hooks");
+        yield* fileSystem.makeDirectory(globalHooks);
+        yield* fileSystem.writeFileString(
+          path.join(home, "gitconfig"),
+          `[core]\n\thooksPath = ${globalHooks}\n`,
+        );
+        const env = process.env;
+        const previousGlobal = env.GIT_CONFIG_GLOBAL;
+        env.GIT_CONFIG_GLOBAL = path.join(home, "gitconfig");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previousGlobal === undefined) delete env.GIT_CONFIG_GLOBAL;
+            else env.GIT_CONFIG_GLOBAL = previousGlobal;
+          }),
+        );
         const { laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const ran = path.join(path.dirname(box), "hook-ran");
         const installHook = (repo: string, name: string) =>
           Effect.gen(function* () {
-            const hooks = yield* sh(repo, [
+            // `--git-path hooks` would follow a global core.hooksPath; keep hooks in this repo.
+            const gitDir = yield* sh(repo, [
               "rev-parse",
               "--path-format=absolute",
-              "--git-path",
-              "hooks",
+              "--git-common-dir",
             ]);
+            const hooks = path.join(gitDir, "hooks");
+            yield* sh(repo, ["config", "core.hooksPath", hooks]);
             const hook = path.join(hooks, name);
             yield* fileSystem.makeDirectory(hooks, { recursive: true });
             yield* fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
@@ -1455,6 +1530,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* applied.undo;
         assert.isFalse(yield* fileSystem.exists(ran));
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), moved);
+        assert.deepEqual(yield* fileSystem.readDirectory(globalHooks), []);
       }),
     ),
   );

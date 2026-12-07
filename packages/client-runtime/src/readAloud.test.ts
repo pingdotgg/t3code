@@ -249,6 +249,63 @@ it("keeps a new pause while resume activates playback", async () => {
   }
 });
 
+it("keeps a reading paused or resumed as it is when a speed change reads it again", async () => {
+  const maths: Array<ReturnType<typeof deferred<(tex: string) => string>>> = [];
+  const started = deferred<void>();
+  const controller = createReadAloudController(
+    async () => {
+      const finished = deferred<void>();
+      return {
+        play: async () => started.resolve(),
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    },
+    undefined,
+    () => {
+      const math = deferred<(tex: string) => string>();
+      maths.push(math);
+      return math.promise;
+    },
+  );
+  // The first status a restarted reading shows, published as it replaces the old reading.
+  const restarted = () => {
+    const status = deferred<string>();
+    let released = false;
+    const unsubscribe = controller.subscribe(() => {
+      const next = controller.getSnapshot().status;
+      if (next === "idle") released = true;
+      else if (released) {
+        unsubscribe();
+        status.resolve(next);
+      }
+    });
+    return status.promise;
+  };
+  const run = controller.start("1", "Formula $x$ here.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  maths[0]!.resolve((tex) => tex);
+  await started.promise;
+  controller.pause();
+
+  const pausedRestart = restarted();
+  const paused = controller.setSpeed(1.5);
+  maths[1]!.resolve((tex) => tex);
+  expect(await pausedRestart).toBe("paused");
+
+  // A resume while the new reading waits for its words wins over the pause it started from.
+  const resumedRestart = restarted();
+  const resumed = controller.setSpeed(2);
+  await controller.resume();
+  maths[2]!.resolve((tex) => tex);
+  expect(await resumedRestart).toBe("loading");
+  controller.stop();
+  await Promise.all([run, paused, resumed]);
+});
+
 it("warms each local model once per interval, and again after a failed request", async () => {
   let now = 0;
   const failed = deferred<void>();

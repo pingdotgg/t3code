@@ -334,6 +334,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
+    "windows";
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -572,7 +575,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
-  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
+    gitMenu.linkedPullRequests;
   const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -629,7 +633,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(linkedPullRequests > 0
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
             id: "thread-pull-requests",
@@ -1075,7 +1079,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
-      { toolCallVisibility, revealedMessageId: null },
+      { toolCallVisibility, revealedMessageId: null, windowsHost },
       m,
       locale,
     );
@@ -1257,6 +1261,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
+    windowsHost,
     worktreeSetupProps,
   ]);
 
