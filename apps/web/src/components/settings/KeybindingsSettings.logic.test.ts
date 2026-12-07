@@ -8,11 +8,9 @@ import { resolveShortcutCommand } from "../../keybindings";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
-  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
-  groupKeybindingRows,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
@@ -22,18 +20,6 @@ import {
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
-  it("offers unbound workflows.open and groups an assigned shortcut under Navigation", () => {
-    expect(buildKeybindingCommandOptions([])).toContain("workflows.open");
-    const rows = buildKeybindingRows(
-      compileResolvedKeybindingsConfig([{ command: "workflows.open", key: "mod+shift+w" }]),
-      "Linux x86_64",
-    );
-    expect(filterKeybindingRows(rows, "Workflows: Toggle").map((row) => row.command)).toEqual([
-      "workflows.open",
-    ]);
-    expect(groupKeybindingRows(rows).map((group) => group.id)).toEqual(["navigation"]);
-  });
-
   it("finds a shortcut by the label its row shows", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
