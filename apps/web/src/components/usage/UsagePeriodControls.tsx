@@ -4,7 +4,7 @@ import {
   usageCalendarDay,
   usageDateRange,
   type UsagePeriodSelection,
-} from "@t3tools/shared/usagePayments";
+} from "@t3tools/shared/usagePeriods";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 

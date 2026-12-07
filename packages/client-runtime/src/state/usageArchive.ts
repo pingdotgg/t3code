@@ -1,5 +1,4 @@
 import {
-  AuthSettingsWriteScope,
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   sessionGrantsScope,
@@ -33,7 +32,6 @@ export function createUsageArchiveControls(
   presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
   sessions: Pick<ReturnType<typeof createEnvironmentSessionAtoms>, "sessionStateAtom">,
   server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "archiveReceipts">,
-  payments: ReturnType<typeof createUsagePayments>,
 ) {
   const status = Atom.make<ReadonlyMap<EnvironmentId, SyncResult>>(new Map()).pipe(Atom.keepAlive);
   const setStatus = (id: EnvironmentId, value: SyncResult) =>
@@ -79,18 +77,14 @@ export function createUsageArchiveControls(
   const history = Atom.family((key: string) =>
     Atom.make((get) => {
       const selected = JSON.parse(key) as readonly EnvironmentId[] | null;
-      const { book } = get(payments.state);
       return (
-        [
-          ...get(receipts).flatMap((row) =>
+        get(receipts)
+          .flatMap((row) =>
             row.firstDay && (selected === null || selected.includes(row.environmentId))
               ? [row.firstDay]
               : [],
-          ),
-          ...Object.entries(book).flatMap(([month, payment]) =>
-            payment.cents === null ? [] : [month.slice(0, 7) + "-01"],
-          ),
-        ].sort()[0] ?? "1970-01-01"
+          )
+          .sort()[0] ?? "1970-01-01"
       );
     }),
   );
@@ -351,55 +345,6 @@ export function startUsageReplication(
     stopManual();
     for (const dispose of watchers.values()) dispose();
   };
-}
-
-export function createUsagePayments(
-  registry: AtomRegistry.AtomRegistry,
-  presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
-  sessions: Pick<ReturnType<typeof createEnvironmentSessionAtoms>, "sessionStateAtom">,
-  server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "payments" | "setPayments">,
-) {
-  const chosen = Atom.make<EnvironmentId | null>(null);
-  const state = Atom.make((get) => {
-    const entries = [...get(presentations)];
-    const targets = entries.map(([id, p]) => ({ id, label: p.entry.target.label }));
-    const id =
-      get(chosen) ??
-      entries.find(([, p]) => p.entry.target._tag === "PrimaryConnectionTarget")?.[0] ??
-      (entries.length === 1 ? entries[0]?.[0] : null);
-    const p = entries.find(([key]) => key === id)?.[1];
-    const session = id
-      ? AsyncResult.getOrElse(get(sessions.sessionStateAtom(id)), () => null)
-      : null;
-    const permitted =
-      !!id &&
-      p?.connection.phase === "connected" &&
-      p.serverConfig?.environment.capabilities.usageArchive &&
-      !!session &&
-      sessionGrantsScope(session, AuthSettingsWriteScope);
-    const result = permitted ? get(server.payments({ environmentId: id, input: {} })) : null;
-    const ready = result ? AsyncResult.getOrElse(result, () => null) : null;
-    return {
-      id: id ?? null,
-      targets,
-      label: p?.entry.target.label ?? null,
-      book: ready ?? {},
-      writers: ready && id ? [id] : [],
-    };
-  });
-  const select = (id: EnvironmentId) => registry.set(chosen, id);
-  const save = async (id: EnvironmentId, patch: Readonly<Record<string, number | null>>) => {
-    if (!registry.get(state).writers.includes(id)) return false;
-    const result = await runAtomCommand(
-      registry,
-      server.setPayments,
-      { environmentId: id, input: { payments: patch } },
-      { reportFailure: false },
-    );
-    registry.refresh(server.payments({ environmentId: id, input: {} }));
-    return result._tag === "Success";
-  };
-  return { state, select, save };
 }
 
 export function withUsageCopies<

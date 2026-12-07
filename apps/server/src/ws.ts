@@ -3728,8 +3728,6 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageLimitHistory]: usageLimitHistory.read,
-        [WS_METHODS.usagePaymentsRead]: () => usageArchive.payments,
-        [WS_METHODS.usagePaymentsUpdate]: ({ payments }) => usageArchive.updatePayments(payments),
         [WS_METHODS.usageArchiveStatus]: () => usageArchive.status,
         [WS_METHODS.usageArchiveExport]: (input) => usageArchive.changes(input),
         [WS_METHODS.usageArchiveImport]: (input) => usageArchive.receive(input),

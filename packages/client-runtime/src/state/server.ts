@@ -2202,15 +2202,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
-    payments: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "usage:payments",
-      tag: WS_METHODS.usagePaymentsRead,
-      staleTimeMs: 5000,
-    }),
-    setPayments: createEnvironmentRpcCommand(runtime, {
-      label: "usage:set-payments",
-      tag: WS_METHODS.usagePaymentsUpdate,
-    }),
     archiveStatus: createEnvironmentRpcCommand(runtime, {
       label: "usage:archive-status",
       tag: WS_METHODS.usageArchiveStatus,

@@ -1,7 +1,7 @@
 import type { UsageProviderKind } from "@t3tools/contracts";
 import { formatPercent } from "@t3tools/shared/usageFormat";
 import type { usageModelShares } from "@t3tools/shared/usageMerge";
-import { useGT, useLocale } from "gt-react";
+import { useLocale } from "gt-react";
 import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -16,26 +16,20 @@ export interface ModelShareRow {
 }
 type ModelShareGroups = ReturnType<typeof usageModelShares<ModelShareRow>>;
 
-const UNATTRIBUTED_FILL =
-  "repeating-linear-gradient(135deg, color-mix(in oklab, var(--foreground) 34%, var(--background)) 0 2px, transparent 2px 4px)";
-
 /** Pointer-only overview; the model table below carries every figure. */
 export function UsageModelShareBar({
   groups,
-  unattributed,
   format,
   activeKey,
   onActiveKeyChange,
 }: {
   readonly groups: ModelShareGroups;
-  readonly unattributed: number;
   readonly format: (value: number) => string;
   readonly activeKey: string | null;
   readonly onActiveKeyChange: (key: string | null) => void;
 }) {
-  const gt = useGT();
   const locale = useLocale();
-  const total = groups.reduce((sum, group) => sum + group.value, unattributed);
+  const total = groups.reduce((sum, group) => sum + group.value, 0);
   if (total <= 0) return null;
   const share = (value: number) => formatPercent(value / total, undefined, locale);
   const activeProvider = groups.find((group) =>
@@ -78,13 +72,6 @@ export function UsageModelShareBar({
             )}
           </div>
         ))}
-        {unattributed > 0 ? (
-          <div className={groupClass} style={{ flex: `${unattributed} 1 0` }}>
-            {segment("unattributed", unattributed, gt`No attributable usage`, {
-              backgroundImage: UNATTRIBUTED_FILL,
-            })}
-          </div>
-        ) : null}
       </div>
       <div className="flex gap-1.5 text-2xs text-muted-foreground">
         {groups.map((group) => (
@@ -106,9 +93,6 @@ export function UsageModelShareBar({
             ) : null}
           </div>
         ))}
-        {unattributed > 0 ? (
-          <div className="border-t border-border" style={{ flex: `${unattributed} 1 0` }} />
-        ) : null}
       </div>
     </div>
   );

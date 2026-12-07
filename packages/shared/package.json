@@ -472,9 +472,9 @@
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
     },
-    "./usagePayments": {
-      "types": "./src/usagePayments.ts",
-      "import": "./src/usagePayments.ts"
+    "./usagePeriods": {
+      "types": "./src/usagePeriods.ts",
+      "import": "./src/usagePeriods.ts"
     },
     "./usageMerge": {
       "types": "./src/usageMerge.ts",

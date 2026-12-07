@@ -115,8 +115,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverCheckOtlpEndpoint]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
-  [WS_METHODS.usagePaymentsRead]: "server",
-  [WS_METHODS.usagePaymentsUpdate]: "server",
   [WS_METHODS.usageArchiveStatus]: "server",
   [WS_METHODS.usageArchiveExport]: "server",
   [WS_METHODS.usageArchiveImport]: "server",

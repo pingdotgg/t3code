@@ -2,11 +2,10 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import { formatPercent } from "@t3tools/shared/usageFormat";
 import type { usageModelShares } from "@t3tools/shared/usageMerge";
 import { View } from "react-native";
-import Svg, { Defs, Path, Pattern, Rect } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
+import { PROVIDER_LABEL, useProviderColors } from "./usageProviders";
 
 export interface ModelShareRow {
   readonly key: string;
@@ -27,14 +26,10 @@ export function modelShareColor(color: string, shade: number) {
 }
 
 /** Overview only; the model rows below carry every figure. Phones are too narrow for labels under each group. */
-export function UsageModelShareBar(props: {
-  readonly groups: ModelShareGroups;
-  readonly unattributed: number;
-}) {
+export function UsageModelShareBar(props: { readonly groups: ModelShareGroups }) {
   const colors = useProviderColors();
-  const stripe = useUsageMixColors().input;
   const locale = useFormattingLocale();
-  const total = props.groups.reduce((sum, group) => sum + group.value, props.unattributed);
+  const total = props.groups.reduce((sum, group) => sum + group.value, 0);
   if (total <= 0) return null;
   return (
     <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
@@ -58,18 +53,6 @@ export function UsageModelShareBar(props: {
             ))}
           </View>
         ))}
-        {props.unattributed > 0 ? (
-          <View className="h-full overflow-hidden rounded-sm" style={{ flex: props.unattributed }}>
-            <Svg width="100%" height="100%">
-              <Defs>
-                <Pattern id="hatch" width={4} height={4} patternUnits="userSpaceOnUse">
-                  <Path d="M-1,1 l2,-2 M0,4 l4,-4 M3,5 l2,-2" stroke={stripe} strokeWidth={1.5} />
-                </Pattern>
-              </Defs>
-              <Rect width="100%" height="100%" fill="url(#hatch)" />
-            </Svg>
-          </View>
-        ) : null}
       </View>
       <View className="mt-2 flex-row flex-wrap items-center gap-x-4 gap-y-1">
         {props.groups.map((group) => (

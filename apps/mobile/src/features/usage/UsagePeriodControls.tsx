@@ -5,14 +5,34 @@ import {
   usageCalendarDay,
   usageDateRange,
   type UsagePeriodSelection,
-} from "@t3tools/shared/usagePayments";
+} from "@t3tools/shared/usagePeriods";
 import { useGT, useLocale } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { Action } from "./UsageSubscription";
+
+function Action({
+  label,
+  press,
+  disabled = false,
+}: {
+  label: string;
+  press: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={press}
+      className="self-start rounded-lg bg-grouped-card px-3 py-2"
+    >
+      <Text className={disabled ? "text-foreground-muted" : "text-foreground"}>{label}</Text>
+    </Pressable>
+  );
+}
 
 export function UsagePeriodControls(props: {
   readonly period: UsagePeriodSelection;

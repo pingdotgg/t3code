@@ -141,7 +141,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetProcessResourceHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetResourceTelemetryHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
-  [WS_METHODS.usagePaymentsRead]: AuthSettingsWriteScope,
   [WS_METHODS.usageArchiveStatus]: AuthDiagnosticsReadScope,
   [WS_METHODS.usageArchiveExport]: AuthDiagnosticsReadScope,
   [WS_METHODS.usageArchiveRead]: AuthDiagnosticsReadScope,

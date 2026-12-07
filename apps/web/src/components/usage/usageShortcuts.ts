@@ -3,19 +3,12 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
 
-export type UsageMetric = UsageChartMetric | "limits" | "subscription";
-export const DISPLAY_METRIC_OPTIONS = [
+export type UsageMetric = UsageChartMetric | "limits";
+export const METRIC_OPTIONS = [
   { value: "cost", label: msg("API cost"), command: "usage.cost" },
-  { value: "subscription", label: msg("Subscription"), command: null },
   { value: "tokens", label: msg("Tokens"), command: "usage.tokens" },
   { value: "limits", label: msg("Limits"), command: "usage.limits" },
-] as const satisfies readonly {
-  value: UsageMetric;
-  label: string;
-  command: KeybindingCommand | null;
-}[];
-
-export const METRIC_OPTIONS = DISPLAY_METRIC_OPTIONS.filter((option) => option.command !== null);
+] as const satisfies readonly { value: UsageMetric; label: string; command: KeybindingCommand }[];
 
 export const WINDOW_OPTIONS = [
   { days: 1, label: msg("Past 24h"), command: "usage.period.day" },

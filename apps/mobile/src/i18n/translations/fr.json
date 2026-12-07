@@ -13311,25 +13311,11 @@
   "89491e122de77c33": ["Du ", ["start"], " · Au ", ["end"]],
   "46f0bf07a021151c": "Tout l’historique",
   "3b27a6a490c52fa4": "Appliquer",
-  "f408105fa5b5e01a": "Paiements mensuels",
-  "88a9d45ce6393624": "Saisissez les montants en USD. Un champ vide indique un montant inconnu et zéro un mois gratuit.",
-  "e1d835d6d472bf72": "Mois du paiement (AAAA-MM)",
-  "f540ba2de0da2ebb": "Vérifiez les montants et la connexion, puis réessayez.",
-  "5a13668f78cf12c0": "Enregistrer les paiements",
   "4a726f374f2dc342": "Coût API",
-  "ce99757e34a5c625": "Abonnement",
-  "847815e89fa78bae": "Environnement des paiements",
-  "9e872ae6db1e5525": "Choisir un environnement",
-  "f6396b5204f6b0fb": "Paiements complets des mois inclus",
-  "112b9c6fe5ec431d": "Non renseigné",
-  "46659c0dca170997": "Coût de l’abonnement sur la période",
-  "65bb8ca6907eeff4": "Les paiements mensuels sont répartis au prorata des jours calendaires.",
-  "ab954bf4081d8c5a": "Paiements mensuels manquants",
   "267628a40892a577": "Type de graphique",
   "58616fde92206082": "Par heure",
   "1aba15d288267a0f": "Par jour",
   "ccf4f8cd85bccec5": "Cumulé",
-  "66032ecf727d69fb": "Aucune utilisation attribuable",
   "808c9b0a602e6e89": "Dernières 24 heures",
   "dffc5fdf9ef947ab": "7 derniers jours",
   "64b1023f84cd0e93": "30 derniers jours",
@@ -14027,34 +14013,5 @@
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
-  "91c6a1eb8637ddb5": [["share"], " de l’abonnement · ", ["paid"], " payés"],
-  "2162669e0751fc8c": [
-    ["share"],
-    " de l’abonnement · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "7a6778d019bdc8f5": [
-    "Non renseigné · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "ea6d169ae2757566": [["rate"], " pour 1 M de tokens"]
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]]
 }

@@ -440,8 +440,6 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
-  UsagePaymentPatch,
-  UsagePaymentBook,
   UsageArchiveCopy,
   UsageArchivePage,
   UsageArchiveState,
@@ -689,8 +687,6 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
-  usagePaymentsRead: "usagePayments.read",
-  usagePaymentsUpdate: "usagePayments.update",
   serverGetUsageLimitHistory: "server.getUsageLimitHistory",
   usageArchiveStatus: "usageArchive.status",
   usageArchiveExport: "usageArchive.export",
@@ -1325,16 +1321,6 @@ const UsageArchiveErrors = Schema.Union([EnvironmentAuthorizationError, UsageRea
 const WsServerGetUsageLimitHistory = Rpc.make(WS_METHODS.serverGetUsageLimitHistory, {
   payload: UsageLimitHistoryInput,
   success: Schema.Array(UsageLimitHistorySample),
-  error: UsageArchiveErrors,
-});
-const WsUsagePaymentsRead = Rpc.make(WS_METHODS.usagePaymentsRead, {
-  payload: Schema.Struct({}),
-  success: UsagePaymentBook,
-  error: UsageArchiveErrors,
-});
-const WsUsagePaymentsUpdate = Rpc.make(WS_METHODS.usagePaymentsUpdate, {
-  payload: Schema.Struct({ payments: UsagePaymentPatch }),
-  success: Schema.Void,
   error: UsageArchiveErrors,
 });
 const WsUsageArchiveStatus = Rpc.make(WS_METHODS.usageArchiveStatus, {
@@ -2851,8 +2837,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
-  WsUsagePaymentsRead,
-  WsUsagePaymentsUpdate,
   WsUsageArchiveStatus,
   WsServerGetUsageLimitHistory,
   WsUsageArchiveExport,

@@ -11,7 +11,7 @@ import {
   usagePresetWindow,
   usageShownWindow,
   type UsagePeriodSelection,
-} from "@t3tools/shared/usagePayments";
+} from "@t3tools/shared/usagePeriods";
 import { useAtomValue } from "@effect/atom-react";
 import { usageHistoryStart } from "../../state/UsageArchiveCoordinator";
 import { UsagePeriodControls } from "./UsagePeriodControls";
@@ -69,11 +69,6 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { CumulativeChart } from "./UsageCumulativeChart";
 import { modelShareColor, UsageModelShareBar, type ModelShareRow } from "./UsageModelShareBar";
-import {
-  SubscriptionSummary,
-  useSubscriptionBill,
-  type SubscriptionBill,
-} from "./UsageSubscription";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -87,12 +82,10 @@ import {
   useUsageMixColors,
 } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "subscription";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg`API cost` },
-  { value: "subscription", label: msg`Subscription` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
-] as const satisfies readonly { value: UsageView; label: string | Msg }[];
+] as const satisfies readonly { value: UsageChartMetric; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
   {
@@ -148,7 +141,7 @@ function UsageScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [metricChoice, setMetricChoice] = useState<UsageView>("cost");
+  const [metric, setMetric] = useState<UsageChartMetric>("cost");
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
     ...option,
@@ -180,15 +173,17 @@ function UsageScreen(props: {
     window: usagePresetWindow(30),
   }));
   const range = windowSelection.window;
-  const subscription = !showingLimits && metricChoice === "subscription";
   // Long and custom ranges read the saved archive, which keeps usage after transcripts are gone.
-  const archived = subscription || (!showingLimits && typeof windowSelection.period !== "number");
+  const archived = !showingLimits && typeof windowSelection.period !== "number";
   const window = archived ? { ...range, savedHistory: true } : range;
   const isPast24Hours = window.resolution === "hour";
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const data = useUsage(window, selectedEnvironmentIds, !headerOnly);
-  const { merged, environments, selectedEnvironments, isPending, refresh } = data;
+  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
+    window,
+    selectedEnvironmentIds,
+    !headerOnly,
+  );
   const firstDay = useAtomValue(usageHistoryStart(archived, selectedEnvironmentIds));
   const trimWindow = <W extends UsageSummaryInput>(next: W) =>
     usageShownWindow(next, firstDay, merged.daily[0]?.day);
@@ -218,19 +213,10 @@ function UsageScreen(props: {
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
-  const bill = useSubscriptionBill(
-    shownWindow,
-    selectedEnvironmentIds,
-    data,
-    subscription && !headerOnly,
-  );
-  const chartTotals = isPast24Hours
-    ? hoursAsDays(bill?.hourly ?? merged.hourly)
-    : (bill?.daily ?? merged.daily);
+  const chartTotals = isPast24Hours ? hoursAsDays(merged.hourly) : merged.daily;
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const metric: UsageChartMetric = metricChoice === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
     {
@@ -263,17 +249,9 @@ function UsageScreen(props: {
     });
   };
 
-  const summary = bill ? (
-    <SubscriptionSummary bill={bill} month={shownWindow.untilDay.slice(0, 7)} />
-  ) : (
-    <UsageSummary merged={merged} metric={metric} />
-  );
+  const summary = <UsageSummary merged={merged} metric={metric} />;
   const chart = {
-    providers: bill
-      ? [...bill.providers]
-          .sort(([, a], [, b]) => b.costUsd - a.costUsd)
-          .map(([provider]) => provider)
-      : merged.providers.map((provider) => provider.provider),
+    providers: merged.providers.map((provider) => provider.provider),
     days: chartDays,
     daily: chartTotals,
     metric,
@@ -282,7 +260,7 @@ function UsageScreen(props: {
     isPast24Hours,
     timeZone: window.timeZone,
   };
-  const providers = <ProviderSection merged={merged} metric={metric} bill={bill} compact={wide} />;
+  const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
   const environmentMenu = {
@@ -351,11 +329,7 @@ function UsageScreen(props: {
             />
             {!showingLimits && (
               <>
-                <SegmentedControl
-                  options={viewOptions}
-                  selected={metricChoice}
-                  onSelect={setMetricChoice}
-                />
+                <SegmentedControl options={viewOptions} selected={metric} onSelect={setMetric} />
                 <UsagePeriodControls
                   window={trimWindow(range)}
                   period={windowSelection.period}
@@ -391,7 +365,7 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending || (subscription && bill === null) ? (
+                  {isPending ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>Scanning provider transcripts…</T>
                     </Text>
@@ -457,13 +431,8 @@ function UsageScreen(props: {
                           isPast24Hours={isPast24Hours}
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
-                        {bill ? null : <CostSection merged={merged} wide={wide} />}
-                        <ModelsSection
-                          merged={merged}
-                          metric={metric}
-                          bill={bill}
-                          columns={wide ? 2 : 1}
-                        />
+                        <CostSection merged={merged} wide={wide} />
+                        <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
                       </UsageUpdating>
                     </>
                   )}
@@ -537,7 +506,6 @@ function ChartCard(props: {
   const { metric } = props;
   const colors = useProviderColors();
   const locale = useLocale();
-  // Subscription periods carry cost without tokens.
   const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const gt = useGT();
   const [mode, setMode] = useState<"interval" | "cumulative">("interval");
@@ -647,26 +615,22 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
 function ProviderSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
-  /** Shows payments prorated over the period instead of API prices. */
-  readonly bill: SubscriptionBill | null;
   /** Drops the share bar so the list fits beside the chart. */
   readonly compact: boolean;
 }) {
-  const { merged, metric, bill } = props;
+  const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
   const locale = useFormattingLocale();
   const totals = new Map(merged.providers.map((provider) => [provider.provider, provider]));
   const value = (provider: UsageProviderKind) =>
-    bill
-      ? (bill.providers.get(provider)?.costUsd ?? 0)
-      : metric === "cost"
-        ? (totals.get(provider)?.costUsd ?? 0)
-        : (totals.get(provider)?.totalTokens ?? 0);
+    metric === "cost"
+      ? (totals.get(provider)?.costUsd ?? 0)
+      : (totals.get(provider)?.totalTokens ?? 0);
   // Hermes lacks toSorted.
-  const ordered = PROVIDER_ORDER.filter(
-    (provider) => totals.has(provider) || bill?.providers.has(provider),
-  ).sort((a, b) => value(b) - value(a));
+  const ordered = PROVIDER_ORDER.filter((provider) => totals.has(provider)).sort(
+    (a, b) => value(b) - value(a),
+  );
   if (ordered.length === 0) return null;
 
   return (
@@ -674,14 +638,7 @@ function ProviderSection(props: {
       {ordered.map((kind, index) => {
         const provider = totals.get(kind);
         const tokens = provider?.totalTokens ?? 0;
-        const paid = bill?.providers.get(kind);
-        const share = bill
-          ? bill.costUsd > 0
-            ? value(kind) / bill.costUsd
-            : 0
-          : metric === "cost"
-            ? (provider?.costShare ?? 0)
-            : (provider?.tokenShare ?? 0);
+        const share = metric === "cost" ? (provider?.costShare ?? 0) : (provider?.tokenShare ?? 0);
         return (
           <View
             key={kind}
@@ -708,13 +665,7 @@ function ProviderSection(props: {
                     : "text-lg tabular-nums text-foreground"
                 }
               >
-                {bill
-                  ? paid
-                    ? formatUsd(paid.costUsd, locale)
-                    : "-"
-                  : metric === "cost"
-                    ? formatUsd(value(kind), locale)
-                    : formatTokens(tokens, locale)}
+                {metric === "cost" ? formatUsd(value(kind), locale) : formatTokens(tokens, locale)}
               </Text>
             </View>
             {props.compact ? null : (
@@ -727,19 +678,15 @@ function ProviderSection(props: {
               </View>
             )}
             <Text className="text-sm text-foreground-muted">
-              {bill
-                ? paid
-                  ? gt`${{ share: formatPercent(share, undefined, locale) }} of subscription · ${{ paid: formatUsd(paid.paid, locale) }} paid`
-                  : gt`Not entered`
-                : metric === "cost"
-                  ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(tokens, locale) }} ${plural(
-                      { n: Math.round(tokens) },
-                      {
-                        one: "token",
-                        other: "tokens",
-                      },
-                    )}`
-                  : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider?.costUsd ?? 0, locale) }}`}
+              {metric === "cost"
+                ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(tokens, locale) }} ${plural(
+                    { n: Math.round(tokens) },
+                    {
+                      one: "token",
+                      other: "tokens",
+                    },
+                  )}`
+                : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider?.costUsd ?? 0, locale) }}`}
             </Text>
           </View>
         );
@@ -960,37 +907,24 @@ function MetricCell(props: {
 function ModelsSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
-  readonly bill: SubscriptionBill | null;
   readonly columns: 1 | 2;
 }) {
-  const { merged, metric, bill } = props;
+  const { merged, metric } = props;
   const colors = useProviderColors();
-  const unattributedColor = useUsageMixColors().input;
   const gt = useGT();
   const locale = useFormattingLocale();
-  const attributed = new Map(
-    bill?.models.map((row) => [`${row.provider}:${row.model}`, row.costUsd]),
-  );
-  const unattributed = bill?.unassigned ?? 0;
-  const rows = merged.models.map((model) => {
-    const key = `${model.provider}:${model.model}`;
-    return {
-      model,
-      key,
-      value: bill
-        ? (attributed.get(key) ?? 0)
-        : metric === "tokens"
-          ? model.totalTokens
-          : model.costUsd,
-    };
-  });
-  if (rows.length === 0 && unattributed <= 0) return null;
+  const rows = merged.models.map((model) => ({
+    model,
+    key: `${model.provider}:${model.model}`,
+    value: metric === "tokens" ? model.totalTokens : model.costUsd,
+  }));
+  if (rows.length === 0) return null;
 
   // Hermes lacks toSorted.
   const ordered = rows.sort(
     (a, b) =>
       b.value - a.value ||
-      (metric === "tokens" && !bill
+      (metric === "tokens"
         ? b.model.costUsd - a.model.costUsd
         : b.model.totalTokens - a.model.totalTokens),
   );
@@ -1010,79 +944,42 @@ function ModelsSection(props: {
       ]),
     ),
   );
-  const subscriptionDetail = (cost: number, tokens: number) =>
-    gt`${{ share: formatPercent(bill && bill.costUsd > 0 ? cost / bill.costUsd : 0, undefined, locale) }} of subscription · ${{ tokens: formatTokens(tokens, locale) }} ${plural(
-      { n: Math.round(tokens) },
-      {
-        one: "token",
-        other: "tokens",
-      },
-    )}`;
-  const cells = ordered.map(({ model, key, value }) => {
-    const paid = attributed.has(key);
-    return {
-      key,
-      color: shades.get(key) ?? colors[model.provider],
-      name: model.model,
-      detail: bill
-        ? paid
-          ? subscriptionDetail(value, model.totalTokens)
-          : gt`Not entered · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
+  const cells = ordered.map(({ model, key }) => ({
+    key,
+    color: shades.get(key) ?? colors[model.provider],
+    name: model.model,
+    detail:
+      metric === "tokens"
+        ? isModelCostUnknown(model)
+          ? gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · no known rates`
+          : gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`
+        : isModelCostUnknown(model)
+          ? gt`no known rates · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
               { n: Math.round(model.totalTokens) },
               {
                 one: "token",
                 other: "tokens",
               },
             )}`
-        : metric === "tokens"
-          ? isModelCostUnknown(model)
-            ? gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · no known rates`
-            : gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`
-          : isModelCostUnknown(model)
-            ? gt`no known rates · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
-                { n: Math.round(model.totalTokens) },
-                {
-                  one: "token",
-                  other: "tokens",
-                },
-              )}`
-            : gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
-                { n: Math.round(model.totalTokens) },
-                {
-                  one: "token",
-                  other: "tokens",
-                },
-              )}`,
-      value: bill
-        ? paid
-          ? formatUsd(value, locale)
-          : "-"
-        : metric === "tokens"
-          ? formatTokens(model.totalTokens, locale)
-          : isModelCostUnknown(model)
-            ? gt({ context: "model with no known price" })`Unpriced`
-            : formatUsd(model.costUsd, locale),
-      rate:
-        bill && paid && model.totalTokens > 0
-          ? gt`${{ rate: formatUsd((value * 1e6) / model.totalTokens, locale) }} per 1M tokens`
-          : null,
-    };
-  });
-  if (unattributed > 0) {
-    cells.push({
-      key: "unattributed",
-      color: unattributedColor,
-      name: gt`No attributable usage`,
-      detail: subscriptionDetail(unattributed, 0),
-      value: formatUsd(unattributed, locale),
-      rate: null,
-    });
-  }
+          : gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
+              { n: Math.round(model.totalTokens) },
+              {
+                one: "token",
+                other: "tokens",
+              },
+            )}`,
+    value:
+      metric === "tokens"
+        ? formatTokens(model.totalTokens, locale)
+        : isModelCostUnknown(model)
+          ? gt({ context: "model with no known price" })`Unpriced`
+          : formatUsd(model.costUsd, locale),
+  }));
 
   return (
     <SettingsSection title={gt`By model`}>
       <View className="px-4 pt-4 pb-2">
-        <UsageModelShareBar groups={groups} unattributed={unattributed} />
+        <UsageModelShareBar groups={groups} />
       </View>
       <View className="flex-row flex-wrap">
         {cells.map((cell, index) => (
@@ -1105,12 +1002,7 @@ function ModelsSection(props: {
               </Text>
               <Text className="text-sm text-foreground-muted">{cell.detail}</Text>
             </View>
-            <View className="items-end gap-0.5">
-              <Text className="text-base tabular-nums text-foreground">{cell.value}</Text>
-              {cell.rate === null ? null : (
-                <Text className="text-xs tabular-nums text-foreground-tertiary">{cell.rate}</Text>
-              )}
-            </View>
+            <Text className="text-base tabular-nums text-foreground">{cell.value}</Text>
           </View>
         ))}
       </View>

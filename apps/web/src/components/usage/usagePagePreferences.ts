@@ -5,7 +5,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalSt
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
 const UsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens", "limits", "subscription"]),
+  metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36525 })),
   section: Schema.optional(Schema.Literals(["calculation", "limits"])),
   period: Schema.optional(Schema.Literals(["year", "all", "custom"])),

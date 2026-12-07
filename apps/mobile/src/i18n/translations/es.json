@@ -13270,25 +13270,11 @@
   "89491e122de77c33": ["Desde ", ["start"], " · Hasta ", ["end"]],
   "46f0bf07a021151c": "Todo el historial",
   "3b27a6a490c52fa4": "Aplicar",
-  "f408105fa5b5e01a": "Pagos mensuales",
-  "88a9d45ce6393624": "Ingresá los importes en USD. Dejá el campo vacío si desconocés el pago o ingresá cero si el mes fue gratuito.",
-  "e1d835d6d472bf72": "Mes del pago (AAAA-MM)",
-  "f540ba2de0da2ebb": "Revisá los importes y la conexión y volvé a intentar.",
-  "5a13668f78cf12c0": "Guardar pagos",
   "4a726f374f2dc342": "Costo API",
-  "ce99757e34a5c625": "Suscripción",
-  "847815e89fa78bae": "Entorno de pagos",
-  "9e872ae6db1e5525": "Seleccioná un entorno",
-  "f6396b5204f6b0fb": "Pagos completos de los meses incluidos",
-  "112b9c6fe5ec431d": "Sin cargar",
-  "46659c0dca170997": "Costo de suscripción del período",
-  "65bb8ca6907eeff4": "Las cuotas se prorratean por día calendario.",
-  "ab954bf4081d8c5a": "Pagos mensuales sin cargar",
   "267628a40892a577": "Tipo de gráfico",
   "58616fde92206082": "Por hora",
   "1aba15d288267a0f": "Diario",
   "ccf4f8cd85bccec5": "Acumulado",
-  "66032ecf727d69fb": "Sin uso atribuible",
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 días",
   "64b1023f84cd0e93": "Últimos 30 días",
@@ -13982,34 +13968,5 @@
   "b3e9819921187846": "No se pudo abrir la cámara.",
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
-  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "91c6a1eb8637ddb5": [["share"], " de la suscripción · ", ["paid"], " pagados"],
-  "2162669e0751fc8c": [
-    ["share"],
-    " de la suscripción · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "7a6778d019bdc8f5": [
-    "Sin cargar · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "ea6d169ae2757566": [["rate"], " por 1 M de tokens"]
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]]
 }

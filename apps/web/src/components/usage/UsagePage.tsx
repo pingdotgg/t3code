@@ -3,14 +3,7 @@ import {
   usagePresetWindow,
   usageShownWindow,
   type UsagePeriodSelection,
-} from "@t3tools/shared/usagePayments";
-import {
-  subscriptionDayWindow,
-  UsagePaymentControls,
-  UsageSubscriptionModelDialog,
-  useSubscriptionBill,
-  type SubscriptionBill,
-} from "./UsageSubscription";
+} from "@t3tools/shared/usagePeriods";
 import { UsageModelShareBar, type ModelShareRow } from "./UsageModelShareBar";
 import { UsagePeriodControls } from "./UsagePeriodControls";
 import { usageHistoryStart } from "../../state/UsageArchiveCoordinator";
@@ -115,7 +108,7 @@ import {
   tokenTypeSegments,
 } from "./usageBreakdown";
 import {
-  DISPLAY_METRIC_OPTIONS as METRIC_OPTIONS,
+  METRIC_OPTIONS,
   WINDOW_OPTIONS,
   resolveUsageShortcut,
   type UsageMetric,
@@ -213,7 +206,6 @@ export function UsagePage() {
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
-    if (option.command === null) return m(option.label);
     const shortcut = shortcutLabelForCommand(keybindings, option.command, {
       context: { usagePageOpen: true },
     });
@@ -233,8 +225,7 @@ export function UsagePage() {
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const range = windowSelection.window;
   // Long and custom ranges read the saved archive, which keeps usage after transcripts are gone.
-  const archived =
-    !showingLimits && (metric === "subscription" || typeof windowSelection.period !== "number");
+  const archived = !showingLimits && typeof windowSelection.period !== "number";
   const window = archived ? { ...range, savedHistory: true } : range;
   const firstDay = useAtomValue(usageHistoryStart(archived, selectedEnvironmentIds));
   const {
@@ -499,8 +490,8 @@ export function UsagePage() {
                 }}
               >
                 <Toggle value="calculation">{gt`Usage calculation`}</Toggle>
-                <Toggle value="limits" title={shortcutTitle(METRIC_OPTIONS[3])}>
-                  {m(METRIC_OPTIONS[3].label)}
+                <Toggle value="limits" title={shortcutTitle(METRIC_OPTIONS[2])}>
+                  {m(METRIC_OPTIONS[2].label)}
                 </Toggle>
               </ToggleGroup>
               {!showingLimits && (
@@ -508,8 +499,7 @@ export function UsagePage() {
                   aria-label={gt`Usage metric`}
                   value={[metric]}
                   onValueChange={([value]) => {
-                    if (value === "cost" || value === "tokens" || value === "subscription")
-                      selectMetric(value);
+                    if (value === "cost" || value === "tokens") selectMetric(value);
                   }}
                 >
                   {METRIC_OPTIONS.filter((option) => option.value !== "limits").map((option) => (
@@ -561,23 +551,13 @@ export function UsagePage() {
                   </p>
                 ))}
               </div>
-            ) : metric !== "subscription" ? (
-              <UsageOverview {...overview} metric={metric} onSelectModel={selectUsageModel} />
-            ) : showingKept ? (
-              // Payments are split by the new window's tokens; a kept window would misattribute them.
-              <UsageSkeleton />
             ) : (
-              <SubscriptionOverview
-                {...overview}
-                window={trimWindow(window)}
-                environments={environments}
-                selection={selectedEnvironmentIds}
-              />
+              <UsageOverview {...overview} metric={metric} onSelectModel={selectUsageModel} />
             )}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits || metric === "subscription" ? null : (
+      {showingLimits ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
@@ -620,7 +600,6 @@ function UsageOverview({
   refreshingUsage,
   showChatGptSharing,
   onSelectModel,
-  subscription,
 }: {
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
@@ -634,8 +613,6 @@ function UsageOverview({
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
-  /** Shows payments prorated over the period instead of API prices. */
-  readonly subscription?: SubscriptionBill;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -654,10 +631,7 @@ function UsageOverview({
   // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
   // cache independently.
   const activeProviders = [...PROVIDER_ORDER].filter(
-    (provider) =>
-      providersWithData.has(provider) ||
-      loading.providers.has(provider) ||
-      subscription?.providers.has(provider),
+    (provider) => providersWithData.has(provider) || loading.providers.has(provider),
   );
   const chartLoadingProviders = new Set(
     activeProviders.filter((provider) => loadingProviders.has(provider)),
@@ -676,22 +650,8 @@ function UsageOverview({
     : merged.daily;
   const periodKey = (period: DailyTotals | HourlyTotals) =>
     "hourStart" in period ? period.hourStart : period.day;
-  const periodTokens = new Map(
-    usagePeriods.map((period) => [periodKey(period), period.totalTokens]),
-  );
-  const breakdownSource: readonly (DailyTotals | HourlyTotals)[] = subscription
-    ? shownHourly
-      ? subscription.hourly
-      : subscription.daily
-    : usagePeriods;
-  const breakdownPeriods = subscription
-    ? breakdownSource.toSorted((left, right) => periodKey(right).localeCompare(periodKey(left)))
-    : breakdownSource.toReversed();
-  const subscriptionCost = (provider: UsageProviderKind) =>
-    subscription?.providers.get(provider)?.costUsd ?? 0;
-  const rankedProviders = subscription
-    ? activeProviders.toSorted((left, right) => subscriptionCost(right) - subscriptionCost(left))
-    : rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const breakdownPeriods = usagePeriods.toReversed();
+  const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -702,96 +662,48 @@ function UsageOverview({
       ))}
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
-          {subscription ? (
-            <>
-              <div className="flex flex-col gap-1">
-                <p
-                  className={cn(
-                    "text-4xl font-semibold text-foreground tabular-nums",
-                    figureClass(loadingPartial),
-                  )}
-                >
-                  {subscription.providers.size
-                    ? formatUsd(subscription.costUsd, locale)
-                    : gt`Not entered`}
-                </p>
-                <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                  <span>{gt`Subscription cost for the period`}</span>
-                  <Popover>
-                    <PopoverTrigger
-                      openOnHover
-                      render={<InlineButton tone="muted" />}
-                      aria-label={gt`Subscription cost details`}
-                    >
-                      <InfoIcon className="size-3" aria-hidden />
-                    </PopoverTrigger>
-                    <PopoverPopup side="top" tooltipStyle>
-                      {gt`Monthly payments are prorated by calendar day. Each day is allocated to models and environments by their share of the provider’s tokens.`}
-                    </PopoverPopup>
-                  </Popover>
-                </p>
-              </div>
-              <div className="flex flex-col gap-2 text-xs text-muted-foreground">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span>{gt`Full payments for the included months`}</span>
-                  <span className="shrink-0 text-foreground tabular-nums">
-                    {subscription.providers.size
-                      ? formatUsd(subscription.paid, locale)
-                      : gt`Not entered`}
-                  </span>
-                </div>
-                <UsagePaymentControls month={shownWindow.untilDay.slice(0, 7)} />
-                {subscription.missing.size > 0 && (
-                  <p role="status">
-                    {gt`Partial cost. Missing monthly payments: ${{ payments: [...subscription.missing].join(", ") }}`}
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-col gap-1">
-              <p
-                className={cn(
-                  "text-4xl font-semibold text-foreground tabular-nums",
-                  figureClass(loadingPartial),
-                )}
-              >
-                {metric === "cost"
-                  ? formatUsd(merged.costUsd, locale)
-                  : formatTokens(merged.totalTokens, locale)}
-              </p>
-              <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                <span>
-                  <span className={figureClass(loadingPartial)}>
-                    {gt`${plural(
-                      { count: merged.sessions },
-                      {
-                        one: part`${{ formatted: formatCount(merged.sessions, locale) }} session`,
-                        other: part`${{ formatted: formatCount(merged.sessions, locale) }} sessions`,
-                      },
-                    )}`}
-                  </span>
-                  {metric === "cost" && ` · ${gt`API estimate`}`}
+          <div className="flex flex-col gap-1">
+            <p
+              className={cn(
+                "text-4xl font-semibold text-foreground tabular-nums",
+                figureClass(loadingPartial),
+              )}
+            >
+              {metric === "cost"
+                ? formatUsd(merged.costUsd, locale)
+                : formatTokens(merged.totalTokens, locale)}
+            </p>
+            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <span>
+                <span className={figureClass(loadingPartial)}>
+                  {gt`${plural(
+                    { count: merged.sessions },
+                    {
+                      one: part`${{ formatted: formatCount(merged.sessions, locale) }} session`,
+                      other: part`${{ formatted: formatCount(merged.sessions, locale) }} sessions`,
+                    },
+                  )}`}
                 </span>
-                {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                  <Popover>
-                    <PopoverTrigger
-                      openOnHover
-                      render={<InlineButton tone="muted" />}
-                      aria-label={gt`Unpriced usage details`}
-                    >
-                      <InfoIcon className="size-3" aria-hidden />
-                    </PopoverTrigger>
-                    <PopoverPopup side="top" tooltipStyle>
-                      <T>
-                        API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
-                      </T>
-                    </PopoverPopup>
-                  </Popover>
-                )}
-              </p>
-            </div>
-          )}
+                {metric === "cost" && ` · ${gt`API estimate`}`}
+              </span>
+              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
+                <Popover>
+                  <PopoverTrigger
+                    openOnHover
+                    render={<InlineButton tone="muted" />}
+                    aria-label={gt`Unpriced usage details`}
+                  >
+                    <InfoIcon className="size-3" aria-hidden />
+                  </PopoverTrigger>
+                  <PopoverPopup side="top" tooltipStyle>
+                    <T>
+                      API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
+                    </T>
+                  </PopoverPopup>
+                </Popover>
+              )}
+            </p>
+          </div>
 
           {showChatGptSharing ? (
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -804,14 +716,7 @@ function UsageOverview({
 
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
-            const paid = subscription?.providers.get(provider);
-            const share = subscription
-              ? subscription.costUsd > 0
-                ? subscriptionCost(provider) / subscription.costUsd
-                : 0
-              : metric === "cost"
-                ? (totals?.costShare ?? 0)
-                : (totals?.tokenShare ?? 0);
+            const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
             const providerSessions = totals?.sessions ?? 0;
             const formatted = formatCount(providerSessions, locale);
             const sessionLabel = gt`${plural(
@@ -851,13 +756,11 @@ function UsageOverview({
                       figureClass(providerLoading),
                     )}
                   >
-                    {awaitingData || (subscription && !paid)
+                    {awaitingData
                       ? "-"
-                      : subscription
-                        ? formatUsd(subscriptionCost(provider), locale)
-                        : metric === "cost"
-                          ? formatUsd(totals?.costUsd ?? 0, locale)
-                          : formatTokens(totals?.totalTokens ?? 0, locale)}
+                      : metric === "cost"
+                        ? formatUsd(totals?.costUsd ?? 0, locale)
+                        : formatTokens(totals?.totalTokens ?? 0, locale)}
                   </dd>
                 </dl>
                 <p
@@ -867,19 +770,15 @@ function UsageOverview({
                     awaitingData && "invisible",
                   )}
                 >
-                  {subscription
-                    ? paid
-                      ? gt`${{ share: formatPercent(share, undefined, locale) }} of subscription · ${{ paid: formatUsd(paid.paid, locale) }} paid`
-                      : gt`Not entered`
-                    : metric === "cost"
-                      ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                          { n: Math.round(totals?.totalTokens ?? 0) },
-                          {
-                            one: "token",
-                            other: "tokens",
-                          },
-                        )}`
-                      : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                  {metric === "cost"
+                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+                        { n: Math.round(totals?.totalTokens ?? 0) },
+                        {
+                          one: "token",
+                          other: "tokens",
+                        },
+                      )}`
+                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
                 </p>
               </div>
             );
@@ -897,16 +796,12 @@ function UsageOverview({
                   ? gt`Daily processed tokens`
                   : gt`Daily cost`
             }
-            providers={
-              subscription
-                ? activeProviders.filter((provider) => subscription.providers.has(provider))
-                : activeProviders
-            }
+            providers={activeProviders}
             loadingProviders={chartLoadingProviders}
             days={days}
-            daily={subscription?.daily ?? merged.daily}
+            daily={merged.daily}
             hours={hours}
-            hourly={subscription?.hourly ?? merged.hourly}
+            hourly={merged.hourly}
             metric={metric}
             referenceTime={shownWindow.untilTime}
             resolution={shownHourly ? "hour" : "day"}
@@ -949,7 +844,7 @@ function UsageOverview({
         </dl>
       </section>
 
-      {merged.totalTokens > 0 && !subscription ? (
+      {merged.totalTokens > 0 ? (
         <section
           className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
         >
@@ -1010,7 +905,6 @@ function UsageOverview({
           <UsageModelBreakdown
             models={merged.models}
             metric={metric}
-            subscription={subscription}
             loadingProviders={loadingProviders}
             onSelectModel={onSelectModel}
           />
@@ -1093,12 +987,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatTokens(
-                          subscription
-                            ? (periodTokens.get(periodKey(period)) ?? 0)
-                            : period.totalTokens,
-                          locale,
-                        )}
+                        {formatTokens(period.totalTokens, locale)}
                       </td>
                     </tr>
                   ))
@@ -1112,99 +1001,25 @@ function UsageOverview({
   );
 }
 
-type UsageOverviewProps = Parameters<typeof UsageOverview>[0];
-type SubscriptionOverviewProps = Omit<
-  UsageOverviewProps,
-  "metric" | "onSelectModel" | "subscription"
-> & {
-  readonly window: UsageSummaryInput;
-  readonly environments: readonly EnvironmentUsageStatus[];
-  readonly selection: ReadonlySet<EnvironmentId> | null;
-};
-
-function SubscriptionOverview(props: SubscriptionOverviewProps) {
-  return props.window.resolution === "hour" ? (
-    <HourlySubscriptionOverview {...props} />
-  ) : (
-    <SubscriptionBillOverview {...props} />
-  );
-}
-
-function HourlySubscriptionOverview(props: SubscriptionOverviewProps) {
-  const days = useUsage(subscriptionDayWindow(props.window));
-  return days.shown ? (
-    <SubscriptionBillOverview {...props} environments={days.environments} />
-  ) : (
-    <UsageSkeleton />
-  );
-}
-
-function SubscriptionBillOverview({
-  window,
-  environments,
-  selection,
-  ...overview
-}: SubscriptionOverviewProps) {
-  const bill = useSubscriptionBill(window, environments, selection, overview.hiddenProviders);
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  const focus = overview.merged.models.find(
-    (model) => `${model.provider}:${model.model}` === focusKey,
-  );
-  return (
-    <>
-      <UsageOverview {...overview} metric="cost" subscription={bill} onSelectModel={setFocusKey} />
-      {focus ? (
-        <UsageSubscriptionModelDialog
-          focus={focus}
-          window={window}
-          environments={environments}
-          selection={selection}
-          hidden={overview.hiddenProviders}
-          hour12={overview.hour12}
-          onClose={() => setFocusKey(null)}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function UsageModelBreakdown({
   models,
   metric,
-  subscription,
   loadingProviders,
   onSelectModel,
 }: {
   readonly models: MergedUsage["models"];
   readonly metric: "tokens" | "cost";
-  readonly subscription: SubscriptionBill | undefined;
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly onSelectModel: (key: string) => void;
 }) {
   const locale = useLocale();
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const attributed = new Map(
-    subscription?.models.map((row) => [`${row.provider}:${row.model}`, row.costUsd]),
-  );
-  const ordered = metric === "tokens" && !subscription ? sortModelsByTokens(models) : models;
-  const rows = ordered.map((model) => {
-    const key = `${model.provider}:${model.model}`;
-    return {
-      model,
-      key,
-      value: subscription
-        ? (attributed.get(key) ?? 0)
-        : metric === "tokens"
-          ? model.totalTokens
-          : model.costUsd,
-    };
-  });
-  const sorted = subscription
-    ? rows.toSorted(
-        (left, right) =>
-          right.value - left.value || right.model.totalTokens - left.model.totalTokens,
-      )
-    : rows;
+  const ordered = metric === "tokens" ? sortModelsByTokens(models) : models;
+  const sorted = ordered.map((model) => ({
+    model,
+    key: `${model.provider}:${model.model}`,
+    value: metric === "tokens" ? model.totalTokens : model.costUsd,
+  }));
   const groups = usageModelShares<ModelShareRow>(
     sorted.map(({ model, key, value }) => ({
       key,
@@ -1222,11 +1037,8 @@ function UsageModelBreakdown({
     ),
   );
   const peak = sorted.reduce((max, row) => Math.max(max, row.value), 0);
-  const unattributed = subscription?.unassigned ?? 0;
   const money = (value: number) => formatUsd(value, locale);
-  const format =
-    subscription || metric === "cost" ? money : (value: number) => formatTokens(value, locale);
-  const columns = subscription ? 6 : 5;
+  const format = metric === "cost" ? money : (value: number) => formatTokens(value, locale);
   const rowClass = (key: string) =>
     cn(
       "relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50",
@@ -1236,7 +1048,6 @@ function UsageModelBreakdown({
     <>
       <UsageModelShareBar
         groups={groups}
-        unattributed={unattributed}
         format={format}
         activeKey={activeKey}
         onActiveKeyChange={setActiveKey}
@@ -1249,36 +1060,27 @@ function UsageModelBreakdown({
               <T>Model</T>
             </th>
             <th className="py-2 pl-6 font-normal">
-              {subscription ? <T>Attributed cost</T> : <T>Cost</T>}
+              <T>Cost</T>
             </th>
             <th className="hidden py-2 pl-6 font-normal sm:table-cell">
               <T context="column heading, percentage share">Share</T>
             </th>
-            <th className={cn("py-2 pl-6 font-normal", !subscription && "pr-2")}>
+            <th className="py-2 pr-2 pl-6 font-normal">
               <T>Tokens</T>
             </th>
-            {subscription ? (
-              <th className="py-2 pr-2 pl-6 font-normal">
-                <T>Per 1M tokens</T>
-              </th>
-            ) : null}
           </tr>
         </thead>
         <tbody>
-          {sorted.length === 0 && unattributed <= 0 ? (
+          {sorted.length === 0 ? (
             <tr>
-              <td colSpan={columns} className="py-6 text-center text-muted-foreground">
+              <td colSpan={5} className="py-6 text-center text-muted-foreground">
                 <T>No activity in this window.</T>
               </td>
             </tr>
           ) : (
             sorted.map(({ model, key, value }, index) => {
               const hasBar = value > 0 && peak > 0;
-              const share = subscription
-                ? subscription.costUsd > 0 && attributed.has(key)
-                  ? value / subscription.costUsd
-                  : null
-                : modelShare(model, metric);
+              const share = modelShare(model, metric);
               const rowFigures = figureClass(loadingProviders.has(model.provider));
               return (
                 <tr
@@ -1314,13 +1116,7 @@ function UsageModelBreakdown({
                     ) : null}
                   </td>
                   <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                    {subscription ? (
-                      attributed.has(key) ? (
-                        money(value)
-                      ) : (
-                        "-"
-                      )
-                    ) : isModelCostUnknown(model) ? (
+                    {isModelCostUnknown(model) ? (
                       <span className="text-muted-foreground">
                         <T>Unpriced</T>
                       </span>
@@ -1331,40 +1127,13 @@ function UsageModelBreakdown({
                   <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
                     {share === null ? "" : formatPercent(share, undefined, locale)}
                   </td>
-                  <td className={cn("py-2.5 pl-6", !subscription && "pr-2", rowFigures)}>
+                  <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
                     {formatTokens(model.totalTokens, locale)}
                   </td>
-                  {subscription ? (
-                    <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
-                      {attributed.has(key) && model.totalTokens > 0
-                        ? money((value * 1e6) / model.totalTokens)
-                        : "-"}
-                    </td>
-                  ) : null}
                 </tr>
               );
             })
           )}
-          {unattributed > 0 ? (
-            <tr
-              className={rowClass("unattributed")}
-              onPointerEnter={() => setActiveKey("unattributed")}
-              onPointerLeave={() => setActiveKey(null)}
-            >
-              <td className="py-2.5 pr-3 pl-2 text-left text-xs">–</td>
-              <td className="py-2.5 text-left whitespace-normal text-foreground">
-                <T>No attributable usage</T>
-              </td>
-              <td className="py-2.5 pl-6 text-foreground">{money(unattributed)}</td>
-              <td className="hidden py-2.5 pl-6 sm:table-cell">
-                {subscription && subscription.costUsd > 0
-                  ? formatPercent(unattributed / subscription.costUsd, undefined, locale)
-                  : ""}
-              </td>
-              <td className="py-2.5 pl-6">{formatTokens(0, locale)}</td>
-              <td className="py-2.5 pr-2 pl-6">-</td>
-            </tr>
-          ) : null}
         </tbody>
       </table>
     </>

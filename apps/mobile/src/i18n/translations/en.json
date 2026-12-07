@@ -13055,25 +13055,11 @@
   "89491e122de77c33": ["From ", ["start"], " · Until ", ["end"]],
   "46f0bf07a021151c": "All history",
   "3b27a6a490c52fa4": "Apply",
-  "f408105fa5b5e01a": "Monthly payments",
-  "88a9d45ce6393624": "Enter amounts in USD. Empty means unknown. Zero means a free month.",
-  "e1d835d6d472bf72": "Payment month (YYYY-MM)",
-  "f540ba2de0da2ebb": "Check the amounts and connection, then try again.",
-  "5a13668f78cf12c0": "Save payments",
   "4a726f374f2dc342": "API cost",
-  "ce99757e34a5c625": "Subscription",
-  "847815e89fa78bae": "Payment environment",
-  "9e872ae6db1e5525": "Select an environment",
-  "f6396b5204f6b0fb": "Full payments for the included months",
-  "112b9c6fe5ec431d": "Not entered",
-  "46659c0dca170997": "Subscription cost for the period",
-  "65bb8ca6907eeff4": "Monthly payments are prorated by calendar day.",
-  "ab954bf4081d8c5a": "Missing monthly payments",
   "267628a40892a577": "Chart type",
   "58616fde92206082": "Hourly",
   "1aba15d288267a0f": "Daily",
   "ccf4f8cd85bccec5": "Cumulative",
-  "66032ecf727d69fb": "No attributable usage",
   "808c9b0a602e6e89": "Past 24 hours",
   "dffc5fdf9ef947ab": "Past 7 days",
   "64b1023f84cd0e93": "Past 30 days",
@@ -13767,34 +13753,5 @@
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
-  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
-  "91c6a1eb8637ddb5": [["share"], " of subscription · ", ["paid"], " paid"],
-  "2162669e0751fc8c": [
-    ["share"],
-    " of subscription · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "7a6778d019bdc8f5": [
-    "Not entered · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "ea6d169ae2757566": [["rate"], " per 1M tokens"]
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]]
 }

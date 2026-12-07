@@ -374,33 +374,5 @@ export function makeUsageArchive(
     }
     return result;
   }, Effect.mapError(fail));
-  const payments = sql<{
-    provider_month: string;
-    cents: number;
-    updated_at: string;
-  }>`SELECT * FROM usage_subscription_payments`.pipe(
-    Effect.map((rows) =>
-      Object.fromEntries(
-        rows.map((r) => [r.provider_month, { cents: r.cents, updatedAt: r.updated_at }]),
-      ),
-    ),
-    Effect.mapError(fail),
-  );
-  const updatePayments = Effect.fn("UsageArchive.updatePayments")(function* (
-    patch: Readonly<Record<string, number | null>>,
-  ) {
-    const at = DateTime.formatIso(yield* DateTime.now);
-    yield* sql.withTransaction(
-      Effect.forEach(
-        Object.entries(patch),
-        ([key, cents]) =>
-          cents === null
-            ? sql`DELETE FROM usage_subscription_payments WHERE provider_month=${key}`
-            : sql`INSERT INTO usage_subscription_payments(provider_month,cents,updated_at) VALUES(${key},${cents},${at})
-      ON CONFLICT(provider_month) DO UPDATE SET cents=excluded.cents,updated_at=excluded.updated_at`,
-        { discard: true },
-      ),
-    );
-  }, Effect.mapError(fail));
-  return { status, capture, changes, receive, read, payments, updatePayments };
+  return { status, capture, changes, receive, read };
 }

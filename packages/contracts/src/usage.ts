@@ -192,22 +192,6 @@ export const UsageSummary = Schema.Struct({
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
-const UsagePaymentKey = Schema.String.check(
-  Schema.isPattern(
-    /^\d{4}-(?:0[1-9]|1[0-2])\/(?:claude|codex|grok|cursor|opencode|antigravity|pi|muse)$/,
-  ),
-);
-const UsagePaymentCents = Schema.Int.check(
-  Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-);
-
-const UsagePayment = Schema.Struct({
-  cents: Schema.NullOr(UsagePaymentCents),
-  updatedAt: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)),
-});
-export type UsagePayment = typeof UsagePayment.Type;
-export const UsagePaymentBook = Schema.Record(UsagePaymentKey, UsagePayment);
-export const UsagePaymentPatch = Schema.Record(UsagePaymentKey, Schema.NullOr(UsagePaymentCents));
 export const UsageArchiveCopy = Schema.Struct({
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,

@@ -13258,25 +13258,11 @@
   "89491e122de77c33": ["De ", ["start"], " · Até ", ["end"]],
   "46f0bf07a021151c": "Todo o histórico",
   "3b27a6a490c52fa4": "Aplicar",
-  "f408105fa5b5e01a": "Pagamentos mensais",
-  "88a9d45ce6393624": "Insira os valores em USD. Em branco indica um valor desconhecido e zero indica um mês gratuito.",
-  "e1d835d6d472bf72": "Mês do pagamento (AAAA-MM)",
-  "f540ba2de0da2ebb": "Confira os valores e a conexão e tente novamente.",
-  "5a13668f78cf12c0": "Salvar pagamentos",
   "4a726f374f2dc342": "Custo da API",
-  "ce99757e34a5c625": "Assinatura",
-  "847815e89fa78bae": "Ambiente dos pagamentos",
-  "9e872ae6db1e5525": "Selecionar um ambiente",
-  "f6396b5204f6b0fb": "Pagamentos integrais dos meses incluídos",
-  "112b9c6fe5ec431d": "Não informado",
-  "46659c0dca170997": "Custo da assinatura no período",
-  "65bb8ca6907eeff4": "Os pagamentos mensais são rateados por dia do calendário.",
-  "ab954bf4081d8c5a": "Pagamentos mensais ausentes",
   "267628a40892a577": "Tipo de gráfico",
   "58616fde92206082": "Por hora",
   "1aba15d288267a0f": "Diário",
   "ccf4f8cd85bccec5": "Acumulado",
-  "66032ecf727d69fb": "Sem uso atribuível",
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 dias",
   "64b1023f84cd0e93": "Últimos 30 dias",
@@ -13970,34 +13956,5 @@
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
-  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "91c6a1eb8637ddb5": [["share"], " da assinatura · ", ["paid"], " pagos"],
-  "2162669e0751fc8c": [
-    ["share"],
-    " da assinatura · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "7a6778d019bdc8f5": [
-    "Não informado · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
-  "ea6d169ae2757566": [["rate"], " por 1M de tokens"]
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
 }

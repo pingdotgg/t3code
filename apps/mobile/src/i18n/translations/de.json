@@ -13305,25 +13305,11 @@
   "89491e122de77c33": ["Von ", ["start"], " · Bis ", ["end"]],
   "46f0bf07a021151c": "Gesamter Verlauf",
   "3b27a6a490c52fa4": "Anwenden",
-  "f408105fa5b5e01a": "Monatszahlungen",
-  "88a9d45ce6393624": "Beträge in USD eingeben. Leer bedeutet unbekannt, null steht für einen kostenlosen Monat.",
-  "e1d835d6d472bf72": "Zahlungsmonat (JJJJ-MM)",
-  "f540ba2de0da2ebb": "Beträge und Verbindung prüfen und erneut versuchen.",
-  "5a13668f78cf12c0": "Zahlungen speichern",
   "4a726f374f2dc342": "API-Kosten",
-  "ce99757e34a5c625": "Abonnement",
-  "847815e89fa78bae": "Zahlungsumgebung",
-  "9e872ae6db1e5525": "Umgebung auswählen",
-  "f6396b5204f6b0fb": "Volle Zahlungen für die enthaltenen Monate",
-  "112b9c6fe5ec431d": "Nicht erfasst",
-  "46659c0dca170997": "Abonnementkosten im Zeitraum",
-  "65bb8ca6907eeff4": "Monatszahlungen werden nach Kalendertagen aufgeteilt.",
-  "ab954bf4081d8c5a": "Fehlende Monatszahlungen",
   "267628a40892a577": "Diagrammtyp",
   "58616fde92206082": "Stündlich",
   "1aba15d288267a0f": "Täglich",
   "ccf4f8cd85bccec5": "Kumuliert",
-  "66032ecf727d69fb": "Keine zuordenbare Nutzung",
   "808c9b0a602e6e89": "Letzte 24 Stunden",
   "dffc5fdf9ef947ab": "Letzte 7 Tage",
   "64b1023f84cd0e93": "Letzte 30 Tage",
@@ -14020,34 +14006,5 @@
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
-  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "91c6a1eb8637ddb5": [["share"], " des Abonnements · ", ["paid"], " bezahlt"],
-  "2162669e0751fc8c": [
-    ["share"],
-    " des Abonnements · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "Token",
-        "other": "Tokens"
-      }
-    ]
-  ],
-  "7a6778d019bdc8f5": [
-    "Nicht erfasst · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "Token",
-        "other": "Tokens"
-      }
-    ]
-  ],
-  "ea6d169ae2757566": [["rate"], " pro 1 Mio. Tokens"]
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"]
 }

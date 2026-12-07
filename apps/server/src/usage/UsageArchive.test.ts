@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
-import paymentMigration from "../persistence/Migrations/122_UsageSubscriptionPayments.ts";
 import migration from "../persistence/Migrations/121_UsageArchive.ts";
 import { makeUsageArchive } from "./UsageArchive.ts";
 
@@ -81,12 +80,7 @@ it.effect("reopens the destination archive without its source and counts a retri
       });
     const page = yield* Effect.gen(function* () {
       yield* migration;
-      yield* paymentMigration;
       const src = yield* open(origin);
-      yield* src.updatePayments({ "2026-11/codex": 3050, "2026-11/claude": 0 });
-      yield* src.updatePayments({ "2026-11/claude": null });
-      assert.equal((yield* src.payments)["2026-11/codex"]?.cents, 3050);
-      assert.notProperty(yield* src.payments, "2026-11/claude");
       return yield* src.changes({ cursor: 0, capture: true });
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dir + "/source.sqlite" })));
     assert.equal(page.days.length, 1);
@@ -94,14 +88,12 @@ it.effect("reopens the destination archive without its source and counts a retri
     const dest = () => NodeSqliteClient.layer({ filename: dir + "/dest.sqlite" });
     yield* Effect.gen(function* () {
       yield* migration;
-      yield* paymentMigration;
       const api = yield* open(target);
       yield* api.receive(page);
       yield* api.receive(page);
     }).pipe(Effect.provide(dest()));
     const result = yield* Effect.gen(function* () {
       const api = yield* open(target);
-      assert.deepStrictEqual(yield* api.payments, {});
       return yield* api.read(window);
     }).pipe(Effect.provide(dest()));
     const relayed = yield* Effect.gen(function* () {
@@ -112,11 +104,9 @@ it.effect("reopens the destination archive without its source and counts a retri
     assert.equal(relayed.cursor, page.cursor);
     yield* Effect.gen(function* () {
       yield* migration;
-      yield* paymentMigration;
       const third = yield* open(EnvironmentId.make("third"));
       yield* third.receive(relayed);
       yield* third.receive(page);
-      assert.deepStrictEqual(yield* third.payments, {});
       assert.equal((yield* third.read(window))[0]?.summary.buckets[0]?.costUsd, 2);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dir + "/third.sqlite" })));
     assert.equal(result.length, 1);
