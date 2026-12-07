@@ -32,6 +32,7 @@ import {
   Dialog,
   LucideIcon,
   RadioGroup,
+  SearchInput,
   Toast,
 } from "../../ui/index.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
@@ -221,6 +222,7 @@ export type ThreadWorkspaceDialogProps = typeof ThreadWorkspaceDialogProps.Type;
 
 const ThreadWorkspaceDialogModel = Schema.Struct({
   selection: Schema.NullOr(Schema.String),
+  search: Schema.String,
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   scratchRoot: Schema.NullOr(Schema.String),
@@ -228,6 +230,7 @@ const ThreadWorkspaceDialogModel = Schema.Struct({
 
 const ThreadWorkspaceDialogMessage = UiSchema.TaggedEnum({
   Selected: { value: Schema.String },
+  ChangedSearch: { value: Schema.String },
   PressedSubmit: {},
   RequestedCloseDialog: {},
   ReceivedScratchRoot: { root: Schema.NullOr(Schema.String) },
@@ -247,34 +250,50 @@ const ThreadWorkspaceDialogDef = Html.component({
   reads: { i18n: I18n },
 });
 
-function destinations(props: ThreadWorkspaceDialogProps, scratchRoot: string | null) {
+const searchable = (value: string) => value.toLowerCase();
+
+function destinations(
+  props: ThreadWorkspaceDialogProps,
+  model: { readonly scratchRoot: string | null; readonly search: string },
+) {
   const current = props.projects.find((project) => project.id === props.projectId);
+  const query = searchable(model.search.trim());
   return {
     current,
     projects: props.projects.filter(
       (project) =>
         project.archived !== true &&
-        !isScratchProject(project, scratchRoot) &&
-        (project.id !== props.projectId || props.worktreePath !== null),
+        !isScratchProject(project, model.scratchRoot) &&
+        (project.id !== props.projectId || props.worktreePath !== null) &&
+        (query === "" ||
+          searchable(project.title).includes(query) ||
+          searchable(project.workspaceRoot).includes(query)),
     ),
-    offersScratch: current === undefined || !isScratchProject(current, scratchRoot),
+    offersScratch:
+      query === "" && (current === undefined || !isScratchProject(current, model.scratchRoot)),
   };
+}
+
+/** The picked destination while it is still listed. */
+function targetOf(
+  props: ThreadWorkspaceDialogProps,
+  model: typeof ThreadWorkspaceDialogModel.Type,
+): ThreadWorkspaceDestination | null {
+  if (props.mode === "scratch") return { type: "scratch" };
+  const { projects, offersScratch } = destinations(props, model);
+  if (offersScratch && model.selection === SCRATCH) return { type: "scratch" };
+  const project = projects.find((candidate) => candidate.id === model.selection);
+  return project === undefined ? null : { type: "project", projectId: project.id };
 }
 
 /** apps/web ThreadWorkspaceDialog: Move to project… and Continue without project. */
 export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
-  init: () => ({ selection: null, pending: false, error: null, scratchRoot: null }),
+  init: () => ({ selection: null, search: "", pending: false, error: null, scratchRoot: null }),
   update: {
     Selected: ($, { value }) => $.evolve({ selection: value }),
+    ChangedSearch: ($, { value }) => $.evolve({ search: value }),
     PressedSubmit: ($) => {
-      const { mode } = $.props;
-      const selection = $.model.selection;
-      const target: ThreadWorkspaceDestination | null =
-        mode === "scratch" || selection === SCRATCH
-          ? { type: "scratch" }
-          : selection === null
-            ? null
-            : { type: "project", projectId: ProjectId.make(selection) };
+      const target = targetOf($.props, $.model);
       if (target === null || $.model.pending) return $.model;
       return $.evolve({ pending: true, error: null }).run(
         MoveThreadWorkspace.make({ thread: $.props.thread, target }).pipe(
@@ -312,7 +331,9 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const scratch = h.props.mode === "scratch";
-    const { current, projects, offersScratch } = destinations(h.props, model.scratchRoot);
+    const { current, projects, offersScratch } = destinations(h.props, model);
+    const target = targetOf(h.props, model);
+    const searchLabel = m(msg("Search projects"));
     const source = h.props.worktreePath ?? current?.workspaceRoot ?? null;
     return Dialog.Root(h, {
       props: { open: true },
@@ -323,6 +344,7 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
         Dialog.Content(h, dialog, {
           resolve: m,
           showClose: !model.pending,
+          capHeight: true,
           children: [
             Dialog.Header(h).children(
               Dialog.Title(h, dialog).children(
@@ -341,6 +363,16 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                       ),
                     ),
               ),
+              !scratch &&
+                SearchInput(h, {
+                  value: model.search,
+                  onUpdate: (value) => ThreadWorkspaceDialogMessage.ChangedSearch({ value }),
+                  label: searchLabel,
+                  placeholder: searchLabel,
+                  disabled: model.pending,
+                  autoFocus: true,
+                  resolve: m,
+                }),
             ),
             Dialog.Panel(h).children(
               !scratch &&
@@ -352,10 +384,11 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                     h.code.class("block break-all text-xs text-muted-foreground").children(source),
                   ),
               !scratch &&
+                (projects.length > 0 || offersScratch) &&
                 RadioGroup.List(h, {
                   key: "destination",
                   label: m(msg("Destination project")),
-                  value: model.selection,
+                  value: target === null ? null : model.selection,
                   disabled: model.pending,
                   options: [
                     ...projects.map((project) => ({
@@ -367,6 +400,13 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                   ],
                   onChange: (value) => ThreadWorkspaceDialogMessage.Selected({ value }),
                 }),
+              !scratch &&
+                projects.length === 0 &&
+                !offersScratch &&
+                h.p
+                  .attr("role", "status")
+                  .class("text-sm text-muted-foreground")
+                  .children(m(msg("No matching projects."))),
               model.error !== null &&
                 h.p
                   .attr("role", "alert")
@@ -380,7 +420,7 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                 onPress: ThreadWorkspaceDialogMessage.RequestedCloseDialog(),
               }).children(m(msg("Cancel"))),
               Button(h, {
-                disabled: model.pending || (!scratch && model.selection === null),
+                disabled: model.pending || target === null,
                 onPress: ThreadWorkspaceDialogMessage.PressedSubmit(),
               }).children(
                 model.pending

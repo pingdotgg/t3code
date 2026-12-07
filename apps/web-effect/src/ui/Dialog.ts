@@ -68,6 +68,8 @@ export const Content = <M, C extends View.Children<M>>(
     readonly position?: "center" | "top" | undefined;
     /** apps/web's default; needs the `close` part, so pass the whole `dialog`. */
     readonly showClose?: boolean | undefined;
+    /** At most 36rem or 80% of the viewport tall, for a dialog around a long list. */
+    readonly capHeight?: boolean | undefined;
     readonly resolve?: Messages | undefined;
     readonly children: C;
   },
@@ -114,7 +116,14 @@ export const Content = <M, C extends View.Children<M>>(
             .popup(
               h.div
                 .attr("data-slot", "dialog-popup")
-                .class(mergeClasses(POPUP_TYPE_RESET, POPUP, SIZES[options.size ?? "default"])),
+                .class(
+                  mergeClasses(
+                    POPUP_TYPE_RESET,
+                    POPUP,
+                    SIZES[options.size ?? "default"],
+                    options.capHeight ? "max-h-[min(36rem,80dvh)]" : null,
+                  ),
+                ),
             )
             .children(options.children, close),
         ),
