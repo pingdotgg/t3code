@@ -8,7 +8,10 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  continueAntigravityPlanOnlyReply,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -453,4 +456,25 @@ describe("watchAntigravityPromptOutcome", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("continueAntigravityPlanOnlyReply", () => {
+  it("continues only a plan whose work is still to start", () => {
+    // Gemini 4 Neon replies seen ending a turn before any tool call.
+    for (const reply of [
+      "Goal: audit which market families support resting bids.\n\n- [ ] Map all market families (in progress)\n- [ ] Present the recommendation (pending)",
+      "- [ ] Inspect the usage cards *(in progress)*\n- [ ] Verify the warnings are gone (pending)",
+      "1. Trace the API callers (in-progress)\n2. Summarize the causes",
+    ]) {
+      assert.equal(continueAntigravityPlanOnlyReply(reply), "continue", reply);
+    }
+    for (const reply of [
+      "Paris is the capital of France.",
+      "- [x] Build the release\n- [ ] Review it (in progress)",
+      "- [ ] Deploy (in progress)\n\nShould I deploy now or after the market closes?",
+      "Work is in progress on the release.",
+    ]) {
+      assert.isUndefined(continueAntigravityPlanOnlyReply(reply), reply);
+    }
+  });
 });

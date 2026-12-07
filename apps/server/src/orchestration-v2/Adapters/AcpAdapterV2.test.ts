@@ -1444,6 +1444,126 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("carries a turn on once when its agent replies with only a plan", () =>
+    Effect.gen(function* () {
+      type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let handler: Parameters<Runtime["handleSessionUpdate"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("acp-test-plan-only-reply");
+      const threadId = ThreadId.make("thread-acp-plan-only-reply");
+      const plan = "- [ ] Map the code (in progress)";
+      // Each prompt's reply, in order; a tool call marks a reply that started work.
+      const replies: Array<{ readonly text: string; readonly tool?: boolean }> = [
+        { text: plan },
+        { text: "Mapped.", tool: true },
+        { text: plan },
+        { text: plan },
+        { text: plan, tool: true },
+      ];
+      const promptTexts: Array<string> = [];
+      const checkedReplies: Array<string> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          continuePlanOnlyReply: (reply) => {
+            checkedReplies.push(reply);
+            return reply.includes("in progress") ? "continue" : undefined;
+          },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (next) =>
+                Effect.sync(() => {
+                  handler = next;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+              prompt: (payload) =>
+                Effect.gen(function* () {
+                  promptTexts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  const reply = replies[promptTexts.length - 1]!;
+                  if (reply.tool === true) {
+                    yield* handler!({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: `tool-${promptTexts.length}`,
+                        title: "Read file",
+                        status: "completed",
+                      },
+                    });
+                  }
+                  yield* handler!({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: reply.text },
+                    },
+                  });
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-plan-only-reply"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          const terminal = Array.from(
+            yield* runtime.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+            ),
+          ).at(-1);
+          return terminal?.type === "turn.terminal" ? terminal.status : null;
+        });
+
+      assert.equal(yield* runTurn(1), "completed");
+      assert.deepEqual(promptTexts.slice(1), ["continue"]);
+      assert.deepEqual(checkedReplies, [plan]);
+
+      assert.equal(yield* runTurn(2), "completed");
+      assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn carries on only once");
+
+      assert.equal(yield* runTurn(3), "completed");
+      assert.equal(promptTexts.length, 5, "a reply after a tool call ends its turn");
+      assert.deepEqual(checkedReplies, [plan, plan]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("pairs responses to concurrent same-method requests in request order", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -476,6 +476,11 @@ export interface AcpAdapterV2Flavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * A turn whose agent replied without calling a tool and ended cleanly: a returned prompt
+   * carries the turn on once, for agents that stop after announcing work they never started.
+   */
+  readonly continuePlanOnlyReply?: (reply: string) => string | undefined;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2128,6 +2133,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** The turn already carried on past a reply that only announced its work. */
+  planOnlyReplyContinued: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -11317,6 +11324,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     return;
                   }
+                  const continuation =
+                    hiddenFailure === undefined &&
+                    result.stopReason === "end_turn" &&
+                    steersWithPrompt &&
+                    !context.interrupted &&
+                    !context.planOnlyReplyContinued &&
+                    context.tools.size === 0 &&
+                    context.subagents.size === 0 &&
+                    context.pendingPromptSteers.length === 0
+                      ? flavor.continuePlanOnlyReply?.(
+                          [...context.closingAssistantSegments, context.assistant.current]
+                            .flatMap((segment) => (segment === null ? [] : [segment.text]))
+                            .join("\n\n"),
+                        )
+                      : undefined;
+                  if (continuation !== undefined) {
+                    context.planOnlyReplyContinued = true;
+                    yield* steerWithPrompt(
+                      {
+                        threadId: context.input.threadId,
+                        runId: context.input.runId,
+                        providerThread: context.input.providerThread,
+                        providerTurnId: context.providerTurnId,
+                        message: { ...context.input.message, text: continuation, attachments: [] },
+                      },
+                      false,
+                    ).pipe(
+                      Effect.catchCause(() =>
+                        runRuntimeCallbackAtGeneration(
+                          settle.generation,
+                          Effect.suspend(() =>
+                            context.finalized || context.interrupted
+                              ? Effect.void
+                              : finalizeTurn(context, "completed"),
+                          ),
+                        ),
+                      ),
+                      Effect.forkIn(sessionScope),
+                    );
+                    return;
+                  }
                   if (hiddenFailure !== undefined) {
                     yield* requireRuntimeRestart;
                   }
@@ -11685,6 +11733,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              planOnlyReplyContinued: false,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
