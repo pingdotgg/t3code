@@ -399,7 +399,13 @@ function uniqueConversationActors(events: ReadonlyArray<PullRequestTimelineEvent
   return [...actors.values()];
 }
 
+interface Disclosure {
+  readonly saved: boolean | undefined;
+  readonly onChange: (open: boolean) => void;
+}
+
 function ConversationGroup({
+  disclosure,
   revealAnchor,
   events,
   editable,
@@ -407,6 +413,7 @@ function ConversationGroup({
   onOpen,
   reactions,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
@@ -414,11 +421,16 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
-  const [open, setOpen] = useState(
+  const [open, setOpenState] = useState(
     () =>
-      revealAnchor != null &&
-      events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
+      disclosure.saved ??
+      (revealAnchor != null &&
+        events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url))),
   );
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    disclosure.onChange(next);
+  };
   const gt = useGT();
   const actors = uniqueConversationActors(events);
   const first = events[0];
@@ -493,6 +505,7 @@ function ConversationGroup({
 }
 
 function ReviewThreadEvent({
+  disclosure,
   revealAnchor,
   event,
   thread,
@@ -502,6 +515,7 @@ function ReviewThreadEvent({
   reactions,
   detail,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   event: PullRequestTimelineEvent;
   thread: PullRequestTimelineThread;
@@ -515,11 +529,12 @@ function ReviewThreadEvent({
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
-      (revealAnchor != null &&
+      disclosure.saved ??
+      ((revealAnchor != null &&
         [event, ...thread.replies].some((item) =>
           pullRequestAnchorMatchesUrl(revealAnchor, item.url),
         )) ||
-      (!thread.isResolved && !dismissed),
+        (!thread.isResolved && !dismissed)),
   );
   const replyCount = thread.replies.length + thread.moreReplies;
 
@@ -535,7 +550,10 @@ function ReviewThreadEvent({
         type="button"
         className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-left text-2xs text-muted-foreground hover:text-foreground"
         aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => {
+          setExpanded(!expanded);
+          disclosure.onChange(!expanded);
+        }}
       >
         {thread.path === null ? (
           <span className="min-w-0 truncate">
@@ -863,6 +881,8 @@ function ReviewVerdictEvent({
 
 // Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
 const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed conversations, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
 export function PullRequestTimelineTab({
   revealUrl,
@@ -987,10 +1007,22 @@ export function PullRequestTimelineTab({
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
+    const key = rowKey(row);
+    return {
+      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      onChange: (open) => {
+        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+      },
+    };
+  };
   const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
     if (row.kind === "comments") {
       return (
         <ConversationGroup
+          disclosure={disclosureFor(row)}
           events={row.events}
           revealAnchor={anchor}
           editable={editable}
@@ -1004,6 +1036,7 @@ export function PullRequestTimelineTab({
     if (event.thread !== undefined) {
       return (
         <ReviewThreadEvent
+          disclosure={disclosureFor(row)}
           event={event}
           thread={event.thread}
           detail={detail}
