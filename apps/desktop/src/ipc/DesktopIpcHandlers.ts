@@ -12,6 +12,12 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
+  listVaultSecrets,
+  removeVaultSecret,
+  revealVaultSecret,
+  setVaultSecret,
+} from "./methods/vault.ts";
+import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
@@ -124,6 +130,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
   yield* ipc.handle(getConnectionCatalog);
+  yield* ipc.handle(listVaultSecrets);
+  yield* ipc.handle(setVaultSecret);
+  yield* ipc.handle(revealVaultSecret);
+  yield* ipc.handle(removeVaultSecret);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);
   yield* ipc.handle(previewSnapShotConfig);

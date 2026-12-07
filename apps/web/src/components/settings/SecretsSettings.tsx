@@ -20,6 +20,7 @@ import {
 import { Button } from "../ui/button";
 import { SecretProviderDialog } from "./SecretProviderDialog";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import { LocalVaultSection } from "./LocalVaultSettings";
 import { secretProviderUses } from "./SecretsSettings.logic";
 import {
   classifyProviderEnvironmentAccess,
@@ -42,6 +43,7 @@ export function SecretsSettingsPanel() {
   const connected = environment?.connection.phase === "connected";
   return (
     <SettingsPageContainer>
+      <LocalVaultSection />
       {connected &&
       environment.serverConfig !== null &&
       environment.serverConfig.secretProviderSettings !== true ? (

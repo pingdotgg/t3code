@@ -4,6 +4,10 @@ Keep credentials in 1Password instead of storing raw values in T3 Code, and let 
 
 > Note: **Settings → Secrets** is in preview and may not appear in every build. In-thread secret request cards from agents work everywhere.
 
+## Local vault (desktop app)
+
+**Settings → Secrets → Local vault** keeps secrets on your computer only. Each value is encrypted with the system keychain (the macOS keychain, Windows DPAPI, or the Linux secret service) and is never written to disk in the clear. Values stay masked until you reveal or copy one. The vault refuses to save when the system offers no encryption.
+
 ## Connect 1Password
 
 Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **T3 Code server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.

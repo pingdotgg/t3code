@@ -193,6 +193,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
+  vault: {
+    list: () => ipcRenderer.invoke(IpcChannels.LIST_VAULT_SECRETS_CHANNEL),
+    set: (name, value) => ipcRenderer.invoke(IpcChannels.SET_VAULT_SECRET_CHANNEL, { name, value }),
+    reveal: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_VAULT_SECRET_CHANNEL, name),
+    remove: (name) => ipcRenderer.invoke(IpcChannels.REMOVE_VAULT_SECRET_CHANNEL, name),
+  },
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,

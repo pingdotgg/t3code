@@ -19,10 +19,12 @@ import {
 } from "./settingsSearch";
 
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
+/** The Secrets page also holds the desktop app's local vault, so the desktop always shows it. */
 export function useHasSecretProvidersEnvironment() {
   const { environments } = useEnvironments();
-  return environments.some((environment) =>
-    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  return (
+    window.desktopBridge?.vault !== undefined ||
+    environments.some((environment) => hasFeatureFlag(environment.serverConfig, "secretProviders"))
   );
 }
 

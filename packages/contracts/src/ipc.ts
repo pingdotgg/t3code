@@ -1123,6 +1123,16 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export interface DesktopVaultBridge {
+  list: () => Promise<{
+    readonly encryptionAvailable: boolean;
+    readonly entries: ReadonlyArray<{ readonly name: string; readonly updatedAt: string }>;
+  }>;
+  set: (name: string, value: string) => Promise<void>;
+  reveal: (name: string) => Promise<string | null>;
+  remove: (name: string) => Promise<void>;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1161,6 +1171,8 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  /** Secrets kept on this computer, each encrypted by the OS keychain through Electron safe storage. */
+  vault?: DesktopVaultBridge;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
