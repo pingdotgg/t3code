@@ -7,6 +7,7 @@ One benchmark per surface, a CI gate on wire size, and a startup profiler:
 | Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
 | Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
 | Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
+| Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
 | Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
 | Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
 
@@ -24,9 +25,16 @@ seed. A benchmark imports shared code from `core`, never from another benchmark.
 Payload budgets are enforced in
 [`transferBudgetV2.integration.test.ts`](../../apps/server/integration/transferBudgetV2.integration.test.ts)
 (whose opt-in objects are typed `Required` against contracts so new client opt-ins must be tested)
-and reported on PRs by `TransferBudgetReport.integration.ts`. Run it, and the tests beside the code
-you touch, whenever changing projection schemas, history paging, shell synchronization, or thread
-state.
+and reported on PRs by `TransferBudgetReport.integration.ts`. Broad bidirectional (RX + TX) wire
+transfer across real HTTP, SSE, and WebSocket handlers (in both `remote` compressed and
+`uncompressed` modes) is enforced in
+[`wireTransferBenchmark.integration.test.ts`](../../apps/server/integration/wireTransferBenchmark.integration.test.ts),
+and client-side subscription, prefetch, Ack, and refetch efficiency is enforced in
+[`wireEfficiency.test.ts`](../../packages/client-runtime/src/state/wireEfficiency.test.ts). Run
+`vp run report:wire run --out <path>` and `vp run report:wire compare <before> <after>` locally
+whenever changing wire schemas, RPC streaming, compression, config/settings/shell sync, or client
+query/subscription wiring; CI publishes all three measurements in the single PR comment managed by
+[`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml).
 
 Core wire invariants:
 
@@ -97,10 +105,14 @@ install --only-shell chromium`.
 
 `--renders` counts React commits and component renders per step, the subtrees React bailed out
 of not counted, with the top components and a cause per render (`mount`, `state#<hook slot>`,
-`props:<changed keys>`, `parent-same-props<-Parent`, `context`). Counts barely move between runs,
-so `compare` gates on them and they catch what timing noise hides. The probe slows commits, so
-compare renders runs with renders runs. Names need `--unminified`; `--slot-diff A,B` diffs those
-components' changed hook slots into `renders.ndjson`.
+`props:<changed keys>`, `parent-same-props<-Parent`, `context`). It also counts them in the two
+streaming windows, where nothing is clicked or typed; their CPU then includes the probe, so
+`compare` leaves it out. Step and switch counts barely move between runs, so `compare` gates on
+them and they catch what timing noise hides. A window's count follows how many of the replay's
+bursts it catches, which varies run to run; `compare` gates on it all the same, so trust it only
+across repeated runs or with `noise` floors.
+The probe slows commits, so compare renders runs with renders runs. Names need `--unminified`;
+`--slot-diff A,B` diffs those components' changed hook slots into `renders.ndjson`.
 
 `--trace` traces one extra round with a CPU profile and maps it through the build's sourcemaps.
 Per step, the task that ran its input splits into forced style and layout (top call sites at the

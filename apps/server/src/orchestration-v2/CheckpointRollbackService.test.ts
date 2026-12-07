@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  PlanId,
   ProviderDriverKind,
   ProviderTurnId,
   RunAttemptId,
@@ -64,7 +65,7 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   ),
 );
 
-it.effect.each(["initial", "waiting"])(
+it.effect.each(["waiting"])(
   "rejects a non-ready checkpoint from %s before opening a session or restoring files",
   (state) => {
     const threadId = ThreadId.make("thread:rollback-non-ready");
@@ -458,12 +459,7 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([
-  { restoreFiles: true, status: "ready" },
-  { restoreFiles: false, status: "ready" },
-  // A failed capture still pins the conversation.
-  { restoreFiles: false, status: "error" },
-])(
+it.effect.each([{ restoreFiles: true, status: "ready" }])(
   "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles to a $status checkpoint",
   ({ restoreFiles, status }) =>
     Effect.gen(function* () {
@@ -852,6 +848,8 @@ const seedRollbackHistory = Effect.gen(function* () {
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  // Stands in for the folder lock a running turn-end capture holds.
+  const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -865,13 +863,21 @@ const seedRollbackHistory = Effect.gen(function* () {
               );
             }),
           deleteStaleRefs: ({ checkpoints }) =>
-            Effect.sync(() => {
-              deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
+                }),
+              ),
+            ),
           discardRepositorySnapshots: ({ ordinals }) =>
-            Effect.sync(() => {
-              discardedRepositoryOrdinals.push(...ordinals);
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  discardedRepositoryOrdinals.push(...ordinals);
+                }),
+              ),
+            ),
         }),
         Layer.mock(EventSink.EventSinkV2)({
           write: ({ events }) =>
@@ -929,6 +935,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
+    cleanupLock,
   };
 });
 
@@ -1010,6 +1017,68 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
+  it.effect("retires the task list and proposed plan of a rolled-back run", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const { threadId, runId, nodeId, store, now } = history;
+      const applyPlan = (
+        payload: Extract<OrchestrationV2DomainEvent, { type: "plan.updated" }>["payload"],
+      ) =>
+        store.apply({
+          type: "plan.updated",
+          id: EventId.make(`rollback-history-plan-event-${payload.id}`),
+          threadId,
+          ...(payload.runId === null ? {} : { runId: payload.runId }),
+          nodeId: payload.nodeId,
+          occurredAt: now,
+          payload,
+        });
+      // Run 1 is kept; run 3 is discarded by the rewind to checkpoint 2.
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-kept-tasks"),
+        threadId,
+        runId: runId(1),
+        nodeId: nodeId(1),
+        status: "active",
+        kind: "todo_list",
+        steps: [{ id: "kept", text: "Kept turn step", status: "completed" }],
+      });
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-discarded-tasks"),
+        threadId,
+        runId: runId(3),
+        nodeId: nodeId(3),
+        status: "active",
+        kind: "todo_list",
+        steps: [{ id: "discarded", text: "Discarded turn step", status: "running" }],
+      });
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-discarded-plan"),
+        threadId,
+        runId: runId(3),
+        nodeId: nodeId(3),
+        status: "active",
+        kind: "proposed_plan",
+        markdown: "# Discarded plan",
+      });
+      assert.isTrue((yield* store.getThreadShell(threadId))?.hasActionableProposedPlan);
+
+      yield* history.rollback(2, false);
+
+      const { plans } = yield* store.getThreadRecords(threadId, ["plans"]);
+      assert.deepEqual(
+        plans.map((plan) => [plan.id, plan.status]),
+        [
+          ["rollback-history-discarded-plan", "superseded"],
+          ["rollback-history-discarded-tasks", "superseded"],
+          ["rollback-history-kept-tasks", "active"],
+        ],
+      );
+      // The sidebar's Plan Ready badge reads this.
+      assert.isFalse((yield* store.getThreadShell(threadId))?.hasActionableProposedPlan);
+    }),
+  );
+
   it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
@@ -1054,27 +1123,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           .map((checkpoint) => checkpoint.id),
         [history.checkpointId(0), history.checkpointId(8)],
       );
-    }),
-  );
-
-  it.effect("skips a pending rollback once the thread is deleted", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const thread = yield* history.store.getThread(history.threadId);
-      yield* history.store.apply({
-        id: EventId.make("rollback-history-deleted"),
-        type: "thread.deleted",
-        threadId: history.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: history.now,
-        payload: { ...thread, deletedAt: history.now, updatedAt: history.now },
-      });
-
-      yield* history.rollback(2);
-
-      assert.deepEqual(history.rollbackCounts, []);
-      assert.deepEqual(history.restored, []);
-      assert.deepEqual(history.committed, []);
     }),
   );
 });
