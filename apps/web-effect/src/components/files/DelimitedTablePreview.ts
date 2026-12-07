@@ -568,6 +568,7 @@ export const DelimitedTablePreview = Html.component({
               : {
                   onPress: DelimitedTablePreviewMessage.PressedLoadAnyway(),
                   sizeBytes: model.error.sizeBytes,
+                  src: props.url,
                 },
           )
         : SurfaceFailure(

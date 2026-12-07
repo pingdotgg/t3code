@@ -12,6 +12,7 @@ import {
   CloseBinaryEntry,
   OpenBinary,
 } from "./BinaryPreview.ts";
+import { ShowDownloadSize } from "./previewShared.ts";
 
 it.effect("SQLite paging keeps keyboard focus while the next page loads", () =>
   Effect.gen(function* () {
@@ -80,4 +81,28 @@ it.effect("an archive past the download limit shows its size and loads anyway wh
       .resolve(CloseBinaryEntry, Component.noop)
       .end(OpenBinary);
   }),
+);
+
+it.effect(
+  "a download past the limit that reported no size asks the server for it, as apps/web (#49470)",
+  () =>
+    Effect.gen(function* () {
+      const url = "/files/big.zip?token=t";
+      const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+        url,
+        name: "big.zip",
+        kind: "archive",
+        theme: "dark",
+      });
+      s.next(
+        OpenBinary,
+        BinaryPreviewMessage.FailedPreview({
+          failure: { code: "document-too-large", message: "document-too-large" },
+        }),
+      )
+        .end(OpenBinary)
+        .expect(HtmlLocator.role("button", { name: "Load anyway" }))
+        .toExist()
+        .expectMount(ShowDownloadSize({ src: url, locale: "en" }));
+    }),
 );

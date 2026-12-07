@@ -369,6 +369,7 @@ export const OpenXmlPreviewNoDeps = Html.component({
           : {
               onPress: OpenXmlPreviewMessage.PressedLoadAnyway(),
               sizeBytes: model.tooLarge.sizeBytes,
+              src: props.url,
             },
       );
     if (model.error !== null) return NoPreview(h, m, model.error);

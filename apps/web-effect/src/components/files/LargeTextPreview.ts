@@ -413,6 +413,7 @@ const LargeTextPreviewNoDeps = Html.component({
               : {
                   onPress: LargeTextPreviewMessage.PressedLoadAnyway(),
                   sizeBytes: model.error.sizeBytes,
+                  src: props.url,
                 },
           )
         : SurfaceFailure(h, m, failureText(m, model.error), LargeTextPreviewMessage.PressedRetry());

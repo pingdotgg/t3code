@@ -633,6 +633,7 @@ export const OfficePreviewNoDeps = Html.component({
             : {
                 onPress: OfficePreviewMessage.PressedLoadAnyway(),
                 sizeBytes: model.tooLarge.sizeBytes,
+                src: props.url,
               },
         );
       if (model.error !== null) return NoPreview(h, m, model.error);

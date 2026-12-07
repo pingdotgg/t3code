@@ -903,6 +903,7 @@ export const BinaryPreviewNoDeps = Html.component({
                   : {
                       onPress: BinaryPreviewMessage.PressedLoadAnyway(),
                       sizeBytes: model.error.sizeBytes,
+                      src: props.url,
                     },
               )
             : SurfaceFailure(h, m, errorText(m, model.error), BinaryPreviewMessage.PressedRetry())
