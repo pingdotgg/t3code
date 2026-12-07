@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   chatShortcutContext,
   ShortcutValues,
@@ -69,6 +70,11 @@ import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
+import {
+  APPS_WEB_RIGHT_PANEL_KEY,
+  appsWebPersistedState,
+  panelTabsFromAppsWeb,
+} from "./panel/appsWebPanels.ts";
 import { rightPanelStorageKey } from "./panel/panelFront.ts";
 import { PanelSurface } from "./panel/panelSurface.ts";
 import {
@@ -95,7 +101,7 @@ import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
-import { storedJson } from "../lib/storage.ts";
+import { readStoredText, storedJson } from "../lib/storage.ts";
 import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
 import {
   FileDiff,
@@ -1114,8 +1120,15 @@ export const DiffViewNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
-    const stored = Option.getOrNull(storedPanel($.props).read());
+    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs,
+    // which on a first run here are the ones apps/web had open for the thread.
+    const saved = Option.getOrNull(storedPanel($.props).read());
+    const stored =
+      saved ??
+      panelTabsFromAppsWeb(
+        appsWebPersistedState(readStoredText(APPS_WEB_RIGHT_PANEL_KEY)),
+        scopedThreadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
+      );
     // Earlier builds could save a tab twice, which stops the panel drawing.
     const surfaces = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
@@ -1153,7 +1166,10 @@ export const DiffViewNoDeps = Html.component({
       renaming: null,
     });
     // The empty panel's launcher takes focus too, so it can be driven by keys.
-    return step.run(focusSurface(activeId === "" ? LAUNCHER_ID : activeId, 0, true));
+    return step.run(
+      focusSurface(activeId === "" ? LAUNCHER_ID : activeId, 0, true),
+      ...(saved === null && stored !== null ? [persistPanel($.props, { surfaces, activeId })] : []),
+    );
   },
   update: {
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),

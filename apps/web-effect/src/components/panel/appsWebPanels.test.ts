@@ -1,7 +1,11 @@
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
-import { appsWebPersistedState, closedViewsFromAppsWeb } from "./appsWebPanels.ts";
+import {
+  appsWebPersistedState,
+  closedViewsFromAppsWeb,
+  panelTabsFromAppsWeb,
+} from "./appsWebPanels.ts";
 
 const threadRef = { environmentId: "env-1", threadId: "thread-A" };
 const snapshot = {
@@ -173,5 +177,79 @@ describe("apps/web's closed views", () => {
     });
     // The store drops it when it saves; the converter keeps what apps/web kept.
     assert.lengthOf(closedViewsFromAppsWeb(appsWebPersistedState(incognito)), 1);
+  });
+});
+
+describe("apps/web's right-panel tabs", () => {
+  const state = appsWebPersistedState(
+    JSON.stringify({
+      state: {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "pull-request:project-1:github.com:acme%2Fapp:9",
+            surfaces: [
+              {
+                id: "terminal:term-2",
+                kind: "terminal",
+                resourceId: "term-2",
+                terminalIds: ["term-2"],
+                activeTerminalId: "term-2",
+              },
+              { id: "browser:tab-1", kind: "preview", resourceId: "tab-1" },
+              { id: "device:host:sim", kind: "device", title: "My iPhone" },
+              { id: "pull-requests", kind: "pull-requests" },
+              {
+                id: "pull-request:project-1:github.com:acme%2Fapp:8",
+                kind: "pull-request",
+                projectId: "project-1",
+                host: "github.com",
+                repository: "acme/app",
+                number: 8,
+              },
+              {
+                id: "pull-request:project-1:github.com:acme%2Fapp:9",
+                kind: "pull-request",
+                projectId: "project-1",
+                host: "github.com",
+                repository: "acme/app",
+                number: 9,
+              },
+              {
+                id: "workflow-run:r",
+                kind: "workflow-run",
+                environmentId: "env-1",
+                runId: "r",
+                title: "Run",
+              },
+            ],
+          },
+        },
+      },
+      version: 17,
+    }),
+  );
+
+  it("become this panel's tabs, one per tab this panel has, with the one in front kept", () => {
+    assert.deepStrictEqual<unknown>(panelTabsFromAppsWeb(state, "env-1:thread-A"), {
+      surfaces: [
+        { id: "terminal", kind: "terminal", path: "", revealLine: 0 },
+        { id: "browser:tab-1", kind: "preview", path: "tab-1", revealLine: 0 },
+        { id: "device", kind: "device", path: "", revealLine: 0, title: "My iPhone" },
+        { id: "linked-items", kind: "linked-items", path: "", revealLine: 0 },
+        {
+          id: "pull-request",
+          kind: "pull-request",
+          path: "github.com\nacme/app\n9\nproject-1",
+          revealLine: 0,
+        },
+      ],
+      activeId: "pull-request",
+    });
+  });
+
+  it("a thread apps/web kept nothing for has no tabs to bring", () => {
+    assert.isNull(panelTabsFromAppsWeb(state, "env-1:other"));
+    assert.isNull(panelTabsFromAppsWeb(null, "env-1:thread-A"));
   });
 });

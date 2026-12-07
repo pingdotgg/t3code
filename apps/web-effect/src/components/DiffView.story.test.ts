@@ -1,8 +1,10 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
@@ -256,3 +258,56 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
   "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");
+
+it("a thread's first open here shows the tabs apps/web had open for it, and saves them", () => {
+  const values = new Map([
+    [
+      "t3code:right-panel-state:v2",
+      JSON.stringify({
+        state: {
+          byThreadKey: {
+            [scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })]: {
+              isOpen: true,
+              activeSurfaceId: "file:README.md",
+              surfaces: [
+                { id: "diff", kind: "diff" },
+                {
+                  id: "file:README.md",
+                  kind: "file",
+                  relativePath: "README.md",
+                  revealLine: null,
+                  revealRequestId: 3,
+                },
+              ],
+            },
+          },
+        },
+        version: 17,
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+    assert.deepStrictEqual(
+      s.current.model.surfaces.map((surface) => surface.id),
+      ["diff", "file:README.md"],
+    );
+    assert.strictEqual(s.current.model.activeId, "file:README.md");
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: {
+        key: `t3code.effect.rightPanel.${props.threadId}`,
+        value: JSON.stringify({
+          surfaces: [
+            { id: "diff", kind: "diff", path: "", revealLine: 0 },
+            { id: "file:README.md", kind: "file", path: "README.md", revealLine: 0 },
+          ],
+          activeId: "file:README.md",
+        }),
+      },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

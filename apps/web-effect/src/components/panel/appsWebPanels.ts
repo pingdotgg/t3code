@@ -278,3 +278,51 @@ export const closedViewsFromAppsWeb = (
       })
     : [];
 };
+
+export const APPS_WEB_RIGHT_PANEL_KEY = "t3code:right-panel-state:v2";
+
+const terminalTab: PanelSurface = { id: "terminal", kind: "terminal", path: "", revealLine: 0 };
+
+const AppsWebThreadPanel = Schema.Struct({
+  surfaces: Schema.Array(Schema.Unknown),
+  activeSurfaceId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeThreadPanels = Schema.decodeUnknownOption(
+  Schema.Struct({ byThreadKey: Schema.Record(Schema.String, Schema.Unknown) }),
+);
+const decodeThreadPanel = Schema.decodeUnknownOption(AppsWebThreadPanel);
+const decodeTabHead = Schema.decodeUnknownOption(
+  Schema.Struct({ id: Schema.String, kind: Schema.String }),
+);
+
+/**
+ * apps/web's right-panel tabs for the thread `threadKey` (its scoped key), as this app's panel
+ * saves them, or null when apps/web kept none. A panel terminal becomes this panel's Terminal tab.
+ */
+export const panelTabsFromAppsWeb = (
+  state: Readonly<Record<string, unknown>> | null,
+  threadKey: string,
+): { readonly surfaces: ReadonlyArray<PanelSurface>; readonly activeId: string } | null => {
+  const thread = decodeThreadPanels(state).pipe(
+    Option.flatMap(({ byThreadKey }) => decodeThreadPanel(byThreadKey[threadKey])),
+    Option.getOrNull,
+  );
+  if (thread === null) return null;
+  const surfaces: Array<PanelSurface> = [];
+  let activeId = "";
+  for (const entry of thread.surfaces) {
+    const head = Option.getOrNull(decodeTabHead(entry));
+    const surface =
+      head?.kind === "terminal"
+        ? terminalTab
+        : Option.match(decodeSurface(entry), { onNone: () => null, onSome: toSurface });
+    if (surface === null) continue;
+    const active = head !== null && head.id === thread.activeSurfaceId;
+    if (active) activeId = surface.id;
+    const index = surfaces.findIndex((tab) => tab.id === surface.id);
+    // Several of apps/web's pull request tabs share this panel's one; the tab in front wins.
+    if (index === -1) surfaces.push(surface);
+    else if (active) surfaces[index] = surface;
+  }
+  return surfaces.length === 0 ? null : { surfaces, activeId };
+};
