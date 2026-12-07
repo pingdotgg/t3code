@@ -1214,7 +1214,7 @@ it.live("an approval 李四's thread waits on is settled by 张三 in the group"
   Effect.scoped(
     Effect.gen(function* () {
       const setup = yield* twoMachines();
-      const { owner, li, host, groupId, lisi } = setup;
+      const { owner, li, host, member, groupId, lisi } = setup;
       const { thread } = yield* lisiAtWork(setup);
       li.runtimeRequests.set(thread, [
         {
@@ -1285,6 +1285,14 @@ it.live("an approval 李四's thread waits on is settled by 张三 in the group"
           decision: "accept",
         }),
       ]);
+      // 李四's own screen, opened afresh from his machine's copy, shows it settled too.
+      yield* untilView(member, groupId, "the settled request on 李四's machine", (view) =>
+        view.jobRequests?.some(
+          (request) => request.requestId === "r-cmd" && request.status === "approved",
+        )
+          ? true
+          : undefined,
+      );
     }),
   ),
 );
@@ -1354,6 +1362,11 @@ it.live("a task change 李四's AI proposes is made once 张三 agrees, and not 
         title: "写导出和导入说明",
         details: "给财务看的说明",
       });
+      yield* untilView(member, groupId, "both proposals on 李四's machine", (view) =>
+        view.taskChanges?.map((proposal) => proposal.status).join() === "approved,declined"
+          ? true
+          : undefined,
+      );
       // The proposing AI hears how each was settled, in its thread.
       yield* waitFor(li.sent, "the decline in 李四's thread", (followUp) =>
         followUp.text.includes("要细节"),

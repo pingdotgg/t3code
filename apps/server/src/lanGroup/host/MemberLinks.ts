@@ -10,6 +10,7 @@ import {
   LanGroupError,
   LanGroupEventEnvelope,
   LanGroupId,
+  type LanGroupJobRequest,
   type LanGroupJoinInput,
   LanGroupJoinRequest,
   LanGroupJoinResult,
@@ -257,6 +258,19 @@ const applyEvent = (
       return { ...next, drafts: upsertBy(next.drafts, event.draft) };
     case "read.updated":
       return { ...next, readSeq: Math.max(next.readSeq, event.readSeq) };
+    case "job-request.upserted": {
+      const same = (request: LanGroupJobRequest) =>
+        request.jobId === event.request.jobId && request.requestId === event.request.requestId;
+      const requests = next.jobRequests ?? [];
+      return {
+        ...next,
+        jobRequests: requests.some(same)
+          ? requests.map((request) => (same(request) ? event.request : request))
+          : [...requests, event.request],
+      };
+    }
+    case "task-change.upserted":
+      return { ...next, taskChanges: upsertBy(next.taskChanges ?? [], event.proposal) };
     default:
       return next;
   }
