@@ -8737,6 +8737,8 @@
   "e7948a6f2bea1555": "Failed to undo archive",
   "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
   "82c8341b89d7abbf": "Delete the worktree too?",
+  "1e7e0c8dc79ea8af": "Delete thread only",
+  "19c508aa674e7cb4": "Delete thread and worktree",
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",

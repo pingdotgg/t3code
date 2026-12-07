@@ -40,6 +40,7 @@ import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
+import { requestChoiceDialog } from "../confirmDialog";
 import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
@@ -619,21 +620,33 @@ export function useThreadActions() {
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
       : false;
     if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
-      const confirmationResult = await settlePromise(() =>
-        localApi.dialogs.confirm(
-          [
-            m(msg("This thread is the only one linked to this worktree:")),
-            displayWorktreePath ?? orphanedWorktreePath,
-            "",
-            m(msg("Delete the worktree too?")),
-          ].join("\n"),
-          { variant: "destructive" },
-        ),
+      const choiceResult = await settlePromise(
+        async () =>
+          (await requestChoiceDialog(
+            [
+              m(msg("This thread is the only one linked to this worktree:")),
+              displayWorktreePath ?? orphanedWorktreePath,
+              "",
+              m(msg("Delete the worktree too?")),
+            ].join("\n"),
+            [
+              { id: "keep", label: m(msg("Delete thread only")), variant: "outline" },
+              {
+                id: "delete",
+                label: m(msg("Delete thread and worktree")),
+                variant: "destructive",
+              },
+            ],
+          )) ?? null,
       );
-      if (confirmationResult._tag === "Failure") {
-        return confirmationResult;
+      if (choiceResult._tag === "Failure") {
+        return choiceResult;
       }
-      shouldDeleteWorktree = confirmationResult.value;
+      // Callers treat an interrupted delete as one the user called off.
+      if (choiceResult.value === null) {
+        return AsyncResult.failure(Cause.interrupt());
+      }
+      shouldDeleteWorktree = choiceResult.value === "delete";
     }
 
     if (thread.runtime !== null) {

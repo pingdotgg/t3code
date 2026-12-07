@@ -9825,6 +9825,8 @@
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
   "82c8341b89d7abbf": "Usunąć również worktree?",
+  "1e7e0c8dc79ea8af": "Usuń tylko wątek",
+  "19c508aa674e7cb4": "Usuń wątek i worktree",
   "0ee960d023f87dd9": "To połączenie nie może już usuwać worktree.",
   "e0cbb5c79ac6b295": "Nie udało się usunąć worktree",
   "3599d3336a5a308f": "Worktree usunięty, ale odświeżenie statusu Gita nie powiodło się",
