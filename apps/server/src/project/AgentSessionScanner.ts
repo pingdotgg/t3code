@@ -223,7 +223,7 @@ export interface AgentSessionThreadMessage {
  * A session a person held: at least two messages they typed, slash commands aside. One prompt
  * alone is how tools, hooks, schedules and tests run an agent (`claude -p`, `codex exec`).
  */
-export function isConversation(thread: Pick<AgentSessionThread, "messages">): boolean {
+function isConversation(thread: Pick<AgentSessionThread, "messages">): boolean {
   return (
     thread.messages.filter(
       (message) => message.role === "user" && !message.text.trimStart().startsWith("/"),
