@@ -413,15 +413,16 @@ export const make = Effect.gen(function* () {
         ${selectRow}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
           AND requires_connect_approval = 1
-          -- A denied request stays the device's answer until it expires, so retries get a
-          -- dead credential back instead of prompting the approver again.
-          AND (revoked_at IS NULL OR connect_denied = 1)
           AND consumed_at IS NULL
-          -- A denied request suppresses notifications for 24 hours after it was created,
-          -- even if the original short-lived credential has expired.
+          -- A denial stays the device's answer for a day, outliving its short credential, so
+          -- retries get a dead credential back instead of prompting the approver again.
+          -- strftime keeps the cutoff in the ISO format created_at is stored in.
           AND (
             (revoked_at IS NULL AND expires_at > ${now})
-            OR (connect_denied = 1 AND created_at > datetime(${now}, '-1 day'))
+            OR (
+              connect_denied = 1
+              AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', ${now}, '-1 day')
+            )
           )
         ORDER BY created_at DESC, id DESC
         LIMIT 1
