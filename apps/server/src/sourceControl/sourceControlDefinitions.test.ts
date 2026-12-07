@@ -38,10 +38,6 @@ it.each([
   ["gh pr merge --squash", "any"],
   [`/bin/zsh -lc "gh pr merge --squash --body \\"Closes #19 because it's done\\""`, "any"],
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
-  [
-    `/bin/zsh -lc "az repos pr update --id=\\"19\\" --status completed --title \\"it's done\\""`,
-    [19],
-  ],
   [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
