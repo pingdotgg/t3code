@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
@@ -1147,6 +1148,15 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
  * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
  * follow-up reply within the same turn.
  */
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+export function isAntigravityPromptBlockedError(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    /waiting for a permission or question answer|send session\/cancel/i.test(error.errorMessage)
+  );
+}
+
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyOpen = false;
   return {

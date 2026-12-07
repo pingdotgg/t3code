@@ -10180,4 +10180,310 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live(
+    "holds steersWithPrompt until a pending runtime request is answered, then delivers it mid-turn",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const instanceId = ProviderInstanceId.make("acp-test-steer-pending-request");
+        const threadId = ThreadId.make("thread-acp-steer-pending-request");
+        const sentPrompts: Array<string> = [];
+        let steerAttempts = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            isPromptBlockedByPendingRequestError: (error) =>
+              error._tag === "AcpRequestError" &&
+              error.errorMessage.includes("waiting for a permission or question answer"),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              environment: () => ({ T3_ACP_EMIT_TOOL_CALLS: "1" }),
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) => {
+                  const promptText = payload.prompt
+                    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                    .join("\n");
+                  sentPrompts.push(promptText);
+                  if (sentPrompts.length >= 2) {
+                    steerAttempts += 1;
+                    // Simulate the agent taking a brief moment to clear its question state
+                    // after receiving the answer on stdin.
+                    if (steerAttempts === 1) {
+                      return Effect.gen(function* () {
+                        if (promptOptions?.dispatched) {
+                          yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                        }
+                        return yield* new EffectAcpErrors.AcpRequestError({
+                          code: -32603,
+                          errorMessage:
+                            "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+                          method: "session/prompt",
+                        });
+                      });
+                    }
+                    return Effect.gen(function* () {
+                      if (promptOptions?.dispatched) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      return { stopReason: "end_turn" as const };
+                    });
+                  }
+                  return runtime.prompt(payload, promptOptions);
+                },
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-steer-pending-request"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Need approval",
+          }),
+        );
+        const pending = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (pending.type !== "runtime_request.updated") {
+          return assert.fail("expected pending runtime request");
+        }
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+        });
+        const steerMessageId = MessageId.make("steer-while-pending");
+        const steerPendingEvent = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerMessageId &&
+              event.status === "pending",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const steerFiber = yield* Effect.forkScoped(
+          runtime.steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId,
+            message: {
+              createdBy: "agent",
+              creationSource: "server",
+              messageId: steerMessageId,
+              text: "Delegated task finished",
+              attachments: [],
+            },
+          }),
+        );
+        yield* Fiber.join(steerPendingEvent);
+        assert.equal(sentPrompts.length, 1);
+
+        yield* runtime.respondToRuntimeRequest({
+          requestId: pending.runtimeRequest.id,
+          decision: "accept",
+        });
+        yield* Fiber.join(steerFiber);
+        const collected = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = collected.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+        assert.equal(steerAttempts, 2);
+        assert.include(sentPrompts.at(-1) ?? "", "Delegated task finished");
+        assert.isTrue(
+          collected.some(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerMessageId &&
+              event.status === "completed",
+          ),
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "cancels the running session and restarts on the next turn when a steer prompt fails with AcpRequestError",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const instanceId = ProviderInstanceId.make("acp-test-steer-prompt-error-cleanup");
+        const threadId = ThreadId.make("thread-acp-steer-prompt-error-cleanup");
+        let runtimeStarts = 0;
+        let cancelsOnFirstRuntime = 0;
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => {
+                runtimeStarts += 1;
+                const runtimeOrdinal = runtimeStarts;
+                let promptOrdinal = 0;
+                return {
+                  ...runtime,
+                  cancel: Effect.suspend(() => {
+                    if (runtimeOrdinal === 1) cancelsOnFirstRuntime += 1;
+                    return runtime.cancel;
+                  }),
+                  prompt: (payload, promptOptions) =>
+                    Effect.gen(function* () {
+                      promptOrdinal += 1;
+                      if (promptOptions?.dispatched) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      if (runtimeOrdinal === 1 && promptOrdinal === 1) {
+                        yield* Deferred.succeed(firstStarted, undefined);
+                        return yield* Deferred.await(firstGate);
+                      }
+                      if (runtimeOrdinal === 1 && promptOrdinal === 2) {
+                        return yield* new EffectAcpErrors.AcpRequestError({
+                          code: -32603,
+                          errorMessage:
+                            "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+                          method: "session/prompt",
+                        });
+                      }
+                      return { stopReason: "end_turn" as const };
+                    }),
+                };
+              },
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-steer-error-cleanup"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Start",
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+        });
+
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "agent",
+            creationSource: "server",
+            messageId: MessageId.make("steer-race-error"),
+            text: "Background result",
+            attachments: [],
+          },
+        });
+        const firstTerminal = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).at(-1);
+        assert.equal(
+          firstTerminal?.type === "turn.terminal" ? firstTerminal.status : null,
+          "failed",
+        );
+        assert.equal(cancelsOnFirstRuntime, 1);
+
+        // Next turn restarts onto a fresh runtime instead of hitting the wedged session.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageText: "Recover immediately",
+          }),
+        );
+        const secondTerminal = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).at(-1);
+        assert.equal(
+          secondTerminal?.type === "turn.terminal" ? secondTerminal.status : null,
+          "completed",
+        );
+        assert.equal(runtimeStarts, 2);
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

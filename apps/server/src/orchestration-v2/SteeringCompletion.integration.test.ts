@@ -33,6 +33,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -45,6 +46,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3675,4 +3677,153 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
       ),
     );
   }),
+);
+
+it.effect(
+  "runs runtime-request.respond past a waiting delegated-completion steer so the steer lands mid-turn",
+  () =>
+    Effect.gen(function* () {
+      const steerWaiting = yield* Deferred.make<void>();
+      const requestAnswered = yield* Deferred.make<void>();
+      const respondedIds: Array<RuntimeRequestId> = [];
+      const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "delegated-completion-unblocks-on-answer",
+        false,
+        true,
+        Effect.void,
+        true,
+        undefined,
+        () =>
+          Deferred.succeed(steerWaiting, undefined).pipe(
+            Effect.andThen(Deferred.await(requestAnswered)),
+          ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const now = yield* DateTime.now;
+        const initialProjection = yield* orchestrator.getThreadProjection(threadId);
+        const session = initialProjection.providerSessions[0]!;
+        const run = initialProjection.runs.find((candidate) => candidate.id === first.runId)!;
+        const activeProviderTurn = initialProjection.providerTurns.find(
+          (candidate) => candidate.runAttemptId === run.activeAttemptId,
+        )!;
+        const liveSession = Option.getOrThrow(yield* sessions.get(session.id));
+        const mutableSession = liveSession as {
+          respondToRuntimeRequest: typeof liveSession.respondToRuntimeRequest;
+        };
+        mutableSession.respondToRuntimeRequest = (requestInput) =>
+          Effect.sync(() => {
+            respondedIds.push(requestInput.requestId);
+          }).pipe(Effect.andThen(Deferred.succeed(requestAnswered, undefined)), Effect.asVoid);
+
+        const requestId = RuntimeRequestId.make("request:pending-question");
+        const taskId = NodeId.make("node:delegated-pending-request");
+        const messageId = MessageId.make("message:delegated-pending-request");
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("event:pending-question"),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: first.rootNodeId,
+                providerTurnId: activeProviderTurn.id,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "live", providerSessionId: session.id },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make("event:delegated-cohort"),
+              type: "run.updated",
+              threadId,
+              runId: first.runId,
+              occurredAt: now,
+              payload: {
+                ...run,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 2,
+                  delivery: { generation: 1, messageId, taskIds: [taskId] },
+                },
+              },
+            },
+            {
+              id: EventId.make("event:delegated-task"),
+              type: "subagent.updated",
+              threadId,
+              runId: first.runId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: {
+                id: taskId,
+                threadId,
+                runId: first.runId,
+                parentNodeId: first.rootNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver,
+                providerInstanceId: run.providerInstanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Audit",
+                title: "Audit",
+                model: null,
+                completionWake: "always",
+                completionDelivery: { state: "claimed", observedByRunId: null },
+                status: "completed",
+                result: "done",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:delegated-wake-pending-request"),
+          threadId,
+          messageId,
+          text: "delegated task finished",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: {
+            parentRunId: first.runId,
+            generation: 1,
+            taskIds: [taskId],
+          },
+        });
+
+        const steerWorker = yield* Effect.forkScoped(worker.runOnce());
+        yield* Deferred.await(steerWaiting);
+
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("command:answer-pending-question"),
+          threadId,
+          requestId,
+          answers: { q1: "Yes" },
+        });
+        assert.isTrue(yield* worker.runOnce());
+        assert.isTrue(yield* Fiber.join(steerWorker));
+
+        assert.deepEqual(respondedIds, [requestId]);
+        assert.equal(started.length, 1);
+        assert.equal(steered.length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
 );
