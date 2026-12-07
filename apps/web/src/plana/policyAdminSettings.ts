@@ -216,7 +216,6 @@ export const SERVER_SETTING_ADMIN = {
   usageModelFilter: null,
   mcpServers: null,
   disabledSkills: null,
-  workspaceMcp: null,
   mcpAppPages: null,
 } satisfies AdminTable<typeof ServerSettings.fields>;
 
@@ -376,7 +375,6 @@ export const CLIENT_SETTING_ADMIN = {
   snapShotAnimations: null,
   wordWrap: null,
   mathRenderingEnabled: null,
-  planaHiddenApps: null,
 } satisfies AdminTable<typeof ClientSettingsSchema.fields>;
 
 /** The Settings rows a policy's `ui.hiddenSettings` hides. */

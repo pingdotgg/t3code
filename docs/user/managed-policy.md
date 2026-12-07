@@ -69,7 +69,40 @@ Key constraints:
 - `observability` (OTLP endpoints) cannot be managed by policy.
 - Manage `idleCompaction` (not legacy `compactIdleThreads`).
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
-- `workspaceMcp.token` takes a secret reference, never the token itself. To pass a token without a secret provider, leave it out and set `T3CODE_WORKSPACE_MCP_TOKEN` in the server's environment.
+
+### App pages
+
+App pages show an MCP server's apps in the Plana sidebar, outside any thread. Add the server under `mcpServers` and name it in `mcpAppPages.server`. Write the entry in the form `settings.json` stores it, and put the token in an environment variable the header names, never in the policy:
+
+```json
+{
+  "settings": {
+    "mcpServers.executor": {
+      "value": {
+        "enabled": true,
+        "transport": {
+          "type": "http",
+          "url": "https://executor.example.com/mcp",
+          "headers": [
+            {
+              "name": "Authorization",
+              "value": "Bearer ${T3CODE_WORKSPACE_MCP_TOKEN}",
+              "sensitive": false
+            }
+          ]
+        }
+      },
+      "locked": true
+    },
+    "mcpAppPages.server": { "value": "executor", "locked": true },
+    "mcpAppPages.hidden": { "value": ["inbox"], "locked": true }
+  }
+}
+```
+
+- Agents get the same server. Its `enabled` field decides only whether agent sessions use it; pages show either way.
+- `mcpAppPages.hidden` lists app ids, the part of a tool name before the first `.`. A hidden app's pages cannot be opened, and its tools cannot be called from a page. Users hide apps themselves with **Manage apps** in the sidebar; lock the path to decide for them.
+- Leave `mcpAppPages.server` empty to turn app pages off.
 
 ## Limits
 

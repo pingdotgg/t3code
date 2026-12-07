@@ -647,8 +647,6 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Slugs of workspace MCP apps the Plana sidebar leaves out. */
-  planaHiddenApps: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -1445,12 +1443,6 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
-/** The workspace MCP server whose SEP-1865 apps Plana lists. An empty `url` turns the apps off. */
-export const WorkspaceMcpSettings = Schema.Struct({
-  url: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  token: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-});
-
 /**
  * Which `mcpServers` entry feeds app pages, and which of its apps are hidden. Lock
  * `mcpAppPages.hidden` to enforce a hide by policy.
@@ -1731,9 +1723,6 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  workspaceMcp: WorkspaceMcpSettings.pipe(
-    Schema.withDecodingDefault(Effect.succeed({ url: "", token: "" })),
-  ),
   mcpAppPages: McpAppPagesSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({ server: "" as const, hidden: [] })),
   ),
@@ -2561,6 +2550,5 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
-  planaHiddenApps: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;
