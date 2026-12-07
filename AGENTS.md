@@ -88,7 +88,8 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
-- Before handing back a published change branch, open a draft PR if the branch has no PR. Follow explicit requests for review-only, local-only, or no-PR work.
+- Before handing back a published change branch, open a PR if the branch has no PR. Default to draft and follow the feature delivery rule below for feature implementation requests. Honor explicit requests for draft, ready-for-review, review-only, local-only, or no-PR work.
+- For every feature implementation request, verify the requested behavior through its normal entry points before handing back. Attach screenshots of the changes in the current chat. For a feature without a UI, attach screenshots of the verification output. Once the feature is verified and the screenshots are attached, open the PR ready for review or mark the existing draft ready. If verification or screenshot capture is blocked, report the blocker and keep any PR in draft.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
