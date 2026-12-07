@@ -155,6 +155,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -732,6 +733,22 @@ export function runOrchestratorV2Scenario(
             break;
           case "respond_to_next_runtime_request": {
             const request = yield* waitForPendingRuntimeRequest(step.threadId);
+            // Fixture inputs are shared across providers, so they carry every provider's question ids.
+            const questionIds = new Set(
+              (yield* orchestrator.getThreadProjection(step.threadId)).turnItems.flatMap((item) =>
+                item.type === "user_input_request" && item.requestId === request.id
+                  ? item.questions.map((question) => question.id)
+                  : [],
+              ),
+            );
+            const answers =
+              step.answers === undefined || questionIds.size === 0
+                ? step.answers
+                : Object.fromEntries(
+                    Object.entries(step.answers).filter(([questionId]) =>
+                      questionIds.has(questionId),
+                    ),
+                  );
             if (step.shellSnapshotKeyWhilePending !== undefined) {
               capturedShellSnapshots.set(
                 step.shellSnapshotKeyWhilePending,
@@ -744,7 +761,7 @@ export function runOrchestratorV2Scenario(
               threadId: step.threadId,
               requestId: request.id,
               ...(step.decision === undefined ? {} : { decision: step.decision }),
-              ...(step.answers === undefined ? {} : { answers: step.answers }),
+              ...(answers === undefined ? {} : { answers }),
             });
             storedEventGroups.push(result.storedEvents);
             break;

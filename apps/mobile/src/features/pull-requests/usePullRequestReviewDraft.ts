@@ -12,7 +12,7 @@ import {
   ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
-} from "./pullRequestReviewDrafts";
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import { m } from "../../i18n/messages";
 
@@ -53,9 +53,10 @@ function load() {
 async function persist() {
   if (timer) clearTimeout(timer);
   timer = null;
-  await queue.run(async () => {
+  return queue.run(async () => {
     const current = appAtomRegistry.get(state);
-    if (!current.ready || current.drafts === savedDrafts) return;
+    if (!current.ready) return false;
+    if (current.drafts === savedDrafts) return true;
     try {
       const drafts = Object.fromEntries(
         Object.entries(current.drafts).filter(
@@ -66,11 +67,13 @@ async function persist() {
       savedDrafts = current.drafts;
       if (appAtomRegistry.get(state).error)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
+      return true;
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),
         error: m(msg("Drafts are kept in this session, but could not be saved on this device.")),
       });
+      return false;
     }
   });
 }

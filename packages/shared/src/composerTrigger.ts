@@ -1,4 +1,5 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -15,10 +16,11 @@ function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Emphasis markers too: `__init__.py` would otherwise render as bold "init.py",
-// which no longer matches the path, so the label shows beside the chip.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; inline formatting, HTML and autolink starts stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_&]/g, "\\$&");
+  return label.replace(/[\\[\]*_~&`<]/g, (char) =>
+    char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
+  );
 }
 
 function encodeMarkdownLinkDestination(path: string): string {
@@ -94,7 +96,7 @@ export function isCurrencyAmountQuery(query: string): boolean {
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
+  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -179,6 +181,6 @@ export function isClearComposerCommand(text: string): boolean {
 
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
