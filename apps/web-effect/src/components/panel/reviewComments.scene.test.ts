@@ -15,7 +15,11 @@ import {
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
-import { reviewCommentContextLabel, type ReviewCommentContext } from "./reviewCommentContext.ts";
+import {
+  buildFileReviewComment,
+  reviewCommentContextLabel,
+  type ReviewCommentContext,
+} from "./reviewCommentContext.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -152,4 +156,16 @@ it("labels a comment on unchanged diff lines with L line numbers, as apps/web", 
   assert.strictEqual(label("3"), "app.ts L3");
   assert.strictEqual(label("3 to 4"), "app.ts L3 to L4");
   assert.strictEqual(label("+2"), "app.ts L2");
+});
+
+it("quotes the right lines of a file with lone CR line endings, as apps/web (#50381)", () => {
+  const comment = buildFileReviewComment({
+    id: "comment-cr",
+    filePath: "src/old.txt",
+    startLine: 2,
+    endLine: 3,
+    text: "Check this.",
+    contents: "one\rtwo\rthree\rfour",
+  });
+  assert.strictEqual(comment.diff, "two\nthree");
 });
