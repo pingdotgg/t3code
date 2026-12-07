@@ -49,13 +49,14 @@ function unifiedWeeklyWindow(
   }
   const startMs = Date.parse(status.currentPeriodStart ?? "");
   const resetMs = Date.parse(status.nextResetTimestampUtc ?? "");
+  const reset = DateTime.make(resetMs);
   const duration = Math.round((resetMs - startMs) / 60_000);
   return {
     id: CURSOR_WEEKLY_INCLUDED_WINDOW.id,
     label: CURSOR_WEEKLY_INCLUDED_WINDOW.label,
     kind: "weekly",
     usedPercent: clampPercent(usedPercent),
-    ...(Number.isFinite(resetMs) ? { resetsAt: new Date(resetMs).toISOString() } : {}),
+    ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
     ...(duration > 0 ? { windowDurationMins: duration } : {}),
   };
 }
