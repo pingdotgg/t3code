@@ -2193,6 +2193,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    boardLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:board:live",
+      tag: WS_METHODS.boardSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2568,6 +2572,54 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardUpsertColumn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:upsert-column",
+      tag: WS_METHODS.boardUpsertColumn,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardDeleteColumn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:delete-column",
+      tag: WS_METHODS.boardDeleteColumn,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardReorderColumns: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:reorder-columns",
+      tag: WS_METHODS.boardReorderColumns,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardAddCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:add-card",
+      tag: WS_METHODS.boardAddCard,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardRemoveCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:remove-card",
+      tag: WS_METHODS.boardRemoveCard,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardMoveCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:move-card",
+      tag: WS_METHODS.boardMoveCard,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardUndoMove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:undo-move",
+      tag: WS_METHODS.boardUndoMove,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    boardRetryCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board:retry-card",
+      tag: WS_METHODS.boardRetryCard,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
