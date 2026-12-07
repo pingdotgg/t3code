@@ -7,6 +7,7 @@ export const FORK_MOBILE = {
   appName: "T3 Code (Fork)",
   scheme: "t3code-fork",
   bundleIdentifier: "com.mimen.t3code",
+  appleTeamId: "458KZD965T",
   expoOwner: "mimen1994",
   expoSlug: "t3code-fork",
   expoProjectId: "91658657-4d6c-4460-829b-200cb16bce89",
