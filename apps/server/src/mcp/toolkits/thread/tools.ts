@@ -150,19 +150,31 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
+  pendingModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+});
+const threadConfigureWriteResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  status: Schema.Literals(["applied", "pending"]),
+  modelSelection: ModelSelection,
+  pendingModelSelection: Schema.NullOr(ModelSelection),
+  message: Schema.String,
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, pending selection, and modes, or set its `modelSelection`. Omit `threadId` for this thread. If busy, the change stays pending until free before the next turn. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(ModelSelection),
   }),
-  success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  success: Schema.Union([
+    threadConfiguration,
+    threadConfigureWriteResult,
+    OrchestrationV2DispatchCommandResult,
+  ]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 

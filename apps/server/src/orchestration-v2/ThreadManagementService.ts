@@ -791,7 +791,9 @@ const make = Effect.gen(function* () {
                 assertProviderInstanceEnabled({
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
-                  instanceId: projection.thread.modelSelection.instanceId,
+                  instanceId: (
+                    projection.thread.pendingModelSelection ?? projection.thread.modelSelection
+                  ).instanceId,
                 }),
               ),
             );
@@ -801,7 +803,11 @@ const make = Effect.gen(function* () {
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (
+                command.modelSelection ??
+                projection.thread.pendingModelSelection ??
+                projection.thread.modelSelection
+              ).instanceId,
             }),
           ),
         );

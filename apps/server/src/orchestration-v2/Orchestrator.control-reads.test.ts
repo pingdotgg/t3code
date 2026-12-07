@@ -44,6 +44,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -226,23 +227,27 @@ it.effect.each(
       .pipe(Effect.result);
     const after = yield* projections.getThreadProjection(threadId);
     if (active && selectionChange !== "next-turn") {
+      assert.ok(Result.isSuccess(outcome));
       assert.deepEqual(
-        after,
-        before,
-        "a refused switch must preserve the turn, session and selection",
+        after.thread.modelSelection,
+        before.thread.modelSelection,
+        "a deferred switch must keep the active selection until the turn ends",
       );
+      assert.equal(after.thread.providerInstanceId, before.thread.providerInstanceId);
+      assert.deepEqual(after.thread.pendingModelSelection, target);
+      assert.deepEqual(after.runs, before.runs);
+      assert.deepEqual(after.providerTurns, before.providerTurns);
       assert.deepEqual(
         yield* outbox.listByCommandId(commandId),
         [],
-        "a refused switch must not release the provider session",
+        "a deferred switch must not release the provider session while active",
       );
-      assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
-      assert.ok(Result.isFailure(outcome));
-      assert.instanceOf(outcome.failure, Orchestrator.OrchestratorProviderSelectionBusyError);
+      assert.isAbove(yield* orchestrator.getThreadEventSequence(threadId), sequence);
     } else {
       assert.ok(Result.isSuccess(outcome));
       assert.deepEqual(after.thread.modelSelection, target);
       assert.equal(after.thread.providerInstanceId, target.instanceId);
+      assert.isUndefined(after.thread.pendingModelSelection);
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
     }
@@ -2955,3 +2960,491 @@ it.effect("queues a send behind a run whose instance was removed", () =>
     assert.equal(sent?.modelSelection.instanceId, instanceId);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "pending model selection replaces, clears, applies after active turn, and yields to explicit message picks",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const claudeInstance = ProviderInstanceId.make("claudeAgent");
+      const grokInstance = ProviderInstanceId.make("grok");
+      const claudeSelection = { instanceId: claudeInstance, model: "claude-opus-5-5" };
+      const grokSelection = { instanceId: grokInstance, model: "grok-4.7" };
+
+      const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
+        Effect.gen(function* () {
+          const sessionId = ProviderSessionId.make(`session:${threadId}`);
+          const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+          const nodeId = NodeId.make(`node:${threadId}`);
+          const attemptId = RunAttemptId.make(`attempt:${threadId}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId: ProjectId.make("project:pending-selection"),
+            title: "Pending selection",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:session`),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: sessionId,
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: "/repo",
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          });
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:provider-thread`),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerSessionId: sessionId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: adapter.driver,
+                nativeId: `native:${threadId}`,
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          const run: OrchestrationV2Run = {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: MessageId.make(`message:${threadId}:1`),
+            rootNodeId: nodeId,
+            activeAttemptId: attemptId,
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          yield* projections.apply({
+            id: EventId.make(`${threadId}:run`),
+            type: "run.created",
+            threadId,
+            occurredAt: now,
+            payload: run,
+          });
+          return { run, sessionId, providerThreadId };
+        });
+
+      // 1) Busy switch queues pending, second switch replaces it, queued message without model
+      //    starts on the new model when the active run completes.
+      const t1 = ThreadId.make("thread:pending-apply");
+      const r1 = RunId.make("run:pending-apply:1");
+      const seeded1 = yield* seedActiveThread(t1, r1);
+
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("pending-1"),
+        threadId: t1,
+        modelSelection: claudeSelection,
+      });
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(t1)).thread.pendingModelSelection,
+        claudeSelection,
+      );
+
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("pending-2"),
+        threadId: t1,
+        modelSelection: grokSelection,
+      });
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(t1)).thread.pendingModelSelection,
+        grokSelection,
+      );
+
+      // A queued message without modelSelection picks up the pending selection as queue tail.
+      const queuedMessageId = MessageId.make("message:pending-apply:queued");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("pending-queued-send"),
+        threadId: t1,
+        messageId: queuedMessageId,
+        text: "Next turn",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        explicitQueue: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedBeforeEnd = (yield* projections.getThreadProjection(t1)).runs.find(
+        (candidate) => candidate.userMessageId === queuedMessageId,
+      );
+      assert.equal(queuedBeforeEnd?.status, "queued");
+      assert.deepEqual(queuedBeforeEnd?.modelSelection, grokSelection);
+
+      // Complete run 1 through EventSink so handleRunUpdate applies pendingModelSelection
+      // and starts the queued run on grokSelection.
+      const beforeEnd1 = yield* eventSink.latestSequence({ threadId: t1 });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("pending-apply:run1-complete"),
+            type: "run.updated",
+            threadId: t1,
+            runId: r1,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: { ...seeded1.run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({ threadId: t1, afterSequence: beforeEnd1, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === queuedMessageId &&
+              event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const after1 = yield* projections.getThreadProjection(t1);
+      assert.deepEqual(after1.thread.modelSelection, grokSelection);
+      assert.equal(after1.thread.providerInstanceId, grokInstance);
+      assert.isUndefined(after1.thread.pendingModelSelection);
+      const startedRun = after1.runs.find(
+        (candidate) => candidate.userMessageId === queuedMessageId,
+      );
+      assert.equal(startedRun?.status, "starting");
+      assert.deepEqual(startedRun?.modelSelection, grokSelection);
+
+      // 2) Request equal to current selection clears pendingModelSelection.
+      const t2 = ThreadId.make("thread:pending-clear");
+      const r2 = RunId.make("run:pending-clear:1");
+      yield* seedActiveThread(t2, r2);
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("pending-clear:set"),
+        threadId: t2,
+        modelSelection: claudeSelection,
+      });
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(t2)).thread.pendingModelSelection,
+        claudeSelection,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("pending-clear:reset"),
+        threadId: t2,
+        modelSelection,
+      });
+      const after2 = yield* projections.getThreadProjection(t2);
+      assert.deepEqual(after2.thread.modelSelection, modelSelection);
+      assert.isUndefined(after2.thread.pendingModelSelection);
+
+      // 3) A message dispatched with its own modelSelection wins and clears pendingModelSelection.
+      const t3 = ThreadId.make("thread:pending-message-wins");
+      const r3 = RunId.make("run:pending-message-wins:1");
+      const seeded3 = yield* seedActiveThread(t3, r3);
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("pending-msg-wins:set"),
+        threadId: t3,
+        modelSelection: claudeSelection,
+      });
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(t3)).thread.pendingModelSelection,
+        claudeSelection,
+      );
+      const explicitMessageId = MessageId.make("message:pending-msg-wins:2");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("pending-msg-wins:send"),
+        threadId: t3,
+        messageId: explicitMessageId,
+        text: "Use Grok instead",
+        attachments: [],
+        modelSelection: grokSelection,
+        dispatchMode: { type: "queue_after_active" },
+        explicitQueue: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const afterExplicitQueue = yield* projections.getThreadProjection(t3);
+      assert.isUndefined(afterExplicitQueue.thread.pendingModelSelection);
+      const beforeEnd3 = yield* eventSink.latestSequence({ threadId: t3 });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("pending-msg-wins:run1-complete"),
+            type: "run.updated",
+            threadId: t3,
+            runId: r3,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: { ...seeded3.run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({ threadId: t3, afterSequence: beforeEnd3, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === explicitMessageId &&
+              event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const after3 = yield* projections.getThreadProjection(t3);
+      assert.deepEqual(after3.thread.modelSelection, grokSelection);
+      assert.isUndefined(after3.thread.pendingModelSelection);
+      const started3 = after3.runs.find(
+        (candidate) => candidate.userMessageId === explicitMessageId,
+      );
+      assert.deepEqual(started3?.modelSelection, grokSelection);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "pending-selection" },
+            ProviderAdapterRegistry.layerFromAdapters([
+              adapter,
+              {
+                ...adapter,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                driver: ProviderDriverKind.make("claudeAgent"),
+              },
+              {
+                ...adapter,
+                instanceId: ProviderInstanceId.make("grok"),
+                driver: ProviderDriverKind.make("grok"),
+              },
+            ]),
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect("pending model selection deferred for background work applies once work settles", () => {
+  let backgroundBusy = true;
+  const bgAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    ...adapter,
+    openSession: (input) =>
+      Effect.gen(function* () {
+        const openedAt = yield* DateTime.now;
+        return {
+          instanceId,
+          driver: adapter.driver,
+          providerSessionId: input.providerSessionId,
+          providerSession: {
+            id: input.providerSessionId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            status: "ready" as const,
+            cwd: process.cwd(),
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: openedAt,
+            updatedAt: openedAt,
+            lastError: null,
+          },
+          events: Stream.never,
+          hasPendingBackgroundWorkForThread: () => Effect.sync(() => backgroundBusy),
+          ensureThread: () => Effect.die("unused"),
+          resumeThread: () => Effect.die("unused"),
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: () => Effect.die("unused"),
+          forkThread: () => Effect.die("unused"),
+          startTurn: () => Effect.die("unused"),
+          steerTurn: () => Effect.die("unused"),
+          interruptTurn: () => Effect.die("unused"),
+          respondToRuntimeRequest: () => Effect.die("unused"),
+          close: () => Effect.void,
+        };
+      }),
+  };
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:pending-bg-work");
+    const sessionId = ProviderSessionId.make("session:pending-bg-work");
+    const providerThreadId = ProviderThreadId.make("provider-thread:pending-bg-work");
+    const claudeInstance = ProviderInstanceId.make("claudeAgent");
+    const claudeSelection = { instanceId: claudeInstance, model: "claude-opus-5-5" };
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:pending-bg-work"),
+      threadId,
+      projectId: ProjectId.make("project:pending-bg-work"),
+      title: "Background work pending switch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const opened = yield* sessionManager.open({
+      threadId,
+      providerSessionId: sessionId,
+      modelSelection,
+      runtimePolicy: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("pending-bg-work:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: opened.providerSession,
+    });
+    const providerThread = {
+      id: providerThreadId,
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      providerSessionId: sessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: {
+        driver: adapter.driver,
+        nativeId: "native:pending-bg-work",
+        strength: "strong" as const,
+      },
+      nativeConversationHeadRef: null,
+      status: "idle" as const,
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      pendingBackgroundTasks: [{ taskId: "bg-cmd-1", kind: "command" as const }],
+      createdAt: now,
+      updatedAt: now,
+    };
+    yield* projections.apply({
+      id: EventId.make("pending-bg-work:provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: providerThread,
+    });
+
+    // Request provider switch while background work is still running: accepted as pending.
+    yield* orchestrator.dispatch({
+      type: "provider.switch",
+      commandId: CommandId.make("pending-bg-work:switch"),
+      threadId,
+      modelSelection: claudeSelection,
+    });
+    const whileBusy = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(whileBusy.thread.modelSelection, modelSelection);
+    assert.deepEqual(whileBusy.thread.pendingModelSelection, claudeSelection);
+
+    // Once background work finishes and provider-thread clears its roster, pending applies.
+    const beforeSettle = yield* eventSink.latestSequence({ threadId });
+    backgroundBusy = false;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("pending-bg-work:settled"),
+          type: "provider-thread.updated",
+          threadId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: { ...providerThread, pendingBackgroundTasks: [] },
+        },
+      ],
+    });
+    yield* eventSink
+      .stream({ threadId, afterSequence: beforeSettle, eventType: "thread.provider-switched" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "thread.provider-switched" &&
+            event.payload.providerInstanceId === claudeInstance,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+    const afterSettled = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(afterSettled.thread.modelSelection, claudeSelection);
+    assert.equal(afterSettled.thread.providerInstanceId, claudeInstance);
+    assert.isUndefined(afterSettled.thread.pendingModelSelection);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerDatabase,
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "pending-bg-work" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            bgAdapter,
+            {
+              ...adapter,
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+            },
+          ]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+      ),
+    ),
+  );
+});

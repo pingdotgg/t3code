@@ -91,7 +91,7 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -1161,13 +1161,25 @@ function followsCurrentConversation(
   );
 }
 
+function withoutPendingModelSelection(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  if (thread.pendingModelSelection === undefined) return thread;
+  const { pendingModelSelection: _cleared, ...rest } = thread;
+  return rest;
+}
+
+function effectiveThreadModelSelection(
+  thread: Pick<OrchestrationV2AppThread, "modelSelection" | "pendingModelSelection">,
+): ModelSelection {
+  return thread.pendingModelSelection ?? thread.modelSelection;
+}
+
 function queuedRunModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   return followsCurrentConversation(message)
-    ? projection.thread.modelSelection
+    ? effectiveThreadModelSelection(projection.thread)
     : run.modelSelection;
 }
 
@@ -1181,7 +1193,7 @@ function queueTailModelSelection(
         !followsCurrentConversation(
           projection.messages.find((message) => message.id === run.userMessageId),
         ),
-    )?.modelSelection ?? projection.thread.modelSelection
+    )?.modelSelection ?? effectiveThreadModelSelection(projection.thread)
   );
 }
 
@@ -3454,7 +3466,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : "Provider or model selection changed.";
       yield* writeSystemEvents(
         [
-          ...(selectionChanged
+          ...(selectionChanged || projection.thread.pendingModelSelection != null
             ? [
                 {
                   type:
@@ -3465,7 +3477,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...projection.thread,
+                    ...withoutPendingModelSelection(projection.thread),
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -5141,39 +5153,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
           .pipe(mapDispatchError(command))
       : null;
-    const providerSwitchPlan =
-      command.type === "thread.model-selection.set" || command.type === "provider.switch"
-        ? yield* Effect.gen(function* () {
-            yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorProviderAdapterError({
-                    commandId: command.commandId,
-                    providerInstanceId: command.modelSelection.instanceId,
-                    cause,
-                  }),
-              ),
-            );
-            const plan = yield* providerSwitchService
-              .plan({
-                projection: providerContext!,
-                targetModelSelection: command.modelSelection,
-              })
-              .pipe(mapDispatchError(command));
-            if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
-              const projection = yield* loadProjectionForCommand(command, ["runs"], {
-                turnItemTypes: [],
-              });
-              if (projection.runs.some(isActiveRun)) {
-                return yield* new OrchestratorProviderSelectionBusyError({
+    const isModelSelectionCommand =
+      command.type === "thread.model-selection.set" || command.type === "provider.switch";
+    let deferModelSelection = false;
+    const providerSwitchPlan = isModelSelectionCommand
+      ? yield* Effect.gen(function* () {
+          yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProviderAdapterError({
                   commandId: command.commandId,
-                  threadId: command.threadId,
-                });
-              }
+                  providerInstanceId: command.modelSelection.instanceId,
+                  cause,
+                }),
+            ),
+          );
+          const plan = yield* providerSwitchService
+            .plan({
+              projection: providerContext!,
+              targetModelSelection: command.modelSelection,
+            })
+            .pipe(mapDispatchError(command));
+          if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
+            const projection = yield* loadProjectionForCommand(command, ["runs"], {
+              turnItemTypes: [],
+            });
+            const latest = latestStartedRun(projection.runs);
+            if (
+              projection.runs.some(isActiveRun) ||
+              (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+            ) {
+              deferModelSelection = true;
             }
-            return plan;
-          })
-        : null;
+          }
+          return plan;
+        })
+      : null;
 
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
     // Settlement rejects active or blocked runs.
@@ -5201,6 +5216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type !== "thread.archive" &&
       command.type !== "thread.settle" &&
+      !deferModelSelection &&
       liveSessions.length > 0
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
@@ -5228,6 +5244,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
         if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+          if (isModelSelectionCommand) {
+            deferModelSelection = true;
+            break;
+          }
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -5983,8 +6003,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
         case "provider.switch":
+          if (deferModelSelection) {
+            return {
+              ...thread,
+              pendingModelSelection: command.modelSelection,
+              updatedAt: now,
+            };
+          }
           return {
-            ...thread,
+            ...withoutPendingModelSelection(thread),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -6077,11 +6104,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.interaction-mode.set":
           return "thread.interaction-mode-updated" as const;
         case "thread.model-selection.set":
-          return thread.providerInstanceId === command.modelSelection.instanceId
+          return deferModelSelection ||
+            thread.providerInstanceId === command.modelSelection.instanceId
             ? ("thread.model-selection-updated" as const)
             : ("thread.provider-switched" as const);
         case "provider.switch":
-          return "thread.provider-switched" as const;
+          return deferModelSelection ||
+            thread.providerInstanceId === command.modelSelection.instanceId
+            ? ("thread.model-selection-updated" as const)
+            : ("thread.provider-switched" as const);
       }
     })();
     yield* emit(
@@ -6099,9 +6130,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (
       command.type === "thread.model-selection.set" &&
+      !deferModelSelection &&
       providerSwitchPlan !== null &&
       !providerSwitchPlan.instanceChanged &&
-      providerSwitchPlan.releaseProviderSessionIds.length === 0
+      providerSwitchPlan.releaseProviderSessionIds.length === 0 &&
+      !modelSelectionsEqual(thread.modelSelection, command.modelSelection)
     ) {
       const { providerThread, providerTurn } = yield* projectionStore
         .getRunningTurnContext(command.threadId)
@@ -6263,7 +6296,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
-    if (liveSessions.length > 0) {
+    if (liveSessions.length > 0 && !deferModelSelection) {
       yield* Effect.forEach(
         liveSessions,
         (session) =>
@@ -7206,10 +7239,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
         input.delegatedCompletion === undefined && input.notification === undefined;
+      const clearsPendingSelection =
+        input.command.type === "message.dispatch" &&
+        input.command.modelSelection !== undefined &&
+        input.projection.thread.pendingModelSelection != null;
       if (
         steerCarriesSelection &&
         (instanceChanged ||
-          !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection))
+          !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection) ||
+          clearsPendingSelection)
       ) {
         yield* emitEvent({
           type: instanceChanged ? "thread.provider-switched" : "thread.model-selection-updated",
@@ -7217,7 +7255,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...input.projection.thread,
+            ...(clearsPendingSelection ||
+            instanceChanged ||
+            !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection)
+              ? withoutPendingModelSelection(input.projection.thread)
+              : input.projection.thread),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             updatedAt: now,
@@ -7559,7 +7601,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...currentRootNode, status: "interrupted", completedAt: now },
       });
     }
-    if (selectionChanged) {
+    if (
+      selectionChanged ||
+      (input.command.type === "message.dispatch" &&
+        input.command.modelSelection !== undefined &&
+        input.projection.thread.pendingModelSelection != null)
+    ) {
       yield* emitEvent({
         type: providerInstanceChanged
           ? "thread.provider-switched"
@@ -7568,7 +7615,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...input.projection.thread,
+          ...withoutPendingModelSelection(input.projection.thread),
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
           updatedAt: now,
@@ -8638,6 +8685,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? tail
         : projection.thread.modelSelection;
     }
+    if (
+      !shouldQueue &&
+      command.modelSelection === undefined &&
+      projection.thread.pendingModelSelection != null &&
+      !isBufferedProviderNotification(incomingMessage)
+    ) {
+      const pending = projection.thread.pendingModelSelection;
+      if ((yield* providerAdapters.list()).includes(pending.instanceId)) {
+        modelSelection = pending;
+      }
+    }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
     // Provider failure or usage limits re-hold the queue.
@@ -8947,6 +9005,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       yield* completeSourcePlan(now);
+      if (command.modelSelection !== undefined && projection.thread.pendingModelSelection != null) {
+        yield* emitEvent({
+          type: "thread.model-selection-updated",
+          threadId: command.threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...withoutPendingModelSelection(projection.thread),
+            updatedAt: now,
+          },
+        });
+      }
       yield* emitEvent({
         type: "run-attempt.created",
         threadId: command.threadId,
@@ -9046,7 +9116,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      projection.thread.providerInstanceId !== modelSelection.instanceId ||
+      projection.thread.pendingModelSelection != null
     ) {
       yield* emit(
         events,
@@ -9060,7 +9131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...projection.thread,
+          ...withoutPendingModelSelection(projection.thread),
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
@@ -17729,6 +17800,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
+      yield* applyPendingModelSelection(command.threadId);
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
           userStarted: true,
@@ -17799,6 +17871,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              // Apply a pending selection before starting queued runs or a message without its own pick.
+              if (
+                command.modelSelection === undefined ||
+                (yield* projectionStore.canStartQueuedRun(command.threadId))
+              ) {
+                yield* applyPendingModelSelection(command.threadId);
+              }
+            }),
+          ),
           Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
         ),
       );
@@ -17928,6 +18011,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return yield* replayCommandReceipt(command, receipt.value);
       }
+      if (command.type === "thread.background-work.settle" || command.type === "thread.stop") {
+        yield* applyPendingModelSelection(command.threadId);
+      }
       return {
         sequence: resultSequence,
         storedEvents: [],
@@ -17989,11 +18075,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
+    if (command.type === "thread.background-work.settle" || command.type === "thread.stop") {
+      yield* applyPendingModelSelection(command.threadId);
+    }
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
+      yield* applyPendingModelSelection(command.threadId);
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
           userStarted: command.type !== "thread.runtime-mode.set",
@@ -18028,6 +18118,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
+      yield* applyPendingModelSelection(command.threadId);
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
@@ -18039,6 +18130,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(committed.committed ? {} : { replayed: true as const }),
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);
+
+  const applyPendingModelSelection: (threadId: ThreadId) => Effect.Effect<void> = Effect.fn(
+    "Orchestrator.applyPendingModelSelection",
+  )(
+    function* (threadId: ThreadId) {
+      const thread = yield* findThread(threadId);
+      const pending = thread?.pendingModelSelection;
+      if (
+        thread === null ||
+        pending == null ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null
+      ) {
+        return;
+      }
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      const latest = latestStartedRun(runs);
+      if (
+        runs.some(isActiveRun) ||
+        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+      ) {
+        return;
+      }
+      const providerContext = yield* projectionStore.getThreadProviderContext(
+        threadId,
+        pending.instanceId,
+      );
+      const plan = yield* providerSwitchService.plan({
+        projection: providerContext,
+        targetModelSelection: pending,
+      });
+      const releaseSessionIds = new Set(plan.releaseProviderSessionIds);
+      const liveSessions = providerContext.providerSessions.filter(
+        (session) =>
+          releaseSessionIds.has(session.id) &&
+          session.status !== "stopped" &&
+          session.status !== "error",
+      );
+      if (liveSessions.length > 0) {
+        const { providerThreads } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerThreads"],
+          { omitSettledSubagentRecords: true },
+        );
+        for (const session of liveSessions) {
+          if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+            return;
+          }
+        }
+      }
+      const sequence = yield* eventSink.latestSequence({ threadId });
+      yield* dispatchCommandWithReceipt({
+        type: modelSelectionCommandType(thread.providerInstanceId, pending),
+        commandId: CommandId.make(`command:apply-pending-model-selection:${threadId}:${sequence}`),
+        threadId,
+        modelSelection: pending,
+      });
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to apply pending model selection", { threadId, cause }),
+        ),
+      ),
+  );
 
   // An accepted Stop must invalidate waiting retries before releasing the thread lock.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
@@ -18308,6 +18464,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ),
                 ),
               ),
+              Effect.andThen(applyPendingModelSelection(threadId)),
               Effect.andThen(
                 Effect.gen(function* () {
                   // A newer run that ended since has its own reaction decide on the queue.
@@ -18493,6 +18650,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Stream.filter(settlesChildWork),
     Stream.runForEach((stored) =>
       threadReactions.run(stored.event.threadId, updateDelegatedParentTask(stored.event.threadId)),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
+
+  // A pending selection deferred for background work applies once that work or its session ends.
+  yield* Stream.merge(
+    Stream.merge(
+      eventSink.stream({
+        afterSequence: terminalEventsAfterSequence,
+        eventType: "provider-thread.updated",
+      }),
+      eventSink.stream({
+        afterSequence: terminalEventsAfterSequence,
+        eventType: "provider-session.updated",
+      }),
+    ),
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "provider-session.detached",
+    }),
+  ).pipe(
+    Stream.filter(({ event }) => {
+      if (event.type === "provider-thread.updated") {
+        return (
+          event.payload.status !== "active" &&
+          (event.payload.pendingBackgroundTasks ?? []).length === 0
+        );
+      }
+      if (event.type === "provider-session.updated") {
+        return event.payload.status === "stopped" || event.payload.status === "error";
+      }
+      return event.type === "provider-session.detached";
+    }),
+    Stream.runForEach((stored) =>
+      threadReactions.run(
+        stored.event.threadId,
+        threadDispatch.withLock(
+          stored.event.threadId,
+          applyPendingModelSelection(stored.event.threadId),
+        ),
+      ),
     ),
     withoutParentSpan,
     Effect.forkScoped,

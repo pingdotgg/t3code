@@ -359,12 +359,22 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
+  const pendingHandoffSelection =
+    selectedDraft.modelSelection ??
+    selectedThreadProjection?.projection.thread.pendingModelSelection ??
+    selectedThread?.pendingModelSelection ??
+    selectedThread?.modelSelection ??
+    null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
-    isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
+    isModelSelectionUnavailable(
+      serverConfig,
+      pendingHandoffSelection,
+      selectedThread?.projectId ?? null,
+    )
       ? null
-      : modelSelection,
+      : pendingHandoffSelection,
     serverConfig?.providers ?? [],
   );
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;

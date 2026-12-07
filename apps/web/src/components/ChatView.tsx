@@ -2810,6 +2810,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const pendingHandoffSelection =
     (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+    serverProjection?.thread.pendingModelSelection ??
+    activeThread?.pendingModelSelection ??
     activeThread?.modelSelection;
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>

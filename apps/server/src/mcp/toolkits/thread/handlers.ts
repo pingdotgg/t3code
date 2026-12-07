@@ -8,7 +8,7 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
+import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -230,6 +230,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
+          pendingModelSelection: thread.pendingModelSelection ?? null,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
         };
@@ -258,7 +259,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
           .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        const updatedEvent = (result.storedEvents ?? []).findLast(
+          (stored) =>
+            stored.event.type === "thread.model-selection-updated" ||
+            stored.event.type === "thread.provider-switched",
+        )?.event;
+        const updatedThread =
+          updatedEvent?.type === "thread.model-selection-updated" ||
+          updatedEvent?.type === "thread.provider-switched"
+            ? updatedEvent.payload
+            : undefined;
+        const pendingModelSelection = updatedThread?.pendingModelSelection ?? null;
+        const activeModelSelection = updatedThread?.modelSelection ?? modelSelection;
+        const pending = pendingModelSelection !== null;
+        const clearedPending =
+          !pending &&
+          thread.pendingModelSelection != null &&
+          modelSelectionsEqual(thread.modelSelection, activeModelSelection);
+        return {
+          sequence: result.sequence,
+          status: pending ? ("pending" as const) : ("applied" as const),
+          modelSelection: activeModelSelection,
+          pendingModelSelection,
+          message: pending
+            ? "Model selection is pending while the thread is busy and will apply before the next turn."
+            : clearedPending
+              ? "Pending model selection cleared; keeping current selection."
+              : "Model selection applied.",
+        };
       }),
     ),
   ),

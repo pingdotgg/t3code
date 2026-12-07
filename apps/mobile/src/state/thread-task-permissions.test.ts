@@ -838,6 +838,23 @@ describe("mobile handoff preview and submission", () => {
     provider.availability = "available";
     const available = useThreadComposerState(NO_SIDE_CHATS);
     expect(available.pendingHandoff).toEqual({ from: [source], to: selection });
+
+    // A server-stored pending selection (e.g. from MCP t3_thread_configure while busy)
+    // shows the same pending handoff when the composer has no draft pick of its own.
+    state.draft.modelSelection = undefined;
+    state.projection = {
+      ...state.projection!,
+      thread: {
+        ...state.projection!.thread,
+        pendingModelSelection: selection,
+      },
+    };
+    expect(useThreadComposerState(NO_SIDE_CHATS).pendingHandoff).toEqual({
+      from: [source],
+      to: selection,
+    });
+    state.draft.modelSelection = selection;
+
     expect(await available.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

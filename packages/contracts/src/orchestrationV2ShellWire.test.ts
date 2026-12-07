@@ -75,6 +75,7 @@ function makeFullThreadShell(
     title: `Thread ${id}`,
     providerInstanceId: codexInstance,
     modelSelection: { instanceId: codexInstance, model: "gpt-5.4-codex" },
+    pendingModelSelection: null,
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
