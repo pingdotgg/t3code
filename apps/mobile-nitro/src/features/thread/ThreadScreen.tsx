@@ -363,7 +363,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       onStateChange: setFoldExpansionState,
     }),
   );
-  useEffect(() => () => foldExpansion.dispose(), [foldExpansion]);
+  useEffect(() => {
+    foldExpansion.activate();
+    return () => foldExpansion.dispose();
+  }, [foldExpansion]);
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
@@ -569,7 +572,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
-  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
+    gitMenu.linkedPullRequests;
   const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -626,7 +630,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(linkedPullRequests > 0
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
             id: "thread-pull-requests",
