@@ -28,6 +28,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { AppRoute } from "../../routes.ts";
+import { forgetThreadDetailsExpanded } from "../thread/threadDetailsExpanded.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
 
@@ -266,6 +267,13 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
               AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+        if (failure === null) {
+          yield* Effect.forEach(
+            [threadId, ...(worktree?.removedThreadIds ?? [])],
+            (id) => forgetThreadDetailsExpanded({ environmentId, threadId: id }),
+            { discard: true },
+          );
+        }
         if (failure !== null || !removeWorktree || worktree === null) return failure;
         // Another thread may have joined the worktree while the confirmation was open.
         const stillOrphaned = yield* withSidebar(environmentId, (api) =>

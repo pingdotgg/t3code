@@ -13,6 +13,7 @@ import {
   ProjectScript,
   ResolvedKeybindingsConfig,
   RunId,
+  type ScopedThreadRef,
   ThreadIssueLink,
   VcsRef,
   VcsStatusResult,
@@ -74,6 +75,7 @@ import {
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
+import { ThreadDetailsExpanded, threadDetailsExpandedKey } from "./threadDetailsExpanded.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -631,7 +633,6 @@ const ThreadDetailsCardModel = Schema.Struct({
   editor: Schema.NullOr(EditorId),
   /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
   remoteHintSeen: Schema.Boolean,
-  pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
   lineageShown: Schema.Record(Schema.String, Schema.Number),
@@ -646,7 +647,6 @@ const ThreadDetailsCardModel = Schema.Struct({
   ...gitControlFields,
   /** apps/web's card density: what fits above a floating preview or in a short window. */
   density: ThreadDetailsDensity,
-  issuesExpanded: Schema.Boolean,
   /** The block being dragged by its grip, and the block it is over, for the drop line. */
   draggedBlock: Schema.NullOr(Schema.String),
   dropOver: Schema.NullOr(Schema.String),
@@ -674,6 +674,9 @@ interface Fetched {
   readonly facts: ThreadFacts | null;
   /** apps/web's defaults until client settings answer. */
   readonly itemSettings: ThreadDetailsItemSettings;
+  /** The thread's whole pull request and issue lists show; kept per thread. */
+  readonly pullRequestsExpanded: boolean;
+  readonly issuesExpanded: boolean;
 }
 
 /** The Model with what the queries hold, for the view and the helpers it calls. */
@@ -740,8 +743,13 @@ const editorsOf = (queries: Pick<CardQueries, "remoteOpen" | "remoteEditors" | "
     ? (valueOf(queries.config)?.availableEditors ?? [])
     : (valueOf(queries.remoteEditors) ?? []);
 
-const shownOf = (model: Model, queries: CardQueries): Shown => ({
+const shownOf = (
+  model: Model,
+  queries: CardQueries,
+  expanded: Pick<Fetched, "pullRequestsExpanded" | "issuesExpanded">,
+): Shown => ({
   ...model,
+  ...expanded,
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
   commitStatus: commitFilesStatus(queries.commitFiles),
@@ -773,6 +781,12 @@ function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type)
   });
 }
 
+const threadRefOfProps = (props: {
+  readonly threadId: ThreadId | null;
+  readonly environmentId: EnvironmentId;
+}): ScopedThreadRef | null =>
+  props.threadId === null ? null : { environmentId: props.environmentId, threadId: props.threadId };
+
 /**
  * The thread's workspace, version control and lineage, as apps/web's floating details card. It
  * follows git status for `cwd` and the thread's relations live, so the view keys it by folder.
@@ -783,7 +797,17 @@ export const ThreadDetailsCard = Html.component({
   model: ThreadDetailsCardModel,
   message: ThreadDetailsCardMessage,
   events: ThreadDetailsCardEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    pullRequestsExpanded: {
+      owner: ThreadDetailsExpanded,
+      select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "pullRequests"),
+    },
+    issuesExpanded: {
+      owner: ThreadDetailsExpanded,
+      select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "issues"),
+    },
+  },
   queries: {
     vcs: {
       query: LiveVcsStatus,
@@ -877,7 +901,6 @@ export const ThreadDetailsCard = Html.component({
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
         remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
-        pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
         scriptEditorOpen: false,
@@ -886,7 +909,6 @@ export const ThreadDetailsCard = Html.component({
         phaseOpen: {},
         lineageBusy: null,
         density: "full",
-        issuesExpanded: false,
         draggedBlock: null,
         dropOver: null,
         ...initialGitControl,
@@ -958,7 +980,7 @@ export const ThreadDetailsCard = Html.component({
             )
           : $,
       PressedRunScript: ($, { id }) => {
-        const script = projectScripts(shownOf($.model, $.queries), $.props).find(
+        const script = projectScripts(shownOf($.model, $.queries, $.reads), $.props).find(
           (entry) => entry.id === id,
         );
         const step = $.evolve({ menu: null });
@@ -1111,7 +1133,13 @@ export const ThreadDetailsCard = Html.component({
       ExpiredGitSuccess: ($, { id }) =>
         id === $.model.gitSuccessId ? $.evolve({ gitSuccess: null }) : $,
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
-      ToggledPullRequests: ($) => $.evolve({ pullRequestsExpanded: !$.model.pullRequestsExpanded }),
+      ToggledPullRequests: ($) =>
+        $.run(
+          ThreadDetailsExpanded.set(
+            threadDetailsExpandedKey(threadRefOfProps($.props), "pullRequests"),
+            !$.reads.pullRequestsExpanded,
+          ),
+        ),
       ToggledLineageGroup: ($, { group }) =>
         $.evolve({
           lineageOpen: (open) => ({ ...open, [group]: !(open[group] ?? group !== "previous") }),
@@ -1224,7 +1252,13 @@ export const ThreadDetailsCard = Html.component({
       },
       FailedLineageAction: ($, { message }) =>
         $.evolve({ lineageBusy: null }).emit(ThreadDetailsCardEvents.FailedAction({ message })),
-      ToggledIssues: ($) => $.evolve({ issuesExpanded: !$.model.issuesExpanded }),
+      ToggledIssues: ($) =>
+        $.run(
+          ThreadDetailsExpanded.set(
+            threadDetailsExpandedKey(threadRefOfProps($.props), "issues"),
+            !$.reads.issuesExpanded,
+          ),
+        ),
       PressedIssue: ($, { link, external }) =>
         $.emit(
           ThreadDetailsCardEvents.RequestedOpenChangeRequest({
@@ -1278,7 +1312,7 @@ export const ThreadDetailsCard = Html.component({
     view: (h, card) => {
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
-      const model = shownOf(card, h.queries);
+      const model = shownOf(card, h.queries, h.reads);
       const status = model.status;
       const taskFolder = valueOf(h.queries.taskFolder);
       // apps/web: a task folder's plain project directory can sit inside someone else's repository.
