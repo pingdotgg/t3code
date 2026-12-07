@@ -14981,6 +14981,6 @@
   ],
   "aee6ee218f9a6d73": "Odznacza ten wątek.",
   "7e2ae05570ad9a39": "Zaznacza ten wątek.",
-  "cb2e445cb2814525": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo wybierz „Użyj istniejącego CLI” w ustawieniach dostawcy połączenia i zaloguj się do tego CLI kontem ChatGPT w połączonym środowisku, aby zobaczyć limity tutaj.",
-  "0fa84e8960643523": "Połączenia ChatGPT nie przekazują do T3 Code limitów 5-godzinnych ani tygodniowych. Sprawdź użycie w ChatGPT albo wybierz „Użyj istniejącego CLI” w ustawieniach dostawcy połączenia i zaloguj się do tego CLI kontem ChatGPT w połączonym środowisku, aby zobaczyć limity tutaj."
+  "5d76f2018921cb3b": "Połączenia ChatGPT nie raportują limitów. Przełącz na „Użyj istniejącego CLI” z logowaniem ChatGPT, aby zobaczyć limity tutaj.",
+  "f5207f1a86f77a35": "Połączenia ChatGPT nie raportują limitów. Przełącz na „Użyj istniejącego CLI” z logowaniem ChatGPT, aby zobaczyć limity tutaj."
 }

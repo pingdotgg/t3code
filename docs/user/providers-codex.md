@@ -39,7 +39,7 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 
 T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
 
-- **Usage limits**: ChatGPT connections do not report 5-hour or weekly limits to T3 Code. Manage shared usage and credits through **Manage usage**, or choose **Use existing CLI** in the connection's provider settings and sign in to that CLI with your ChatGPT account (rather than an API key) on the connected environment to see limits in T3 Code.
+- **Usage limits**: ChatGPT connections do not report limits. View usage through **Manage usage**, or switch to **Use existing CLI** signed in with your ChatGPT account (not an API key) to see limits in T3 Code.
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
 - **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.

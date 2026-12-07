@@ -660,40 +660,37 @@ function ExternalUsageCard({
   const Heading = embedded ? "h3" : "h2";
   return (
     <section
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-3 p-4",
-        embedded ? "rounded-lg border border-border/60" : "rounded-xl border",
-      )}
+      className={cn("flex flex-col gap-1", embedded ? "px-1 pt-1" : "rounded-xl border p-4")}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        {!embedded && link.url === CHATGPT_USAGE_URL ? (
-          <OpenAI className="size-5 shrink-0" aria-hidden="true" />
-        ) : null}
-        <div className="min-w-0 space-y-1">
-          <Heading className="text-sm font-medium">{link.label}</Heading>
-          <p className="text-xs break-words text-muted-foreground">{link.accounts.join(", ")}</p>
-          {showSharingExplanation ? (
-            <p className="max-w-xl text-xs text-muted-foreground">
-              <T>
-                ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in
-                ChatGPT, or choose Use existing CLI in the connection's provider settings and sign
-                in to that CLI with your ChatGPT account on the connected environment to see limits
-                here.
-              </T>
-            </p>
-          ) : link.message ? (
-            <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          {!embedded && link.url === CHATGPT_USAGE_URL ? (
+            <OpenAI className="size-4 shrink-0 self-center" aria-hidden="true" />
           ) : null}
+          <Heading className="text-sm font-medium">{link.label}</Heading>
+          <span className="text-xs break-words text-muted-foreground">
+            · {link.accounts.join(", ")}
+          </span>
         </div>
+        <Button
+          variant="ghost-muted"
+          size="xs"
+          onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+        >
+          {gt`Manage usage`}
+          <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+        </Button>
       </div>
-      <Button
-        variant="ghost-muted"
-        size="xs"
-        onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
-      >
-        {gt`Manage usage`}
-        <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-      </Button>
+      {showSharingExplanation ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            ChatGPT connections do not report limits. Switch to Use existing CLI signed in with
+            ChatGPT to see limits here.
+          </T>
+        </p>
+      ) : link.message ? (
+        <p className="text-xs text-muted-foreground">{link.message}</p>
+      ) : null}
     </section>
   );
 }

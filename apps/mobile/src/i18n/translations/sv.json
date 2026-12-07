@@ -13744,6 +13744,6 @@
   ],
   "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
   "7e2ae05570ad9a39": "Markerar denna tråd.",
-  "cb2e445cb2814525": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT, eller välj ”Använd befintligt CLI” i anslutningens leverantörsinställningar och logga in i det CLI:t med ditt ChatGPT-konto på den anslutna miljön för att se gränser här.",
-  "0fa84e8960643523": "ChatGPT-anslutningar rapporterar inte 5-timmars- eller veckogräns till T3 Code. Visa användning i ChatGPT, eller välj ”Använd befintligt CLI” i anslutningens leverantörsinställningar och logga in i det CLI:t med ditt ChatGPT-konto på den anslutna miljön för att se gränser här."
+  "5d76f2018921cb3b": "ChatGPT-anslutningar rapporterar inte gränser. Byt till ”Använd befintligt CLI” inloggat med ChatGPT för att se gränser här.",
+  "f5207f1a86f77a35": "ChatGPT-anslutningar rapporterar inte gränser. Byt till ”Använd befintligt CLI” inloggat med ChatGPT för att se gränser här."
 }

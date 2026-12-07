@@ -457,32 +457,33 @@ function ExternalUsageCard({
     <View
       className={
         embedded
-          ? "gap-2 rounded-[24px] border-continuous bg-grouped-card p-4"
-          : "gap-3 rounded-xl border border-border-subtle p-4"
+          ? "gap-1 rounded-[20px] border-continuous bg-grouped-card px-4 py-3"
+          : "gap-1.5 rounded-xl border border-border-subtle px-4 py-3"
       }
     >
-      <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
+      <View className="flex-row flex-wrap items-center justify-between gap-x-3">
+        <Text className="text-sm font-t3-medium text-foreground">{link.label}</Text>
+        <Pressable
+          accessibilityRole="link"
+          className="min-h-11 justify-center"
+          onPress={() => void tryOpenExternalUrl(link.url)}
+        >
+          <Text className="text-sm font-t3-medium text-primary">
+            <T>Manage usage</T>
+          </Text>
+        </Pressable>
+      </View>
       <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
       {showSharingExplanation ? (
-        <Text className="text-sm text-foreground-muted">
+        <Text className="text-xs text-foreground-muted">
           <T>
-            ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in
-            ChatGPT, or choose Use existing CLI in the connection's provider settings and sign in to
-            that CLI with your ChatGPT account on the connected environment to see limits here.
+            ChatGPT connections do not report limits. Switch to Use existing CLI signed in with
+            ChatGPT to see limits here.
           </T>
         </Text>
       ) : link.message ? (
-        <Text className="text-sm text-foreground-muted">{link.message}</Text>
+        <Text className="text-xs text-foreground-muted">{link.message}</Text>
       ) : null}
-      <Pressable
-        accessibilityRole="link"
-        className="min-h-11 justify-center"
-        onPress={() => void tryOpenExternalUrl(link.url)}
-      >
-        <Text className="text-sm font-t3-medium text-primary">
-          <T>Manage usage</T>
-        </Text>
-      </Pressable>
     </View>
   );
 }

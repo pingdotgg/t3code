@@ -13882,6 +13882,6 @@
   ],
   "aee6ee218f9a6d73": "Desmarca esta thread.",
   "7e2ae05570ad9a39": "Seleciona esta thread.",
-  "cb2e445cb2814525": "Conexões do ChatGPT não informam limites de 5 horas ou semanais ao T3 Code. Veja o uso no ChatGPT ou escolha \"Usar o CLI existente\" nas configurações de provedor da conexão e entre nesse CLI com sua conta do ChatGPT no ambiente conectado para ver os limites aqui.",
-  "0fa84e8960643523": "Conexões do ChatGPT não informam limites de 5 horas ou semanais ao T3 Code. Veja o uso no ChatGPT ou escolha \"Usar o CLI existente\" nas configurações de provedor da conexão e entre nesse CLI com sua conta do ChatGPT no ambiente conectado para ver os limites aqui."
+  "5d76f2018921cb3b": "Conexões do ChatGPT não informam limites. Mude para “Usar o CLI existente” conectado ao ChatGPT para ver os limites aqui.",
+  "f5207f1a86f77a35": "Conexões do ChatGPT não informam limites. Mude para “Usar o CLI existente” conectado ao ChatGPT para ver os limites aqui."
 }

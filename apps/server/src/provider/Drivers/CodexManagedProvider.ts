@@ -112,7 +112,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       unavailable: {
         reason: "unsupported" as const,
         message:
-          "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or choose Use existing CLI in the connection's provider settings and sign in to that CLI with your ChatGPT account on the connected environment to see limits here.",
+          "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
       },
       externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
     };

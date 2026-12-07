@@ -345,31 +345,42 @@ function ExternalUsageCard(props: {
     link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message)
       ? m(
           msg(
-            "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or choose Use existing CLI in the connection's provider settings and sign in to that CLI with your ChatGPT account on the connected environment to see limits here.",
+            "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
           ),
         )
       : link.message;
   return (
     <View
-      layout={embedded ? { gap: 8, padding: 16 } : { gap: 8, padding: 16, borderWidth: 1 }}
+      layout={embedded ? { gap: 4, padding: 12 } : { gap: 4, padding: 12, borderWidth: 1 }}
       style={
         embedded
-          ? { background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }
+          ? { background: theme.groupedCard, cornerRadius: 20, cornerCurve: "continuous" }
           : { borderColor: theme.border, cornerRadius: 12 }
       }
     >
-      <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-        {link.label}
-      </Text>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <View layout={{ flex: 1 }}>
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {link.label}
+          </Text>
+        </View>
+        <OpenLink url={link.url} label={m(msg("Manage usage"))} />
+      </View>
       <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
         {link.accounts.join(", ")}
       </Text>
       {message ? (
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
           {message}
         </Text>
       ) : null}
-      <ManageUsage url={link.url} />
     </View>
   );
 }

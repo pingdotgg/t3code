@@ -23137,5 +23137,5 @@
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
-  "cb2e445cb2814525": "Les connexions ChatGPT ne transmettent pas les limites de 5 heures ni les limites hebdomadaires à T3 Code. Consultez votre utilisation dans ChatGPT ou choisissez « Utiliser la CLI existante » dans les paramètres du fournisseur de la connexion, puis connectez-vous à cette CLI avec votre compte ChatGPT sur l'environnement connecté pour voir les limites ici."
+  "5d76f2018921cb3b": "Les connexions ChatGPT ne signalent pas de limites. Passez à « Utiliser la CLI existante » connecté avec ChatGPT pour voir les limites ici."
 }

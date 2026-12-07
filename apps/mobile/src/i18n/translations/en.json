@@ -13679,6 +13679,6 @@
   ],
   "aee6ee218f9a6d73": "Deselects this thread.",
   "7e2ae05570ad9a39": "Selects this thread.",
-  "cb2e445cb2814525": "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or choose Use existing CLI in the connection's provider settings and sign in to that CLI with your ChatGPT account on the connected environment to see limits here.",
-  "0fa84e8960643523": "ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in ChatGPT, or choose Use existing CLI in the connection's provider settings and sign in to that CLI with your ChatGPT account on the connected environment to see limits here."
+  "5d76f2018921cb3b": "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
+  "f5207f1a86f77a35": "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here."
 }
