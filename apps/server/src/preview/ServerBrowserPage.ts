@@ -1148,21 +1148,24 @@ export const select = async (
     undefined,
     { timeout },
   );
-  const values =
-    options &&
-    input.values.map(
-      (entry) =>
-        (
-          options.find((option) => option.value === entry) ??
-          options.find((option) => option.label === entry.trim())
-        )?.value ?? entry,
-    );
-  if (values === null)
+  if (options === null)
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  return { selected: await locator.selectOption(values, { timeout }) };
+  // Options are picked by index: labels can share a value, and a value would select the first.
+  const indexes = input.values.map((entry) => {
+    const byValue = options.findIndex((option) => option.value === entry);
+    return byValue === -1
+      ? options.findIndex((option) => option.label === entry.trim())
+      : byValue;
+  });
+  return {
+    selected: await locator.selectOption(
+      indexes.includes(-1) ? input.values : indexes.map((index) => ({ index })),
+      { timeout },
+    ),
+  };
 };
 
 export const drag = async (
