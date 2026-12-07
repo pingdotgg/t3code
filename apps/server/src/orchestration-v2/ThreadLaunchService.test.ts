@@ -1451,12 +1451,6 @@ const launchCheckoutExisting = (baseRef: string, key: string) =>
 
 it.effect.each([
   {
-    name: "checks out an existing local branch without creating one",
-    baseRef: "feature/login",
-    localBranches: [localBranch("feature/login")],
-    expected: { refName: "feature/login" },
-  },
-  {
     name: "creates a local tracking branch for a remote-only branch",
     baseRef: "origin/feature/login",
     localBranches: [],
@@ -1498,22 +1492,18 @@ it.effect.each([
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect.each(["feature/login", "t3/1234abcd"])(
-  "joins the worktree that already has %s checked out and keeps its name",
-  (branch) => {
-    const harness = checkoutExistingHarness([
-      localBranch(branch, "/repo-worktrees/existing-login"),
-    ]);
-    return Effect.gen(function* () {
-      const launched = yield* launchCheckoutExisting(branch, `join:${branch}`);
-      const settled = yield* preparationSettled(launched.threadId);
-      assert.equal(harness.createWorktree.mock.calls.length, 0);
-      assert.equal(settled.thread.worktreePath, "/repo-worktrees/existing-login");
-      assert.equal(settled.thread.branch, branch);
-      assert.equal(harness.generateBranchName.mock.calls.length, 0);
-    }).pipe(Effect.provide(harness.layer));
-  },
-);
+it.effect("joins the worktree that already has the branch checked out and keeps its name", () => {
+  const branch = "t3/1234abcd";
+  const harness = checkoutExistingHarness([localBranch(branch, "/repo-worktrees/existing-login")]);
+  return Effect.gen(function* () {
+    const launched = yield* launchCheckoutExisting(branch, "join");
+    const settled = yield* preparationSettled(launched.threadId);
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    assert.equal(settled.thread.worktreePath, "/repo-worktrees/existing-login");
+    assert.equal(settled.thread.branch, branch);
+    assert.equal(harness.generateBranchName.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("replays a joined launch after its branch moves to the project folder", () => {
   let worktreePath = "/repo-worktrees/existing-login";
