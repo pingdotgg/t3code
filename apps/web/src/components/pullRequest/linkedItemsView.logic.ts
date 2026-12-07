@@ -24,7 +24,8 @@ export function linkedItemsView(
   },
 ) {
   const query = normalizeSearchText(options.query);
-  const number = /^#?(\d+)$/.exec(query)?.[1];
+  const number = /^#?\s*(\d+)$/.exec(query)?.[1];
+  const pullRequestNumber = number ?? /^pr\s*#?\s*(\d+)$/.exec(query)?.[1];
   const matches = (values: ReadonlyArray<string>) =>
     values.some((value) => normalizeSearchText(value).includes(query));
 
@@ -35,7 +36,9 @@ export function linkedItemsView(
           const status = pullRequestStatus(link);
           if (status !== null && options.hiddenStatuses.has(status)) return false;
           if (query === "") return true;
-          if (number !== undefined) return String(link.number) === number;
+          if (pullRequestNumber !== undefined) {
+            return String(link.number).startsWith(pullRequestNumber);
+          }
           return matches([
             link.snapshot?.title ?? "",
             link.repository,

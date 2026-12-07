@@ -142,6 +142,12 @@ it("searches linked issues and PRs, sorts PRs, and hides open PRs independently 
   await search.fill("cafe");
   await expect.element(issue).toBeVisible();
   await expect.element(merged).not.toBeInTheDocument();
+  await search.fill("1");
+  await expect.element(draft).toBeVisible();
+  await expect.element(merged).toBeVisible();
+  await search.fill("PR #12");
+  await expect.element(draft).toBeVisible();
+  await expect.element(merged).not.toBeInTheDocument();
   await search.fill("#2");
   await expect.element(draft).not.toBeInTheDocument();
   await expect.element(page.getByText("No matching linked items")).toBeVisible();
