@@ -263,8 +263,9 @@ export class AgentSessionScanner extends Context.Service<
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
       options?: {
+        /** Sessions of any age, in one pass: no transcript cap, and only imports cost bytes. */
         readonly includeOlder?: boolean;
-        /** Every matching transcript in one pass, for counting; an import takes bounded batches. */
+        /** No byte budget either, so a count covers what repeated imports would bring in. */
         readonly unbounded?: boolean;
       },
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
@@ -2330,9 +2331,10 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
-    let bytesRemaining = MAX_IMPORT_BYTES;
-    const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
-    let transcriptsRemaining = unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_TRANSCRIPTS;
+    let bytesRemaining = unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_BYTES;
+    const decompressionBudget = { bytesRemaining };
+    let transcriptsRemaining =
+      includeOlder || unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
     const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
@@ -2450,6 +2452,20 @@ export const make = Effect.gen(function* () {
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          const budgetBefore = {
+            bytes: bytesRemaining,
+            decompressed: decompressionBudget.bytesRemaining,
+          };
+          // A bulk import reads every older transcript once; one it rejects must not use up the
+          // budget, or a later batch rereads it and can stop with conversations still left.
+          const reject = (outcome: Option.Option<AgentSessionRecentThread>) => {
+            if (includeOlder) {
+              bytesRemaining = budgetBefore.bytes;
+              decompressionBudget.bytesRemaining = budgetBefore.decompressed;
+            }
+            return outcome;
+          };
+          const skipped = Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           bytesRemaining -= identity.size;
           const snapshot = yield* readTranscript(
             transcript.filePath,
@@ -2458,17 +2474,17 @@ export const make = Effect.gen(function* () {
             decompressionBudget,
           );
           if (snapshot === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
 
           if (Option.isNone(snapshot.cwd)) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
           const expandedCwd = localCwd(
             yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
           const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
@@ -2502,19 +2518,19 @@ export const make = Effect.gen(function* () {
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.
             if (candidate.source === "codex" && inheritedRecords === null) {
-              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              return reject(skipped);
             }
-            return Option.none<AgentSessionRecentThread>();
+            return reject(Option.none());
           }
           if (parsedThread === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
           // The bulk import of older sessions takes only conversations, never tool runs.
           if (includeOlder && !isConversation(parsedThread)) {
-            return Option.none<AgentSessionRecentThread>();
+            return reject(Option.none());
           }
-          // Unusable transcripts still cost bytes, but charging a slot would block older
-          // sessions on every retry because those files are never recorded as imported.
+          // Outside the bulk import unusable transcripts still cost bytes, but charging a slot
+          // would block older sessions on every retry because they are never recorded as imported.
           transcriptsRemaining -= 1;
           let savedTitle: string | undefined;
           if (candidate.source === "codex") {

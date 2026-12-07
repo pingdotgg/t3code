@@ -1673,6 +1673,47 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("a bulk import of older sessions takes every conversation in one pass", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-bulk-import-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-bulk-import-codex-");
+        const workspace = yield* makeTempDir("t3code-bulk-import-workspace-");
+        const sessionIds = Array.from(
+          { length: 101 },
+          (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+        );
+        for (const [index, sessionId] of sessionIds.entries()) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
+            contents: ["First prompt", "Second prompt"]
+              .map((text) =>
+                encodeTranscriptRecord({
+                  type: "user",
+                  cwd: workspace,
+                  sessionId,
+                  timestamp: "2025-01-01T12:00:00.000Z",
+                  message: { role: "user", content: text },
+                }),
+              )
+              .join("\n"),
+            mtimeMs: nowMs - 60 * 24 * 60 * 60 * 1000 - index * 60_000,
+          });
+        }
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+          includeOlder: true,
+        });
+
+        expect(threads).toHaveLength(sessionIds.length);
+      }),
+    );
+
     it.effect("checks file identity and provider before skipping completed history", () =>
       Effect.gen(function* () {
         const fixture = yield* makeFileIdentityFixture(42n, 43n);

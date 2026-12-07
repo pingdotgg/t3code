@@ -715,7 +715,9 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
         for (const target of targets) {
           let imported = 0;
           let skipped = 0;
-          // Each call imports one bounded batch, newest first; an empty batch means none is left.
+          // A bulk call reads every older session once and stops early only at its byte budget,
+          // so the next call continues there and an empty one confirms none is left. Each call
+          // rereads what it skips, so the last call's count is the total, not their sum.
           // The cap stops a batch that keeps importing the same sessions from looping forever.
           for (let batch = 0; batch < MAX_IMPORT_BATCHES; batch++) {
             const result = yield* tools.call(

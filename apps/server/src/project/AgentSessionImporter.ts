@@ -248,7 +248,8 @@ const make = Effect.gen(function* () {
     })).flat();
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, {
       includeOlder: input.includeOlder === true,
-      unbounded: input.dryRun === true,
+      // A bulk import repeats until none is left, so its count covers every batch.
+      unbounded: input.dryRun === true && input.includeOlder === true,
     });
     if (input.dryRun === true) {
       let wouldImport = 0;
