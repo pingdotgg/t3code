@@ -4,6 +4,7 @@ import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -42,35 +43,66 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 
 const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
-const EXPANDED_EDITOR_BOTTOM = 52;
+export const EXPANDED_EDITOR_BOTTOM = 52;
+const DEFAULT_MAX_EDITOR_LINES = 4;
+// Offer expand once the draft fills 4 lines and is about to scroll inside the compact box.
+const EXPAND_PROMPT_LINE_THRESHOLD = 3.5;
+const MAX_PROMPT_EXPANDED_HEIGHT = 560;
+// Reserves space in the editor's top-right corner for the expand/collapse button.
+const EXPAND_BUTTON_GUTTER = 34;
 
-export function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: boolean) {
+export interface CompactComposerEditorExpandOptions {
+  readonly promptExpanded: boolean;
+  /** Maximum editor height in pt when expanded, updated on the UI thread. */
+  readonly expandedMaxHeight: SharedValue<number>;
+}
+
+export function useCompactComposerEditor(
+  text: ScaledTextRole,
+  value: string,
+  animate: boolean,
+  expandOptions?: CompactComposerEditorExpandOptions,
+) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
+  const fallbackExpandedMaxHeight = useSharedValue(0);
+  const expandedMaxHeight = expandOptions?.expandedMaxHeight ?? fallbackExpandedMaxHeight;
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
-  const height = Math.max(
-    minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
-  );
+  const defaultMaxHeight = text.lineHeight * DEFAULT_MAX_EDITOR_LINES + 2 * inset;
+  const height = Math.max(minimum, Math.min(defaultMaxHeight, contentHeight + 2 * inset));
+  const promptExpanded = expandOptions?.promptExpanded === true && value.length > 0;
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
   const isExpanded =
     value.length > 0 &&
-    (contentHeight > text.lineHeight * 1.5 ||
+    (promptExpanded ||
+      contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
+  const canTogglePromptExpanded =
+    expandOptions !== undefined &&
+    isExpanded &&
+    (promptExpanded || contentHeight > text.lineHeight * EXPAND_PROMPT_LINE_THRESHOLD);
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
   const expansion = useDerivedValue(() => {
     const target = isExpanded ? 1 : 0;
     return animate
+      ? withTiming(target, {
+          duration: COMPOSER_TRANSITION_DURATION_MS,
+          reduceMotion: ReduceMotion.System,
+        })
+      : target;
+  });
+  const promptExpansion = useDerivedValue(() => {
+    const target = promptExpanded ? 1 : 0;
+    return Platform.OS === "ios"
       ? withTiming(target, {
           duration: COMPOSER_TRANSITION_DURATION_MS,
           reduceMotion: ReduceMotion.System,
@@ -85,6 +117,14 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
       isRTL,
     });
     const progress = expansion.value;
+    const targetExpandedHeight = Math.min(
+      MAX_PROMPT_EXPANDED_HEIGHT,
+      Math.max(height, expandedMaxHeight.value),
+    );
+    const currentHeight = height + (targetExpandedHeight - height) * promptExpansion.value;
+    const expandedRight = canTogglePromptExpanded
+      ? EXPANDED_EDITOR_INSET + EXPAND_BUTTON_GUTTER
+      : EXPANDED_EDITOR_INSET;
     // Hanging from the row top lets the text ride the growing edge and ignore the stale
     // height measured while it still wrapped in the compact slot. Layout props only:
     // Reanimated applies transforms frames ahead of layout, which tore the text from its frame.
@@ -93,18 +133,27 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
       overflow: "hidden",
       // The compact slot is unknown until its first layout, so the editor would draw over the + button.
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
-      height,
+      height: currentHeight,
       top: compactBottom * (1 - progress),
       left: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
       // Snapping the far edge keeps the line from rewrapping while the near edge moves.
-      right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
+      right: isExpanded ? expandedRight : compactInsets.right,
     };
   });
-  const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
-  }));
+  const containerStyle = useAnimatedStyle(() => {
+    const targetExpandedHeight = Math.min(
+      MAX_PROMPT_EXPANDED_HEIGHT,
+      Math.max(height, expandedMaxHeight.value),
+    );
+    const currentHeight = height + (targetExpandedHeight - height) * promptExpansion.value;
+    const currentExpandedRowHeight = currentHeight + EXPANDED_EDITOR_BOTTOM;
+    return {
+      height: compactRowHeight + (currentExpandedRowHeight - compactRowHeight) * expansion.value,
+    };
+  });
   return {
     isExpanded,
+    canTogglePromptExpanded,
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
     // An entering animation hides it from its first frame, which a shared-value opacity cannot.
@@ -129,7 +178,10 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled:
+        Platform.OS === "android" ||
+        promptExpanded ||
+        contentHeight >= text.lineHeight * DEFAULT_MAX_EDITOR_LINES,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);

@@ -270,7 +270,14 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  PlayIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -1218,8 +1225,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
-  const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
+  const [hasWrappedPrompt, isPromptExpandable, observeWrappedPrompt] = useComposerMultilinePrompt();
+  const [expandedMobilePromptKey, setExpandedMobilePromptKey] = useState<string | null>(null);
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+  const hasExpandedMobilePrompt =
+    isMobileViewport &&
+    prompt.length > 0 &&
+    pendingUserInputs.length === 0 &&
+    expandedMobilePromptKey === composerDraftTargetKey;
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
@@ -1227,6 +1240,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
+    !hasExpandedMobilePrompt &&
     pendingUserInputs.length === 0;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
@@ -1857,6 +1871,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
     setPrompt(nextPrompt);
+    if (nextPrompt.length === 0) setExpandedMobilePromptKey(null);
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
       promptHistoryPositionRef.current = null;
     }
@@ -2596,6 +2611,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    setExpandedMobilePromptKey(null);
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -4167,6 +4183,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     },
   );
+  const canToggleMobilePromptExpand =
+    isMobileViewport &&
+    !isComposerCollapsedMobile &&
+    activePendingProgress === null &&
+    prompt.length > 0 &&
+    speechInput.state.phase === "idle" &&
+    (hasExpandedMobilePrompt || isPromptExpandable);
   return (
     <form
       ref={composerFormRef}
@@ -4491,7 +4514,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                      canToggleMobilePromptExpand && "pe-8",
+                      hasExpandedMobilePrompt && "max-h-[55dvh] min-h-[42dvh]",
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -4555,6 +4582,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
+                {canToggleMobilePromptExpand ? (
+                  <div className="absolute top-0 end-0 z-10">
+                    <Button
+                      type="button"
+                      variant="ghost-muted"
+                      size="icon-xs-pill"
+                      aria-label={
+                        hasExpandedMobilePrompt
+                          ? gt`Collapse prompt input`
+                          : gt`Expand prompt input`
+                      }
+                      aria-expanded={hasExpandedMobilePrompt}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        setExpandedMobilePromptKey((current) =>
+                          current === composerDraftTargetKey ? null : composerDraftTargetKey,
+                        )
+                      }
+                    >
+                      {hasExpandedMobilePrompt ? (
+                        <Minimize2Icon aria-hidden="true" />
+                      ) : (
+                        <Maximize2Icon aria-hidden="true" />
+                      )}
+                    </Button>
+                  </div>
+                ) : null}
                 {showMobilePendingAnswerActions ? (
                   <div
                     data-chat-composer-mobile-pending-actions="true"

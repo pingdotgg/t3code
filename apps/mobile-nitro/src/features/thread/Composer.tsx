@@ -145,12 +145,19 @@ import {
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { useThreadContentInsets } from "./embedWidth.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useScreenSize, useThreadContentInsets } from "./embedWidth.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
+// Offer expand once the draft fills 4 lines and approaches the scroll cap.
+const EXPAND_PROMPT_HEIGHT_THRESHOLD = 3.5 * 23;
+const MAX_EXPANDED_INPUT_HEIGHT = 560;
+const ESTIMATED_KEYBOARD_HEIGHT = 336;
+// Reserves space in the editor's top-right corner for the expand/collapse button.
+const EXPAND_BUTTON_GUTTER = 34;
 // apps/mobile's body role; the inset centres one line on the 44 pt buttons.
 const FONT_SIZE = 16;
 const LINE_HEIGHT = 23;
@@ -447,6 +454,8 @@ export function Composer(props: {
   const { uiFonts } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
+  const { height: screenHeight } = useScreenSize();
+  const safeTop = useSafeArea("top").top;
   const splitExpanded = useIsSplitExpanded();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
@@ -483,6 +492,8 @@ export function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [promptExpandedKey, setPromptExpandedKey] = useState<string | null>(null);
   const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
@@ -550,7 +561,10 @@ export function Composer(props: {
     track(text, { start: caret, end: caret });
     setDraft(text);
     setComposerDraftText(composerKey, text);
-    if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
+    if (text === "") {
+      setTextSize((size) => ({ ...size, expanded: false }));
+      setPromptExpandedKey(null);
+    }
     editor.current?.setDocument(
       { text, selectionStart: caret, selectionEnd: caret },
       chipsFor(text),
@@ -914,13 +928,32 @@ export function Composer(props: {
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
   const editable = !uploading && !savingEdit;
+  const promptExpanded =
+    promptExpandedKey === composerKey && draft !== "" && !capturing && !transcribing;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && draft !== "" && !capturing;
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
+  const expanded = (textSize.expanded || promptExpanded) && draft !== "" && !capturing;
+  const canTogglePromptExpanded =
+    expanded &&
+    !transcribing &&
+    (promptExpanded || textSize.height > EXPAND_PROMPT_HEIGHT_THRESHOLD);
+  const keyboardReserve = focused ? ESTIMATED_KEYBOARD_HEIGHT : composerBottom;
+  const expandedChromeReserve =
+    safeTop +
+    keyboardReserve +
+    BUTTON +
+    rowPaddingVertical * 2 +
+    (attachments.length > 0 || keptAttachments.length > 0 ? 84 : 0) +
+    (props.accessory ? 56 : 0) +
+    (trigger !== null ? 180 : 0) +
+    24;
+  const expandedMaxHeight = Math.min(
+    MAX_EXPANDED_INPUT_HEIGHT,
+    Math.max(MAX_INPUT_HEIGHT, screenHeight > 0 ? screenHeight - expandedChromeReserve : 320),
   );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
+  const editorHeight = promptExpanded
+    ? expandedMaxHeight
+    : Math.min(MAX_INPUT_HEIGHT, Math.max(BUTTON, textSize.height + 2 * TEXT_INSET));
+  const editorScrolls = promptExpanded || textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
@@ -1306,9 +1339,10 @@ export function Composer(props: {
                     }
                     textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                     maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                    {...(props.onFocusChange === undefined
-                      ? {}
-                      : { onFocusChange: props.onFocusChange })}
+                    onFocusChange={(next) => {
+                      setFocused(next);
+                      props.onFocusChange?.(next);
+                    }}
                     onAttach={(handle) => {
                       editor.current = handle;
                       const text = draftRef.current;
@@ -1320,12 +1354,14 @@ export function Composer(props: {
                       return () => {
                         if (editor.current === handle) editor.current = null;
                         // A removed editor (dictation takes its place) reports no blur of its own.
+                        setFocused(false);
                         props.onFocusChange?.(false);
                       };
                     }}
                     onChange={(state) => {
                       draftRef.current = state.text;
                       setDraft(state.text);
+                      if (state.text === "") setPromptExpandedKey(null);
                       setComposerDraftText(composerKey, state.text);
                       track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                       editor.current?.setChips(state.text, chipsFor(state.text));
@@ -1386,9 +1422,51 @@ export function Composer(props: {
                       height: editorHeight,
                       // apps/mobile's inline editor starts 4 pt after the attach button.
                       marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
-                      marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      marginRight: expanded
+                        ? EXPANDED_TEXT_INSET -
+                          rowPadding +
+                          (canTogglePromptExpanded ? EXPAND_BUTTON_GUTTER : 0)
+                        : 0,
                     }}
                   />
+                  {canTogglePromptExpanded ? (
+                    <Pressable
+                      onPress={() =>
+                        setPromptExpandedKey((current) =>
+                          current === composerKey ? null : composerKey,
+                        )
+                      }
+                      layout={{
+                        position: "absolute",
+                        top: 0,
+                        right: 2,
+                        width: BUTTON,
+                        height: BUTTON,
+                        justifyContent: "center",
+                        alignItems: "center",
+                      }}
+                    >
+                      <View
+                        layout={{
+                          width: 28,
+                          height: 28,
+                          justifyContent: "center",
+                          alignItems: "center",
+                        }}
+                        style={{ background: theme.subtle, cornerRadius: 14 }}
+                      >
+                        <Icon
+                          name={
+                            promptExpanded
+                              ? "arrow.down.right.and.arrow.up.left"
+                              : "arrow.up.left.and.arrow.down.right"
+                          }
+                          size={13}
+                          color={theme.iconMuted}
+                        />
+                      </View>
+                    </Pressable>
+                  ) : null}
                 </>
               )}
               {capturing || transcribing ? (

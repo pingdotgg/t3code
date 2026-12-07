@@ -1,7 +1,14 @@
 import { useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 
-function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
+const EXPAND_PROMPT_LINE_THRESHOLD = 3.5;
+
+interface ComposerPromptLayoutState {
+  readonly isMultiline: boolean;
+  readonly isExpandable: boolean;
+}
+
+function measureComposerMultilinePrompt(body: HTMLElement): ComposerPromptLayoutState | null {
   const editor = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
   if (!editor || editor.clientWidth === 0) return null;
 
@@ -16,16 +23,26 @@ function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
   const bounds = range.getBoundingClientRect();
 
   // Measure against expanded width to prevent inline actions oscillating collapse.
-  return bounds.height > lineHeight + 1 || bounds.width > expandedWidth + 1;
+  return {
+    isMultiline: bounds.height > lineHeight + 1 || bounds.width > expandedWidth + 1,
+    isExpandable: bounds.height > lineHeight * EXPAND_PROMPT_LINE_THRESHOLD + 1,
+  };
 }
 
-/** Whether the prompt wraps, and the ref callback that measures it on the composer body. */
+/** Whether the prompt wraps or fills enough lines to expand, and the ref callback that measures it. */
 export function useComposerMultilinePrompt(): readonly [
+  boolean,
   boolean,
   (body: HTMLElement | null) => (() => void) | undefined,
 ] {
-  const [isMultiline, setIsMultiline] = useState(false);
-  const measuredMultiline = useRef(false);
+  const [layout, setLayout] = useState<ComposerPromptLayoutState>({
+    isMultiline: false,
+    isExpandable: false,
+  });
+  const measured = useRef<ComposerPromptLayoutState>({
+    isMultiline: false,
+    isExpandable: false,
+  });
   const observeBody = (body: HTMLElement | null) => {
     if (!body) return;
     // Measuring reads layout, so one measurement per frame runs after all of the frame's DOM
@@ -36,9 +53,15 @@ export function useComposerMultilinePrompt(): readonly [
       frame = requestAnimationFrame(() => {
         frame = null;
         const next = measureComposerMultilinePrompt(body);
-        if (next === null || next === measuredMultiline.current) return;
-        measuredMultiline.current = next;
-        setIsMultiline(next);
+        if (
+          next === null ||
+          (next.isMultiline === measured.current.isMultiline &&
+            next.isExpandable === measured.current.isExpandable)
+        ) {
+          return;
+        }
+        measured.current = next;
+        setLayout(next);
       });
     };
     measure();
@@ -52,5 +75,5 @@ export function useComposerMultilinePrompt(): readonly [
       mutationObserver.disconnect();
     };
   };
-  return [isMultiline, observeBody] as const;
+  return [layout.isMultiline, layout.isExpandable, observeBody] as const;
 }

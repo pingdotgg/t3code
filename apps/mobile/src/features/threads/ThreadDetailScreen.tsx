@@ -220,6 +220,7 @@ import {
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import {
   COMPOSER_COLLAPSED_CHROME,
+  THREAD_COMPOSER_BOTTOM_GUTTER,
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
@@ -1214,6 +1215,7 @@ function ThreadDetailBody(
   const userInputPanelsTop = useSharedValue(0);
   const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
+  const aboveComposerHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
   const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
@@ -1510,6 +1512,21 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const hasFloatingControlAboveComposer = showFloatingStatus || showScrollToEndButton;
+  const composerExpandedAvailableHeight = useDerivedValue(() => {
+    const keyboardHeight = keyboardStickyEnabled ? -keyboardTranslation.value : 0;
+    const bottomClearance =
+      controlInsets.bottom +
+      Math.max(composerBottomInset, keyboardHeight) +
+      THREAD_COMPOSER_BOTTOM_GUTTER;
+    const topClearance =
+      Math.max(0, navigationHeaderHeight) +
+      16 +
+      aboveComposerHeight.value +
+      (hasFloatingControlAboveComposer ? FLOATING_WORKING_CONTROL_COVERAGE : 0) +
+      (composerPopoverHeight.value > 0 ? composerPopoverHeight.value + 8 : 0);
+    return Math.max(0, screenAreaHeight - topClearance - bottomClearance);
+  });
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -1734,7 +1751,13 @@ function ThreadDetailBody(
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
-                <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
+                <View
+                  className="w-full self-center"
+                  style={{ maxWidth: contentMaxWidth }}
+                  onLayout={(event) => {
+                    aboveComposerHeight.set(event.nativeEvent.layout.height);
+                  }}
+                >
                   <FloatingWorkingControl
                     colorScheme={isDarkMode ? "dark" : "light"}
                     status={floatingStatus}
@@ -2085,6 +2108,7 @@ function ThreadDetailBody(
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
+                        expandedAvailableHeight={composerExpandedAvailableHeight}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

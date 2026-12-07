@@ -13480,5 +13480,7 @@
     ]
   ],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "29aae69fe3a75c8f": "Collapse prompt input",
+  "c869f98b070999d6": "Expand prompt input"
 }
