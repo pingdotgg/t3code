@@ -30,7 +30,7 @@ const CURSOR_LOCAL_PARTIAL_ERROR = "Some local Cursor usage history could not be
 const DISCOVER_CONCURRENCY = 8;
 const WINDOWS_MAX_PATH_WITH_SIDEKICK = 259 - 8;
 
-interface LocalCursorRunEntry {
+export interface LocalCursorRunEntry {
   readonly startedAtMs: number;
   readonly record: UsageRecord;
 }
@@ -177,6 +177,80 @@ const formatStat = (info: Option.Option<NodeFS.BigIntStats>) =>
     onNone: () => "none",
     onSome: (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
   });
+
+const subtractTotals = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
+  uncachedInputTokens: Math.max(0, left.uncachedInputTokens - right.uncachedInputTokens),
+  cachedInputTokens: Math.max(0, left.cachedInputTokens - right.cachedInputTokens),
+  cacheCreationTokens: Math.max(0, left.cacheCreationTokens - right.cacheCreationTokens),
+  outputTokens: Math.max(0, left.outputTokens - right.outputTokens),
+  reasoningTokens: Math.max(0, left.reasoningTokens - right.reasoningTokens),
+});
+
+/**
+ * Drops the part of each local run that remote history already reports. Remote history can omit
+ * SDK runs, so a run only gives up the usage of remote events inside its own time window, and each
+ * remote token offsets at most one run. An event goes to the innermost matching run first, so a
+ * run nested in another (a delegated task) claims its own events before the outer run does.
+ */
+export function reconcileCursorLocalRuns(
+  dbFiles: ReadonlyArray<{ readonly path: string; readonly runs: readonly LocalCursorRunEntry[] }>,
+  remoteRecords: ReadonlyArray<UsageRecord>,
+  windowStartMs: number,
+): Array<{ readonly path: string; readonly records: readonly UsageRecord[] }> {
+  const runs = dbFiles.flatMap((file) =>
+    file.runs
+      .filter((entry) => entry.record.timestampMs >= windowStartMs)
+      .map(({ startedAtMs, record }) => ({
+        path: file.path,
+        record,
+        fromMs: Math.min(startedAtMs, record.timestampMs) - REMOTE_MATCH_SKEW_MS,
+        untilMs: record.timestampMs + REMOTE_MATCH_SKEW_MS,
+        key: isAutoPlaceholderModel(record.model)
+          ? null
+          : (record.rateModel ?? cursorRateModel(record.model)),
+        remaining: record.totals,
+        offsetBySession: false,
+      })),
+  );
+  // Concrete-model runs claim their own remote usage before Auto placeholders take what is left.
+  const byPreference = runs.toSorted(
+    (left, right) =>
+      Number(left.key === null) - Number(right.key === null) ||
+      left.untilMs - left.fromMs - (right.untilMs - right.fromMs),
+  );
+  for (const remoteRecord of remoteRecords) {
+    const remoteKey = remoteRecord.rateModel ?? cursorRateModel(remoteRecord.model);
+    let available = remoteRecord.totals;
+    for (const run of byPreference) {
+      if (totalTokens(available) === 0) break;
+      if (
+        remoteRecord.timestampMs < run.fromMs ||
+        remoteRecord.timestampMs > run.untilMs ||
+        (run.key !== null && remoteKey !== run.key)
+      ) {
+        continue;
+      }
+      if (remoteRecord.sessionId.length > 0) run.offsetBySession = true;
+      const left = subtractTotals(available, run.remaining);
+      run.remaining = subtractTotals(run.remaining, available);
+      available = left;
+    }
+  }
+  const kept = new Map<string, UsageRecord[]>(dbFiles.map((file) => [file.path, []]));
+  for (const run of runs) {
+    const totals = {
+      ...run.remaining,
+      reasoningTokens: Math.min(run.remaining.reasoningTokens, run.remaining.outputTokens),
+    };
+    // Remote events without a conversation still leave the run's session to count.
+    if (totalTokens(totals) > 0 || !run.offsetBySession) {
+      kept
+        .get(run.path)!
+        .push(run.remaining === run.record.totals ? run.record : { ...run.record, totals });
+    }
+  }
+  return dbFiles.map((file) => ({ path: file.path, records: kept.get(file.path)! }));
+}
 
 export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -346,74 +420,6 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     return { runs, failed: false };
   });
 
-  const subtractTotals = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
-    uncachedInputTokens: Math.max(0, left.uncachedInputTokens - right.uncachedInputTokens),
-    cachedInputTokens: Math.max(0, left.cachedInputTokens - right.cachedInputTokens),
-    cacheCreationTokens: Math.max(0, left.cacheCreationTokens - right.cacheCreationTokens),
-    outputTokens: Math.max(0, left.outputTokens - right.outputTokens),
-    reasoningTokens: Math.max(0, left.reasoningTokens - right.reasoningTokens),
-  });
-
-  // Remote history can omit SDK runs, so a local run only gives up the usage of remote events
-  // inside its own time window, and each remote token offsets at most one run across the store.
-  const reconcile = (
-    dbFiles: ReadonlyArray<{
-      readonly path: string;
-      readonly runs: readonly LocalCursorRunEntry[];
-    }>,
-    remoteRecords: ReadonlyArray<UsageRecord>,
-    windowStartMs: number,
-  ): Array<{ readonly path: string; readonly records: readonly UsageRecord[] }> => {
-    const unclaimed = new Map<UsageRecord, UsageTokenTotals>();
-    const kept = new Map<string, UsageRecord[]>(dbFiles.map((file) => [file.path, []]));
-    const runs = dbFiles.flatMap((file) =>
-      file.runs
-        .filter((entry) => entry.record.timestampMs >= windowStartMs)
-        .map((entry) => ({ path: file.path, entry })),
-    );
-    // Concrete-model runs claim their own remote usage before Auto placeholders take what is left.
-    const ordered = runs.toSorted(
-      (left, right) =>
-        Number(isAutoPlaceholderModel(left.entry.record.model)) -
-          Number(isAutoPlaceholderModel(right.entry.record.model)) ||
-        left.entry.startedAtMs - right.entry.startedAtMs,
-    );
-    for (const { path: dbPath, entry } of ordered) {
-      const { record } = entry;
-      const fromMs = Math.min(entry.startedAtMs, record.timestampMs) - REMOTE_MATCH_SKEW_MS;
-      const untilMs = record.timestampMs + REMOTE_MATCH_SKEW_MS;
-      const key = isAutoPlaceholderModel(record.model)
-        ? null
-        : (record.rateModel ?? cursorRateModel(record.model));
-      let totals = record.totals;
-      let offsetBySession = false;
-      for (const remoteRecord of remoteRecords) {
-        if (
-          remoteRecord.timestampMs < fromMs ||
-          remoteRecord.timestampMs > untilMs ||
-          (key !== null && (remoteRecord.rateModel ?? cursorRateModel(remoteRecord.model)) !== key)
-        ) {
-          continue;
-        }
-        const available = unclaimed.get(remoteRecord) ?? remoteRecord.totals;
-        if (totalTokens(available) > 0 && remoteRecord.sessionId.length > 0) {
-          offsetBySession = true;
-        }
-        unclaimed.set(remoteRecord, subtractTotals(available, totals));
-        totals = subtractTotals(totals, available);
-      }
-      totals = {
-        ...totals,
-        reasoningTokens: Math.min(totals.reasoningTokens, totals.outputTokens),
-      };
-      // Remote events without a conversation still leave the run's session to count.
-      if (totalTokens(totals) > 0 || !offsetBySession) {
-        kept.get(dbPath)!.push(totals === record.totals ? record : { ...record, totals });
-      }
-    }
-    return dbFiles.map((file) => ({ path: file.path, records: kept.get(file.path)! }));
-  };
-
   const scan = Effect.fn("CursorLocalSdkUsage.scan")(function* (input: {
     readonly projectsDir: string;
     readonly remoteRecords: ReadonlyArray<UsageRecord>;
@@ -445,7 +451,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       });
       return {
         dir,
-        files: reconcile(dbFiles, remoteRecords, windowStartMs),
+        files: reconcileCursorLocalRuns(dbFiles, remoteRecords, windowStartMs),
         status: "ok",
         ...(refreshing ? { refreshing: true as const } : {}),
       };
@@ -508,7 +514,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     if (dbFiles.length === 0 && !failed) return null;
     return {
       dir,
-      files: reconcile(dbFiles, remoteRecords, windowStartMs),
+      files: reconcileCursorLocalRuns(dbFiles, remoteRecords, windowStartMs),
       status: failed ? "partial" : "ok",
       ...(failed ? { message: CURSOR_LOCAL_PARTIAL_ERROR } : {}),
     };
