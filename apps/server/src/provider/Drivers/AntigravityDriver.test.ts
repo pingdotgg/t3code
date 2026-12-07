@@ -108,8 +108,17 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
     /** Replaces the chat default that the bundled manifest names. */
     readonly defaultChatModel?: string;
+    /** Whether the user allows usage reads. Absent leaves the driver default. */
+    readonly usageAccess?: Effect.Effect<boolean>;
+    /** Write a Google token so `agy usage` would run if the driver probed. */
+    readonly signedIn?: boolean;
+    /** Version reported by the acquired executable for usage-probe tests. */
+    readonly usageVersion?: string;
+    /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
+    readonly usageStdout?: string;
   } = {},
 ) {
+  const { usageStdout } = options;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -148,6 +157,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        usageStdout === undefined
+          ? `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
+          : `if [ "$1" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -186,6 +198,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     failResolution: false,
     beforeAcquire: Effect.void,
   };
+  if (options.usageVersion !== undefined) {
+    controls.selected = { ...controls.selected, version: options.usageVersion };
+  }
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{
@@ -298,10 +313,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       provider: options.statusCache(instanceId),
     });
   }
+  if (options.signedIn) {
+    const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+    yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+    yield* fs.writeFileString(tokenPath, "fixture-token");
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
+    ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
@@ -342,7 +363,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     for (const launch of launches) {
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
-      if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
+      // `agy usage` keeps its home so later reads reuse the copied token.
+      if (launch.cwd && launch.args[0] !== "usage")
+        expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
   return {
@@ -439,13 +462,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
         expect(h.releases).toEqual([h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
+        const refreshMethods = [
+          "initialize",
+          "auth/login",
+          "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
+        ];
         expect(requests.map((request) => request.method)).toEqual([
-          "initialize",
-          "auth/login",
-          "session/new",
-          "initialize",
-          "auth/login",
-          "session/new",
+          ...refreshMethods,
+          ...refreshMethods,
+        ]);
+        // Each refresh reads the other model's levels, then restores the model it started on.
+        expect(
+          requests
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
         ]);
         expect(
           requests
@@ -953,6 +990,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "shows a missing Node.js runtime on the provider instead of asking for the API key",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config: { authMethod: "gemini-api-key", apiKey: "test-key" },
+          environment: [{ name: "PATH", value: "/nonexistent-t3-node-free-bin" }],
+        });
+        yield* h.instance.snapshot.refresh;
+        const error = yield* h
+          .refresh()
+          .pipe(Effect.provideService(HostProcess.IsExecutable, true), Effect.flip);
+        expect(error.detail).toContain("requires Node.js");
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.message).toContain("requires Node.js");
+        expect(snapshot.status).toBe("error");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "never copies unrecognized agent error details into the refresh error",
     () =>
       Effect.gen(function* () {
@@ -1035,6 +1091,47 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "discovers thinking levels when the default model has no effort selector",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [
+            { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL", value: "1" },
+          ],
+        });
+        yield* h.refresh();
+
+        const { models } = yield* h.instance.snapshot.getSnapshot;
+        expect(models.find((model) => model.slug === "gemini-test-low")).toMatchObject({
+          isDefault: true,
+          aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+          capabilities: { optionDescriptors: [] },
+        });
+        expect(models.find((model) => model.slug === "gemini-test-high")).toMatchObject({
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                currentValue: "medium",
+                options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+              },
+            ],
+          },
+        });
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
+        ]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "shows and requests the listed family of a runtime 1.3 manifest default for the default alias",
     () =>
       Effect.gen(function* () {
@@ -1058,6 +1155,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           interactionMode: "default",
           cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-default-" }),
         });
+        const refreshRequestCount = (yield* h.readRequests).length;
         const session = yield* h.instance.orchestrationAdapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-default-alias"),
@@ -1065,15 +1163,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           runtimePolicy,
         });
         yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-        expect(
-          (yield* h.readRequests)
+        const requests = yield* h.readRequests;
+        const modelRequests = (from: number, to?: number) =>
+          requests
+            .slice(from, to)
             .filter(
               (request) =>
                 request.method === "session/set_config_option" &&
                 request.params?.configId === "model",
             )
-            .map((request) => request.params?.value),
-        ).toEqual(["gemini-test-high"]);
+            .map((request) => request.params?.value);
+        // The refresh probe returns to the model the agent started on.
+        expect(modelRequests(0, refreshRequestCount)).toEqual([
+          "gemini-test-high",
+          "gemini-test-low",
+        ]);
+        expect(modelRequests(refreshRequestCount)).toEqual(["gemini-test-high"]);
       }),
   );
 
@@ -1232,5 +1337,99 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
       }),
+  );
+
+  const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
+    h: {
+      readonly instance: {
+        readonly snapshot: {
+          readonly getSnapshot: Effect.Effect<ServerProvider>;
+          readonly streamChanges: Stream.Stream<ServerProvider>;
+        };
+      };
+    },
+    matches: (limits: NonNullable<ServerProvider["usageLimits"]>) => boolean = () => true,
+  ) {
+    const published = (snapshot: ServerProvider) =>
+      snapshot.usageLimits !== undefined && matches(snapshot.usageLimits);
+    // Subscribe before reading so a publish between the two is not missed.
+    const pull = yield* Stream.toPull(
+      h.instance.snapshot.streamChanges.pipe(Stream.filter(published)),
+    );
+    const current = yield* h.instance.snapshot.getSnapshot;
+    if (published(current)) return current;
+    const [next] = yield* pull;
+    if (!next) return yield* Effect.die("Antigravity did not publish usage limits.");
+    return next;
+  });
+
+  it.effect.skipIf(windowsHost)("does not run agy usage when usage access is denied", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        usageAccess: Effect.succeed(false),
+        signedIn: true,
+        usageVersion: "1.5.22",
+      });
+      const snapshot = yield* usageLimitsMatching(h);
+      expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
+      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        config: { authMethod: "gemini-api-key", apiKey: "test-key" },
+        usageAccess: Effect.succeed(false),
+        signedIn: true,
+        usageVersion: "1.5.22",
+      });
+      const snapshot = yield* usageLimitsMatching(h);
+      expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
+      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>
+    Effect.gen(function* () {
+      let allowed = true;
+      const h = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
+        signedIn: true,
+        usageVersion: "1.5.22",
+        usageStdout: JSON.stringify({
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
+                },
+              ],
+            },
+          },
+        }),
+      });
+      const usageArgs = () =>
+        h.launches.filter((launch) => launch.args[0] === "usage").map((launch) => launch.args);
+      const before = yield* usageLimitsMatching(h);
+      expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
+      expect(usageArgs()).toEqual([["usage", "--json"]]);
+
+      allowed = false;
+      // A failed health check cannot publish limits, so it must not be what clears them.
+      h.controls.failResolution = true;
+      // What the registry runs when the permission changes; the clock stays inside the throttle.
+      yield* h.instance.snapshot.refreshUsage!({ fresh: true });
+      const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
+      expect(after.usageLimits?.windows).toEqual([]);
+      expect(usageArgs()).toEqual([["usage", "--json"]]);
+      yield* h.assertClosed;
+    }),
   );
 });

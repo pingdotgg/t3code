@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
@@ -36,6 +37,7 @@ interface LinkSummary {
 function summarize(
   appPath: string,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): { ok: true; value: LinkSummary } | { ok: false; error: string } {
   const PROMPT_HEADER = {
     title: resolve(msg("Open this prompt")),
@@ -43,7 +45,7 @@ function summarize(
   };
   const url = new URL(appPath, window.location.origin);
   if (url.pathname !== "/new") {
-    const prompt = parseThreadLinkPrompt(url.search, resolve);
+    const prompt = parseThreadLinkPrompt(url.search, resolve, { locale });
     if (!prompt.ok) return prompt;
     return {
       ok: true,
@@ -64,7 +66,7 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve);
+  const link = parseNewThreadLink(url.search, resolve, { locale });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
     const { repository, number } = link.value.pullRequest;
@@ -140,7 +142,8 @@ function HostedPromptLinkLanding({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const summary = summarize(appPath, m);
+  const locale = useFormattingLocale();
+  const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);

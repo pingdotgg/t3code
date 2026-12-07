@@ -146,6 +146,11 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
+import {
+  createRunFoldExpansionController,
+  INITIAL_RUN_FOLD_EXPANSION_STATE,
+  isRunFoldLoadFailed,
+} from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   LoadEarlier,
@@ -218,6 +223,7 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
+  left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
@@ -328,6 +334,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
+    "windows";
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -339,7 +348,29 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
-  const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<RunId>>(new Set());
+  const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
+  const [foldExpansion] = useState(() =>
+    createRunFoldExpansionController({
+      loadAnchor: async (workAnchorId) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.loadEarlierHistory,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, workAnchorId },
+          },
+          { reportFailure: false },
+        );
+        return result._tag === "Success" && result.value._tag !== "error";
+      },
+      onStateChange: setFoldExpansionState,
+    }),
+  );
+  useEffect(() => {
+    foldExpansion.activate();
+    return () => foldExpansion.dispose();
+  }, [foldExpansion]);
+  const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   const [rows] = useState(() =>
@@ -544,7 +575,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
-  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
+    gitMenu.linkedPullRequests;
   const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -601,7 +633,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(linkedPullRequests > 0
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
             id: "thread-pull-requests",
@@ -1047,10 +1079,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
-      { toolCallVisibility, revealedMessageId: null },
+      { toolCallVisibility, revealedMessageId: null, windowsHost },
       m,
       locale,
     );
+    foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
     const lastAnswerByRun = new Map<RunId, string>();
@@ -1096,6 +1129,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           compactionActive,
+          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1207,7 +1241,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     expandedGroups,
     expandedRows,
     expandedRuns,
+    failedAnchorsByRun,
     feedCache,
+    foldExpansion,
     guestShare?.guestName,
     hasMoreHistory,
     historyError,
@@ -1225,6 +1261,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
+    windowsHost,
     worktreeSetupProps,
   ]);
 
@@ -1271,14 +1308,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
-      toggleFold: (runId) => setExpandedRuns((current) => toggled(current, runId)),
+      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, threadId, threadRef],
+    [canQuote, cwd, environmentId, foldExpansion, threadId, threadRef],
   );
 
   const timeline = useMemo(
