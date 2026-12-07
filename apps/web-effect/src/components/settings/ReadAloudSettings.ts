@@ -1343,6 +1343,11 @@ export const ReadAloudSettingsSection = Html.component({
                   active:
                     settings.provider === pending.provider &&
                     settings.environmentId === pending.environmentId,
+                  sources: pendingEnvironment.secretSources,
+                  reference:
+                    pendingEnvironment.cloudSpeechReferences.find(
+                      (entry) => entry.provider === pending.provider,
+                    )?.secret ?? null,
                 },
                 onEmit: {
                   Closed: () => ReadAloudSettingsMessage.ClosedKeyDialog(),

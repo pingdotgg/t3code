@@ -19,6 +19,9 @@ import {
   type ServerRemoveKeybindingInput,
   type ServerSettings,
   type ServerUpsertKeybindingInput,
+  type ServerConfig as ServerConfigValue,
+  SecretReference,
+  isSecretReference,
 } from "@t3tools/contracts";
 import { desktopBridge } from "../lib/desktop.ts";
 import { DesktopBridgeError } from "./connection/desktop.ts";
@@ -63,6 +66,7 @@ import {
   CoreVoiceDestination,
   type NotificationPermission,
 } from "../domain/settings/CoreSettingsDomain.ts";
+import { SecretSource, secretSourcesOf } from "../domain/settings/AgentsModel.ts";
 import { isFontFamilyAvailable, isMonospaceFamily } from "../domain/settings/CoreAppearance.ts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
@@ -231,8 +235,28 @@ export const CoreVoiceEnvironment = Schema.Struct({
   connected: Schema.Boolean,
   voiceTranscription: Schema.NullOr(Schema.Boolean),
   cloudVoiceTranscription: Schema.Boolean,
+  /** Providers a cloud speech key can read from; empty where the server cannot read references. */
+  secretSources: Schema.Array(SecretSource),
+  /** The cloud speech keys saved as a reference to one of `secretSources`. */
+  cloudSpeechReferences: Schema.Array(
+    Schema.Struct({ provider: CloudSpeechProvider, secret: SecretReference }),
+  ),
 });
 export type CoreVoiceEnvironment = typeof CoreVoiceEnvironment.Type;
+
+/** apps/web's key dialogs' secret sources, and the saved keys that read from one of them. */
+const cloudSpeechSecrets = (config: ServerConfigValue | null) => {
+  const secretSources = config === null ? [] : secretSourcesOf(config);
+  const credentials = config?.settings.cloudSpeechCredentials;
+  const cloudSpeechReferences = CloudSpeechProvider.literals.flatMap((provider) => {
+    const secret = credentials?.[provider];
+    return isSecretReference(secret) &&
+      secretSources.some((source) => source.id === secret.provider)
+      ? [{ provider, secret }]
+      : [];
+  });
+  return { secretSources, cloudSpeechReferences };
+};
 
 /**
  * apps/web's useVoiceTranscriptionDestination for a choice that sends audio to an environment
@@ -391,7 +415,7 @@ export class SettingsCoreApi extends Context.Service<
     readonly setCloudSpeechKey: (
       environmentId: EnvironmentId,
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | null,
+      key: Redacted.Redacted<string> | SecretReference | null,
     ) => Effect.Effect<void, SpeechRequestError>;
   }
 >()("@t3tools/web-effect/services/SettingsCoreApi") {}
@@ -1109,6 +1133,7 @@ const make = Effect.gen(function* () {
                         : config.environment.capabilities.voiceTranscription === true,
                     cloudVoiceTranscription:
                       config?.environment.capabilities.cloudVoiceTranscription === true,
+                    ...cloudSpeechSecrets(config),
                   })),
                 ),
               ),
@@ -1125,11 +1150,11 @@ const make = Effect.gen(function* () {
     setCloudSpeechKey: Effect.fn("SettingsCoreApi.setCloudSpeechKey")(function* (
       environmentId: EnvironmentId,
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | null,
+      key: Redacted.Redacted<string> | SecretReference | null,
     ) {
       yield* speechPost(
         `/api/voice/cloud/${provider}/key`,
-        { key: key === null ? null : Redacted.value(key) },
+        { key: Redacted.isRedacted(key) ? Redacted.value(key) : key },
         environmentId,
       );
     }),

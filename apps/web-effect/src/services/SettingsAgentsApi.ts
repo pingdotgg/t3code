@@ -34,6 +34,7 @@ import { mFallback, msg } from "gt-i18n";
 import {
   agentsErrorText,
   providerInstanceFieldsDropped,
+  secretSourcesOf,
   type AgentsAccess,
   type AgentsAuthState,
   type AgentsCreatedPairing,
@@ -51,7 +52,6 @@ import * as AgentsMcpToolsApi from "./settings/AgentsMcpToolsApi.ts";
 import * as AgentsProvidersApi from "./settings/AgentsProvidersApi.ts";
 import * as AgentsSourceControlApi from "./settings/AgentsSourceControlApi.ts";
 import { secretProviderUses } from "../domain/settings/AgentsSecretUses.ts";
-import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import {
   AgentsConnectionError,
   agentsConnectionErrorText,
@@ -348,12 +348,7 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
     ),
     secretProviderSettings: config.secretProviderSettings === true,
     // apps/web's useSecretSources: none where the server cannot read references.
-    secretSources:
-      config.featureFlags?.secretProviders === true && config.secretReferences === true
-        ? Record.collect(settings.secretProviders, (id, provider) => ({ id, ...provider })).filter(
-            (source) => configuredSecretSources({ [source.id]: source }).length > 0,
-          )
-        : [],
+    secretSources: secretSourcesOf(config),
     secretSourceCheck: config.environment.capabilities.secretSourceCheck === true,
     secretProviders: Record.collect(settings.secretProviders, (id, provider) => ({
       id,

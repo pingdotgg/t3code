@@ -8,10 +8,10 @@ import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/s
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechApiKey,
   CloudSpeechKeys,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
@@ -25,6 +25,8 @@ import {
   type ClientSettingsPatch,
   type SpeechCustomWords,
   type VoiceMicrophoneEntry,
+  SecretProviderId,
+  SecretReference,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
@@ -82,7 +84,13 @@ import {
 import { MicrophoneTest } from "./CoreMicrophoneTest.ts";
 import { catalogCombobox } from "./CatalogCombobox.ts";
 import { OpenRouterSignIn } from "./OpenRouterSignIn.ts";
-import { SECRET_INPUT_CLASS } from "./ReadAloudKeyDialog.ts";
+import { SecretSource } from "../../domain/settings/AgentsModel.ts";
+import {
+  CloudKeyCredential,
+  CloudKeyField,
+  cloudKeyCredential,
+  sameReference,
+} from "./CloudKeyField.ts";
 import { GetCloudSpeechKeys } from "../../queries/settings/GetCloudSpeechKeys.ts";
 import { GetCloudSpeechModels } from "../../queries/settings/GetCloudSpeechModels.ts";
 import { ReadAloudSettingsSection } from "./ReadAloudSettings.ts";
@@ -92,9 +100,7 @@ const APPLE_SPEECH_LABEL = "Apple Speech";
 
 // apps/web's CloudVoiceConfiguration: consent to send audio to a cloud provider through an
 // environment, with the provider's API key saved there, or OpenRouter's from signing in. OpenRouter's
-// model is chosen in voice settings. Secret-provider references are not offered; a pasted key is.
-
-const isApiKey = Schema.is(CloudSpeechApiKey);
+// model is chosen in voice settings. The key is pasted, or read from a secret provider.
 
 const FocusKeyField = Mount.make("FocusKeyField", { args: {} }, (node: HTMLInputElement) =>
   Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop)),
@@ -110,6 +116,10 @@ const CloudVoiceDialogProps = Schema.Struct({
   connected: Schema.Boolean,
   /** OpenRouter's model this device dictates with, which enabling keeps. */
   currentModel: Schema.NullOr(Schema.String),
+  /** The environment's secret providers the key can be read from. */
+  sources: Schema.Array(SecretSource),
+  /** The key saved as a reference to one of `sources`, which the dialog opens on. */
+  reference: Schema.NullOr(SecretReference),
 });
 
 const CloudVoiceDialogMessage = UiSchema.TaggedEnum({
@@ -117,6 +127,7 @@ const CloudVoiceDialogMessage = UiSchema.TaggedEnum({
   FailedLoadCloudKeys: {},
   PressedRetryCloudKeys: {},
   UpdatedKeyDraft: { value: Schema.Redacted(Schema.String) },
+  PickedKeySource: { provider: Schema.NullOr(SecretProviderId) },
   PressedSubmitCloud: {},
   SignedInOpenRouter: {},
   PressedUseSavedKey: {},
@@ -183,7 +194,7 @@ class SaveCloudVoice extends Command.Service<SaveCloudVoice>()("t3/settingsCore/
   args: {
     environmentId: EnvironmentId,
     provider: CloudSpeechProvider,
-    key: Schema.optional(Schema.NullOr(Schema.Redacted(Schema.String))),
+    key: Schema.optional(Schema.NullOr(CloudKeyCredential)),
     enable: Schema.NullOr(CoreDevicePreferencesPatch),
   },
   success: CloudVoiceDialogMessage,
@@ -219,6 +230,8 @@ const CloudVoiceDialog = Html.component({
     keysFailed: Schema.Boolean,
     /** `Redacted`, so the Router never writes this dialog's state into history. */
     draft: Schema.Redacted(Schema.String),
+    /** The secret provider the draft is a reference to, or null for a pasted key. */
+    sourceId: Schema.NullOr(SecretProviderId),
     remove: Schema.Boolean,
     busy: Schema.Boolean,
     failed: Schema.Boolean,
@@ -238,7 +251,8 @@ const CloudVoiceDialog = Html.component({
       const step = $.set({
         keys: null,
         keysFailed: false,
-        draft: Redacted.make(""),
+        draft: Redacted.make($.props.reference?.reference ?? ""),
+        sourceId: $.props.reference?.provider ?? null,
         remove: false,
         busy: false,
         failed: false,
@@ -254,8 +268,15 @@ const CloudVoiceDialog = Html.component({
           LoadCloudKeys.make({ environmentId: $.props.environmentId }),
         ),
       UpdatedKeyDraft: ($, { value }) => $.evolve({ draft: value, failed: false }),
+      PickedKeySource: ($, { provider }) =>
+        $.evolve({ sourceId: provider, draft: Redacted.make(""), failed: false }),
       PressedSubmitCloud: ($) => {
-        const state = cloudDialogState($.props, $.model, cloudScopes($.queries.grants));
+        const state = cloudDialogState(
+          $.props,
+          $.model,
+          cloudScopes($.queries.grants),
+          messagesFor($.reads.i18n.locale),
+        );
         if (!state.canSubmit || $.model.busy) return $.model;
         const { provider, environmentId, active, currentModel } = $.props;
         const enable = active ? null : cloudDestination(provider, environmentId, currentModel);
@@ -310,43 +331,35 @@ const CloudVoiceDialog = Html.component({
       const name = CLOUD_SPEECH_LABELS[provider];
       const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
       const scopes = cloudScopes(h.queries.grants);
-      const state = cloudDialogState(h.props, model, scopes);
+      const state = cloudDialogState(h.props, model, scopes, m);
       const { routed, saved } = state;
       const connected = h.props.connected && scopes.canUse;
       const askAdmin = h.p.children(
         m(msg`Ask an administrator on ${{ environment }} to add an API key.`),
       );
-      const keyInput = Input(h, {
-        value: Redacted.value(model.draft),
+      const keyInput = CloudKeyField(h, {
+        id: "voice-cloud-key",
+        company,
+        sources: state.sources,
+        sourceId: state.sourceId,
+        referencePlaceholder: state.source?.referencePlaceholder,
+        draft: state.draft,
+        saved: saved === true,
         disabled: model.busy,
-        onUpdate: (value) =>
-          CloudVoiceDialogMessage.UpdatedKeyDraft({ value: Redacted.make(value) }),
-      })
-        .attr("id", "voice-cloud-key")
-        .attr("type", "text")
-        .attr("name", "key")
-        .attr("autocomplete", "off")
-        .attr("autocapitalize", "off")
-        .attr("autocorrect", "off")
-        .attr("spellcheck", "false")
-        .attr("data-1p-ignore", "true")
-        .attr("data-lpignore", "true")
-        .attr("data-bwignore", "true")
-        .attr("maxlength", "4096")
-        .class(SECRET_INPUT_CLASS)
-        .attr("aria-label", m(msg`${{ company }} API key`))
-        .attr(
-          "placeholder",
-          saved === true
-            ? m(msg("Stored secret, enter a new value to replace"))
-            : m(msg("Enter API key")),
-        )
-        .on("keydown", ({ key }) =>
-          key === "Enter" ? CloudVoiceDialogMessage.PressedSubmitCloud() : undefined,
-        );
+        m,
+        onDraft: (value) => CloudVoiceDialogMessage.UpdatedKeyDraft({ value }),
+        onSource: (provider) => CloudVoiceDialogMessage.PickedKeySource({ provider }),
+        input: (field) => {
+          const submitting = field.on("keydown", ({ key }) =>
+            key === "Enter" ? CloudVoiceDialogMessage.PressedSubmitCloud() : undefined,
+          );
+          // apps/web's autoFocus: the field mounts once the saved-key check answers.
+          return routed ? submitting : submitting.onMount(FocusKeyField({}));
+        },
+      });
       const hint =
-        state.typed && state.credential === undefined
-          ? m(msg("Enter an API key, not a URL or secret reference."))
+        state.invalid !== null
+          ? state.invalid
           : active && !routed
             ? m(msg("Updating the key keeps dictation enabled."))
             : routed && saved
@@ -366,8 +379,7 @@ const CloudVoiceDialog = Html.component({
           : Label(h)
               .attr("for", "voice-cloud-key")
               .children(m(msg("API key"))),
-        // apps/web's autoFocus: the field mounts once the saved-key check answers.
-        routed ? keyInput : keyInput.onMount(FocusKeyField({})),
+        keyInput,
         hint === null ? null : h.p.class("text-sm text-muted-foreground").children(hint),
       ];
       const body = !connected
@@ -616,6 +628,7 @@ function cloudScopes<E>(grants: AsyncResult.AsyncResult<SessionGrantsResult, E>)
     loading: value === null,
     canUse: grantsScope(value, AuthOrchestrationOperateScope),
     canManage: grantsScope(value, AuthSettingsWriteScope),
+    canUseReferences: grantsScope(value, AuthProvidersManageScope),
   };
 }
 
@@ -782,23 +795,34 @@ const CleanupModelControl = Html.component({
 type CloudDialogModel = {
   readonly keys: CloudSpeechKeys | null;
   readonly draft: Redacted.Redacted<string>;
+  readonly sourceId: SecretProviderId | null;
 };
 
 function cloudDialogState(
   props: typeof CloudVoiceDialogProps.Type,
   model: CloudDialogModel,
-  scopes: { readonly canManage: boolean },
+  scopes: { readonly canManage: boolean; readonly canUseReferences: boolean },
+  m: M,
 ) {
   const routed = props.provider === "openrouter";
   const saved = model.keys === null ? undefined : model.keys[props.provider];
-  const trimmed = Redacted.value(model.draft).trim();
-  const credential = isApiKey(trimmed) ? Redacted.make(trimmed) : undefined;
-  const keyChanged = credential !== undefined;
-  const keyReady = trimmed ? credential !== undefined : saved === true;
+  // apps/web reads references only with permission to manage the environment's providers.
+  const sources = scopes.canUseReferences ? props.sources : [];
+  const referenced = sources.some((source) => source.id === model.sourceId);
+  const sourceId = referenced ? model.sourceId : null;
+  const draft = referenced || model.sourceId === null ? model.draft : Redacted.make("");
+  const key = cloudKeyCredential(sources, sourceId, draft, m);
+  const credential = key.credential;
+  const keyChanged = credential !== undefined && !sameReference(credential, props.reference);
+  const keyReady = key.typed ? credential !== undefined : saved === true;
   return {
     routed,
     saved,
-    typed: trimmed.length > 0,
+    sources,
+    sourceId,
+    draft,
+    source: key.source,
+    invalid: key.invalid,
     credential,
     keyChanged,
     // Fixed providers edit the key only when nothing is saved or the device already uses them.
@@ -1053,6 +1077,11 @@ const VoiceDestinationRow = Html.component({
                   device.voiceEnvironmentId === pending.environmentId
                     ? device.voiceCloudModel
                     : null,
+                sources: pendingEnvironment.secretSources,
+                reference:
+                  pendingEnvironment.cloudSpeechReferences.find(
+                    (entry) => entry.provider === pending.provider,
+                  )?.secret ?? null,
               },
               onEmit: { Closed: () => VoiceDestinationMessage.ClosedCloudDialog() },
             })

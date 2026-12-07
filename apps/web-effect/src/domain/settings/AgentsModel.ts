@@ -1,3 +1,4 @@
+import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import {
   AuthMcpClientAccess,
   AuthSessionId,
@@ -7,8 +8,10 @@ import {
   SecretProviderId,
   ServerSettings,
   EnvironmentId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { Query } from "effect/ui";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { mFallback } from "gt-i18n";
 
@@ -92,6 +95,15 @@ export type AgentsSecretProvider = typeof AgentsSecretProvider.Type;
 /** A secret provider as settings store it, with its id: what a secret field can read from. */
 export const SecretSource = Schema.Struct({ id: SecretProviderId, ...SecretProviderConfig.fields });
 export type SecretSource = typeof SecretSource.Type;
+
+/** apps/web's useSecretSources: none where the server cannot read references. */
+export const secretSourcesOf = (config: ServerConfig): Array<SecretSource> =>
+  config.featureFlags?.secretProviders === true && config.secretReferences === true
+    ? Record.collect(config.settings.secretProviders, (id, provider) => ({
+        id,
+        ...provider,
+      })).filter((source) => configuredSecretSources({ [source.id]: source }).length > 0)
+    : [];
 
 export const AgentsEnvironment = Schema.Struct({
   environmentId: EnvironmentId,

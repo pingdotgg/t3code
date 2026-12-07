@@ -7,8 +7,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Html } from "effect/ui/html";
 import {
+  type CloudSpeechProvider,
   DEFAULT_READ_ALOUD_SETTINGS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  SecretProviderId,
+  SecretProviderKind,
+  type SecretReference,
   type SpeechSynthesisCatalog,
 } from "@t3tools/contracts";
 
@@ -194,4 +198,110 @@ it.effect(
         ),
       ),
     ),
+);
+
+const personal = SecretProviderId.make("personal");
+const withSecretSource = (
+  cloudSpeechReferences: SettingsCoreApi.CoreVoiceEnvironment["cloudSpeechReferences"],
+): SettingsCoreApi.CoreVoiceEnvironment => ({
+  environmentId: memoryEnvironmentId,
+  label: "Memory",
+  connected: true,
+  voiceTranscription: true,
+  cloudVoiceTranscription: true,
+  secretSources: [
+    {
+      id: personal,
+      kind: SecretProviderKind.make("one_password"),
+      label: "Personal",
+      config: { account: "my.1password.com" },
+    },
+  ],
+  cloudSpeechReferences,
+});
+it.effect("the read-aloud key dialog saves a secret-provider reference, as apps/web", () => {
+  const saved: Array<{ provider: CloudSpeechProvider; key: string | SecretReference | null }> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, voice);
+    yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
+    yield* play.click(HtmlLocator.label("xAI API key source"));
+    yield* play.click(
+      Locator.inside(Locator.attr("data-slot", "select-popup"), Locator.text("Personal")),
+    );
+    const reference = HtmlLocator.label("xAI API key reference");
+    yield* play.type(reference, "not a reference");
+    yield* play
+      .expect(Locator.text("Use a 1Password reference like op://vault/item/field."))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Save key" })).toBeDisabled();
+
+    yield* play.type(reference, "op://vault/xai/key");
+    yield* play.click(HtmlLocator.role("button", { name: "Save key" }));
+    yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+    assert.deepStrictEqual(saved, [
+      { provider: "xai", key: { provider: personal, reference: "op://vault/xai/key" } },
+    ]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/settings" },
+        SettingsCoreApiFixtures.makeMemory({
+          client: {
+            readAloud: {
+              ...DEFAULT_READ_ALOUD_SETTINGS,
+              provider: "xai",
+              environmentId: memoryEnvironmentId,
+            },
+          },
+          cloudKeys: { [memoryEnvironmentId]: { openai: false, xai: false } },
+          voiceEnvironments: [withSecretSource([])],
+          savedCloudKeys: saved,
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "the dictation key dialog opens on its saved reference and saves a new one, as apps/web",
+  () => {
+    const saved: Array<{ provider: CloudSpeechProvider; key: string | SecretReference | null }> =
+      [];
+    return Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateDevicePreferences({
+        voiceDestination: "cloud",
+        voiceEnvironmentId: memoryEnvironmentId,
+        voiceCloudProvider: "xai",
+        voiceCloudModel: null,
+      });
+      const play = yield* HtmlPlay.make(SettingsHarness, voice);
+      yield* play.click(HtmlLocator.role("button", { name: "Manage key" }));
+      const reference = HtmlLocator.label("xAI API key reference");
+      yield* play.expect(reference).toHaveValue("op://vault/xai/old");
+      yield* play.type(reference, "op://vault/xai/new");
+      yield* play.click(HtmlLocator.role("button", { name: "Save key" }));
+      yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+      assert.deepStrictEqual(saved, [
+        { provider: "xai", key: { provider: personal, reference: "op://vault/xai/new" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/settings" },
+          SettingsCoreApiFixtures.makeMemory({
+            voiceEnvironments: [
+              withSecretSource([
+                {
+                  provider: "xai",
+                  secret: { provider: personal, reference: "op://vault/xai/old" },
+                },
+              ]),
+            ],
+            savedCloudKeys: saved,
+          }),
+        ),
+      ),
+    );
+  },
 );

@@ -402,6 +402,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: true,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: STUDIO,
@@ -409,6 +411,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: false,
               cloudVoiceTranscription: true,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: EnvironmentId.make("laptop"),
@@ -416,6 +420,8 @@ it.effect("voice offers every environment's cloud providers, each through its ow
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
           ],
         }),
@@ -464,6 +470,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: STUDIO,
@@ -471,6 +479,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: true,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
             {
               environmentId: EnvironmentId.make("laptop"),
@@ -478,6 +488,8 @@ it.effect("voice's model rows follow the environment audio goes to, not the sett
               connected: true,
               voiceTranscription: false,
               cloudVoiceTranscription: false,
+              secretSources: [],
+              cloudSpeechReferences: [],
             },
           ],
           speechCatalogs: {

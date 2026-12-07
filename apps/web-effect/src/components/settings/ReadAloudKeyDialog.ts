@@ -2,10 +2,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechApiKey,
   CloudSpeechSynthesisProvider,
   EnvironmentId,
   READ_ALOUD_LABELS,
+  SecretProviderId,
+  SecretReference,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -20,20 +21,14 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { GetCloudSpeechKeys } from "../../queries/settings/GetCloudSpeechKeys.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { Button, Dialog, Input, Label } from "../../ui/index.ts";
+import { SecretSource } from "../../domain/settings/AgentsModel.ts";
+import { Button, Dialog, Label } from "../../ui/index.ts";
+import { CloudKeyCredential, CloudKeyField, cloudKeyCredential } from "./CloudKeyField.ts";
 import { OpenRouterSignIn } from "./OpenRouterSignIn.ts";
-
-const isApiKey = Schema.is(CloudSpeechApiKey);
-
-/**
- * apps/web's SecretInput: masked with CSS instead of `type=password`, so browsers and password
- * managers do not offer to save an API key as a site password. The placeholder stays readable.
- */
-export const SECRET_INPUT_CLASS =
-  "[&:not(:placeholder-shown)]:[-webkit-text-security:disc] [&:not(:placeholder-shown)]:[text-security:disc]";
 
 const ReadAloudKeyDialogMessage = UiSchema.TaggedEnum({
   UpdatedKeyDraft: { value: Schema.Redacted(Schema.String) },
+  PickedKeySource: { provider: Schema.NullOr(SecretProviderId) },
   PressedSubmit: {},
   PressedUseSavedKey: {},
   PressedRemoveKey: {},
@@ -56,7 +51,7 @@ class SaveReadAloudKey extends Command.Service<SaveReadAloudKey>()("t3/settings/
   args: {
     environmentId: EnvironmentId,
     provider: CloudSpeechSynthesisProvider,
-    key: Schema.NullOr(Schema.Redacted(Schema.String)),
+    key: Schema.NullOr(CloudKeyCredential),
   },
   success: ReadAloudKeyDialogMessage,
   mode: "queue",
@@ -87,7 +82,7 @@ class RetryReadAloudKeys extends Command.Service<RetryReadAloudKeys>()(
 
 /**
  * apps/web's ReadAloudKeyDialog: confirms a hosted read-aloud provider, saving the environment's
- * shared key when it has none. Secret-provider references are not offered, as in dictation's.
+ * shared key when it has none, pasted or read from one of its secret providers.
  */
 export const ReadAloudKeyDialog = Html.component({
   name: "ReadAloudKeyDialog",
@@ -98,10 +93,16 @@ export const ReadAloudKeyDialog = Html.component({
     connected: Schema.Boolean,
     /** Read aloud already uses this provider here, so the dialog only manages its key. */
     active: Schema.Boolean,
+    /** The environment's secret providers the key can be read from. */
+    sources: Schema.Array(SecretSource),
+    /** The key saved as a reference to one of `sources`, which the dialog opens on. */
+    reference: Schema.NullOr(SecretReference),
   }),
   model: Schema.Struct({
     /** `Redacted`, so the Router never writes this dialog's state into history. */
     draft: Schema.Redacted(Schema.String),
+    /** The secret provider the draft is a reference to, or null for a pasted key. */
+    sourceId: Schema.NullOr(SecretProviderId),
     remove: Schema.Boolean,
     busy: Schema.Boolean,
     failed: Schema.Boolean,
@@ -124,8 +125,9 @@ export const ReadAloudKeyDialog = Html.component({
   restore: false,
 })
   .make({
-    init: () => ({
-      draft: Redacted.make(""),
+    init: ($) => ({
+      draft: Redacted.make($.props.reference?.reference ?? ""),
+      sourceId: $.props.reference?.provider ?? null,
       remove: false,
       busy: false,
       failed: false,
@@ -133,14 +135,21 @@ export const ReadAloudKeyDialog = Html.component({
     }),
     update: {
       UpdatedKeyDraft: ($, { value }) => $.evolve({ draft: value, failed: false }),
+      PickedKeySource: ($, { provider }) =>
+        $.evolve({ sourceId: provider, draft: Redacted.make(""), failed: false }),
       PressedSubmit: ($) => {
-        const key = Redacted.value($.model.draft).trim();
-        if ($.model.busy || !isApiKey(key)) return $;
+        const { credential } = cloudKeyCredential(
+          $.props.sources,
+          $.model.sourceId,
+          $.model.draft,
+          messagesFor($.reads.i18n.locale),
+        );
+        if ($.model.busy || credential === undefined) return $;
         return $.evolve({ busy: true, failed: false, enableOnSave: !$.props.active }).run(
           SaveReadAloudKey.make({
             environmentId: $.props.environmentId,
             provider: $.props.provider,
-            key: Redacted.make(key),
+            key: credential,
           }),
         );
       },
@@ -181,8 +190,8 @@ export const ReadAloudKeyDialog = Html.component({
       const keys = AsyncResult.isSuccess(h.queries.keys) ? h.queries.keys.value : null;
       const saved = keys === null ? undefined : (keys[provider] ?? false);
       const editingKey = canManage && saved !== undefined && (active || !saved);
-      const typed = Redacted.value(model.draft).trim();
-      const credential = isApiKey(typed);
+      const key = cloudKeyCredential(h.props.sources, model.sourceId, model.draft, m);
+      const credential = key.credential !== undefined;
       const keyForm = h.form
         .attr("id", "read-aloud-key-form")
         .class("grid gap-2")
@@ -193,35 +202,22 @@ export const ReadAloudKeyDialog = Html.component({
             Label(h)
               .attr("for", "read-aloud-cloud-key")
               .children(m(msg("API key"))),
-          Input(h, {
-            value: Redacted.value(model.draft),
+          CloudKeyField(h, {
+            id: "read-aloud-cloud-key",
+            company,
+            sources: h.props.sources,
+            sourceId: model.sourceId,
+            referencePlaceholder: key.source?.referencePlaceholder,
+            draft: model.draft,
+            saved: saved === true,
             disabled: model.busy,
-            onUpdate: (value) =>
-              ReadAloudKeyDialogMessage.UpdatedKeyDraft({ value: Redacted.make(value) }),
-          })
-            .attr("id", "read-aloud-cloud-key")
-            .attr("type", "text")
-            .attr("name", "key")
-            .attr("autocomplete", "off")
-            .attr("autocapitalize", "off")
-            .attr("autocorrect", "off")
-            .attr("spellcheck", "false")
-            .attr("data-1p-ignore", "true")
-            .attr("data-lpignore", "true")
-            .attr("data-bwignore", "true")
-            .attr("maxlength", "4096")
-            .attr("aria-label", m(msg`${{ company }} API key`))
-            .attr(
-              "placeholder",
-              saved === true
-                ? m(msg("Stored secret, enter a new value to replace"))
-                : m(msg("Enter API key")),
-            )
-            .class(SECRET_INPUT_CLASS),
-          typed !== "" && !credential
-            ? h.p
-                .class("text-sm text-muted-foreground")
-                .children(m(msg("Enter an API key, not a URL or secret reference.")))
+            m,
+            onDraft: (value) => ReadAloudKeyDialogMessage.UpdatedKeyDraft({ value }),
+            onSource: (provider) => ReadAloudKeyDialogMessage.PickedKeySource({ provider }),
+            input: (field) => field,
+          }),
+          key.invalid !== null
+            ? h.p.class("text-sm text-muted-foreground").children(key.invalid)
             : active
               ? h.p
                   .class("text-sm text-muted-foreground")
