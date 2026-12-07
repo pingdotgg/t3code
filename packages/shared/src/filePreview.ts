@@ -213,15 +213,17 @@ function countCommon(text: string, common: ReadonlySet<string>) {
   return count;
 }
 
-// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8, but it accepts almost any
-// pair of high bytes, so EUC-KR/CP949 Korean also decodes "cleanly" as Chinese. Pick EUC-KR only when
-// its reading has more common Korean than the GB18030 reading has common Chinese. Hermes lacks both
+// GB18030 accepts almost any pair of high bytes, so CP949 Korean also decodes as Chinese. Pick
+// EUC-KR only on clear evidence: no Han in its reading (misread GBK leaves Hanja), and at least two
+// common Korean characters, more than the common Chinese in the GB18030 reading. Hermes lacks both
 // labels, so mobile installs a TextDecoder polyfill.
 export function legacyTextEncoding(bytes: Uint8Array, truncated = false): "euc-kr" | "gb18030" {
   try {
     const korean = new TextDecoder("euc-kr", { fatal: true }).decode(bytes, { stream: truncated });
+    if (/\p{Script=Han}/u.test(korean)) return "gb18030";
+    const koreanScore = countCommon(korean, COMMON_KOREAN);
     const chinese = new TextDecoder("gb18030").decode(bytes, { stream: truncated });
-    if (countCommon(korean, COMMON_KOREAN) > countCommon(chinese, COMMON_CHINESE)) return "euc-kr";
+    if (koreanScore >= 2 && koreanScore > countCommon(chinese, COMMON_CHINESE)) return "euc-kr";
   } catch {}
   return "gb18030";
 }
