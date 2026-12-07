@@ -54,3 +54,11 @@ export function forgeMediaUri(
     unavailable: asset._tag === "Failure",
   };
 }
+
+/** The page of `gallery` that tapping `url` opens, or undefined to open the image on its own. */
+export function forgeGalleryIndex(
+  gallery: { items: ReadonlyArray<unknown>; indexByUrl: ReadonlyMap<string, number> },
+  url: string,
+) {
+  return gallery.items.length > 1 ? gallery.indexByUrl.get(url) : undefined;
+}

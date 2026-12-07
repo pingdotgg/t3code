@@ -5,6 +5,14 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
+import {
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuTitle,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+  truncateEnd,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg, plural, part, select } from "gt-i18n";
@@ -14,7 +22,9 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
+import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
 import {
   environmentThreadShells,
   projectAtomOrNone,
@@ -22,6 +32,10 @@ import {
 } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
+import {
+  changeRequestTermKind,
+  pullRequestStatus,
+} from "../../pull-requests/pullRequestPresentation.ts";
 import {
   openExistingPullRequest,
   pullThreadBranch,
@@ -162,12 +176,24 @@ export function useThreadGitMenu(input: {
   readonly title: string;
   readonly items: ReadonlyArray<MenuItem>;
   readonly busy: string | null;
+  readonly linkedPullRequests: {
+    readonly totalCount: number;
+    readonly hasOverflow: boolean;
+  };
 } {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const supportsPullRequestLinks = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId) !== undefined,
+  );
+  const reconciledPullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    shell?.pullRequests,
+  );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
@@ -248,6 +274,69 @@ export function useThreadGitMenu(input: {
   };
 
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
+  const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
+  const linkedPrPlan = selectInlineLinkedPullRequests(
+    supportsPullRequestLinks ? reconciledPullRequests : [],
+    statusPrUrl,
+    quickAction.kind,
+  );
+  const linkedPrTerm = changeRequestTermKind(
+    (linkedPrPlan.inline[0]
+      ? (sourceControlClients.findByChangeRequestUrl(linkedPrPlan.inline[0].link.url) ??
+        sourceControlClients.get(undefined))
+      : sourceControlClients.get(status?.sourceControlProvider?.kind)
+    ).changeRequest.singular,
+  );
+  const linkedPrMenuItems: MenuItem[] = [
+    ...linkedPrPlan.inline.map((line) => {
+      const { link } = line;
+      return {
+        id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
+        title: linkedPullRequestMenuTitle(link),
+        icon: linkedPullRequestMenuIcon(link),
+        subtitle:
+          link.snapshot === null
+            ? m(msg("Waiting for host state"))
+            : truncateEnd(
+                `${m(pullRequestStatus(link.snapshot).label)} · ${link.snapshot.title}`,
+                MAX_LINKED_PR_SUBTITLE_LENGTH,
+              ),
+        onPress: () => {
+          if (shell === null) return;
+          navigation.push("PullRequest", {
+            environmentId: shell.environmentId,
+            projectId: shell.projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            title: link.snapshot?.title ?? `#${link.number}`,
+          });
+        },
+      };
+    }),
+    ...(linkedPrPlan.hasOverflow
+      ? [
+          {
+            id: "git-linked-prs-all",
+            title: m(
+              msg`${select(
+                { term: linkedPrTerm },
+                {
+                  mr: "Linked merge requests",
+                  cr: "Linked change requests",
+                  other: "Linked pull requests",
+                },
+              )}`,
+            ),
+            icon: "square.3.layers.3d",
+            subtitle: m(
+              msg`${{ open: linkedPrPlan.openCount }} open · ${{ linked: linkedPrPlan.totalCount }} linked`,
+            ),
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+  ];
   const items: MenuItem[] = [
     ...(repositoriesOnly
       ? // A worktree thread of such a folder still has a branch: its repositories are on it.
@@ -272,6 +361,10 @@ export function useThreadGitMenu(input: {
             subtitle: compactStatus(status, m),
             onPress: () => {},
           },
+        ]),
+    ...linkedPrMenuItems,
+    ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
+      ? [
           {
             id: "git-quick-action",
             title: quickAction.label,
@@ -282,7 +375,8 @@ export function useThreadGitMenu(input: {
               : {}),
             onPress: runQuickAction,
           },
-        ]),
+        ]
+      : []),
     {
       id: "git-review",
       title: m(msg("Review changes")),
@@ -318,5 +412,13 @@ export function useThreadGitMenu(input: {
           : navigation.push("GitOverview", threadRef),
     },
   ];
-  return { title: m(msg("Git controls")), items, busy: git.operationLabel };
+  return {
+    title: m(msg("Git controls")),
+    items,
+    busy: git.operationLabel,
+    linkedPullRequests: {
+      totalCount: linkedPrPlan.totalCount,
+      hasOverflow: linkedPrPlan.hasOverflow,
+    },
+  };
 }
