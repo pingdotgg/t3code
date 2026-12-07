@@ -764,6 +764,8 @@ export const ThreadMeta = Schema.Struct({
   historyGaps: Schema.Array(
     Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) }),
   ),
+  /** Completed turns the server folded behind their Worked-for row, whose replies load on opening. */
+  deferredTurnFolds: Schema.Number,
   /** The agent's open questions, oldest first; the composer asks the first. */
   pendingQuestions: Schema.Array(PendingQuestion),
   /** The provider session's extension status lines (apps/web deriveProviderExtensionStatuses). */
@@ -805,6 +807,7 @@ export const emptyThreadMeta: ThreadMeta = {
   loadingEarlier: false,
   earlierError: null,
   historyGaps: [],
+  deferredTurnFolds: 0,
   pendingQuestions: [],
   extensionStatuses: [],
   worktreePending: false,
@@ -1773,11 +1776,13 @@ function foldRetainedReplies(body: ReadonlyArray<Entry>): ReadonlySet<Entry> {
     if (entry.kind === "assistant") {
       if (entry.row._tag !== "AssistantMessage" || isBlankReply(entry)) continue;
       byId.set(entry.row.id, entry);
+      const assistant = entry.item.type === "assistant_message" ? entry.item : undefined;
       replies.push({
         kind: "assistant",
         id: entry.row.id,
         text: entry.row.text,
-        phase: entry.item.type === "assistant_message" ? entry.item.phase : undefined,
+        phase: assistant?.phase,
+        delivery: assistant?.delivery,
       });
     } else if (entry.kind === "work" && entry.entry.answer.length > 0) {
       replies.push({ kind: "question-answer" });
@@ -2983,7 +2988,10 @@ export function projectThreadSnapshot(
     const start = leading === -1 ? segment.length : leading;
     for (const entry of segment.slice(0, start)) if (entry.kind !== "work") rows.push(entry.row);
     const body = segment.slice(start);
-    const terminal = body.findLastIndex((entry) => entry.kind === "assistant");
+    // An async notification mid-turn is not the turn's answer, as apps/web's fold reads it.
+    const terminal = body.findLastIndex(
+      (entry) => entry.kind === "assistant" && !isAsyncReply(entry.item),
+    );
     const hiddenEnd = terminal === -1 ? body.length : terminal;
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
     // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
@@ -3212,6 +3220,9 @@ export function projectThreadSnapshot(
       workflowOpening: workflowOpeningOf(projection),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
+      deferredTurnFolds: projection.visibleTurnItems.filter(
+        ({ item }) => item.deferredWork?.deferredTurn === true,
+      ).length,
       pendingQuestions: pendingQuestionsOf(projection),
       extensionStatuses: deriveProviderExtensionStatuses(projection),
       worktreePending: orchestrationV2WorktreePending(
@@ -3253,11 +3264,14 @@ function withAssistantMeta(
   const activeRuns = new Set<string>(
     projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
   );
+  const asyncReplies = new Set<string>(
+    projection.visibleTurnItems.flatMap(({ item }) => (isAsyncReply(item) ? [item.id] : [])),
+  );
   const lastByResponse = new Map<string, string>();
   let unkeyed = 0;
   for (const row of rows) {
     if (row._tag === "UserMessage") unkeyed += 1;
-    if (row._tag === "AssistantMessage") {
+    if (row._tag === "AssistantMessage" && !asyncReplies.has(row.id)) {
       lastByResponse.set(row.runId === null ? `unkeyed:${unkeyed}` : `run:${row.runId}`, row.id);
     }
   }
@@ -3271,6 +3285,9 @@ function withAssistantMeta(
       : row,
   );
 }
+
+const isAsyncReply = (item: OrchestrationV2TurnItem) =>
+  item.type === "assistant_message" && item.delivery === "async";
 
 /** apps/web MessagesTimeline's gap rows: each before the first row at or past its seam. */
 function gapAnchors(

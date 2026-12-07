@@ -300,15 +300,22 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/Loa
     threadId: ThreadId,
     /** Loads the turns around this message or item, for a find match, instead of the next page. */
     throughEntryId: Schema.optional(Schema.String),
+    /** The `throughEntryId` target's run, whose deferred turn opens. */
+    runId: Schema.optional(Schema.NullOr(RunId)),
   },
   success: Schema.Union([SideChatPaneMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, throughEntryId }) =>
+      return ({ threadId, throughEntryId, runId }) =>
         noopOrFailed(
-          api.loadEarlier(threadId, throughEntryId === undefined ? undefined : { throughEntryId }),
+          api.loadEarlier(
+            threadId,
+            throughEntryId === undefined
+              ? undefined
+              : { throughEntryId, ...(runId === undefined ? {} : { runId }) },
+          ),
         );
     }),
   );
@@ -735,6 +742,7 @@ const SideChatPaneBase = Html.component({
             LoadEarlier.make({
               threadId: $.props.threadId,
               throughEntryId: plan.loadThroughEntryId,
+              runId: plan.loadThroughRunId,
             }),
           );
     },

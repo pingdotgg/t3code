@@ -428,7 +428,11 @@ export const ThreadViewModel = Schema.Struct({
       href: Schema.String,
       messageId: Schema.String,
       nonce: Schema.Number,
-      state: Schema.Literals(["pending", "loading", "revealed", "shown"]),
+      state: Schema.Literals(["pending", "loading", "paged", "revealed", "shown"]),
+      /** apps/web loadCitedHistory's budget: pages that opened no deferred turn fold. */
+      attempts: Schema.Number,
+      /** Deferred turn folds when the last page was asked for. */
+      folds: Schema.Number,
     }),
   ),
   /** Whether this machine moves thread workspaces for this session, and its scratch folder. */
@@ -1332,17 +1336,20 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
     throughEntryId: Schema.optional(Schema.String),
     /** Loads the turns a jump skipped before this row instead. */
     gapSeamItemId: Schema.optional(Schema.String),
+    /** The `throughEntryId` target's run, whose deferred turn opens. */
+    runId: Schema.optional(Schema.NullOr(RunId)),
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, throughEntryId, gapSeamItemId }) =>
+      return ({ threadId, throughEntryId, gapSeamItemId, runId }) =>
         api
           .loadEarlier(threadId, {
             ...(throughEntryId === undefined ? {} : { throughEntryId }),
             ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }),
+            ...(runId === undefined ? {} : { runId }),
           })
           .pipe(
             Effect.match({
@@ -1350,6 +1357,27 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
               onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
             }),
           );
+    }),
+  );
+}
+
+const MAX_CITATION_PAGES = 20;
+
+/** Loads history toward a cited response, then says so, for apps/web's loadCitedHistory loop. */
+export class LoadCitedPage extends Command.Service<LoadCitedPage>()("t3/thread/LoadCitedPage", {
+  args: { threadId: ThreadId, messageId: Schema.String, nonce: Schema.Number },
+  success: ThreadViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, messageId, nonce }) =>
+        api.loadEarlier(threadId, { throughEntryId: messageId }).pipe(
+          Effect.match({
+            onSuccess: () => ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }),
+            onFailure: () => ThreadViewMessage.LoadedCitedPage({ nonce, failed: true }),
+          }),
+        );
     }),
   );
 }
@@ -2214,6 +2242,7 @@ const ThreadViewBase = Html.component({
               LoadEarlier.make({
                 threadId: $.props.threadId,
                 throughEntryId: plan.loadThroughEntryId,
+                runId: plan.loadThroughRunId,
               }),
             );
       },
@@ -2422,6 +2451,22 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.OpenAttachment({ attachment }), $.props.diffPanelOpen),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
+      LoadedCitedPage: ($, { nonce, failed }) =>
+        $.model.citationReveal?.nonce !== nonce || $.model.citationReveal.state !== "loading"
+          ? $
+          : failed
+            ? $.evolve({
+                citationReveal: null,
+                actionError: messagesFor($.reads.i18n.locale)(
+                  msg("Could not open the cited response"),
+                ),
+              })
+            : revealCitation(
+                $.evolve({ citationReveal: { ...$.model.citationReveal, state: "paged" } }),
+                snapshotOf($.queries.thread),
+                $.props.threadId,
+                messagesFor($.reads.i18n.locale),
+              ),
       ReceivedCitationLocation: ($, { pathname, hash }) => {
         const citation = citationFromHash(hash);
         const ownPath = `/${encodeURIComponent($.props.environmentId)}/${encodeURIComponent($.props.threadId)}`;
@@ -2444,6 +2489,8 @@ const ThreadViewBase = Html.component({
               messageId: citation.messageId,
               nonce: ($.model.citationReveal?.nonce ?? 0) + 1,
               state: "pending",
+              attempts: 0,
+              folds: Number.POSITIVE_INFINITY,
             },
           }),
           snapshotOf($.queries.thread),
@@ -3763,7 +3810,7 @@ const ThreadViewBase = Html.component({
     Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
     Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
     Component.provide(GuestShareAction.layer),
-    Component.provide([LoadEarlier.layer, RetryThreadStream.layer]),
+    Component.provide([LoadEarlier.layer, LoadCitedPage.layer, RetryThreadStream.layer]),
     Component.provide([SearchThreadFind.layer, RestoreThreadBranch.layer, RunHandoffAction.layer]),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
@@ -4457,16 +4504,16 @@ function revealCitation<R, L>(
         step.model.followRelease === "following" ? "navigated" : step.model.followRelease,
     });
   }
-  if (request.state === "pending" && hasUnloadedHistory(snapshot)) {
+  if (request.state === "loading") return step;
+  if (request.state === "paged" && snapshot.meta.loadingEarlier) return step;
+  // apps/web loadCitedHistory: a page that opened deferred turn folds made progress, so only the
+  // rest use up the budget.
+  const folds = snapshot.meta.deferredTurnFolds;
+  const attempts = request.attempts + (folds >= request.folds ? 1 : 0);
+  if (hasUnloadedHistory(snapshot) && attempts < MAX_CITATION_PAGES) {
     return step
-      .evolve({ citationReveal: { ...request, state: "loading" } })
-      .run(LoadEarlier.make({ threadId, throughEntryId: request.messageId }));
-  }
-  if (
-    request.state === "loading" &&
-    (snapshot.meta.loadingEarlier || hasUnloadedHistory(snapshot))
-  ) {
-    return step;
+      .evolve({ citationReveal: { ...request, state: "loading", attempts, folds } })
+      .run(LoadCitedPage.make({ threadId, messageId: request.messageId, nonce: request.nonce }));
   }
   return step.evolve({
     citationReveal: null,

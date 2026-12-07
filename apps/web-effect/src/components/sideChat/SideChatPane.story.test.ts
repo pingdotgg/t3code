@@ -255,7 +255,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
       SideChatPaneMessage.ReceivedFindResult({
         query: "needle",
         total: 2,
-        match: { entryId: entryIdOf(newRow), occurrence: 0, index: 1 },
+        match: { entryId: entryIdOf(newRow), runId: null, occurrence: 0, index: 1 },
         complete: true,
       }),
     );
@@ -277,10 +277,10 @@ it.effect("finds in the side chat's unloaded history through the server, loading
       SideChatPaneMessage.ReceivedFindResult({
         query: "needle",
         total: 2,
-        match: { entryId: entryIdOf(oldRow), occurrence: 0, index: 0 },
+        match: { entryId: entryIdOf(oldRow), runId: null, occurrence: 0, index: 0 },
         complete: true,
       }),
-    ).expectExact(LoadEarlier.make({ threadId, throughEntryId: entryIdOf(oldRow) }));
+    ).expectExact(LoadEarlier.make({ threadId, throughEntryId: entryIdOf(oldRow), runId: null }));
     assert.strictEqual(s.model.findAnnouncement, "1/2");
 
     s.resolve(LoadEarlier, Component.noop).loaded("thread", loaded);

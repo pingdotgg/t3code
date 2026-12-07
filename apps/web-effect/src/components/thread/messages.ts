@@ -32,6 +32,8 @@ const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]
 /** A server find match: its entry (a message or item id), occurrence and index of all. */
 export const ServerFindMatch = Schema.Struct({
   entryId: Schema.String,
+  /** The match's run, so a jump opens only that run's deferred turn. */
+  runId: Schema.NullOr(RunId),
   occurrence: Schema.Number,
   index: Schema.Number,
 });
@@ -146,6 +148,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   CitedSelection: { citation: AssistantCitation },
   /** The location, whose hash may name a quote to reveal. */
   ReceivedCitationLocation: { pathname: Schema.String, hash: Schema.String },
+  /** A page of history toward the cited response finished loading. */
+  LoadedCitedPage: { nonce: Schema.Number, failed: Schema.Boolean },
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
   /** The composer's `/side` started this side chat. */

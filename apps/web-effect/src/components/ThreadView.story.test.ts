@@ -29,6 +29,7 @@ import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import {
+  LoadCitedPage,
   LoadEarlier,
   RenameThread,
   ResolveRelatedThread,
@@ -92,13 +93,15 @@ describe("ThreadView", () => {
         ThreadViewMessage.ReceivedFindResult({
           query: "needle",
           total: 1,
-          match: { entryId: "m-old", occurrence: 0, index: 0 },
+          match: { entryId: "m-old", runId: RunId.make("run-old"), occurrence: 0, index: 0 },
           complete: true,
         }),
       ).expectExact(LoadEarlier);
+      // The match's run, so only its deferred turn opens.
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         threadId,
         throughEntryId: "m-old",
+        runId: RunId.make("run-old"),
       });
       assert.strictEqual(s.model.findRevealEntryId, "m-old");
 
@@ -890,6 +893,47 @@ describe("ThreadView timeline follow", () => {
   );
 });
 
+describe("ThreadView citations", () => {
+  it.effect("opens deferred turn folds toward a cited response, as apps/web (#48522)", () =>
+    Effect.gen(function* () {
+      const folded = (folds: number, ids: ReadonlyArray<string>) => {
+        const built = turn("idle", ids);
+        return { ...built, meta: { ...built.meta, deferredTurnFolds: folds } };
+      };
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("thread", folded(3, ["m-3"]));
+      const path = citationPath({
+        version: 1,
+        environmentId: props.environmentId,
+        threadId,
+        messageId: MessageId.make("m-1"),
+        text: "message m-1",
+        start: 0,
+        end: 11,
+        prefix: "",
+        suffix: "",
+      });
+      const [pathname = "", hash = ""] = path.split("#");
+      s.send(ThreadViewMessage.ReceivedCitationLocation({ pathname, hash: `#${hash}` }));
+      const nonce = s.model.citationReveal?.nonce ?? 0;
+      const page = LoadCitedPage.make({ threadId, messageId: "m-1", nonce });
+      s.expectExact(page);
+
+      // A page that opened a fold but not the response's asks for the next.
+      s.loaded("thread", folded(2, ["m-2", "m-3"]));
+      s.resolve(LoadCitedPage, ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }));
+      s.expectExact(page);
+      s.loaded("thread", folded(1, ["m-1", "m-2", "m-3"]));
+      assert.strictEqual(s.model.citationReveal?.state, "revealed");
+      s.resolve(LoadCitedPage, ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }));
+    }),
+  );
+});
+
 const onBranch = (branch: string) => {
   const built = snapshot([["m-1", "hello"]]);
   return { ...built, detail: { ...built.detail, branch } };
@@ -1126,7 +1170,7 @@ describe("ThreadView progressive find", () => {
           }),
         );
 
-      const first = { entryId: "m-1", occurrence: 0, index: 0 };
+      const first = { entryId: "m-1", runId: null, occurrence: 0, index: 0 };
       s.send(
         ThreadViewMessage.ReceivedFindResult({
           query: "needle",

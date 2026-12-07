@@ -180,6 +180,8 @@ export interface ThreadHandoffStartInput {
 export interface EarlierHistoryRange {
   readonly throughEntryId?: string;
   readonly gapSeamItemId?: string;
+  /** With `throughEntryId`: the target's run, whose deferred turn opens instead of every one. */
+  readonly runId?: RunId | null;
 }
 
 /**

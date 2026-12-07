@@ -1,7 +1,7 @@
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -192,6 +192,7 @@ export function threadFindResults(
           ? null
           : {
               entryId: result.match.entryId,
+              runId: result.match.runId,
               occurrence: result.match.occurrence,
               index: result.activeIndex,
             },
@@ -200,8 +201,14 @@ export function threadFindResults(
   );
 }
 
+/** Rows the timeline lacks sit above its top, in a gap a jump left, or inside a deferred turn. */
 export function hasUnloadedHistory(snapshot: ThreadSnapshot | null): boolean {
-  return snapshot !== null && (snapshot.meta.hasEarlier || snapshot.meta.historyGaps.length > 0);
+  return (
+    snapshot !== null &&
+    (snapshot.meta.hasEarlier ||
+      snapshot.meta.historyGaps.length > 0 ||
+      snapshot.meta.deferredTurnFolds > 0)
+  );
 }
 
 /** The server's find names a message by its message id, any other row by its item id. */
@@ -422,6 +429,7 @@ export function receivedFindPlan(
   readonly patch: Partial<FindModel>;
   readonly settled: boolean;
   readonly loadThroughEntryId: string | null;
+  readonly loadThroughRunId: RunId | null;
 } | null {
   if (query !== model.findQuery.trim()) return null;
   const rows = snapshot?.rows ?? [];
@@ -434,6 +442,7 @@ export function receivedFindPlan(
       },
       settled: !counting,
       loadThroughEntryId: null,
+      loadThroughRunId: null,
     };
   }
   const server = { findServer: { query, total, failed: false, match, counting } };
@@ -444,7 +453,12 @@ export function receivedFindPlan(
     previous.entryId === match.entryId &&
     previous.occurrence === match.occurrence
   ) {
-    return { patch: server, settled: !counting, loadThroughEntryId: null };
+    return {
+      patch: server,
+      settled: !counting,
+      loadThroughEntryId: null,
+      loadThroughRunId: null,
+    };
   }
   const rowId = rowOfEntry(rows, match.entryId);
   // apps/web jumps straight to an old match: only the turns around it load.
@@ -453,11 +467,13 @@ export function receivedFindPlan(
         patch: { ...server, findRevealEntryId: match.entryId },
         settled: !counting,
         loadThroughEntryId: match.entryId,
+        loadThroughRunId: match.runId,
       }
     : {
         patch: { ...server, findRevealEntryId: null, ...revealFindRow(model, rowId) },
         settled: !counting,
         loadThroughEntryId: null,
+        loadThroughRunId: null,
       };
 }
 

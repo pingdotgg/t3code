@@ -461,6 +461,41 @@ it("gives the meta row only to a run's last reply, and none while the run still 
   ]);
 });
 
+it("an async notification after the answer neither ends the turn nor takes its meta row (#48522)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "async-1",
+        type: "assistant_message",
+        messageId: "msg-async",
+        text: "A background task finished.",
+        streaming: false,
+        delivery: "async",
+      }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage" ? [[row.text, row.showMeta, row.foldId === null]] : [],
+    ),
+    [
+      ["Done.", true, true],
+      ["A background task finished.", false, true],
+    ],
+  );
+});
+
 it("keeps the real answer in view when a short sign-off and an empty reply follow it (#47146)", () => {
   const answer = `## Summary\n\n${"The clamp helper now bounds every input. ".repeat(8)}`;
   const rows = projectThreadSnapshot({
