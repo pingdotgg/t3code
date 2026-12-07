@@ -1452,10 +1452,24 @@ function wrappedShellCommandProgramName(
   afterOrGuard: boolean,
 ): string | null {
   let index = start;
+  const skipRedirections = (from: number): number | null => {
+    let next = from;
+    while (next < tokens.length) {
+      const after = indexAfterShellRedirection(tokens, next, redirections);
+      if (after === null) break;
+      if (after > tokens.length) return null;
+      next = after;
+    }
+    return next;
+  };
 
   if (wrapper === "command") {
     while (index < tokens.length) {
-      const option = tokens[index]!;
+      const afterRedirections = skipRedirections(index);
+      if (afterRedirections === null) return null;
+      index = afterRedirections;
+      const option = tokens[index];
+      if (option === undefined) break;
       if (option === "--") {
         index += 1;
         break;
@@ -1465,6 +1479,9 @@ function wrappedShellCommandProgramName(
       index += 1;
     }
   } else if (wrapper === "builtin") {
+    const afterRedirections = skipRedirections(index);
+    if (afterRedirections === null) return null;
+    index = afterRedirections;
     if (tokens[index] === "--") index += 1;
     else if (tokens[index]?.startsWith("-")) return null;
   } else if (wrapper === "exec") {
@@ -1500,13 +1517,8 @@ function wrappedShellCommandProgramName(
     }
   }
 
-  let targetIndex = index;
-  while (targetIndex < tokens.length) {
-    const next = indexAfterShellRedirection(tokens, targetIndex, redirections);
-    if (next === null) break;
-    if (next > tokens.length) return null;
-    targetIndex = next;
-  }
+  const targetIndex = skipRedirections(index);
+  if (targetIndex === null) return null;
   const target = tokens[targetIndex];
   if (target === undefined) return null;
   if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(target)) return null;
