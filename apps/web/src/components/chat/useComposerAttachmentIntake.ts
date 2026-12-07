@@ -24,11 +24,11 @@ import {
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import type {
-  ComposerAttachmentInsertion,
-  ComposerImageHistoryAttachment,
-} from "../composerAttachmentInsertion";
-import { toRetainedComposerImage } from "../../composer-image-history";
+import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import {
+  toRetainedComposerImage,
+  type ComposerImageHistoryChange,
+} from "../../composer-image-history";
 import { releaseThreadUndoShortcut } from "../../hooks/showThreadUndoNotice";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
@@ -105,16 +105,13 @@ export function useComposerAttachmentIntake(input: {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
-  readonly removeComposerImageFromDraft: (
-    imageId: string,
-    options?: { readonly recordHistory?: boolean },
-  ) => void;
+  readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
-    imageHistory?: ComposerImageHistoryAttachment,
+    imageHistory?: Extract<ComposerImageHistoryChange, { kind: "add" }>,
   ) => boolean;
   readonly createLocalFileFallbackPathResolver?: () => ((file: File) => string | null) | null;
   readonly insertLocalFileFallbackPaths?: (
@@ -472,7 +469,8 @@ export function useComposerAttachmentIntake(input: {
     if (storedImages.length > 0 && !movedThread) {
       const draftImages = readDraftImages ? readDraftImages() : composerImagesRef.current;
       const indexById = new Map(draftImages.map((image, index) => [image.id, index]));
-      const imageHistory: ComposerImageHistoryAttachment = {
+      const imageHistory: Extract<ComposerImageHistoryChange, { kind: "add" }> = {
+        kind: "add",
         targetKey: attachmentTargetKey,
         images: storedImages.map((image, fallbackIndex) =>
           toRetainedComposerImage(image, indexById.get(image.id) ?? fallbackIndex),
@@ -494,11 +492,7 @@ export function useComposerAttachmentIntake(input: {
         }
       } else if (
         (isAttachmentTargetActive ? isAttachmentTargetActive() : true) &&
-        composerEditorRef.current?.recordImageHistory({
-          kind: "add",
-          targetKey: attachmentTargetKey,
-          images: imageHistory.images,
-        })
+        composerEditorRef.current?.recordImageHistory(imageHistory)
       ) {
         releaseThreadUndoShortcut();
       }
@@ -541,15 +535,11 @@ export function useComposerAttachmentIntake(input: {
       return;
     }
     const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
-    const removeWithHistory = () => {
-      removeComposerImageFromDraft(imageId, { recordHistory: true });
-      releaseThreadUndoShortcut();
-    };
     const referenced = collectInlineContextIds(promptRef.current).includes(
       image ? imageContextReference(image).contextId : "",
     );
     if (!referenced) {
-      removeWithHistory();
+      removeComposerImageFromDraft(imageId);
       return;
     }
     const confirmation = requestConfirmDialog(
@@ -566,12 +556,12 @@ It is referenced in your text; removing it also removes every reference.`,
       { variant: "destructive" },
     );
     if (!confirmation) {
-      removeWithHistory();
+      removeComposerImageFromDraft(imageId);
       return;
     }
     void confirmation.then((confirmed) => {
       if (!confirmed) return;
-      removeWithHistory();
+      removeComposerImageFromDraft(imageId);
       composerEditorRef.current?.focus();
     });
   };

@@ -5,10 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { serializeEditorDoc } from "../composer-rich-text-doc";
 import { formatInlineContextReference } from "../lib/composerContextReferences";
-import {
-  captureComposerAttachmentInsertion,
-  insertComposerContextReferencesInEditor,
-} from "./composerAttachmentInsertion";
+import { captureComposerAttachmentInsertion } from "./composerAttachmentInsertion";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -93,21 +90,24 @@ it("does not delete a later text selection when fallback insertion runs after ca
     expect(insertion.insert([image])).toBe(false);
 
     const file = new File(["img"], "picture.png", { type: "image/png" });
+    const caret = editor.state.selection.from;
     expect(
-      insertComposerContextReferencesInEditor(editor, [image], {
-        imageHistory: {
-          targetKey: "draft-1",
-          images: [
-            {
-              id: "pending",
-              name: "picture.png",
-              mimeType: "image/png",
-              sizeBytes: file.size,
-              file,
-              index: 0,
-            },
-          ],
-        },
+      captureComposerAttachmentInsertion(editor, () => "draft-1", {
+        from: caret,
+        to: caret,
+      }).insert([image], {
+        kind: "add",
+        targetKey: "draft-1",
+        images: [
+          {
+            id: "pending",
+            name: "picture.png",
+            mimeType: "image/png",
+            sizeBytes: file.size,
+            file,
+            index: 0,
+          },
+        ],
       }),
     ).toBe(true);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(

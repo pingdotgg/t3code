@@ -2,10 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
-import type {
-  ComposerAttachmentInsertion,
-  ComposerImageHistoryAttachment,
-} from "../composerAttachmentInsertion";
+import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import {
   restoreRetainedComposerImage,
   toRetainedComposerImage,
@@ -413,7 +410,6 @@ export interface ChatComposerHandle {
     cursor?: number;
     prompt?: string;
     detectTrigger?: boolean;
-    clearHistory?: boolean;
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
   getSendContext: () => {
@@ -1488,42 +1484,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const [editorHistoryGeneration, setEditorHistoryGeneration] = useState(0);
 
-  const removeComposerImageFromDraft = (
-    imageId: string,
-    options?: { readonly recordHistory?: boolean; readonly stripReferences?: boolean },
-  ) => {
+  const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
-    const editorOwnsTarget = attachmentTargetKeyRef.current === attachmentTargetKey;
-    const currentImages =
-      getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
-    const imageIndex = currentImages.findIndex((candidate) => candidate.id === imageId);
-    const image = imageIndex >= 0 ? currentImages[imageIndex] : undefined;
-    const shouldFocusEditor =
-      editorOwnsTarget &&
-      options?.recordHistory === true &&
-      !window.matchMedia?.("(pointer: coarse)").matches &&
-      !(
-        document.activeElement instanceof HTMLElement &&
-        document.activeElement.closest('[data-testid="composer-editor"]') !== null
-      );
+    const images = getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
+    const imageIndex = images.findIndex((candidate) => candidate.id === imageId);
+    const image = images[imageIndex];
     const recordedInEditor =
-      editorOwnsTarget && options?.recordHistory === true && image !== undefined
-        ? (composerEditorRef.current?.removeImageWithHistory(
-            attachmentTargetKey,
-            toRetainedComposerImage(image, imageIndex),
+      attachmentTargetKeyRef.current === attachmentTargetKey && image !== undefined
+        ? (composerEditorRef.current?.recordImageHistory(
+            {
+              kind: "remove",
+              targetKey: attachmentTargetKey,
+              images: [toRetainedComposerImage(image, imageIndex)],
+            },
             imageContextReference(image).contextId,
           ) ?? false)
         : false;
     releaseAttachmentUpload(imageId);
     removeComposerDraftImage(attachmentDraftTarget, imageId, {
-      stripReferences: options?.stripReferences ?? (isLiteralPendingAnswer || !recordedInEditor),
+      stripReferences: isLiteralPendingAnswer || !recordedInEditor,
     });
-    if (shouldFocusEditor) {
-      window.requestAnimationFrame(() => {
-        if (attachmentTargetKeyRef.current === attachmentTargetKey) {
-          composerEditorRef.current?.focus();
-        }
-      });
+    if (recordedInEditor) {
+      releaseThreadUndoShortcut();
+      if (!window.matchMedia?.("(pointer: coarse)").matches) composerEditorRef.current?.focus();
     }
   };
 
@@ -1636,9 +1619,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
-    const currentImages = getComposerDraft(attachmentDraftTarget)?.images ?? [];
-    const previousIndex = currentImages.findIndex((image) => image.id === imageId);
-    const previous = previousIndex >= 0 ? currentImages[previousIndex] : undefined;
+    const previousImages = getComposerDraft(attachmentDraftTarget)?.images ?? [];
+    const previousIndex = previousImages.findIndex((image) => image.id === imageId);
+    const previous = previousImages[previousIndex];
     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
     releaseAttachmentUpload(imageId);
     if (!replaceComposerDraftImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
@@ -2054,62 +2037,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     changes: ReadonlyArray<ComposerImageHistoryChange>,
   ): boolean => {
     if (questionAttachmentTarget && activePendingIsResponding) return false;
-    const existingImages =
-      getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
-    // Walk the batch in the order onImageHistoryChange replays it, so capacity matches replay.
-    const dedupKeyById = new Map(
-      existingImages.map((image) => [image.id, composerImageDedupKey(image)]),
-    );
-    let reservedCount = countReservedAttachmentsStable();
-    const capacityRejectedNames: string[] = [];
-    const duplicateRejectedNames: string[] = [];
+    const existing = getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
+    // Walk the batch in replay order so capacity matches onImageHistoryChange.
+    const dedupById = new Map(existing.map((image) => [image.id, composerImageDedupKey(image)]));
+    let reserved = countReservedAttachmentsStable();
     for (const change of changes) {
       if (change.targetKey !== attachmentTargetKey) continue;
       if (change.kind === "replace") {
-        if (dedupKeyById.has(change.next.id)) {
-          dedupKeyById.set(change.next.id, composerImageDedupKey(change.next));
+        if (dedupById.has(change.next.id)) {
+          dedupById.set(change.next.id, composerImageDedupKey(change.next));
         }
         continue;
       }
       for (const retained of change.images) {
         if (change.kind === "remove") {
-          if (dedupKeyById.delete(retained.id)) reservedCount = Math.max(0, reservedCount - 1);
+          if (dedupById.delete(retained.id)) reserved = Math.max(0, reserved - 1);
           continue;
         }
-        if (dedupKeyById.has(retained.id)) continue;
-        const dedupKey = composerImageDedupKey(retained);
-        if ([...dedupKeyById.values()].includes(dedupKey)) {
-          duplicateRejectedNames.push(retained.name);
+        if (dedupById.has(retained.id)) continue;
+        const key = composerImageDedupKey(retained);
+        if (
+          reserved < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+          ![...dedupById.values()].includes(key)
+        ) {
+          dedupById.set(retained.id, key);
+          reserved += 1;
           continue;
         }
-        if (reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-          capacityRejectedNames.push(retained.name);
-          continue;
+        if (activeThreadId) {
+          setThreadError(
+            activeThreadId,
+            resolveMessage(
+              msg("The draft rejected this attachment (duplicate or attachment limit reached)."),
+            ),
+          );
         }
-        dedupKeyById.set(retained.id, dedupKey);
-        reservedCount += 1;
+        return false;
       }
     }
-    if (capacityRejectedNames.length === 0 && duplicateRejectedNames.length === 0) return true;
-    if (activeThreadId) {
-      const messages: string[] = [];
-      if (capacityRejectedNames.length > 0) {
-        messages.push(
-          resolveMessage(
-            msg`${{ names: capacityRejectedNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
-          ),
-        );
-      }
-      if (duplicateRejectedNames.length > 0) {
-        messages.push(
-          resolveMessage(
-            msg`${{ names: duplicateRejectedNames.join(", ") }} could not be restored: an identical image is already attached.`,
-          ),
-        );
-      }
-      setThreadError(activeThreadId, messages.join("\n"));
-    }
-    return false;
+    return true;
   };
   const canApplyImageHistoryChangeStable = useStableCallback(canApplyImageHistoryChange);
 
@@ -2120,23 +2086,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (change.kind === "replace") {
         releaseAttachmentUpload(change.next.id);
         replaceComposerDraftImageFile(attachmentDraftTarget, change.next.id, change.next.file);
-        continue;
-      }
-      if (change.kind === "remove") {
+      } else if (change.kind === "remove") {
         for (const image of change.images) {
-          removeComposerImageFromDraft(image.id, {
-            recordHistory: false,
-            stripReferences: false,
+          releaseAttachmentUpload(image.id);
+          removeComposerDraftImage(attachmentDraftTarget, image.id, { stripReferences: false });
+        }
+      } else {
+        for (const retained of change.images.toSorted((a, b) => a.index - b.index)) {
+          addComposerDraftImages(attachmentDraftTarget, [restoreRetainedComposerImage(retained)], {
+            insertAt: retained.index,
           });
         }
-        continue;
-      }
-      const toRestore = change.images.toSorted((left, right) => left.index - right.index);
-      for (const retained of toRestore) {
-        const restored = restoreRetainedComposerImage(retained);
-        addComposerDraftImages(attachmentDraftTarget, [restored], {
-          insertAt: retained.index,
-        });
       }
     }
   };
@@ -3281,7 +3241,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
-    imageHistory?: ComposerImageHistoryAttachment,
+    imageHistory?: Extract<ComposerImageHistoryChange, { kind: "add" }>,
   ): boolean => {
     if (references.length === 0) return false;
     // Question answers carry attachments beside the answer, never as chips. Falling back to
@@ -3292,13 +3252,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       liveAttachmentTargetKey: attachmentTargetKeyRef.current,
       references,
       insertReferences: () => {
-        if (pendingInsertion?.insert(references, { imageHistory })) return true;
+        if (pendingInsertion?.insert(references, imageHistory)) return true;
         if (
           imageHistory &&
-          composerEditorRef.current?.insertAttachmentReferences(references, {
-            selection,
-            imageHistory,
-          })
+          composerEditorRef.current
+            ?.captureAttachmentInsertion(selection ?? "caret")
+            ?.insert(references, imageHistory)
         ) {
           return true;
         }
@@ -4092,9 +4051,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         cursor?: number;
         prompt?: string;
         detectTrigger?: boolean;
-        clearHistory?: boolean;
       }) => {
-        if (options?.clearHistory && promptRef.current === "") {
+        if (!options && promptRef.current === "" && !activePendingProgress) {
           setEditorHistoryGeneration((generation) => generation + 1);
         }
         const promptForState = options?.prompt ?? promptRef.current;

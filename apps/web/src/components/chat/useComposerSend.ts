@@ -472,7 +472,7 @@ export function useComposerSend(input: ComposerSendInput) {
         setComposerDraftPrompt(composerDraftTarget, "");
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = "";
-          composerRef.current?.resetCursorState({ clearHistory: true });
+          composerRef.current?.resetCursorState();
         }
       }
       return;
@@ -698,7 +698,7 @@ export function useComposerSend(input: ComposerSendInput) {
         clearComposerDraftContent(composerDraftTarget);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = "";
-          composerRef.current?.resetCursorState({ clearHistory: true });
+          composerRef.current?.resetCursorState();
         }
       }
       const started = await settlePromise(async () => {
@@ -758,13 +758,11 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       // Answering a question, the composer shows the answer, which lives apart from this draft.
       if (startedOk && currentRouteThreadKeyRef.current === routeThreadKey) {
-        const clearedPrompt =
-          !sendCtx.answeringPendingUserInput && promptRef.current === promptAtSend;
-        if (clearedPrompt) {
+        if (!sendCtx.answeringPendingUserInput && promptRef.current === promptAtSend) {
           setComposerDraftPrompt(composerDraftTarget, "");
           promptRef.current = "";
         }
-        composerRef.current?.resetCursorState(clearedPrompt ? { clearHistory: true } : undefined);
+        composerRef.current?.resetCursorState();
       }
       return;
     }
@@ -933,7 +931,7 @@ export function useComposerSend(input: ComposerSendInput) {
             if (replyTo) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
             if (currentRouteThreadKeyRef.current === routeThreadKey) {
               promptRef.current = "";
-              composerRef.current?.resetCursorState({ clearHistory: true });
+              composerRef.current?.resetCursorState();
             }
           },
           onUpdate: (submission) => {
@@ -975,7 +973,7 @@ export function useComposerSend(input: ComposerSendInput) {
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
-        composerRef.current?.resetCursorState({ clearHistory: true });
+        composerRef.current?.resetCursorState();
       }
       return;
     }
@@ -1390,7 +1388,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           promptRef.current = "";
           clearComposerDraftContent(composerDraftTarget);
-          composerRef.current?.resetCursorState({ clearHistory: true });
+          composerRef.current?.resetCursorState();
         }
         return;
       }
@@ -1532,7 +1530,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       promptRef.current = "";
-      composerRef.current?.resetCursorState({ clearHistory: true });
+      composerRef.current?.resetCursorState();
     }
 
     const title = deriveComposerSendTitle(sendSnapshot);

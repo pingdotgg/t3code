@@ -9,6 +9,7 @@ import {
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
+import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -798,9 +799,12 @@ it("keeps a rejected image-restore history event intact until preflight allows i
   const editor = editorIn(screen.container);
   await act(() => {
     editor.view.focus();
-    expect(editorRef.current?.removeImageWithHistory("draft-1", retained, chipRef.contextId)).toBe(
-      true,
-    );
+    expect(
+      editorRef.current?.recordImageHistory(
+        { kind: "remove", targetKey: "draft-1", images: [retained] },
+        chipRef.contextId,
+      ),
+    ).toBe(true);
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe("Check");
   expect(undoDepth(editor.state)).toBe(1);

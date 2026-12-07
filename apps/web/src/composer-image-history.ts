@@ -5,21 +5,21 @@ import { Step, StepMap, StepResult } from "@tiptap/pm/transform";
 
 import type { ComposerImageAttachment } from "./composerDraftStore";
 
-type ComposerImageHistoryDirection = "add" | "remove";
-
-export interface RetainedComposerImage {
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  readonly file: File;
-  readonly source?: ComposerImageAttachment["source"];
+export interface RetainedComposerImage extends Omit<
+  ComposerImageAttachment,
+  "type" | "previewUrl"
+> {
   readonly index: number;
 }
 
 export type ComposerImageHistoryChange =
   | {
-      readonly kind: ComposerImageHistoryDirection;
+      readonly kind: "add";
+      readonly targetKey: string;
+      readonly images: ReadonlyArray<RetainedComposerImage>;
+    }
+  | {
+      readonly kind: "remove";
       readonly targetKey: string;
       readonly images: ReadonlyArray<RetainedComposerImage>;
     }
@@ -34,50 +34,23 @@ export function toRetainedComposerImage(
   image: ComposerImageAttachment,
   index: number,
 ): RetainedComposerImage {
-  return {
-    id: image.id,
-    name: image.name,
-    mimeType: image.mimeType,
-    sizeBytes: image.sizeBytes,
-    file: image.file,
-    ...(image.source ? { source: image.source } : {}),
-    index,
-  };
+  const { type: _, previewUrl: __, ...rest } = image;
+  return { ...rest, index };
 }
 
 export function restoreRetainedComposerImage(
   retained: RetainedComposerImage,
 ): ComposerImageAttachment {
-  return {
-    type: "image",
-    id: retained.id,
-    name: retained.name,
-    mimeType: retained.mimeType,
-    sizeBytes: retained.sizeBytes,
-    previewUrl: URL.createObjectURL(retained.file),
-    file: retained.file,
-    ...(retained.source ? { source: retained.source } : {}),
-  };
+  const { index: _, ...rest } = retained;
+  return { ...rest, type: "image", previewUrl: URL.createObjectURL(retained.file) };
 }
 
-/**
- * Document-preserving ProseMirror step that puts draft image adds/removals on the
- * editor's undo/redo timeline and ties retained File lifetime to ProseMirror history.
- */
 export class ComposerImageHistoryStep extends Step {
-  readonly kind: ComposerImageHistoryDirection;
-  readonly targetKey: string;
-  readonly images: ReadonlyArray<RetainedComposerImage>;
+  readonly change: ComposerImageHistoryChange;
 
-  constructor(
-    kind: ComposerImageHistoryDirection,
-    targetKey: string,
-    images: ReadonlyArray<RetainedComposerImage>,
-  ) {
+  constructor(change: ComposerImageHistoryChange) {
     super();
-    this.kind = kind;
-    this.targetKey = targetKey;
-    this.images = [...images];
+    this.change = change.kind === "replace" ? change : { ...change, images: [...change.images] };
   }
 
   override apply(doc: ProseMirrorNode): StepResult {
@@ -85,10 +58,11 @@ export class ComposerImageHistoryStep extends Step {
   }
 
   override invert(): Step {
+    const c = this.change;
     return new ComposerImageHistoryStep(
-      this.kind === "add" ? "remove" : "add",
-      this.targetKey,
-      this.images,
+      c.kind === "replace"
+        ? { kind: "replace", targetKey: c.targetKey, previous: c.next, next: c.previous }
+        : { kind: c.kind === "add" ? "remove" : "add", targetKey: c.targetKey, images: c.images },
     );
   }
 
@@ -107,50 +81,8 @@ export class ComposerImageHistoryStep extends Step {
   override toJSON() {
     return {
       stepType: "composer-image-history",
-      kind: this.kind,
-      targetKey: this.targetKey,
-      imageIds: this.images.map((image) => image.id),
-    };
-  }
-}
-
-export class ComposerImageReplaceHistoryStep extends Step {
-  readonly targetKey: string;
-  readonly previous: RetainedComposerImage;
-  readonly next: RetainedComposerImage;
-
-  constructor(targetKey: string, previous: RetainedComposerImage, next: RetainedComposerImage) {
-    super();
-    this.targetKey = targetKey;
-    this.previous = previous;
-    this.next = next;
-  }
-
-  override apply(doc: ProseMirrorNode): StepResult {
-    return StepResult.ok(doc);
-  }
-
-  override invert(): Step {
-    return new ComposerImageReplaceHistoryStep(this.targetKey, this.next, this.previous);
-  }
-
-  override getMap(): StepMap {
-    return StepMap.empty;
-  }
-
-  override map(): Step {
-    return this;
-  }
-
-  override merge(): Step | null {
-    return null;
-  }
-
-  override toJSON() {
-    return {
-      stepType: "composer-image-replace-history",
-      targetKey: this.targetKey,
-      imageId: this.next.id,
+      kind: this.change.kind,
+      targetKey: this.change.targetKey,
     };
   }
 }
@@ -158,33 +90,16 @@ export class ComposerImageReplaceHistoryStep extends Step {
 export function extractComposerImageHistoryChanges(
   transactions: ReadonlyArray<Transaction>,
 ): ComposerImageHistoryChange[] {
-  const changes: ComposerImageHistoryChange[] = [];
-  for (const tr of transactions) {
-    for (const step of tr.steps) {
-      if (step instanceof ComposerImageHistoryStep && step.images.length > 0) {
-        changes.push({
-          kind: step.kind,
-          targetKey: step.targetKey,
-          images: step.images,
-        });
-      } else if (step instanceof ComposerImageReplaceHistoryStep) {
-        changes.push({
-          kind: "replace",
-          targetKey: step.targetKey,
-          previous: step.previous,
-          next: step.next,
-        });
-      }
-    }
-  }
-  return changes;
+  return transactions.flatMap((tr) =>
+    tr.steps.flatMap((step) =>
+      step instanceof ComposerImageHistoryStep &&
+      (step.change.kind === "replace" || step.change.images.length > 0)
+        ? [step.change]
+        : [],
+    ),
+  );
 }
 
-/**
- * Computes non-overlapping Markdown offset ranges to delete when removing every
- * inline reference to `contextId`, matching `removeInlineContextReference` spacing
- * while keeping line breaks intact.
- */
 export function inlineContextReferenceRemovalRanges(
   prompt: string,
   contextId: string,
@@ -192,25 +107,16 @@ export function inlineContextReferenceRemovalRanges(
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
   );
-  if (occurrences.length === 0) return [];
   const ranges: Array<{ readonly start: number; readonly end: number }> = [];
   let rightBoundary = prompt.length;
   let reachedPromptEnd = true;
   for (let index = occurrences.length - 1; index >= 0; index -= 1) {
-    const occurrence = occurrences[index]!;
-    let { start, end } = occurrence;
-    if (end < rightBoundary && prompt[end] === " ") {
-      end += 1;
-    } else if (start > 0 && prompt[start - 1] === " ") {
-      start -= 1;
-    }
-    if (end < rightBoundary) {
-      reachedPromptEnd = false;
-    }
+    let { start, end } = occurrences[index]!;
+    if (end < rightBoundary && prompt[end] === " ") end += 1;
+    else if (start > 0 && prompt[start - 1] === " ") start -= 1;
+    if (end < rightBoundary) reachedPromptEnd = false;
     if (reachedPromptEnd) {
-      while (start > 0 && (prompt[start - 1] === " " || prompt[start - 1] === "\t")) {
-        start -= 1;
-      }
+      while (start > 0 && (prompt[start - 1] === " " || prompt[start - 1] === "\t")) start -= 1;
     }
     ranges.push({ start, end });
     rightBoundary = start;

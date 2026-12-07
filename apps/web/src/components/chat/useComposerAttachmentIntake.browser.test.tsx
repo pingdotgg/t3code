@@ -474,9 +474,7 @@ it("releases thread.undo on intake and records snapshotted draft indices for emp
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: 0, end: 0 }),
         captureAttachmentInsertion: () => undefined,
-        insertAttachmentReferences: () => false,
         recordImageHistory,
-        removeImageWithHistory: () => false,
         requestCitationComment: () => {},
         readSnapshot: () => ({ value: "", cursor: 0, expandedCursor: 0, contextIds: [] }),
         isCaretOnVisualEdge: () => true,
@@ -524,7 +522,4 @@ it("releases thread.undo on intake and records snapshotted draft indices for emp
     await intake.addComposerAttachments([pastedImage(5)]);
   });
   expect(releaseThreadUndoShortcut).not.toHaveBeenCalled();
-
-  intake.removeComposerImage("existing");
-  expect(releaseThreadUndoShortcut).toHaveBeenCalledOnce();
 });

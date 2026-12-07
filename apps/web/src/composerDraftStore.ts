@@ -3692,26 +3692,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             acceptedIds = dedupedIncoming.map((image) => image.id);
-            const nextImages =
-              options?.insertAt === undefined
-                ? [...existing.images, ...dedupedIncoming]
-                : (() => {
-                    const insertAt = Math.max(
-                      0,
-                      Math.min(existing.images.length, Math.floor(options.insertAt)),
-                    );
-                    return [
-                      ...existing.images.slice(0, insertAt),
-                      ...dedupedIncoming,
-                      ...existing.images.slice(insertAt),
-                    ];
-                  })();
+            const insertAt = Math.max(0, Math.floor(options?.insertAt ?? existing.images.length));
             return {
               draftsByThreadKey: {
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  images: nextImages,
+                  images: existing.images.toSpliced(insertAt, 0, ...dedupedIncoming),
                 },
               },
             };

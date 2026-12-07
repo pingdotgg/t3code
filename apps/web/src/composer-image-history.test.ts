@@ -6,7 +6,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ComposerImageHistoryStep,
-  ComposerImageReplaceHistoryStep,
   extractComposerImageHistoryChanges,
   inlineContextReferenceRemovalRanges,
   type ComposerImageHistoryChange,
@@ -80,13 +79,13 @@ function createHarness(initialText = "") {
     ) => {
       clock += 80;
       const tr = inlineText ? state.tr.insertText(inlineText) : state.tr;
-      tr.step(new ComposerImageHistoryStep("add", targetKey, images));
+      tr.step(new ComposerImageHistoryStep({ kind: "add", targetKey, images }));
       dispatch(markAsClipboardEdit(tr, "paste"));
       return api;
     },
     removeImages: (targetKey: string, images: ReadonlyArray<RetainedComposerImage>) => {
       clock += 80;
-      const tr = state.tr.step(new ComposerImageHistoryStep("remove", targetKey, images));
+      const tr = state.tr.step(new ComposerImageHistoryStep({ kind: "remove", targetKey, images }));
       dispatch(markAsClipboardEdit(tr, "cut"));
       return api;
     },
@@ -97,7 +96,12 @@ function createHarness(initialText = "") {
     ) => {
       clock += 80;
       const tr = state.tr.step(
-        new ComposerImageReplaceHistoryStep(targetKey, previousImage, nextImage),
+        new ComposerImageHistoryStep({
+          kind: "replace",
+          targetKey,
+          previous: previousImage,
+          next: nextImage,
+        }),
       );
       dispatch(markAsClipboardEdit(tr, "paste"));
       return api;

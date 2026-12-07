@@ -11199,10 +11199,6 @@
     ["limit"],
     "-attachment limit."
   ],
-  "178b0b28711226e3": [
-    ["names"],
-    " could not be restored: an identical image is already attached."
-  ],
   "d9f5bf8eeef91a04": [
     "Remove ",
     ["name"],
