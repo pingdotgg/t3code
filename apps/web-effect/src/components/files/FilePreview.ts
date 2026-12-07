@@ -810,7 +810,15 @@ export const FilePreviewNoDeps = Html.component({
       const current = $.model.edited ?? $.model.base;
       const replace =
         file !== null && file.contents !== current && (current === null || !$.model.save.pending);
-      const step = replace ? $.evolve({ base: file.contents, edited: null }) : $;
+      // A reload can remove the draft's line; the hidden draft would keep commenting off.
+      const step = replace
+        ? $.evolve({
+            base: file.contents,
+            edited: null,
+            commentDraft: (draft) =>
+              draft !== null && draft.end > file.contents.split("\n").length ? null : draft,
+          })
+        : $;
       return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null
         ? step.run(
             CreateFileUrl.make({
