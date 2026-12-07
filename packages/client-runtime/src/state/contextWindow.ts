@@ -27,14 +27,19 @@ export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
 
 /**
  * Whether the provider takes `/compact`. A provider sent with a catalog digest has no commands
- * until this client loads that catalog, so its missing `/compact` is unknown rather than absent.
+ * until this client loads that catalog; Claude always has `/compact`, so it needs no wait.
  */
 export function providerSupportsCompaction(
-  provider: Pick<ServerProvider, "slashCommands" | "catalogDigest" | "loadedCatalogDigest">,
+  provider: Pick<
+    ServerProvider,
+    "driver" | "slashCommands" | "catalogDigest" | "loadedCatalogDigest"
+  >,
 ): boolean {
   return (
     provider.slashCommands.some((command) => command.name === "compact") ||
-    (provider.catalogDigest !== undefined && provider.loadedCatalogDigest === undefined)
+    (provider.driver === "claudeAgent" &&
+      provider.catalogDigest !== undefined &&
+      provider.loadedCatalogDigest === undefined)
   );
 }
 
