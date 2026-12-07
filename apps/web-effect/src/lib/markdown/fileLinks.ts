@@ -158,7 +158,8 @@ export function findFileChips(node: ParentNode, cwd: string | undefined): Array<
       found.push({
         element: anchor,
         chip,
-        copy: `[${label}](${raw})`,
+        // Drive paths keep backslash escapes literally, so character references stand in.
+        copy: `[${label.replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${raw})`,
         spoken: isMarkdownFileLinkLabel(label, normalizeMarkdownLinkDestination(raw)),
       });
     }

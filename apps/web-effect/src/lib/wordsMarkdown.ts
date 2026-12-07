@@ -342,10 +342,11 @@ function renderUncachedWordsHtml(
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
-      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads,
-      // `t3-citation:`, a quoted response, and `t3-context:`, a sent message's context chip.
+      // DOMPurify's own list plus `file:`, a file link drawn as a chip, `t3-thread:`, the links
+      // agents write to other threads, `t3-citation:`, a quoted response, and `t3-context:`, a
+      // sent message's context chip.
       ALLOWED_URI_REGEXP:
-        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     });
   } catch {
     return `<p>${markdown
