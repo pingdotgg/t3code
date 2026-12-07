@@ -250,7 +250,8 @@ const ThreadWorkspaceDialogDef = Html.component({
   reads: { i18n: I18n },
 });
 
-const searchable = (value: string) => value.toLowerCase();
+// NFC, so a decomposed accent typed or stored still matches its composed spelling.
+const searchable = (value: string) => value.normalize("NFC").toLowerCase();
 
 function destinations(
   props: ThreadWorkspaceDialogProps,

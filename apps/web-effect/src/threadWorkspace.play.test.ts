@@ -153,7 +153,7 @@ it.effect("moves a thread to another project from the sidebar's dialog", () => {
   }).pipe(Effect.provide(appLayer(sidebarApi({ capable: true, moves }), Layer.empty)));
 });
 
-it.effect("the move dialog searches projects by name or folder", () =>
+it.effect("the move dialog searches projects by name or folder, accents however typed", () =>
   Effect.gen(function* () {
     const play = yield* openThreadMenu;
     yield* play.click(moveItem);
@@ -164,6 +164,9 @@ it.effect("the move dialog searches projects by name or folder", () =>
     yield* play.expect(HtmlLocator.role("radio", { name: "docs-site" })).toExist();
     yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("radio", { name: "caf\u00e9" })).toBeAbsent();
+
+    yield* play.type(search, "cafe\u0301");
+    yield* play.expect(HtmlLocator.role("radio", { name: "caf\u00e9" })).toExist();
 
     yield* play.type(search, "nothing here");
     yield* play.expect(Locator.text("No matching projects.")).toExist();
