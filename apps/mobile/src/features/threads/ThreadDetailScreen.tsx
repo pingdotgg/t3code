@@ -4,6 +4,11 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
+  leaveWorkspaceThreadPosition,
+  workspaceThreadKeepsPosition,
+  workspaceThreadReturnPosition,
+} from "../layout/workspace/workspace-selection-store";
+import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -77,6 +82,7 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
+  compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
@@ -96,6 +102,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -149,6 +156,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
+import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -211,6 +219,7 @@ import {
   type FloatingStatusAction,
   type FloatingWorkingStatus,
 } from "./floating-working-status";
+import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -231,6 +240,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -311,7 +321,7 @@ export interface ThreadDetailScreenProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onOpenConnectionEditor: () => void;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
@@ -467,10 +477,13 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
-  const devicePreviewCount = useThreadDevicePreviewCount(
-    props.environmentId,
-    props.selectedThread.id,
-  );
+  const deviceSupportEnabled =
+    !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
+  const devicePreviewCount = useThreadDevicePreviewCount({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    enabled: deviceSupportEnabled,
+  });
   const openDevicePreview = () => {
     Keyboard.dismiss();
     if (
@@ -563,6 +576,29 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  // The workspace's own return to this chat, from another tab, opens it where it was read.
+  const [resumePosition] = useState(() =>
+    workspaceThreadReturnPosition(props.environmentId, props.selectedThread.id),
+  );
+  const leaveReadingPosition = useEffectEvent(() => {
+    const { environmentId, selectedThread } = props;
+    if (!workspaceThreadKeepsPosition(environmentId, selectedThread.id)) return;
+    const list = listRef.current;
+    const state = list?.getState();
+    const first =
+      !list || !state || state.isFollowingEnd || state.isAtEnd
+        ? undefined
+        : list.anchorVisibleContent({ hold: false });
+    leaveWorkspaceThreadPosition(
+      environmentId,
+      selectedThread.id,
+      first && state
+        ? { rowId: first.key, offsetWithinRow: first.offset, scrollOffset: state.scroll }
+        : undefined,
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
+  useLayoutEffect(() => () => leaveReadingPosition(), []);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
@@ -764,6 +800,7 @@ function ThreadDetailBody(
     }
   };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -795,7 +832,10 @@ function ThreadDetailBody(
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
       label: pendingBackgroundWork.title,
-      accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
+      accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
+        pendingBackgroundWork.items,
+        messages,
+      )
         .map((item) => item.label)
         .join(", ")}`,
       onOpen: () => {
@@ -855,6 +895,30 @@ function ThreadDetailBody(
     };
   })();
   const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const goalPresentation =
+    props.selectedThread.goal !== null && contentPresentationKind === "ready"
+      ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
+      : null;
+  const goalControls =
+    props.selectedThread.goal !== null
+      ? providerGoalControls({
+          goal: props.selectedThread.goal,
+          driver: props.serverConfig?.providers.find(
+            (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+          )?.driver,
+          busy: props.activeThreadBusy,
+        })
+      : null;
+  const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
+  const canClearGoal = goalControls?.canClear ?? false;
+  const canResumeGoal = goalControls?.canResume ?? false;
+  if (
+    goalSheetThreadKey !== null &&
+    (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)
+  ) {
+    setGoalSheetThreadKey(null);
+  }
+  const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -919,15 +983,7 @@ function ThreadDetailBody(
         },
       };
     }
-    if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
-      const goal = presentProviderGoal(props.selectedThread.goal, false, messages);
-      const goalControls = providerGoalControls({
-        goal: props.selectedThread.goal,
-        driver: props.serverConfig?.providers.find(
-          (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-        )?.driver,
-        busy: props.activeThreadBusy,
-      });
+    if (goalPresentation !== null) {
       const goalAction = (
         label: string,
         accessibilityLabel: string,
@@ -935,19 +991,27 @@ function ThreadDetailBody(
       ): FloatingStatusAction => ({
         label,
         accessibilityLabel,
-        disabled: !props.canOperateThread || goalCommandPending,
+        disabled: goalActionsDisabled,
         onPress: () => void runGoalCommand(command),
       });
+      const goalActions = [
+        ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
+        ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
+      ];
       return {
         kind: "goal",
-        label: goal.title,
-        accessibilityLabel: `${goal.title}: ${goal.objective}`,
-        actions: [
-          ...(goalControls.canResume
-            ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")]
-            : []),
-          ...(goalControls.canClear ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
-        ],
+        label: goalPresentation.title,
+        usage: goalPresentation.usage,
+        objective: goalPresentation.objective,
+        accessibilityLabel:
+          goalPresentation.usage === null
+            ? `${goalPresentation.title}: ${goalPresentation.objective}`
+            : `${goalPresentation.title}, ${goalPresentation.usage}: ${goalPresentation.objective}`,
+        onPress: () => {
+          Keyboard.dismiss();
+          setGoalSheetThreadKey(selectedThreadKey);
+        },
+        actions: goalActions,
       };
     }
     if (extensionStatus !== null && contentPresentationKind === "ready") {
@@ -977,10 +1041,12 @@ function ThreadDetailBody(
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
   });
-  // A message the feed lacks is above its top or in a gap an earlier jump left.
+  // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
     historyForJump !== undefined &&
-    (historyForJump.hasMoreHistory || historyForJump.gaps.length > 0);
+    (historyForJump.hasMoreHistory ||
+      historyForJump.gaps.length > 0 ||
+      historyForJump.hasDeferredTurnWork);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
@@ -1579,6 +1645,7 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
                     toolCallVisibility={toolCallVisibility}
+                    windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
                     threadId={props.selectedThread.id}
                     detailRef={props.selectedThreadDetailRef}
@@ -1617,6 +1684,7 @@ function ThreadDetailBody(
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
+                    resumePosition={resumePosition}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
@@ -1882,6 +1950,10 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
+                    <ReadAloudBar
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                    />
                     {props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
@@ -2085,6 +2157,15 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {goalSheetOpen ? (
+        <ThreadGoalSheet
+          presentation={goalPresentation}
+          actionsDisabled={goalActionsDisabled}
+          onClose={() => setGoalSheetThreadKey(null)}
+          {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
+          {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
       ) : null}
     </View>
   );

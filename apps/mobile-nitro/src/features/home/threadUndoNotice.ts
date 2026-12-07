@@ -1,16 +1,66 @@
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
 import { hideToast, showToast } from "../../ui/uikit.ts";
 
+export interface ThreadUndoClaim {
+  readonly isCurrent: () => boolean;
+  readonly finish: () => void;
+}
+
 type UndoNotice = {
-  readonly message: string;
-  readonly claim: ReturnType<typeof ThreadUndo.begin>;
+  readonly action: "Settled" | "Snoozed" | "Unpinned";
+  readonly count?: number;
+  readonly message?: string;
+  readonly sequence?: number;
+  readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
 };
 
+const MESSAGES: Record<UndoNotice["action"], string> = {
+  Settled: msg("Settled thread"),
+  Snoozed: msg("Snoozed thread"),
+  Unpinned: msg("Unpinned thread"),
+};
+
+function noticeMessage(action: UndoNotice["action"], count: number, message?: string): string {
+  if (count <= 1) return message ?? m(MESSAGES[action]);
+  if (action === "Settled") {
+    return m(
+      msg`${plural(
+        { count },
+        {
+          one: part`Settled ${{ count }} thread`,
+          other: part`Settled ${{ count }} threads`,
+        },
+      )}`,
+    );
+  }
+  if (action === "Snoozed") {
+    return m(
+      msg`${plural(
+        { count },
+        {
+          one: part`Snoozed ${{ count }} thread`,
+          other: part`Snoozed ${{ count }} threads`,
+        },
+      )}`,
+    );
+  }
+  return m(
+    msg`${plural(
+      { count },
+      {
+        one: part`Unpinned ${{ count }} thread`,
+        other: part`Unpinned ${{ count }} threads`,
+      },
+    )}`,
+  );
+}
+
 let notice: UndoNotice | null = null;
+let latestPublishedSequence = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function dismiss() {
@@ -29,11 +79,16 @@ ThreadUndo.subscribe(() => {
 
 /** apps/mobile's undo notice: a toast for five seconds, until a newer action replaces it. */
 export function showThreadUndoNotice(options: UndoNotice) {
-  if (!options.claim.isCurrent()) return;
+  const sequence = options.sequence ?? ThreadUndo.nextSequence();
+  if (!options.claim.isCurrent() || sequence < latestPublishedSequence) {
+    options.claim.finish();
+    return;
+  }
+  latestPublishedSequence = sequence;
   dismiss();
   notice = options;
   showToast({
-    message: options.message,
+    message: noticeMessage(options.action, options.count ?? 1, options.message),
     actionTitle: m(msg("Undo")),
     onAction: () => {
       if (notice !== options || !options.claim.isCurrent()) return;
