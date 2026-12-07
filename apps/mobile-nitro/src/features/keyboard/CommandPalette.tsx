@@ -639,10 +639,16 @@ function CommandPaletteContent() {
   );
 
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now);
+    const ranked = filterCommandPaletteItems(
+      items,
+      query,
+      messageMatchKeys,
+      now,
+      search.query === query.trim() ? contentMatchByKey : undefined,
+    );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, items, messageMatchKeys, now, query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
 
   const selectedIndex = Math.max(
     0,
@@ -730,7 +736,6 @@ function CommandPaletteContent() {
       | { readonly type: "item"; readonly key: string; readonly data: PaletteListRow["item"] }
       | { readonly type: "status"; readonly key: string; readonly data: PaletteListRow["status"] }
     > = [];
-    const firstMessageIndex = results.findIndex((item) => item.fromMessages);
     if (results.length === 0) {
       rows.push({
         type: "status",
@@ -746,10 +751,10 @@ function CommandPaletteContent() {
       });
     } else {
       results.forEach((item, index) => {
-        if (index === firstMessageIndex) {
+        if (item.fromMessages && !results[index - 1]?.fromMessages) {
           rows.push({
             type: "section",
-            key: "section:messages",
+            key: `section:messages:${item.key}`,
             data: { title: m(msg("In messages")) },
           });
         }
