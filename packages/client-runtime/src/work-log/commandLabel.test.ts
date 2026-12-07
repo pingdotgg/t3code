@@ -20,6 +20,8 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    [".venv\\Scripts\\python.exe -m pytest", "python.exe"],
+    ["node_modules\\.bin\\vitest run", "vitest"],
     ["my\\tool --version", "mytool"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
