@@ -76,6 +76,14 @@ describe("storage cleanup settings", () => {
   });
 });
 
+describe("app pages settings", () => {
+  it("leaves the server out of a patch that only hides apps", () => {
+    expect(decodeServerSettingsPatch({ mcpAppPages: { hidden: ["notes"] } })).toEqual({
+      mcpAppPages: { hidden: ["notes"] },
+    });
+  });
+});
+
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({

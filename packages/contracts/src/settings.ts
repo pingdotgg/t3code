@@ -1447,11 +1447,11 @@ export const CloudSpeechCredentials = Schema.Struct({
  * Which `mcpServers` entry feeds app pages, and which of its apps are hidden. Lock
  * `mcpAppPages.hidden` to enforce a hide by policy.
  */
+const McpAppPagesServer = Schema.Union([Schema.Literal(""), McpServerName]);
+
 export const McpAppPagesSettings = Schema.Struct({
   /** An `mcpServers` key; empty turns pages off. The entry's `enabled` governs agents only. */
-  server: Schema.Union([Schema.Literal(""), McpServerName]).pipe(
-    Schema.withDecodingDefault(Effect.succeed("" as const)),
-  ),
+  server: McpAppPagesServer.pipe(Schema.withDecodingDefault(Effect.succeed("" as const))),
   /** App ids (tool-name prefix before "."). Hidden apps are listed but never opened or called. */
   hidden: Schema.Array(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
@@ -2369,7 +2369,7 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
   mcpAppPages: Schema.optionalKey(
     Schema.Struct({
-      server: Schema.optionalKey(McpAppPagesSettings.fields.server),
+      server: Schema.optionalKey(McpAppPagesServer),
       hidden: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
     }),
   ),
