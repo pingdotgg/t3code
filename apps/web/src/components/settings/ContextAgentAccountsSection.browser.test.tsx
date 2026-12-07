@@ -3,6 +3,7 @@ import {
   type ContextAgentAccountsUpdate,
   ContextAgentAccountError,
   EnvironmentId,
+  type ProviderAuthState,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -10,39 +11,76 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   update: null as ContextAgentAccountsUpdate | null,
+  auth: null as ProviderAuthState | null,
   command: vi.fn(),
+  authState: vi.fn(() => "auth"),
+  startAuth: vi.fn(),
+  completeAuth: vi.fn(),
+  cancelAuth: vi.fn(),
   toast: vi.fn(),
   confirm: vi.fn(),
+  openExternal: vi.fn(),
+  listeners: new Set<() => void>(),
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: ((_id: unknown, scope: string) => state.scopes.has(scope)) as never,
 }));
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: ((atom: unknown) => ({
-    data: atom === null ? null : state.update,
-    error: null,
-    failure: null,
-    isPending: false,
-    isSuccess: atom !== null && state.update !== null,
-    dataUpdatedAt: 0,
-    refresh: vi.fn(),
-  })) as never,
-}));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providerAuthState: state.authState as never,
+      startProviderAuth: state.startAuth as never,
+      completeProviderAuth: state.completeAuth as never,
+      cancelProviderAuth: state.cancelAuth as never,
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    state.listeners.add(listener);
+    return () => state.listeners.delete(listener);
+  };
+  return {
+    ...(await original()),
+    useEnvironmentQuery: ((atom: unknown) => {
+      const data = useSyncExternalStore(subscribe, () =>
+        atom === null ? null : atom === "auth" ? state.auth : state.update,
+      );
+      return {
+        data,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: data !== null,
+        dataUpdatedAt: 0,
+        refresh: vi.fn(),
+      };
+    }) as never,
+  };
+});
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => state.command) as never,
+  // The sign-in's commands answer themselves; every account command goes to `state.command`.
+  useAtomCommand: ((atom: unknown) =>
+    atom === state.startAuth || atom === state.completeAuth || atom === state.cancelAuth
+      ? atom
+      : state.command) as never,
 }));
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () => ({ dialogs: { confirm: state.confirm } }) as never,
+  ensureLocalApi: () =>
+    ({ dialogs: { confirm: state.confirm }, shell: { openExternal: state.openExternal } }) as never,
 }));
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
@@ -111,6 +149,37 @@ const accounts: ContextAgentAccounts = {
 
 const changed = { _tag: "Success", value: { _tag: "Changed" } } as const;
 
+function authState(patch: Partial<ProviderAuthState> = {}): ProviderAuthState {
+  return {
+    instanceId,
+    phase: "idle",
+    flowId: null,
+    authorizationUrl: null,
+    expiresAt: null,
+    message: null,
+    ...patch,
+  };
+}
+
+const claudeLogin = authState({
+  phase: "waiting",
+  flowId: "flow-1",
+  interaction: {
+    type: "browser",
+    id: "flow-1",
+    url: "https://claude.ai/oauth/authorize?state=test-only",
+    requiresConsent: false,
+    acceptsCallback: true,
+  },
+});
+
+/** The sign-in moves on, as the server's subscription would tell it. */
+const publishAuth = (next: ProviderAuthState) =>
+  act(async () => {
+    state.auth = next;
+    for (const listener of state.listeners) listener();
+  });
+
 const sent = (index = 0) => state.command.mock.calls[index]?.[0]?.input.command;
 
 const section = () => (
@@ -124,9 +193,13 @@ const section = () => (
 function setup() {
   state.scopes = new Set(["providers:manage"]);
   state.update = { _tag: "Available", accounts };
+  state.auth = authState();
   state.command.mockReset().mockResolvedValue(changed);
+  for (const command of [state.startAuth, state.completeAuth, state.cancelAuth])
+    command.mockReset().mockResolvedValue({ _tag: "Success", value: authState() });
   state.toast.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
+  state.openExternal.mockReset().mockResolvedValue(undefined);
 }
 
 describe("ContextAgentAccountsSection", () => {
@@ -135,7 +208,7 @@ describe("ContextAgentAccountsSection", () => {
     await using screen = await render(section());
     await expect.element(screen.getByText("ChatGPT accounts")).toBeVisible();
     await expect
-      .element(screen.getByText("None yet. Sign in to Claude above to add one."))
+      .element(screen.getByText("None yet. Add one to sign in to Claude in your browser."))
       .toBeVisible();
     expect(screen.getByRole("group", { name: "Lab" }).element().textContent).toContain(
       "http://localhost:8080/v1 · Key saved",
@@ -187,6 +260,101 @@ describe("ContextAgentAccountsSection", () => {
       .getByRole("button", { name: "Remove" })
       .click();
     expect(sent(1)).toEqual({ _tag: "RemoveAccount", provider: "openai", accountId: "p2" });
+  });
+
+  it("adds a subscription account through the provider's sign-in, followed under its group", async () => {
+    setup();
+    await using screen = await render(section());
+    await screen.getByRole("button", { name: "Add a Claude account" }).click();
+    expect(state.startAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, methodId: "anthropic" },
+    });
+
+    await publishAuth(claudeLogin);
+    await expect.element(screen.getByText("Finish signing in in your browser.")).toBeVisible();
+    // One sign-in at a time: no group starts another while this one runs.
+    await expect
+      .element(screen.getByRole("button", { name: "Add a ChatGPT account" }))
+      .toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Add a Claude account" }))
+      .toBeDisabled();
+
+    await screen.getByRole("button", { name: "Open browser" }).click();
+    expect(state.openExternal).toHaveBeenCalledWith(
+      "https://claude.ai/oauth/authorize?state=test-only",
+    );
+    await screen
+      .getByLabelText("If the final localhost page does not load, paste its full URL here.")
+      .fill(" http://localhost:54545/callback?code=test-only ");
+    await screen.getByRole("button", { name: "Continue" }).click();
+    expect(state.completeAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        instanceId,
+        flowId: "flow-1",
+        callbackUrl: "http://localhost:54545/callback?code=test-only",
+      },
+    });
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    expect(state.cancelAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, flowId: "flow-1" },
+    });
+
+    await publishAuth(
+      authState({ phase: "failed", message: "The Claude sign-in failed. Start again." }),
+    );
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("The Claude sign-in failed. Start again.");
+    await expect
+      .element(screen.getByRole("button", { name: "Add a Claude account" }))
+      .toBeEnabled();
+  });
+
+  it("follows a sign-in already under way when the page opens", async () => {
+    setup();
+    state.auth = claudeLogin;
+    await using screen = await render(section());
+    await expect.element(screen.getByText("Finish signing in in your browser.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Add a Claude account" }))
+      .toBeDisabled();
+  });
+
+  it("adds an endpoint by its address, with or without a name and key", async () => {
+    setup();
+    await using screen = await render(section());
+    await screen.getByRole("button", { name: "Add endpoint" }).click();
+    await screen.getByRole("textbox", { name: "New endpoint's name" }).fill(" Home ");
+    await screen
+      .getByRole("textbox", { name: "New endpoint's base URL" })
+      .fill("http://localhost:9000/v1");
+    await screen.getByLabelText("New endpoint's key").fill("sk-home");
+    await screen.getByRole("button", { name: "Add", exact: true }).click();
+    expect(sent()).toEqual({
+      _tag: "AddEndpoint",
+      label: "Home",
+      baseUrl: "http://localhost:9000/v1",
+      apiKey: "sk-home",
+    });
+    await expect
+      .element(screen.getByRole("textbox", { name: "New endpoint's base URL" }))
+      .not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Add endpoint" }).click();
+    await screen
+      .getByRole("textbox", { name: "New endpoint's base URL" })
+      .fill("http://localhost:9001/v1");
+    await screen.getByRole("button", { name: "Add", exact: true }).click();
+    expect(sent(1)).toEqual({
+      _tag: "AddEndpoint",
+      baseUrl: "http://localhost:9001/v1",
+      apiKey: null,
+    });
   });
 
   it("keeps, replaces or removes an endpoint's key as the user chooses", async () => {
