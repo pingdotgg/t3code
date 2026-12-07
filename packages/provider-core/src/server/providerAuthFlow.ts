@@ -34,6 +34,8 @@ export interface ProviderAuthFlowContext {
     complete?: (callbackUrl: string) => Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<void>;
   readonly verifying: Effect.Effect<void>;
+  /** Like `verifying`, for when the provider already saved the sign-in, so cancel can't undo it. */
+  readonly saved: Effect.Effect<void>;
 }
 
 const isSetupError = Schema.is(ProviderSetupError);
@@ -44,6 +46,7 @@ interface Flow {
   readonly expiresAt: number;
   complete?: ((callbackUrl: string) => Effect.Effect<void, ProviderSetupError>) | undefined;
   fiber?: Fiber.Fiber<void>;
+  saved?: boolean;
   responseFiber?: Fiber.Fiber<void, ProviderSetupError>;
   respond:
     | ((response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>)
@@ -109,6 +112,17 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           }))
         : Effect.void,
     );
+  const verifying = (flow: Flow) =>
+    Effect.suspend(() => {
+      flow.respond = undefined;
+      flow.complete = undefined;
+      return publish(flow, {
+        phase: "verifying",
+        interaction: null,
+        authorizationUrl: null,
+        message: "Checking provider sign-in.",
+      });
+    });
 
   const requireFlow = Effect.fnUntraced(function* (owner: string, id: string) {
     if (
@@ -322,16 +336,14 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                   message: "Complete sign-in to continue.",
                 });
               }),
-              verifying: Effect.gen(function* () {
-                flow.respond = undefined;
-                flow.complete = undefined;
-                yield* publish(flow, {
-                  phase: "verifying",
-                  interaction: null,
-                  authorizationUrl: null,
-                  message: "Checking provider sign-in.",
-                });
-              }),
+              verifying: verifying(flow),
+              saved: lock.withPermit(
+                Effect.suspend(() => {
+                  if (active !== flow) return Effect.void;
+                  flow.saved = true;
+                  return verifying(flow);
+                }),
+              ),
             });
           }).pipe(
             Effect.scoped,
@@ -456,6 +468,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       const flow = yield* lock.withPermit(
         Effect.gen(function* () {
           const flow = yield* requireFlow(owner, id);
+          if (flow.saved) return undefined;
           yield* publish(flow, {
             phase: "cancelled",
             interaction: null,
@@ -468,6 +481,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           return flow;
         }),
       );
+      if (!flow) return snapshot.value.state;
       if (flow.responseFiber) yield* Fiber.interrupt(flow.responseFiber);
       if (flow.fiber) yield* Fiber.interrupt(flow.fiber);
       operation = "idle";

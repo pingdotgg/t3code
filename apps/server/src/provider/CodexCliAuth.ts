@@ -84,7 +84,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     client: CodexClient.CodexAppServerClient["Service"],
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
-    yield* context.verifying;
+    yield* context.saved;
     const read = yield* client
       .request("account/read", { refreshToken: false })
       .pipe(
