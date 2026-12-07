@@ -9,7 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -100,5 +100,46 @@ describe("AuthorizedClientsHeaderAction", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+});
+
+describe("PairingClientsList", () => {
+  const pairingLink = {
+    id: "link-new",
+    scopes: [...AuthStandardClientScopes],
+    subject: "pairing",
+    label: "Lenovo tablet",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2100-01-01T00:00:00.000Z",
+  };
+  const renderList = (credentials: ReadonlyMap<string, string>, sharedId: string | null) => (
+    <PairingClientsList
+      servedByEnvironment
+      endpointUrl="http://192.168.1.20:3773"
+      endpoints={[]}
+      defaultEndpointKey={null}
+      isLoading={false}
+      pairingLinks={[pairingLink]}
+      createdPairingCredentials={credentials}
+      sharedPairingLinkId={sharedId}
+      clientSessions={[]}
+      revokingPairingLinkId={null}
+      revokingClientSessionId={null}
+      onRevokePairingLink={() => {}}
+      onRevokeClientSession={() => {}}
+      canRevoke
+    />
+  );
+
+  // The access stream can list the new link before the create call returns its code.
+  it("opens the share panel of a new link that was listed before its code arrived", async () => {
+    await using screen = await render(renderList(new Map(), null));
+    await expect
+      .element(screen.getByText("Create a new link to share from this client."))
+      .toBeVisible();
+
+    await screen.rerender(renderList(new Map([[pairingLink.id, "ABCD1234"]]), pairingLink.id));
+
+    await expect.element(screen.getByRole("button", { name: "Copy link" })).toBeVisible();
   });
 });
