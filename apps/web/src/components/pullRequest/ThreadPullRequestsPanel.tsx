@@ -18,23 +18,15 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import {
-  ArrowUpRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  LinkIcon,
-  MoreHorizontalIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ArrowUpRightIcon, EyeIcon, EyeOffIcon, PlusIcon } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import { memo, useState } from "react";
+import { memo } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -55,7 +47,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { MenuItem } from "../ui/menu";
+import { CopyLinkMenuItem, LinkedItemRowMenu, useLinkedItemRowMenu } from "./LinkedItemRowMenu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
 import {
@@ -129,11 +122,7 @@ function LinkRowImpl({
   const gt = useGT();
   const resolve = useMessages();
   const openPrLink = useOpenPrLink(threadRef);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
-  const menuAnchor = menuPosition
-    ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
-    : undefined;
+  const menu = useLinkedItemRowMenu();
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
@@ -178,12 +167,7 @@ function LinkRowImpl({
       onBlur={(event) => {
         if (!event.currentTarget.matches(":hover")) onIntent(null);
       }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setMenuPosition({ x: event.clientX, y: event.clientY });
-        setMenuOpen(true);
-      }}
+      onContextMenu={menu.onContextMenu}
       style={{ paddingLeft: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
     >
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
@@ -337,73 +321,30 @@ function LinkRowImpl({
           terminology={linkHost.changeRequest}
         />
       ) : null}
-      <span
+      <LinkedItemRowMenu
+        menu={menu}
+        label={gt`Actions for #${{ number: link.number }}`}
         className={cn(
-          "absolute right-0 bottom-0.5 flex items-center rounded-r-md bg-background pr-1 pl-5",
-          "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
-          // Hidden controls would intercept link taps on touch screens.
-          "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
-          "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
-          "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
           "group-has-[[data-pull-request-action-pending=true]]/pr-row:hidden",
           speedMode && hasQuickActions && "hidden",
         )}
       >
-        <span aria-hidden className="absolute inset-0 bg-accent/60" />
-        <Menu
-          open={menuOpen}
-          onOpenChange={(open) => {
-            setMenuOpen(open);
-            if (!open) setMenuPosition(null);
-          }}
-        >
-          <MenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-micro"
-                aria-label={gt`Actions for #${{ number: link.number }}`}
-                className="relative"
-              >
-                <MoreHorizontalIcon className="size-3.5" />
-              </Button>
-            }
-          />
-          <MenuPopup
-            anchor={menuAnchor}
-            align={menuPosition ? "start" : "end"}
-            side="bottom"
-            sideOffset={menuPosition ? 0 : 4}
-          >
-            <MenuItem
-              onClick={() =>
-                void writeTextToClipboard(link.url, {
-                  target: "link",
-                  unavailableMessage: msg("Clipboard API is unavailable while copying link."),
-                  failureMessage: msg("Failed to copy link to the clipboard."),
-                })
-              }
-            >
-              <LinkIcon className="size-3.5" />
-              <T>Copy link</T>
-            </MenuItem>
-            <MenuItem onClick={(event) => openPrLink(event, link.url, threadRef)}>
-              <ArrowUpRightIcon className="size-3.5" />
-              <T context="verb, open a link">Open</T>
-            </MenuItem>
-            {onSetWatching !== null && open && (watching || canStartWatch) ? (
-              <MenuItem onClick={() => onSetWatching(link, !watching)}>
-                {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? gt`Stop watching` : gt`Watch for changes`}
-              </MenuItem>
-            ) : null}
-            <MenuItem onClick={() => onUnlink(link)}>
-              <PullRequestGlyph.unlink className="size-3.5" />
-              {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </span>
+        <CopyLinkMenuItem url={link.url} />
+        <MenuItem onClick={(event) => openPrLink(event, link.url, threadRef)}>
+          <ArrowUpRightIcon className="size-3.5" />
+          <T context="verb, open a link">Open</T>
+        </MenuItem>
+        {onSetWatching !== null && open && (watching || canStartWatch) ? (
+          <MenuItem onClick={() => onSetWatching(link, !watching)}>
+            {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+            {watching ? gt`Stop watching` : gt`Watch for changes`}
+          </MenuItem>
+        ) : null}
+        <MenuItem onClick={() => onUnlink(link)}>
+          <PullRequestGlyph.unlink className="size-3.5" />
+          {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
+        </MenuItem>
+      </LinkedItemRowMenu>
     </div>
   );
 }
