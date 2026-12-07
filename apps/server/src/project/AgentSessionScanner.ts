@@ -1067,7 +1067,8 @@ export const make = Effect.gen(function* () {
   // Services started by systemd lack WSL_DISTRO_NAME; the kernel release still names WSL.
   const isWsl =
     !!wslDistro ||
-    (platform === "linux" && (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft"));
+    (platform === "linux" &&
+      (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft"));
   // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
   // Windows folders by drive letter; both name a folder this server reaches. Without the
   // distro's name any distro's UNC path is taken, and a folder this distro lacks is skipped.

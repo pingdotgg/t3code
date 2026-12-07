@@ -756,9 +756,11 @@ it.effect("re-import leaves an import thread that has runs at its stored message
     );
 
     // T3 holds the continued session as this thread, so neither --top nor a plain import takes it.
-    expect(
-      yield* (yield* makeImporter([continued])).runWith({ top: 1, dryRun: true }),
-    ).toEqual({ importedCount: 0, skippedCount: 0, ranked: [] });
+    expect(yield* (yield* makeImporter([continued])).runWith({ top: 1, dryRun: true })).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      ranked: [],
+    });
     expect(yield* (yield* makeImporter([continued])).run).toEqual({
       importedCount: 0,
       skippedCount: 0,

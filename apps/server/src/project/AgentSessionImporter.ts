@@ -269,11 +269,10 @@ const make = Effect.gen(function* () {
             ["runs"],
           )
           .pipe(
-            Effect.map(
-              (existing): AgentSessionScanner.AgentSessionRecentThread =>
-                existing.thread.deletedAt === null && existing.runs.length > 0
-                  ? { _tag: "AlreadyImported", source: outcome.source }
-                  : outcome,
+            Effect.map((existing): AgentSessionScanner.AgentSessionRecentThread =>
+              existing.thread.deletedAt === null && existing.runs.length > 0
+                ? { _tag: "AlreadyImported", source: outcome.source }
+                : outcome,
             ),
             Effect.catch((cause) =>
               isProjectionStoreThreadNotFoundError(cause.cause)
@@ -288,11 +287,13 @@ const make = Effect.gen(function* () {
   ): Stream.Stream<ScannedOutcome, AgentSessionScanError> =>
     Stream.fromIterable(folders).pipe(
       Stream.flatMap((folder) =>
-        scanner.recentThreads(folder, completedSources, options).pipe(
-          Stream.mapEffect((outcome) =>
-            heldByThread(outcome).pipe(Effect.map((held) => ({ outcome: held, folder }))),
+        scanner
+          .recentThreads(folder, completedSources, options)
+          .pipe(
+            Stream.mapEffect((outcome) =>
+              heldByThread(outcome).pipe(Effect.map((held) => ({ outcome: held, folder }))),
+            ),
           ),
-        ),
       ),
     );
 
