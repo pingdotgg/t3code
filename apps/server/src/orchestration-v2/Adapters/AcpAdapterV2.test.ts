@@ -7307,6 +7307,180 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "does not deadlock rollback when an orphaned elicitation fiber runs in the replaced scope",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-rollback-elicitation-deadlock");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let runtimeCount = 0;
+        let firstRuntimeScope: Scope.Scope | undefined;
+        let firstHandleElicitation: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        const firstPromptStarted = yield* Deferred.make<void>();
+        const firstPromptOutcome = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
+        const ackTimerStarted = yield* Deferred.make<void>();
+        const makeBaseRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          environment: { T3_ACP_PROMPT_DELAY_MS: "0" },
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: (runtimeInput) =>
+              Effect.gen(function* () {
+                const index = runtimeCount++;
+                const scope = yield* Scope.Scope;
+                if (index === 0) {
+                  firstRuntimeScope = scope;
+                }
+                const nativeRuntime = yield* makeBaseRuntime(runtimeInput);
+                if (index !== 0) {
+                  return nativeRuntime;
+                }
+                return {
+                  ...nativeRuntime,
+                  handleElicitation: (handler) =>
+                    Effect.sync(() => {
+                      firstHandleElicitation = handler;
+                    }).pipe(Effect.andThen(nativeRuntime.handleElicitation(handler))),
+                  prompt: () =>
+                    Deferred.succeed(firstPromptStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(firstPromptOutcome)),
+                    ),
+                };
+              }),
+          },
+          selfInvocation,
+          testHooks: {
+            onNativeResponseLifecycle: (event) =>
+              event.type === "timer_started"
+                ? Deferred.succeed(ackTimerStarted, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-rollback-elicitation-deadlock");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-acp-rollback-elicitation-deadlock",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const firstSessionId = providerThread.nativeThreadRef?.nativeId;
+        if (
+          firstSessionId == null ||
+          firstRuntimeScope === undefined ||
+          firstHandleElicitation === undefined
+        ) {
+          return yield* Effect.die("Expected initial ACP runtime scope and elicitation handler");
+        }
+
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        yield* Deferred.await(firstPromptStarted);
+
+        const elicitationFiber = yield* firstHandleElicitation(
+          {
+            mode: "form",
+            sessionId: firstSessionId,
+            message: "Choose an option",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                choice: {
+                  type: "string",
+                  enum: ["first", "second"],
+                },
+              },
+              required: ["choice"],
+            },
+          },
+          { requestId: "elicitation-before-rollback", method: "elicitation/create" },
+        ).pipe(Effect.forkIn(firstRuntimeScope));
+
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending"
+          ) {
+            break;
+          }
+        }
+
+        yield* Deferred.fail(
+          firstPromptOutcome,
+          new EffectAcpErrors.AcpRequestError({
+            code: -32603,
+            errorMessage: "Simulated prompt failure while elicitation is open",
+          }),
+        );
+        const firstProviderTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${firstSessionId}:turn:1`),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === firstProviderTurnId) {
+            assert.equal(event.status, "failed");
+            break;
+          }
+        }
+
+        const rollbackFiber = yield* runtime
+          .rollbackThread({
+            providerThread: {
+              ...providerThread,
+              appThreadId: ThreadId.make("thread-acp-rollback-elicitation-deadlock-target"),
+            },
+            providerThreadTurns: [],
+            target: {
+              type: "thread_start",
+              checkpointId: CheckpointId.make("checkpoint-acp-rollback-elicitation-deadlock"),
+              appRunOrdinal: 0,
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(ackTimerStarted);
+        yield* TestClock.adjust("2 seconds");
+        const rolledBack = yield* Fiber.join(rollbackFiber);
+        assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
+        assert.equal(runtimeCount, 2);
+        yield* Fiber.await(elicitationFiber);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("closes the ACP runtime when the agent never answers session/close", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
