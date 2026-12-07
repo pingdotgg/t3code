@@ -16,7 +16,6 @@ import {
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionActionPosition,
-  type SelectionActionPoint,
 } from "~/lib/selectionActions";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -38,7 +37,8 @@ export function AssistantSelectionToolbar({
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
-    position: SelectionActionPoint;
+    selectionRect: DOMRect;
+    viewportRect: DOMRect;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -46,20 +46,25 @@ export function AssistantSelectionToolbar({
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node to place it beside the selection before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
+    const { x, y } = resolveSelectionActionPosition({
+      bounds: selection.viewportRect,
+      selectionRect: selection.selectionRect,
+      size: toolbar.getBoundingClientRect(),
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    });
+    toolbar.style.left = `${x}px`;
+    toolbar.style.top = `${y}px`;
   }, [selection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (pointer: SelectionActionPoint | null) => {
+    const update = () => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -119,16 +124,6 @@ export function AssistantSelectionToolbar({
         clear();
         return;
       }
-      const rects = captured.range.getClientRects();
-      const pointerOnText =
-        pointer !== null &&
-        Array.from(rects).some(
-          (line) =>
-            pointer.x >= line.left - 8 &&
-            pointer.x <= line.right + 8 &&
-            pointer.y >= line.top - 8 &&
-            pointer.y <= line.bottom + 8,
-        );
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -137,12 +132,8 @@ export function AssistantSelectionToolbar({
           messageId: MessageId.make(messageId),
           ...captured.selector,
         },
-        position: resolveSelectionActionPosition({
-          bounds: viewportRect,
-          selectionRect: rects.item(rects.length - 1) ?? rect,
-          pointer: pointerOnText ? pointer : null,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        }),
+        selectionRect: rect,
+        viewportRect,
       });
     };
     const actions = observeSelectionActions({
@@ -213,7 +204,6 @@ export function AssistantSelectionToolbar({
       role="toolbar"
       aria-label={gt`Selection actions`}
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
-      style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -226,21 +216,20 @@ export function AssistantSelectionToolbar({
       {onCite ? (
         <Button
           type="button"
-          size="xs"
-          variant="glass"
+          size="sm"
           disabled={tooLong}
           aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
           onClick={cite}
         >
-          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          <QuoteIcon aria-hidden="true" />
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
       ) : null}
       {readable ? (
-        <Button type="button" size="xs" variant="glass" onClick={read}>
-          <Volume2Icon aria-hidden="true" className="size-3.5" />
+        <Button type="button" size="sm" variant="outline" onClick={read}>
+          <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
       ) : null}
