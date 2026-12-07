@@ -915,15 +915,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const directoryReads = new Map<string, Effect.Effect<void>>();
-    const latestModelRead = new Map<string, symbol>();
+    const pendingModelReads = new Map<string, Deferred.Deferred<void>>();
     const compactionBuffers = new Map<string, number | undefined>();
     const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryOf(cwd))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryOf(cwd))?.get(selection.model));
+    const listedModelRef = Effect.fnUntraced(function* (
+      selection: ModelSelection,
+      cwd: string | null | undefined,
+    ) {
+      const directory = directoryOf(cwd);
+      const selected = OpenCodeRuntime.openCodeVariant(selection);
+      let listed = modelVariants.get(directory)?.get(selection.model);
+      let pending = pendingModelReads.get(directory);
+      if (selected !== undefined && pending !== undefined && !listed?.has(selected)) {
+        do {
+          yield* Deferred.await(pending);
+          listed = modelVariants.get(directory)?.get(selection.model);
+          pending = pendingModelReads.get(directory);
+        } while (pending !== undefined && !listed?.has(selected));
+        if (!listed?.has(selected)) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail: `OpenCode did not confirm variant '${selected}' for model '${selection.model}'.`,
+          });
+        }
+      }
+      return modelRef(selection, listed);
+    });
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -3484,8 +3505,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const readModels = Effect.fn("OpenCode2Adapter.readModels")(function* (directory: string) {
-      const read = Symbol();
-      latestModelRead.set(directory, read);
+      const read = yield* Deferred.make<void>();
+      const previous = pendingModelReads.get(directory);
+      pendingModelReads.set(directory, read);
+      if (previous !== undefined) Deferred.doneUnsafe(previous, Effect.void);
       const windows = contextWindows.get(directory) ?? new Map<string, number>();
       const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
       modelVariants.set(directory, variants);
@@ -3495,7 +3518,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.tap((models) =>
           Effect.sync(() => {
-            if (latestModelRead.get(directory) !== read) return;
+            if (pendingModelReads.get(directory) !== read) return;
             contextWindows.set(directory, windows);
             windows.clear();
             variants.clear();
@@ -3511,10 +3534,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
         Effect.tapError(() =>
           Effect.sync(() => {
-            if (latestModelRead.get(directory) === read) directoryReads.delete(directory);
+            if (pendingModelReads.get(directory) === read) directoryReads.delete(directory);
           }),
         ),
         Effect.ignore({ log: true }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (pendingModelReads.get(directory) === read) pendingModelReads.delete(directory);
+            Deferred.doneUnsafe(read, Effect.void);
+          }),
+        ),
       );
     });
     const readDirectoryLimitsOnce = Effect.fnUntraced(function* (
@@ -3550,7 +3579,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!modelVariants.has(directory)) continue;
           compactionReads.delete(directory);
           yield* Effect.forkIn(readCompaction(directory), sessionScope);
-          yield* Effect.forkIn(readModels(directory), sessionScope);
+          yield* Effect.forkIn(readModels(directory), sessionScope, { startImmediately: true });
         }
         return;
       }
@@ -4107,7 +4136,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       connection = next;
       client = next.client;
       directoryReads.clear();
-      latestModelRead.clear();
+      pendingModelReads.clear();
       compactionReads.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
@@ -5277,7 +5306,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
           yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
-          const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
+          const model = yield* listedModelRef(
+            threadInput.modelSelection,
+            threadInput.runtimePolicy.cwd,
+          );
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5454,7 +5486,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              const model = listedModelRef(turnInput.modelSelection, turnInput.runtimePolicy.cwd);
+              const model = yield* listedModelRef(
+                turnInput.modelSelection,
+                turnInput.runtimePolicy.cwd,
+              );
               if (model === undefined) {
                 yield* begin;
                 return yield* finishTurn(state, {

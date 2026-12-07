@@ -552,18 +552,54 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("never sends a saved variant the catalog model does not list", () =>
+  it.effect("uses a saved variant once the refreshed catalog lists it", () =>
     Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-      yield* runtime.startTurn(
-        turnInput(thread, { ...bigPickle, options: [{ id: "variant", value: "medium" }] }),
+      const releaseCatalog = yield* Deferred.make<void>();
+      const catalogRequested = yield* Deferred.make<void>();
+      let refreshing = false;
+      const prompt = [out("session.prompt", { sessionID: SESSION, text: "<any>" }), promptAccepted];
+      const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      const { runtime, thread } = yield* resumed(
+        [
+          ...prompt,
+          event("config.updated", {}),
+          out("model.list", { "location[directory]": WORK }),
+          reply("model.list", {
+            ...modelCatalog,
+            data: modelCatalog.data.map((model) => ({ ...model, variants: [{ id: "medium" }] })),
+          }),
+          succeeded,
+          out("session.switchModel", {
+            sessionID: SESSION,
+            model: { providerID: "opencode", id: "big-pickle", variant: "medium" },
+          }),
+          reply("session.switchModel", null),
+          ...prompt,
+          succeeded,
+        ],
+        {
+          beforeResponse: (path) =>
+            refreshing && path === "/api/model"
+              ? Deferred.succeed(catalogRequested, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCatalog)),
+                )
+              : Effect.void,
+        },
       );
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      const input = turnInput(thread, {
+        ...bigPickle,
+        options: [{ id: "variant", value: "medium" }],
+      });
+      refreshing = true;
+      const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(input);
+      assert.equal((yield* Fiber.join(first))?.status, "completed");
+      yield* Deferred.await(catalogRequested);
+      const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const start = yield* Effect.forkScoped(runtime.startTurn(input), { startImmediately: true });
+      yield* Deferred.succeed(releaseCatalog, undefined);
+      yield* Fiber.join(start);
+      assert.equal((yield* Fiber.join(second))?.status, "completed");
     }),
   );
 
