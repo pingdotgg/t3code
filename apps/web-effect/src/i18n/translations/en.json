@@ -7651,14 +7651,46 @@
   "a004925201ea5f96": ["Terminal excerpt, ", ["label"]],
   "26a132bd5031207b": ["Review comment, ", ["label"]],
   "3bc2316a45168232": ["Preview annotation, ", ["label"]],
-  "934c093337144e90": [["count"], " element"],
-  "4c24ce00db9399b4": [["count"], " elements"],
-  "0f722d39c111811b": [["count"], " region"],
-  "8e214e24bf84deb0": [["count"], " regions"],
-  "08d22c2c34ba8327": [["count"], " drawing"],
-  "f992091fd079e896": [["count"], " drawings"],
-  "9cca8d1ee9a9871d": [["count"], " style change"],
-  "eed255409a85f670": [["count"], " style changes"],
+  "46514921584caa25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " element"],
+        "other": [["count"], " elements"]
+      }
+    ]
+  ],
+  "ecc35ea624018864": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " region"],
+        "other": [["count"], " regions"]
+      }
+    ]
+  ],
+  "bc82de64aa94df86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " drawing"],
+        "other": [["count"], " drawings"]
+      }
+    ]
+  ],
+  "e4c08843cd60d3b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " style change"],
+        "other": [["count"], " style changes"]
+      }
+    ]
+  ],
   "f983c86e40757526": ["Line ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Lines ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Captured terminal output",

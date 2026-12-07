@@ -2,7 +2,7 @@ import type { PreviewAnnotationContextRecord, TerminalContextRecord } from "@t3t
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { msg, type M } from "gt-i18n";
+import { msg, part, plural, type M } from "gt-i18n";
 import { Terminal } from "lucide";
 
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
@@ -53,21 +53,39 @@ export function previewAnnotationSummary(record: PreviewAnnotationContextRecord,
   const styles = record.styleChanges.length;
   const targets = [
     elements > 0 &&
-      (elements === 1
-        ? m(msg`${{ count: elements }} element`)
-        : m(msg`${{ count: elements }} elements`)),
+      m(
+        msg`${plural(
+          { count: elements },
+          {
+            one: part`${{ count: elements }} element`,
+            other: part`${{ count: elements }} elements`,
+          },
+        )}`,
+      ),
     regions > 0 &&
-      (regions === 1
-        ? m(msg`${{ count: regions }} region`)
-        : m(msg`${{ count: regions }} regions`)),
+      m(
+        msg`${plural(
+          { count: regions },
+          { one: part`${{ count: regions }} region`, other: part`${{ count: regions }} regions` },
+        )}`,
+      ),
     strokes > 0 &&
-      (strokes === 1
-        ? m(msg`${{ count: strokes }} drawing`)
-        : m(msg`${{ count: strokes }} drawings`)),
+      m(
+        msg`${plural(
+          { count: strokes },
+          { one: part`${{ count: strokes }} drawing`, other: part`${{ count: strokes }} drawings` },
+        )}`,
+      ),
     styles > 0 &&
-      (styles === 1
-        ? m(msg`${{ count: styles }} style change`)
-        : m(msg`${{ count: styles }} style changes`)),
+      m(
+        msg`${plural(
+          { count: styles },
+          {
+            one: part`${{ count: styles }} style change`,
+            other: part`${{ count: styles }} style changes`,
+          },
+        )}`,
+      ),
   ].filter((entry) => typeof entry === "string");
   if (targets.length > 0) lines.push("", targets.join(", "));
   return lines.join("\n");
