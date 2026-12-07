@@ -285,7 +285,7 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { lockedDefaultThemeAtom, primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
@@ -587,6 +587,7 @@ function OpenCommandPaletteDialog(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const lockedTheme = useAtomValue(lockedDefaultThemeAtom);
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1852,8 +1853,9 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(changeThemeItem);
-  actionItems.push(changeAppearanceItem);
+  if (lockedTheme === null) actionItems.push(changeThemeItem);
+  // Only the stock theme has both appearances, so any other locked theme fixes the mode too.
+  if (lockedTheme === null || lockedTheme === "") actionItems.push(changeAppearanceItem);
 
   actionItems.push({ ...themeEditorItem, surface: "dev" });
 

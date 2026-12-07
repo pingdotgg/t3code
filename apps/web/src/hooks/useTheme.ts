@@ -219,8 +219,14 @@ function writeThemePreference(theme: Theme): void {
   }
 }
 
-function isThemeLocked(): boolean {
+export function isThemeLocked(): boolean {
   return appAtomRegistry.get(lockedDefaultThemeAtom) !== null;
+}
+
+/** A locked theme other than the stock one has a single appearance, so the mode is locked too. */
+export function isAppearanceLocked(): boolean {
+  const locked = appAtomRegistry.get(lockedDefaultThemeAtom);
+  return locked !== null && locked !== "";
 }
 
 function getStored(): Theme {

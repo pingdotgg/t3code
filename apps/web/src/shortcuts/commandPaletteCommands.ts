@@ -10,7 +10,12 @@ import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
-import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
+import {
+  getThemeSnapshot,
+  isAppearanceLocked,
+  isThemeLocked,
+  setAppearanceMode,
+} from "../hooks/useTheme";
 import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
@@ -75,7 +80,7 @@ export function installCommandPaletteCommands(
     {
       "appearance.cycle": (event) => {
         consume(event);
-        if (event.repeat) return;
+        if (event.repeat || isAppearanceLocked()) return;
         const { appearanceMode } = getThemeSnapshot();
         const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
         const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
@@ -100,7 +105,7 @@ export function installCommandPaletteCommands(
       },
       "theme.select": (event) => {
         consume(event);
-        if (event.repeat) return;
+        if (event.repeat || isThemeLocked()) return;
         dispatchCommandPalette({ _tag: "OpenChangeTheme" });
       },
       "themeEditor.toggle": (event) => {
