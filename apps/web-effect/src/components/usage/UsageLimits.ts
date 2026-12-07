@@ -6,6 +6,7 @@ import { EnvironmentId, type ServerProvider } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   CHATGPT_USAGE_URL,
+  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -539,11 +540,13 @@ export const UsageLimits = (
 ) => {
   const { m, now } = context;
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  // A quota source environments share, such as one hub, shows once.
+  const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const links = collectExternalUsageLinks(presentations, m);
   return h.div.class("flex flex-col gap-8").children(
     error === null ? null : Alert(h, { variant: "error", size: "sm" }).children(error),
-    pools.length === 0 && notices.length === 0 && links.length === 0
+    pools.length === 0 && notices.length === 0 && links.length === 0 && quotaSources.length === 0
       ? h.p
           .class("text-sm text-muted-foreground")
           .children(m(msg("No provider on the selected environments reports subscription limits.")))
@@ -565,6 +568,35 @@ export const UsageLimits = (
           displayLimitWindows(pool).map((window) => PoolWindowCard(h, context, pool, window)),
         );
     }),
+    quotaSources.map((source) =>
+      h.section
+        .key(`quota:${source.key}`)
+        .class("space-y-3 rounded-xl border p-4")
+        .children(
+          h.h2.class("text-sm font-medium").children(source.label),
+          (source.quotaAccounts ?? []).map((account) =>
+            h.div
+              .key(account.id)
+              .class("space-y-1")
+              .children(
+                h.h3.class("text-sm font-medium").children(account.label),
+                account.windows.map((window) => {
+                  const reset = formatResetsIn(window, now, m);
+                  return h.div
+                    .key(window.id)
+                    .class("flex justify-between gap-3 text-sm text-muted-foreground")
+                    .children(
+                      h.span.children(window.label),
+                      h.span.children(
+                        m(msg`${{ remaining: remainingPercent(window) }}% left`),
+                        reset ? ` · ${reset}` : "",
+                      ),
+                    );
+                }),
+              ),
+          ),
+        ),
+    ),
     links.map((link) =>
       h.section
         .key(link.url)

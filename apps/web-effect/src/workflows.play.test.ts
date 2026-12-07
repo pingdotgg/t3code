@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ServerProvider,
+  UsageLimitSourceId,
   type ProviderUsageAccess,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -987,6 +988,45 @@ it.effect("Usage token counts use the app language's decimal separator", () =>
     yield* play.expect(Locator.text("1,50M")).toExist();
     yield* settings.updateClientSettings({ language: "en" });
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
+);
+
+it.effect("lists a hub's quota accounts under Limits, as apps/web (#49716)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const gateway = HtmlLocator.role("heading", { name: "Gateway" });
+    yield* play.expect(gateway).toHaveCount(1);
+    yield* play.expect(HtmlLocator.role("heading", { name: "Team pool" })).toExist();
+    yield* play.expect(Locator.text("Daily")).toExist();
+    yield* play.expect(Locator.text("75% left")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/usage" },
+        WorkflowsApiFixtures.makeMemory({
+          ...WorkflowsApiFixtures.defaultWorkflowsMemoryState,
+          usage: {
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("gateway"),
+                kind: "http",
+                label: "Gateway",
+                endpoint: "http://100.64.0.1:8320/quota",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "team",
+                    label: "Team pool",
+                    windows: [{ id: "daily", kind: "session", label: "Daily", usedPercent: 25 }],
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      ),
+    ),
+  ),
 );
 
 it.effect("asks which agents' usage to read and saves the answer for each", () =>
