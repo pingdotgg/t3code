@@ -28,6 +28,7 @@ import {
   relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
+  relayHostRequests,
   relayLiveActivities,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
@@ -116,6 +117,11 @@ const make = Effect.gen(function* () {
     const fail = (stage: AccountDeletionFailed["stage"]) => (cause: unknown) =>
       new AccountDeletionFailed({ userId, stage, cause });
 
+    // First, so no approval this account gave can hand a host a new link challenge.
+    yield* db
+      .delete(relayHostRequests)
+      .where(eq(relayHostRequests.approverUserId, userId))
+      .pipe(Effect.mapError(fail("list-environments")));
     const [links, allocations] = yield* Effect.all([
       db
         .select({
