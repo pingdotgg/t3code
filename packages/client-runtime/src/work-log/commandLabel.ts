@@ -1121,6 +1121,22 @@ function serializeShellTokens(
     .join(" ");
 }
 
+// util-linux `script [file] -c CMD` (options may follow the file) runs CMD in the
+// shell: returned as a string. BSD `script -q file command` returns the command's
+// index; requiring an option before the file avoids guessing at `script file`.
+function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
+  let fileIndex = 0;
+  for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
+    if (token.startsWith("--command=")) return token.slice("--command=".length);
+    if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
+    if (/^-[adefkpqr]+$/u.test(token)) continue;
+    if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
+    if (fileIndex) return fileIndex > index + 1 ? i : null;
+    fileIndex = i;
+  }
+  return null;
+}
+
 function transparentWrapperCommandIndex(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -1138,11 +1154,8 @@ function transparentWrapperCommandIndex(
   }
 
   if (wrapper === "script") {
-    // BSD `script` takes an output file before the optional command. Requiring
-    // an option and both operands avoids guessing about a plain `script file`.
-    return /^-[adkpqr]+$/u.test(tokens[index + 1] ?? "") && tokens[index + 3] !== undefined
-      ? index + 3
-      : null;
+    const target = scriptWrappedCommand(tokens, index);
+    return typeof target === "number" ? target : null;
   }
 
   if (wrapper === "arch") {
@@ -1822,6 +1835,12 @@ function parseCommandProgramName(
       if (tokenProgram === "time" && tokens[index] === "-p") index += 1;
       if (tokens[index]?.startsWith("-")) return null;
       continue;
+    }
+    const scriptPayload =
+      isUnqualifiedToken && tokenProgram === "script" ? scriptWrappedCommand(tokens, index) : null;
+    if (typeof scriptPayload === "string") {
+      const program = shellPayloadProgram("posix", scriptPayload, depth, segmentsRemaining);
+      if (program !== null) return program;
     }
     if (isUnqualifiedToken && tokenProgram) {
       const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
