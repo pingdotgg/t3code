@@ -76,6 +76,8 @@ final class T3NativeImageViewer: NSObject {
   private var currentIndex = 0
   /// Pages whose download failed; a fresh URL from JS, such as one minted after reconnecting, retries them.
   private var failedLoads: Set<Int> = []
+  /// A newer URL that arrived while a page was loading; a failed load retries with it.
+  private var pendingUrls: [Int: URL] = [:]
   private var controller: T3ImageViewerController?
   private var finished = false
 
@@ -117,7 +119,9 @@ final class T3NativeImageViewer: NSObject {
       }
       urls[index] = url
       load(index, retry: false)
-    } else if let url, url != urls[index], failedLoads.contains(index), loads[index] == nil {
+    } else if let url, url != urls[index], loads[index] != nil {
+      pendingUrls[index] = url
+    } else if let url, url != urls[index], failedLoads.contains(index) {
       urls[index] = url
       load(index, retry: true)
     }
@@ -154,12 +158,14 @@ final class T3NativeImageViewer: NSObject {
       do {
         let file = try await Self.prepareFile(url: url, title: title)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
+        pendingUrls[index] = nil
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
         decoded.remove(index)
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
+        if let next = pendingUrls.removeValue(forKey: index) { urls[index] = next }
         failedLoads.insert(index)
         controller?.setFailed(at: index, retryable: true)
       }

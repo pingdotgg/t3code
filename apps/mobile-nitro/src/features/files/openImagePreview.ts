@@ -56,6 +56,8 @@ export function openImagePreview(
     stops.push(
       watchAssetUrlState(params.environmentId, item.resource, (state) => {
         if (presentation !== token || state._tag === "Loading") return;
+        // A cached URL can outlive its signature; the refresh after mount brings a live one.
+        if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
         updateImageViewer(index, state._tag === "Success" ? state.url : "");
       }),
     );
