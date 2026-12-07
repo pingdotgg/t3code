@@ -1653,9 +1653,11 @@ effectIt.effect(
       expect(yield* worker.drain()).toBe(1);
       expect(yield* storedEffect).toMatchObject({ status: "pending", attemptCount: 1 });
       expect(harness.projection().runs.at(-1)?.status).toBe("starting");
-      expect(harness.events).toEqual([]);
+      expect(harness.projection().turnItems).toMatchObject([
+        { type: "error", status: "running", retry: { attempt: 1, retryDelayMs: 2_000 } },
+      ]);
 
-      yield* TestClock.adjust("100 millis");
+      yield* TestClock.adjust("2 seconds");
       expect(yield* worker.drain()).toBe(1);
       expect(yield* storedEffect).toMatchObject({ status: "succeeded", attemptCount: 2 });
       expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
@@ -1669,6 +1671,7 @@ effectIt.effect(
           type: "error",
           status: "failed",
           title: "Turn failed to start",
+          retry: { attempt: 1, retryDelayMs: null },
           failure: {
             class: "unknown",
             message:

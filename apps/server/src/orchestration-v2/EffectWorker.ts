@@ -33,6 +33,8 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { reportUnstartedSend } from "./StartFailureReport.ts";
+import { startRetryDelayMs } from "./StartRetry.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -42,6 +44,8 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
     effectId: Schema.String,
     effectType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    /** The wait the failed effect asked for before its next attempt, overriding the default. */
+    retryDelayMs: Schema.optional(Schema.Number),
   },
 ) {}
 
@@ -128,6 +132,54 @@ export const layerExecutor: Layer.Layer<
       willRetry: boolean,
     ) =>
       providerTurnStart.start({ threadId: effect.threadId, runId, willRetry }).pipe(
+        // A start that failed before reaching the provider shows its retry on the run, and the
+        // retries a run already spent on later failures count against the same budget.
+        Effect.catchCauseIf(
+          (cause) =>
+            willRetry &&
+            effect.request.type === "provider-turn.start" &&
+            !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.gen(function* () {
+              const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+              if (
+                !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                failure.attemptId === undefined ||
+                failure.rootNodeId === undefined
+              ) {
+                return yield* Effect.failCause(cause);
+              }
+              const ids = {
+                threadId: effect.threadId,
+                runId,
+                attemptId: failure.attemptId,
+                rootNodeId: failure.rootNodeId,
+              };
+              const retry = yield* providerTurnStart
+                .recordStartRetry({ ...ids, cause: failure })
+                .pipe(
+                  Effect.catchCause((recordCause) =>
+                    Effect.logWarning(
+                      "Could not record a run start retry",
+                      { runId },
+                      recordCause,
+                    ).pipe(Effect.as({ attempt: effect.attemptCount })),
+                  ),
+                );
+              if (retry === "exhausted") {
+                return yield* providerTurnStart.failStartingRun({
+                  ...ids,
+                  message: ProviderTurnStartService.startFailureMessage(failure),
+                });
+              }
+              return yield* new OrchestrationEffectExecutionError({
+                effectId: effect.id,
+                effectType: effect.request.type,
+                cause: failure,
+                retryDelayMs: startRetryDelayMs(retry.attempt),
+              });
+            }),
+        ),
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -275,13 +327,14 @@ export const layerExecutor: Layer.Layer<
               );
           case "provider-turn.start":
             return startRun(effect, effect.request.runId, willRetry).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                isOrchestrationEffectExecutionError(cause)
+                  ? cause
+                  : new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
               ),
             );
           case "provider-turn.interrupt": {
@@ -745,6 +798,21 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "run.start-failure.report":
+            return reportUnstartedSend({
+              threadId: effect.threadId,
+              runId: effect.request.runId,
+            }).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
@@ -767,6 +835,18 @@ export const layerExecutor: Layer.Layer<
     });
   }),
 );
+
+const retryDelayMs = (effect: EffectOutbox.OrchestrationEffectV2, cause: Cause.Cause<unknown>) => {
+  const requested = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (isOrchestrationEffectExecutionError(requested) && requested.retryDelayMs !== undefined) {
+    return requested.retryDelayMs;
+  }
+  // A provider start that fails transiently, as when the service manager agents launch under
+  // restarts, needs seconds to clear, not the milliseconds other effects retry in.
+  return effect.request.type === "provider-turn.start"
+    ? startRetryDelayMs(effect.attemptCount)
+    : Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1));
+};
 
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
 // so a stop that hangs must give up and fall through to the normal retry/fail path.
@@ -1032,7 +1112,7 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: retryDelayMs(effect, exit.cause),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {

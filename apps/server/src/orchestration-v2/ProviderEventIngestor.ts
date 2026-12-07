@@ -696,7 +696,8 @@ export const layer: Layer.Layer<
                 undefined,
                 input.event.retainedRuntimeRequestIds,
               );
-              if (input.event.status !== "failed") {
+              // A start failure's row is the run's: run execution retries it or records the end.
+              if (input.event.status !== "failed" || input.event.startFailed === true) {
                 return dismissed;
               }
               const occurredAt = yield* DateTime.now;

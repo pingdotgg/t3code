@@ -216,6 +216,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { asStartRetryItem, settleStartRetryItem, startRetryItemId } from "./StartRetry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -15257,6 +15258,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: interruptResultItem,
       });
+      // Stop during a start retry's wait ends the retries it showed.
+      const startRetry = asStartRetryItem(
+        (yield* loadProjectionForCommand(command, ["turnItems"], {
+          turnItemRunIds: [run.id],
+          turnItemTypes: ["error"],
+        })).turnItems.find((item) => item.id === startRetryItemId(run.id)),
+      );
+      if (startRetry?.status === "running") {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: settleStartRetryItem(startRetry, "interrupted", now),
+        });
+      }
       const preparationItem = projection.turnItems.find(
         (
           candidate,

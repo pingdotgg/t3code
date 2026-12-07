@@ -247,6 +247,30 @@ function processExitStatus(exited: object): string {
   return typeof code === "number" && Number.isSafeInteger(code) ? ` with code ${code}` : "";
 }
 
+// Each proves the provider process ended before it read the turn: Claude's exit before its first
+// message, and an ACP agent lost while starting a turn, whose prompt goes out only afterwards.
+const PROVIDER_START_FAILURE_TAGS: ReadonlySet<unknown> = new Set([
+  "ClaudeCodeStartupExitError",
+  "AcpProcessExitedError",
+  "AcpInputStreamEndedError",
+]);
+
+/** Whether a failed turn start ended because the provider process exited before reading it. */
+export function isProviderStartFailure(cause: unknown): boolean {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    if (Cause.isCause(cause)) {
+      cause = Cause.squash(cause);
+      continue;
+    }
+    if (typeof cause !== "object") return false;
+    if (PROVIDER_START_FAILURE_TAGS.has((cause as Record<string, unknown>)._tag)) return true;
+    cause = (cause as Record<string, unknown>).cause;
+  }
+  return false;
+}
+
 /**
  * The curated message of a domain error in a failure's cause chain, if any.
  * Callers that pass their own `message` to `makeProviderFailure` check it

@@ -271,9 +271,10 @@ const runDelegation = (input: {
           event.payload.threadId === childThreadId &&
           event.payload.status === "failed",
       );
-      for (let attempt = 0; attempt < 5; attempt++) {
+      // Past every start retry's wait.
+      for (let attempt = 0; attempt < 6; attempt++) {
         yield* worker.drain();
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("30 seconds");
       }
       yield* Fiber.join(childFailed);
 

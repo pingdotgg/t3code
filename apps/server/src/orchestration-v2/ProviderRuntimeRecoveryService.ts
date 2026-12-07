@@ -43,6 +43,7 @@ import {
   latestStartedRun,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
+import { asStartRetryItem, settleStartRetryItem, startFailureReportEffect } from "./StartRetry.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
   "ProviderRuntimeRecoveryError",
@@ -691,6 +692,35 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      // A restart ends the start retries of runs it holds or cancels; a cancelled one never
+      // runs, so the thread that sent its message hears of it.
+      const startFailureReports: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
+      const startRetryRunIds = new Set([...retryableRuns, ...runs].map((run) => run.id));
+      const startRetries = (projection.turnItems ?? []).flatMap((item) => {
+        const startRetry = asStartRetryItem(item);
+        return startRetry?.status === "running" &&
+          startRetry.runId !== null &&
+          startRetryRunIds.has(startRetry.runId)
+          ? [startRetry]
+          : [];
+      });
+      for (const startRetry of startRetries) {
+        // A cancelled run's open rows are cancelled with it below.
+        if (startRetry.runId !== null && runs.some((run) => run.id === startRetry.runId)) {
+          startFailureReports.push(
+            startFailureReportEffect({ threadId: projection.thread.id, runId: startRetry.runId }),
+          );
+          continue;
+        }
+        events.push({
+          id: yield* allocateEventId(),
+          type: "turn-item.updated",
+          threadId: projection.thread.id,
+          ...(startRetry.runId === null ? {} : { runId: startRetry.runId }),
+          occurredAt: now,
+          payload: settleStartRetryItem(startRetry, "interrupted", now),
+        });
+      }
       for (const run of runs) {
         events.push({
           id: yield* allocateEventId(),
@@ -1034,20 +1064,23 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
           processLossCount += previous.value.request.processLossCount ?? 0;
       }
-      const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
-        ? [
-            {
-              id: `effect:restart-continuation:${continuationRun.id}`,
-              commandId,
-              threadId: projection.thread.id,
-              request: {
-                type: "provider-runtime.continue",
-                sourceRunId: continuationRun.id,
-                processLossCount,
+      const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [
+        ...(continuationRun
+          ? [
+              {
+                id: `effect:restart-continuation:${continuationRun.id}`,
+                commandId,
+                threadId: projection.thread.id,
+                request: {
+                  type: "provider-runtime.continue" as const,
+                  sourceRunId: continuationRun.id,
+                  processLossCount,
+                },
               },
-            },
-          ]
-        : [];
+            ]
+          : []),
+        ...startFailureReports,
+      ];
       const stoppedSessions = projection.providerSessions.filter(
         (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
       ).length;
