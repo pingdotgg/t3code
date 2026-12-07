@@ -63,8 +63,11 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
   return { text, domOffsets: text.length === value.length ? null : domOffsets };
 }
 
-/** One element's shown text as runs. A phrase can cross inline elements but not blocks. */
-export function collectFindRuns(scope: Element): FindRun[] {
+/**
+ * One element's shown text as runs. A phrase can cross inline elements but not blocks.
+ * `collapseSpaces` reads whitespace runs as the one space the browser shows.
+ */
+export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
   let nodes: FindRunNode[] = [];
@@ -87,18 +90,17 @@ export function collectFindRuns(scope: Element): FindRun[] {
       const value = node.nodeValue ?? "";
       const start = text.length;
       const afterSpace = text.endsWith(" ");
-      const mayCollapse =
+      const collapse =
+        collapseSpaces &&
         !inPre &&
-        (/[ \t\n\r\f]{2}/.test(value) || (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? "")));
-      if (inPre || (!mayCollapse && !value.includes("\r\n"))) {
+        (/[\t\r\f]|[ \n]{2}/.test(value) ||
+          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
+        collapsesSpaces(node.parentElement);
+      if (inPre || (!collapse && !value.includes("\r\n"))) {
         text += inPre ? value : value.replace(/\n/g, " ");
         nodes.push({ node, start, end: text.length, domOffsets: null });
       } else {
-        const shown = shownText(
-          value,
-          mayCollapse && collapsesSpaces(node.parentElement),
-          afterSpace,
-        );
+        const shown = shownText(value, collapse, afterSpace);
         text += shown.text;
         nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
       }

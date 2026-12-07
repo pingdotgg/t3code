@@ -76,7 +76,7 @@ function matchRange(
 }
 
 function indexRowMatches(row: Element, query: string): RowMatches {
-  const runs = collectFindRuns(row);
+  const runs = collectFindRuns(row, true);
   const found = runs.map((run) => findThreadSearchOccurrences(run.text, query));
   const runStarts = new Int32Array(runs.length + 1);
   for (const [index, offsets] of found.entries()) {
