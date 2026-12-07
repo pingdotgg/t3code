@@ -699,6 +699,25 @@ const shownReferenceOf = (
   );
 };
 
+// apps/web's workflowReasonsAtom: unsent reasons outlive the page, which unmounts while its
+// environment reconnects.
+const keptReasons = new Map<EnvironmentId, Readonly<Record<string, string>>>();
+
+const KeepWorkflowReasons = Command.make(
+  "KeepWorkflowReasons",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      reasons: Schema.Record(Schema.String, Schema.String),
+    },
+  },
+  ({ environmentId, reasons }) =>
+    Effect.sync(() => {
+      keptReasons.set(environmentId, reasons);
+      return Component.noop;
+    }),
+);
+
 const setIn = <V>(
   record: Readonly<Record<string, V>>,
   key: string,
@@ -1084,7 +1103,7 @@ const WorkflowsViewBase = Html.component({
       answered: {},
       pending: {},
       errors: {},
-      reasons: {},
+      reasons: keptReasons.get(props.environmentId) ?? {},
       reasonFocused: false,
       armed: null,
       armedOffList: false,
@@ -1247,8 +1266,12 @@ const WorkflowsViewBase = Html.component({
         .emit(...plan.events)
         .run(...plan.commands);
     },
-    UpdatedReason: ($, { key, value }) =>
-      $.evolve({ reasons: (reasons) => ({ ...reasons, [key]: value }) }),
+    UpdatedReason: ($, { key, value }) => {
+      const reasons = setIn($.model.reasons, key, value === "" ? undefined : value);
+      return $.evolve({ reasons }).run(
+        KeepWorkflowReasons.make({ environmentId: $.props.environmentId, reasons }),
+      );
+    },
     PressedChoice: ($, { choice }) => {
       const plan = submit(resolve($.model, $.props, $.queries), choice);
       return $.evolve(plan.patch).run(...plan.commands);
@@ -1256,6 +1279,8 @@ const WorkflowsViewBase = Html.component({
     PressedCancelArmed: ($) => $.evolve({ armed: null }),
     SucceededDecideQuestion: ($, { key, choice, picks, advance }) => {
       const r = resolve($.model, $.props, $.queries);
+      const reasons = setIn(r.model.reasons, key, undefined);
+      const keep = KeepWorkflowReasons.make({ environmentId: $.props.environmentId, reasons });
       const listed = r.inbox?.open.find((row) => row.key === key);
       const row = listed === undefined ? r.model.pending[key]?.row : workflowInboxRowData(listed);
       const answered =
@@ -1269,7 +1294,7 @@ const WorkflowsViewBase = Html.component({
         r.model.picks !== picks ||
         r.inbox?.allRuns !== false
       ) {
-        return $.evolve(stay(r, { answered, pending }).patch);
+        return $.evolve(stay(r, { answered, pending, reasons }).patch).run(keep);
       }
       const after: Resolved = {
         ...r,
@@ -1285,6 +1310,7 @@ const WorkflowsViewBase = Html.component({
       const patch: Partial<WorkflowsModel> = {
         answered,
         pending,
+        reasons,
         picked: nextRow === null ? null : workflowInboxRowData(nextRow),
         named: null,
       };
@@ -1293,7 +1319,9 @@ const WorkflowsViewBase = Html.component({
         followed === null
           ? stay(after, patch)
           : address(after, { ...patch, ...followed }, "replace");
-      return $.evolve(plan.patch).emit(...plan.events);
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(keep);
     },
     FailedDecideQuestion: ($, { key, message }) =>
       $.evolve({

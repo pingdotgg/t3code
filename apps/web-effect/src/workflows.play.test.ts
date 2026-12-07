@@ -355,6 +355,26 @@ it.effect("the decision hint offers the modified Enter while the reason field ha
   ),
 );
 
+it.effect(
+  "an unsent reason survives the page unmounting, as while its environment reconnects",
+  () =>
+    Effect.gen(function* () {
+      const reason = HtmlLocator.label("Reason for Ship release 2.0.1?");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+          yield* play.type(reason, "Waiting on QA");
+        }),
+      );
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(reason).toHaveValue("Waiting on QA");
+
+      // Answered, the reason is spent: the next visit starts blank.
+      yield* play.click(HtmlLocator.role("button", { name: /Hold/ }));
+      yield* play.expect(HtmlLocator.role("article", { name: "Release 2.0.1" })).toExist();
+    }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 /** The default runs, and an older one the list leaves out that a link can still name. */
 const withOldRun = (() => {
   if (releaseRun === undefined || releaseQuestion === undefined || releaseDetail === undefined) {
