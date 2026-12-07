@@ -3614,14 +3614,11 @@ export const NewThreadViewNoDeps = Html.component({
               Tooltip.Trigger(h, {
                 key: "environment-tip",
                 label: withShortcut(environmentLabel, "composer.host"),
-                render: (tooltip) =>
-                  tooltip(
-                    menu
-                      .trigger({ element: h.button.attr("type", "button") })
-                      .attr("aria-label", m(msg("Run on")))
-                      .class(STRIP_CONTROL, "min-w-0 max-w-full")
-                      .children(environmentIcon, stripLabel(environmentLabel)),
-                  ),
+                control: menu
+                  .trigger({ element: h.button.attr("type", "button") })
+                  .attr("aria-label", m(msg("Run on")))
+                  .class(STRIP_CONTROL, "min-w-0 max-w-full")
+                  .children(environmentIcon, stripLabel(environmentLabel)),
               }),
               Menu.Popup(h, menu)
                 .attr("aria-label", m(msg("Run on")))
@@ -3704,14 +3701,11 @@ export const NewThreadViewNoDeps = Html.component({
                 Tooltip.Trigger(h, {
                   key: "workspace-tip",
                   label: withShortcut(workspaceLabel(envMode), "composer.workspace"),
-                  render: (tooltip) =>
-                    tooltip(
-                      menu
-                        .trigger({ element: h.button.attr("type", "button") })
-                        .attr("aria-label", m(msg("Workspace")))
-                        .class(STRIP_CONTROL, "min-w-0 shrink")
-                        .children(workspaceIcon(envMode), stripLabel(workspaceLabel(envMode))),
-                    ),
+                  control: menu
+                    .trigger({ element: h.button.attr("type", "button") })
+                    .attr("aria-label", m(msg("Workspace")))
+                    .class(STRIP_CONTROL, "min-w-0 shrink")
+                    .children(workspaceIcon(envMode), stripLabel(workspaceLabel(envMode))),
                 }),
                 Menu.Popup(h, menu)
                   .attr("aria-label", m(msg("Workspace")))
@@ -3807,17 +3801,14 @@ export const NewThreadViewNoDeps = Html.component({
           Tooltip.Trigger(h, {
             key: "run-context-tip",
             label: runContextLabel,
-            render: (tooltip) =>
-              tooltip(
-                menu
-                  .trigger({ element: h.button.attr("type", "button") })
-                  .class(STRIP_CONTROL, "min-w-0 max-w-full justify-start")
-                  .children(
-                    showEnvironmentIndicator
-                      ? environmentIcon
-                      : workspaceIcon(forcedWorktree ? "worktree" : envMode),
-                    stripLabel(runContextLabel),
-                  ),
+            control: menu
+              .trigger({ element: h.button.attr("type", "button") })
+              .class(STRIP_CONTROL, "min-w-0 max-w-full justify-start")
+              .children(
+                showEnvironmentIndicator
+                  ? environmentIcon
+                  : workspaceIcon(forcedWorktree ? "worktree" : envMode),
+                stripLabel(runContextLabel),
               ),
           }),
           Menu.Popup(h, menu)
@@ -4166,14 +4157,11 @@ export const NewThreadViewNoDeps = Html.component({
           Tooltip.Trigger(h, {
             key: "permissions-tip",
             label: withShortcut(m(msg("Permissions")), "composer.mode"),
-            render: (tooltip) =>
-              tooltip(
-                menu
-                  .trigger({ element: h.button.attr("type", "button") })
-                  .attr("aria-label", m(msg`Permissions: ${{ label: runtimeLabel }}`))
-                  .class(STRIP_CONTROL)
-                  .children(RuntimeModeIcon(h, runtimeMode, 12), stripLabel(runtimeLabel)),
-              ),
+            control: menu
+              .trigger({ element: h.button.attr("type", "button") })
+              .attr("aria-label", m(msg`Permissions: ${{ label: runtimeLabel }}`))
+              .class(STRIP_CONTROL)
+              .children(RuntimeModeIcon(h, runtimeMode, 12), stripLabel(runtimeLabel)),
           }),
           Menu.Popup(h, menu).children(
             PermissionsSection(h, menu, { m, mode: runtimeMode, modes: runtimeModes }),
