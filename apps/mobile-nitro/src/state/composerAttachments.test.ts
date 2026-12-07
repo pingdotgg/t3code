@@ -1,3 +1,4 @@
+import type { AttachmentUploadCycleResult } from "@t3tools/client-runtime/state/attachments";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -40,33 +41,40 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
   runAttachmentUploadCycle,
 }));
 
-it("uploads a picked attachment once, after its environment has reconnected", async () => {
-  const phase = Atom.make<"reconnecting" | "connected">("reconnecting").pipe(Atom.keepAlive);
+function setup(initialPhase: "reconnecting" | "connected") {
+  vi.resetModules();
+  runAttachmentUploadCycle.mockReset();
+  const phase = Atom.make(initialPhase).pipe(Atom.keepAlive);
   const serverConfig = { environment: { capabilities: {} } };
   const config = Atom.make<typeof serverConfig | null>(serverConfig).pipe(Atom.keepAlive);
   const atoms = AtomRegistry.make();
   registry.current = atoms;
   phaseAtom.current = phase;
   configAtom.current = config;
+  return { atoms, phase, config, serverConfig };
+}
+
+const photo = (id: string) => ({
+  id,
+  kind: "image" as const,
+  path: `composer-attachments/${id}.png`,
+  name: `${id}.png`,
+  mimeType: "image/png",
+  sizeBytes: 1,
+  width: 1,
+  height: 1,
+  thumbnailPath: "",
+});
+
+it("uploads a picked attachment once, after its environment has reconnected", async () => {
+  const { atoms, phase, config, serverConfig } = setup("reconnecting");
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
   const { restoreDraftAttachments } = await import("./composerAttachments.ts");
 
   // Android drops the socket while a system picker covers the app; the pick lands before it is back.
-  restoreDraftAttachments("draft", EnvironmentId.make("env"), [
-    {
-      id: "attachment",
-      kind: "image",
-      path: "composer-attachments/photo.png",
-      name: "photo.png",
-      mimeType: "image/png",
-      sizeBytes: 1,
-      width: 1,
-      height: 1,
-      thumbnailPath: "",
-    },
-  ]);
+  restoreDraftAttachments("draft", EnvironmentId.make("env"), [photo("attachment")]);
   expect(runAttachmentUploadCycle).not.toHaveBeenCalled();
 
   atoms.set(phase, "connected");
@@ -77,4 +85,48 @@ it("uploads a picked attachment once, after its environment has reconnected", as
   atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("resumes the fourth picked attachment when the environment reconnects", async () => {
+  const { atoms, phase } = setup("connected");
+  const queues = await import("@t3tools/client-runtime/state/attachment-uploads");
+  using createdQueue = vi.spyOn(queues, "createAttachmentUploadRegistry");
+  const { restoreDraftAttachments } = await import("./composerAttachments.ts");
+  const transfers = Promise.withResolvers<void>();
+  const firstThree = Promise.withResolvers<void>();
+  let started = 0;
+  runAttachmentUploadCycle.mockImplementation(() =>
+    Effect.suspend((): Effect.Effect<AttachmentUploadCycleResult> => {
+      if (atoms.get(phase) !== "connected") {
+        return Effect.succeed({
+          status: "failed",
+          step: "mint",
+          attachmentId: null,
+          error: new Error("The environment is not connected."),
+        });
+      }
+      if (++started === 3) firstThree.resolve();
+      return Effect.promise(() => transfers.promise).pipe(
+        Effect.as({ status: "uploaded", attachmentId: "uploaded" }),
+      );
+    }),
+  );
+
+  const environmentId = EnvironmentId.make("env");
+  restoreDraftAttachments("draft", environmentId, ["one", "two", "three", "four"].map(photo));
+  const queue = createdQueue.mock.results[0]?.value;
+  if (queue === undefined) throw new Error("Composer upload queue was not created");
+  try {
+    await firstThree.promise;
+    atoms.set(phase, "reconnecting");
+    transfers.resolve();
+    await queue.settled();
+    atoms.set(phase, "connected");
+    await queue.settled();
+
+    expect(queue.status(`${environmentId}:four`)?.status).toBe("ready");
+  } finally {
+    queue.dispose();
+    atoms.dispose();
+  }
 });
