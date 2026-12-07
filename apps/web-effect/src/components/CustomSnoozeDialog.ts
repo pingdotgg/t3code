@@ -275,8 +275,10 @@ export const CustomSnoozeDialog = Html.component({
     );
     const durationFields = h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
       NumberField.Root(h, {
-        key: "custom-snooze-amount",
+        // The field reads its locale once, so a language switch draws a new one.
+        key: `custom-snooze-amount:${locale}`,
         props: {
+          locale,
           value: model.amount === "" ? null : Number(model.amount),
           min: 0,
           step: "any",

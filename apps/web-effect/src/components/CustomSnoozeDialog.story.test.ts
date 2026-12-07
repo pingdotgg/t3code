@@ -1,9 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import * as Schema from "effect/Schema";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../i18n/I18n.ts";
+import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import {
   CustomSnoozeDialog,
   CustomSnoozeDialogEvents,
@@ -65,3 +69,27 @@ describe("CustomSnoozeDialog", () => {
     }),
   );
 });
+
+const InGerman = Html.component({
+  name: "CustomSnoozeDialogInGerman",
+  props: Schema.Struct({}),
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, { props: { locale: "de" }, view: () => CustomSnoozeDialog(h, { props: {} }) }),
+});
+
+it.effect("reads a typed decimal comma in the app language", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(InGerman, {});
+    const amount = HtmlLocator.role("textbox", { name: "Snooze for" });
+    yield* play.click(HtmlLocator.role("button", { name: "Duration" }));
+    yield* play.focus(amount);
+    yield* play.type(amount, "1,5");
+    yield* play.blur(amount);
+    yield* play.expect(amount).toHaveValue("1,5");
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
