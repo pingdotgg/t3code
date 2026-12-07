@@ -7,23 +7,35 @@ import {
   threadCanStartHandoff,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
+  deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
+  createWorkRowCopyCoordinator,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   isContextCompactionActivityGroup,
   type ThreadFeedEntry,
+  type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -36,7 +48,7 @@ import {
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import { msg, part, plural } from "gt-i18n";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -48,7 +60,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -57,28 +69,42 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
+import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  projectAtomOrNone,
   threadEnvironment,
   visitThread,
 } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import {
+  confirm,
+  copyText,
+  isListScrolling,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
@@ -120,6 +146,11 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
+import {
+  createRunFoldExpansionController,
+  INITIAL_RUN_FOLD_EXPANSION_STATE,
+  isRunFoldLoadFailed,
+} from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   LoadEarlier,
@@ -192,6 +223,7 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
+  left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
@@ -302,6 +334,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
+    "windows";
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -313,7 +348,29 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
-  const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<RunId>>(new Set());
+  const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
+  const [foldExpansion] = useState(() =>
+    createRunFoldExpansionController({
+      loadAnchor: async (workAnchorId) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.loadEarlierHistory,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, workAnchorId },
+          },
+          { reportFailure: false },
+        );
+        return result._tag === "Success" && result.value._tag !== "error";
+      },
+      onStateChange: setFoldExpansionState,
+    }),
+  );
+  useEffect(() => {
+    foldExpansion.activate();
+    return () => foldExpansion.dispose();
+  }, [foldExpansion]);
+  const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   const [rows] = useState(() =>
@@ -330,9 +387,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }),
   );
 
-  const stop = () => {
-    if (runControls.interruptibleRunId !== null)
-      void stopThread(threadRef, runControls.interruptibleRunId);
+  // This screen shows one thread of one environment for its lifetime, so the run names the target.
+  const confirmedStopRunIds = useRef(new Set<RunId>());
+  const stop = async () => {
+    const runId = runControls.interruptibleRunId;
+    if (runId === null) return;
+    if (!confirmedStopRunIds.current.has(runId)) {
+      const confirmed = await confirm({
+        title: m(msg("Stop agent?")),
+        message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
+        confirmText: m(msg({ context: "verb, confirm button" })`Stop`),
+        destructive: true,
+      });
+      if (!confirmed) return;
+      // The run can end, or another start, while the alert is up.
+      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
+      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+      confirmedStopRunIds.current.add(runId);
+    }
+    void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
@@ -345,9 +419,29 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  // A stable selector runs once per change to the project list, not once per render.
+  const selectProjectTitle = useCallback(
+    (projects: ReadonlyArray<EnvironmentProject>) =>
+      project === null
+        ? null
+        : resolveProjectDisplayTitle(project, projects, {
+            sidebarProjectGroupingMode: projectGroupingMode,
+            sidebarProjectGroupingOverrides: {},
+          }),
+    [project, projectGroupingMode],
+  );
+  // The route's subtitle stands in until the project reaches this client.
+  const projectTitle =
+    useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
+  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
     void visitThread(threadRef);
+    return () => {
+      workRowCopyRef.current?.cancel();
+    };
   }, [threadRef]);
 
   useEffect(() => {
@@ -481,8 +575,40 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
-  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
+    gitMenu.linkedPullRequests;
   const m = useMessages();
+  const hasDevin = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.availableEditors.includes("devin") === true,
+  );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
+  const requiresWorktreePath = useMemo(
+    () =>
+      projection === null ||
+      projection.runs.findLast((run) => run.workspacePreparation !== undefined)
+        ?.workspacePreparation?.type === "worktree",
+    [projection],
+  );
+  const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
+  const openInDevin = async () => {
+    if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      return;
+    }
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      shellEnvironment.openInEditor,
+      { environmentId, input: { cwd: editorCwd, editor: "devin" } },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    void showAlert(
+      m(msg`Open in ${{ editor: "Devin" }}`),
+      errorDisplayMessage(error, m) ?? String(error),
+    );
+  };
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
 
@@ -495,7 +621,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...(linkedPullRequests > 0
+    ...(hasDevin && editorCwd !== null
+      ? [
+          {
+            id: "thread-open-in-devin",
+            title: m(msg`Open in ${{ editor: "Devin" }}`),
+            icon: "desktopcomputer",
+            ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
+            disabled: !canOperate,
+            onPress: () => void openInDevin(),
+          },
+        ]
+      : []),
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
             id: "thread-pull-requests",
@@ -547,7 +685,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadId,
     enabled: serverBrowserEnabled,
   });
-  const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
+  const deviceSupportEnabled = useDeviceSupportEnabled(environmentId);
+  const devicePreviewCount = useThreadDevicePreviewCount({
+    environmentId,
+    threadId,
+    enabled: deviceSupportEnabled,
+  });
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("browser");
@@ -936,10 +1079,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
-      { toolCallVisibility, revealedMessageId: null },
+      { toolCallVisibility, revealedMessageId: null, windowsHost },
       m,
       locale,
     );
+    foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
     const lastAnswerByRun = new Map<RunId, string>();
@@ -985,6 +1129,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           compactionActive,
+          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1096,7 +1241,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     expandedGroups,
     expandedRows,
     expandedRuns,
+    failedAnchorsByRun,
     feedCache,
+    foldExpansion,
     guestShare?.guestName,
     hasMoreHistory,
     historyError,
@@ -1114,10 +1261,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
+    windowsHost,
     worktreeSetupProps,
   ]);
 
   const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  useEffect(
+    () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
+    [navigation],
+  );
+  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
   const actions = useMemo<TimelineActions>(
     () => ({
@@ -1125,20 +1278,44 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      copyWorkRow: (request, onCopied) => {
+        let coordinator = workRowCopyRef.current;
+        if (coordinator === null) {
+          coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
+          workRowCopyRef.current = coordinator;
+        }
+        void coordinator.copy({
+          ...request,
+          resolve: mNow,
+          fetchTurnItem: async (input, signal) => {
+            const atom = orchestrationEnvironment.turnItem({ environmentId, input });
+            const result = await executeAtomQuery(appAtomRegistry, atom, {
+              label: atom.label?.[0] ?? "turn-item",
+              reportFailure: false,
+              signal,
+            });
+            return result._tag === "Success" ? result.value.item : null;
+          },
+          onCopy: (rowId, value) => {
+            copyText(value);
+            onCopied?.(rowId);
+          },
+        });
+      },
       toggleRow: (rowId, groupId) => {
         setExpandedRows((current) => toggled(current, rowId));
         // A lone call stands in for its group: they open and close together.
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
-      toggleFold: (runId) => setExpandedRuns((current) => toggled(current, runId)),
+      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, threadId, threadRef],
+    [canQuote, cwd, environmentId, foldExpansion, threadId, threadRef],
   );
 
   const timeline = useMemo(
@@ -1189,8 +1366,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               subtitle:
                 gitMenu.busy ??
                 (environmentLabel !== undefined
-                  ? `${params.subtitle} · ${environmentLabel}`
-                  : params.subtitle),
+                  ? `${projectTitle} · ${environmentLabel}`
+                  : projectTitle),
             }}
             {...(inspectorPreview !== undefined
               ? {}

@@ -79,6 +79,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<custom-tag>kept text</custom-tag> and <a href="javascript:x">bad</a>',
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
+  [
+    "From <A> to <A> keeps /tmp/a.ts",
+    '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
@@ -90,6 +94,25 @@ describe("wordsHast", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
       '<p dir="ltr">one<br>\ntwo <strong>three<br>\nfour</strong></p>\n<ul dir="ltr">\n<li>item<br>\nnext\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul>\n<pre><code>kept\nlines\n</code></pre>',
+    );
+    // An underlined heading written over two lines keeps both, as remark-breaks broke them.
+    expect(wordsHtml("Plan for today\nthen tomorrow\n===", { breaks: true })).toBe(
+      '<h1 id="user-content-plan-for-todaythen-tomorrow" dir="ltr">Plan for today<br>\nthen tomorrow</h1>',
+    );
+    // A heading tag named in code leaves the heading Markdown, raw HTML escaped or not.
+    for (const escapeHtml of [false, true]) {
+      expect(
+        wordsHtml("Plan for today\nthen tomorrow\n===\n\nUse `<h2>` here.", {
+          breaks: true,
+          escapeHtml,
+        }),
+      ).toContain("Plan for today<br>");
+    }
+    // Without breaks a heading keeps main's lines, images included.
+    expect(wordsHtml("Caption\n![x](u)\n===")).not.toContain("<br>");
+    // A raw HTML heading keeps its lines as written.
+    expect(wordsHtml("<div>\n<h2>\n  Summary\n</h2>\n</div>", { breaks: true })).toBe(
+      '<div dir="ltr">\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
     );
     const rawHtml =
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
@@ -139,6 +162,34 @@ describe("wordsHast", () => {
     };
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
+
+    const withInsight = "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter $z$.";
+    const mathSlices: string[] = [];
+    const visitMath = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        const { dataMathStart, dataMathEnd } = child.properties;
+        if (typeof dataMathStart === "number" && typeof dataMathEnd === "number") {
+          mathSlices.push(withInsight.slice(dataMathStart, dataMathEnd));
+        }
+        visitMath(child);
+      }
+    };
+    visitMath(wordsHast(withInsight, { ...ASSISTANT, math: true, insights: true }));
+    expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
+  });
+
+  it("drops the line ending right after a raw HTML <pre>, as an HTML parser does", () => {
+    const preText = (markdown: string) => {
+      const pre = wordsHast(markdown, ASSISTANT).children.find(
+        (node): node is Element => node.type === "element" && node.tagName === "pre",
+      );
+      return pre?.children.map((node) => (node.type === "text" ? node.value : "")).join("");
+    };
+    expect(preText("<pre>\n$ npm install\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
+    expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
   });
 
   it("shows raw HTML as its text when asked", () => {
@@ -155,6 +206,9 @@ describe("wordsHast", () => {
     const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
     expect(wordsHtml(plain, options)).not.toBe(plain);
     expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
+    for (const text of ["Compare build\\** and dist\\** now.", "path\\\\*glob"]) {
+      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(text);
+    }
     expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
       /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
     );
@@ -201,6 +255,18 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+    for (const [source, expected] of [
+      ["$x^2$", '<p dir="ltr">$x^2$</p>'],
+      ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
+      ["\\(x^2\\)", '<p dir="ltr">(x^2)</p>'],
+      ["\\[x^2\\]", '<p dir="ltr">[x^2]</p>'],
+      ["```math\nx^2\n```", '<pre><code class="language-math">x^2\n</code></pre>'],
+    ] as const) {
+      expect(wordsHtml(source, { math: true })).toContain("<svg ");
+      const userHtml = wordsHtml(source, { math: true, extensions: { userMessage: true } });
+      expect(userHtml).toBe(expected);
+      expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
+    }
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
@@ -228,6 +294,11 @@ describe("wordsHast", () => {
       "Hard  \nbreak and a\\\nbackslash",
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
+    ],
+    [
+      "First<br>Second\nThird",
+      '<p dir="ltr">First<br>Second\nThird</p>',
+      '<p dir="ltr">First<br>Second<br>\nThird</p>',
     ],
   ])(
     "breaks lines next to images and hard breaks as remark did: %j",
