@@ -7,9 +7,15 @@ import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
+import {
+  pendingAgentDevicesAtom,
+  QueueAgentDevice,
+} from "./components/device/agentOpenedDevices.ts";
 import { DevicePanel, DevicePanelProps } from "./components/device/DevicePanel.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -156,3 +162,57 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layerWith()));
   },
 );
+
+// apps/web's openDevice saves the tab in its store at once, so a reload keeps it.
+it.effect("a device the agent opens is saved in its thread's panel before the panel shows", () => {
+  const values = new Map<string, string>([
+    [
+      "t3code.effect.rightPanel.thread-1",
+      JSON.stringify({
+        surfaces: [
+          { id: "diff", kind: "diff", path: "", revealLine: 0 },
+          { id: "device", kind: "device", path: "", revealLine: 0 },
+        ],
+        activeId: "diff",
+      }),
+    ],
+  ]);
+  return Effect.gen(function* () {
+    const storage = {
+      get length() {
+        return values.size;
+      },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+      clear: () => values.clear(),
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("window", { localStorage: storage });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const target = {
+      hostId: "mac",
+      deviceId: "sim-1",
+      platform: "ios",
+      name: "iPhone 17",
+    } as const;
+    const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
+    yield* QueueAgentDevice.make({ opened: { thread, target } }).effect;
+    // The picking tab becomes the device's, in front.
+    assert.deepStrictEqual(JSON.parse(values.get("t3code.effect.rightPanel.thread-1") ?? "null"), {
+      surfaces: [
+        { id: "diff", kind: "diff", path: "", revealLine: 0 },
+        { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: target },
+      ],
+      activeId: "device:mac:sim-1",
+    });
+    const registry = yield* AtomRegistry.AtomRegistry;
+    assert.deepStrictEqual(registry.get(pendingAgentDevicesAtom(scopedThreadKey(thread))), [
+      target,
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(QueueAgentDevice.layer.pipe(Layer.provideMerge(AtomRegistry.layer))),
+  );
+});

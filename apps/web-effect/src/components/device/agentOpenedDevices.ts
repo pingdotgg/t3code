@@ -16,9 +16,15 @@ import * as DeviceApi from "../../services/DeviceApi.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { storedJson } from "../../lib/storage.ts";
+import { readStoredText, storedJson } from "../../lib/storage.ts";
+import {
+  APPS_WEB_RIGHT_PANEL_KEY,
+  appsWebPersistedState,
+  panelTabsFromAppsWeb,
+} from "../panel/appsWebPanels.ts";
 import { rightPanelStorageKey } from "../panel/panelFront.ts";
-import { DeviceTabTarget } from "./deviceTarget.ts";
+import { PanelSurface } from "../panel/panelSurface.ts";
+import { DeviceTabTarget, deviceTabId } from "./deviceTarget.ts";
 
 // apps/web keeps the device tabs a user closed in its right-panel store, per thread, so a device
 // the agent opens again does not bring them back.
@@ -186,6 +192,41 @@ export const agentOpenedDevices: Stream.Stream<
   }),
 );
 
+const storedPanel = (threadId: string) =>
+  storedJson(
+    rightPanelStorageKey(threadId),
+    Schema.Struct({
+      surfaces: Schema.Array(PanelSurface),
+      activeId: Schema.String,
+      closed: Schema.optional(Schema.Array(PanelSurface)),
+    }),
+  );
+
+/**
+ * apps/web's openDevice saves the tab in its store at once, so a reload keeps it before the
+ * thread's panel ever shows: the device's tab, in front, in place of a picking tab. A panel that
+ * saved nothing here starts from the tabs apps/web had open for the thread, as DiffView does.
+ */
+const saveDeviceTab = ({ thread, target }: AgentOpenedDevice) => {
+  const stored = storedPanel(thread.threadId);
+  const saved =
+    Option.getOrNull(stored.read()) ??
+    panelTabsFromAppsWeb(
+      appsWebPersistedState(readStoredText(APPS_WEB_RIGHT_PANEL_KEY)),
+      scopedThreadKey(thread),
+    );
+  const surfaces = saved?.surfaces ?? [];
+  const id = deviceTabId(target);
+  if (surfaces.some((surface) => surface.id === id)) return;
+  const tab: PanelSurface = { id, kind: "device", path: "", revealLine: 0, device: target };
+  const replaced = surfaces.map((surface) => (surface.id === "device" ? tab : surface));
+  stored.write({
+    ...saved,
+    surfaces: replaced.some((surface) => surface.id === id) ? replaced : [...replaced, tab],
+    activeId: id,
+  });
+};
+
 /** Devices the agent opened, per panel (`threadKey`), until the panel takes them in. */
 export const pendingAgentDevicesAtom = Atom.family((_threadKey: string) =>
   Atom.make<ReadonlyArray<DeviceTabTarget>>([]).pipe(Atom.keepAlive),
@@ -201,12 +242,13 @@ export class QueueAgentDevice extends Command.Service<QueueAgentDevice>()(
       AtomRegistry.AtomRegistry,
       (registry) =>
         ({ opened }) =>
-          Effect.sync(() =>
+          Effect.sync(() => {
+            saveDeviceTab(opened);
             registry.update(pendingAgentDevicesAtom(scopedThreadKey(opened.thread)), (targets) => [
               ...targets,
               opened.target,
-            ]),
-          ),
+            ]);
+          }),
     ),
   );
 }
