@@ -1,15 +1,25 @@
 {
   "fill": {
-    "solid": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "automatic-gradient": "display-p3:0.10000,0.29000,0.27000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "text.svg",
-          "name": "Text",
+          "glass": true,
+          "image-name": "core.svg",
+          "name": "Core",
           "position": {
-            "scale": 8.5,
+            "scale": 7.6,
+            "translation-in-points": [0, 0]
+          }
+        },
+        {
+          "glass": true,
+          "image-name": "rings.svg",
+          "name": "Rings",
+          "position": {
+            "scale": 7.6,
             "translation-in-points": [0, 0]
           }
         }
@@ -20,7 +30,7 @@
       },
       "translucency": {
         "enabled": true,
-        "value": 0.5
+        "value": 0.3
       }
     }
   ],
