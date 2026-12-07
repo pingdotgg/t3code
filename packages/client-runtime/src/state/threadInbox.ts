@@ -69,13 +69,19 @@ export function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: 
     toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
-    observedReturnAt ?? 0,
   );
+  const observedAt = observedReturnAt ?? 0;
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
   // No stamp means the position was saved before Working allowed moves, or the server is too
   // old to stamp one. Both keep sorting by return, as they did before.
-  if (thread.activeOrderKey == null || orderedAt === null || returnedAt > orderedAt) {
-    return activeOrderKeyAt(returnedAt);
+  // An observed return can carry this client's clock, so it needs the margin to beat a move.
+  if (
+    thread.activeOrderKey == null ||
+    orderedAt === null ||
+    returnedAt > orderedAt ||
+    observedAt > orderedAt + ORDER_CLOCK_SKEW_MS
+  ) {
+    return activeOrderKeyAt(Math.max(returnedAt, observedAt));
   }
   // A midpoint above the first row can sort years into the future. A later return must beat it.
   // The margin keeps a drop above a fresh return in place when the two servers' clocks differ.
