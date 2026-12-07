@@ -34,7 +34,10 @@ const WORD = new RegExp(
   `(?:${TAI_THAM_STACK}|[\\p{L}\\p{N}])(?:${TAI_THAM_STACK}|(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
-const CONJUNCT_CLUSTER = new RegExp(`([\\p{L}\\p{N}]\\p{M}*)(?:${CONJUNCT}\\p{M}*)+`, "gu");
+const CONJUNCT_CLUSTER = new RegExp(
+  `([\\p{L}\\p{N}]\\p{M}*)(?:(?:${CONJUNCT})(?:(?!${CONJUNCT})\\p{M})*)+`,
+  "gu",
+);
 
 // ICU splits some conjuncts (Kannada, Gurmukhi, Sinhala, older Tai Tham) across graphemes.
 export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
