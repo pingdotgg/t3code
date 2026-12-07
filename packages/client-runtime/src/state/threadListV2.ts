@@ -4,7 +4,11 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { mFallback, msg, type M } from "gt-i18n";
 
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadProviderStack,
+  threadHasActiveRun,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import {
   createMemoizedSettledThreadSorter,
@@ -170,13 +174,14 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
 }
 
 export function resolveThreadListV2SwipeActions(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "runtime" | "remoteWorking">;
   readonly variant: ThreadListV2Variant;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
 }): {
-  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
+  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze"> | null;
   readonly secondary: "snooze" | null;
 } {
   if (input.snoozed === true) {
@@ -185,7 +190,9 @@ export function resolveThreadListV2SwipeActions(input: {
   const primary = input.settlementSupported
     ? input.variant === "slim"
       ? "unsettle"
-      : "settle"
+      : threadHasActiveRun(input.thread)
+        ? null
+        : "settle"
     : "archive";
   return {
     primary,

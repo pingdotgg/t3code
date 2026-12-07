@@ -132,6 +132,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private weak var scrollPan: UIPanGestureRecognizer?
 
   private var actionsWidth: CGFloat { Metrics.slotWidth * CGFloat(actions.count) }
+  private var canCommitFullSwipe: Bool { actions.first?.menu.isEmpty == true }
   private var fullSwipeThreshold: CGFloat {
     max(actionsWidth + 44, bounds.width * 0.58)
   }
@@ -400,19 +401,19 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       }
       animator = nil
       panStartReveal = reveal
-      armed = reveal >= fullSwipeThreshold
+      armed = canCommitFullSwipe && reveal >= fullSwipeThreshold
       if let other = Self.openRow, other !== self { other.close() }
       Self.openRow = self
       haptics.prepare()
     case .changed:
       reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), bounds.width)
-      let nowArmed = reveal >= fullSwipeThreshold
+      let nowArmed = canCommitFullSwipe && reveal >= fullSwipeThreshold
       if nowArmed, !armed { haptics.impactOccurred() }
       armed = nowArmed
       apply()
     case .ended, .cancelled, .failed:
       let velocity = recognizer.velocity(in: self).x
-      if recognizer.state == .ended, reveal >= fullSwipeThreshold {
+      if recognizer.state == .ended, armed {
         commitFullSwipe()
         return
       }
