@@ -25,6 +25,7 @@ import * as Toast from "./ui/Toast.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { EnvironmentId } from "@t3tools/contracts";
 
 const props: SettingsSectionProps = { serverSummary: null, projects: [], environmentId: null };
 
@@ -543,4 +544,43 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
     // apps/web lists a source without an enable switch; Remove asks first.
     yield* play.expect(Locator.text("https://hub.example.com")).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+const savedEnvironment = (id: string, label: string) => ({
+  environmentId: EnvironmentId.make(id),
+  label,
+  primary: false,
+  phase: "connected",
+  error: null,
+  address: `https://${id}.example.com`,
+});
+
+it.effect("connections: pinning a saved environment lists it first under Pinned (#49354)", () =>
+  Effect.gen(function* () {
+    const connections = yield* mount("connections");
+    yield* connections.click(HtmlLocator.role("button", { name: "List" }));
+    yield* connections.expect(Locator.text("Pinned")).toHaveCount(0);
+    yield* connections.click(HtmlLocator.role("button", { name: "Pin Zeta box" }));
+    yield* connections.expect(Locator.text("Pinned")).toExist();
+    yield* connections.expect(Locator.text("Other environments")).toExist();
+    yield* connections.expect(HtmlLocator.role("button", { name: "Unpin Zeta box" })).toExist();
+    const rows = connections.root
+      .all(Locator.tag("h3"))
+      .map(Locator.textOf)
+      .filter((text) => text === "Alpha box" || text === "Zeta box");
+    assert.deepStrictEqual(rows, ["Zeta box", "Alpha box"]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          environments: [
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+            savedEnvironment("alpha", "Alpha box"),
+            savedEnvironment("zeta", "Zeta box"),
+          ],
+        },
+        Layer.merge(SettingsAgentsApiFixtures.makeMemory(), linksOfferedConfig),
+      ),
+    ),
+  ),
 );

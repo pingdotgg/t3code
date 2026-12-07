@@ -53,6 +53,18 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         retry: Effect.fn("Environments.retry")(function* () {}),
         connectionState: () => Stream.empty,
         setEnabled: Effect.fn("Environments.setEnabled")(function* () {}),
+        setPinned: Effect.fn("Environments.setPinned")(function* (
+          environmentId: EnvironmentId,
+          pinned: boolean,
+        ) {
+          yield* SubscriptionRef.update(state, (current) =>
+            sortEntries(
+              current.map((entry) =>
+                entry.environmentId === environmentId ? { ...entry, pinned } : entry,
+              ),
+            ),
+          );
+        }),
         reaches: Effect.fn("Environments.reaches")(function* () {
           return yield* Effect.succeed(false);
         }),

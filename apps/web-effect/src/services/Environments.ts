@@ -126,6 +126,8 @@ export const EnvironmentEntry = Schema.Struct({
   address: Schema.NullOr(Schema.String),
   /** Whether the connection is switched on; the primary always is. */
   enabled: Schema.optional(Schema.Boolean),
+  /** Pinned on this device, so pickers and lists show it ahead of the rest. */
+  pinned: Schema.optional(Schema.Boolean),
   attempt: Schema.optional(Schema.Number),
   /** When the supervisor retries next, in epoch milliseconds, while it backs off. */
   retryAt: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -217,8 +219,9 @@ export type MediaAccessError =
   | ClientError
   | Effect.Error<ReturnType<typeof resolveDeviceHubAccess>>;
 
-type RegistryError<K extends "setEnabled" | "remove" | "removeRoute" | "reorderRoutes"> =
-  Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
+type RegistryError<
+  K extends "setEnabled" | "setPinned" | "remove" | "removeRoute" | "reorderRoutes",
+> = Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
 
 export class Environments extends Context.Service<
   Environments,
@@ -244,6 +247,11 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, RegistryError<"setEnabled">>;
+    /** Pins the environment on this device, which keeps it at the top of pickers and lists. */
+    readonly setPinned: (
+      environmentId: EnvironmentId,
+      pinned: boolean,
+    ) => Effect.Effect<void, RegistryError<"setPinned">>;
     readonly add: (
       input: PairingInput,
     ) => Effect.Effect<
@@ -440,6 +448,7 @@ export function presentEntry(
       blocked: presentation.phase === "unsupported" && !hasSavedBearerRoute(entry),
     }))(presentConnectionState(state)),
     enabled: primary || entry.enabled,
+    pinned: entry.pinned === true,
     attempt: state.attempt,
     retryAt: state.phase === "backoff" ? state.retryAt : null,
     diagnosis:
@@ -479,8 +488,14 @@ export function presentEntry(
   };
 }
 
+/** Pinned first, as client-runtime's orderPinnedEnvironmentsFirst; then the primary, then by label. */
 export const sortEntries = (list: ReadonlyArray<EnvironmentEntry>) =>
-  list.toSorted((a, b) => Number(b.primary) - Number(a.primary) || a.label.localeCompare(b.label));
+  list.toSorted(
+    (a, b) =>
+      Number(b.pinned === true) - Number(a.pinned === true) ||
+      Number(b.primary) - Number(a.primary) ||
+      a.label.localeCompare(b.label),
+  );
 
 const values = <A, E, R>(self: Stream.Stream<Option.Option<A>, E, R>): Stream.Stream<A, E, R> =>
   self.pipe(
@@ -820,6 +835,12 @@ const make = Effect.gen(function* () {
       enabled: boolean,
     ) {
       yield* registry.setEnabled(environmentId, enabled);
+    }),
+    setPinned: Effect.fn("Environments.setPinned")(function* (
+      environmentId: EnvironmentId,
+      pinned: boolean,
+    ) {
+      yield* registry.setPinned(environmentId, pinned);
     }),
     add: Effect.fn("Environments.add")(function* (input: PairingInput) {
       const { expectedEnvironmentId, ...rest } = input;

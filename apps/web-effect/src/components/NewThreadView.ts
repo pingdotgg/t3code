@@ -68,6 +68,12 @@ import { I18n } from "../i18n/I18n.ts";
 import { failureReason } from "../lib/failureReason.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
+  environmentPinFailedToast,
+  isPinnedSectionBoundary,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./settings/connections/environmentPin.ts";
+import {
   DEV_REPLAY_PROVIDER,
   extractModelOptions,
   ProjectItem,
@@ -188,6 +194,8 @@ export const NewThreadEnvironment = Schema.Struct({
   address: Schema.optional(Schema.NullOr(Schema.String)),
   /** The machine's icon in the "Run on" picker and project badges; a server when absent. */
   machine: Schema.optional(EnvironmentMachineKind),
+  /** Pinned on this device: listed first in "Run on", under a separator from the rest. */
+  pinned: Schema.optional(Schema.Boolean),
 });
 export type NewThreadEnvironment = typeof NewThreadEnvironment.Type;
 
@@ -348,6 +356,8 @@ export const NewThreadModel = Schema.Struct({
   projectQuery: Schema.String,
   /** The picker's row order when it opened: pinning a row keeps rows in place while it's open. */
   projectOrder: Schema.Array(Schema.String),
+  /** The machines' order when "Run on" opened, so a pin does not move a row under the pointer. */
+  environmentOrder: Schema.Array(Schema.String),
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
@@ -512,6 +522,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     pinned: Schema.Boolean,
   },
   FailedPinProject: { message: Schema.String },
+  PressedPinEnvironment: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   PressedCreateRef: { name: Schema.String },
   SucceededCreateRef: { cwd: Schema.String, name: Schema.String },
   FailedCreateRef: { message: Schema.String },
@@ -1174,6 +1186,7 @@ interface EnvironmentOption {
   readonly label: string;
   readonly isPrimary: boolean;
   readonly machine: EnvironmentMachineKind;
+  readonly pinned: boolean;
 }
 
 /** The machines this project is on, primary first; a scratch draft stays on its own machine. */
@@ -1203,12 +1216,34 @@ const projectEnvironments = (
             label: env.label,
             isPrimary: isPrimaryEnvironment(props, env.environmentId),
             machine: env.machine ?? "server",
+            pinned: env.pinned === true,
           },
         ];
   });
-  return [...options].sort((a, b) =>
-    a.isPrimary !== b.isPrimary ? (a.isPrimary ? -1 : 1) : a.label.localeCompare(b.label),
+  // apps/web's useLogicalProjectEnvironments: pinned first, then the primary, then by name.
+  return [...options].sort(
+    (a, b) =>
+      Number(b.pinned) - Number(a.pinned) ||
+      Number(b.isPrimary) - Number(a.isPrimary) ||
+      a.label.localeCompare(b.label) ||
+      a.environmentId.localeCompare(b.environmentId),
   );
+};
+
+/** apps/web's keepOrder: `options` in `order`, any it does not name after, in their own order. */
+const keepOrderWhileOpen = <T extends { readonly environmentId: string }>(
+  options: ReadonlyArray<T>,
+  order: ReadonlyArray<string> | null,
+): ReadonlyArray<T> => {
+  if (order === null || order.length === 0) return options;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return options
+    .map((option, index) => ({
+      option,
+      rank: rank.get(option.environmentId) ?? order.length + index,
+    }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .map(({ option }) => option);
 };
 
 const isScratchDraft = (
@@ -1668,8 +1703,14 @@ const addProjectTargetsOf = (
       environmentId: env.environmentId,
       label: env.label,
       machine: env.machine ?? "server",
+      pinned: env.pinned === true,
     }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort(
+      (a, b) =>
+        Number(b.pinned) - Number(a.pinned) ||
+        a.label.localeCompare(b.label) ||
+        a.environmentId.localeCompare(b.environmentId),
+    );
 };
 
 /** The machines that may be clone targets, before the session's permissions are read. */
@@ -2042,6 +2083,7 @@ export const NewThreadViewNoDeps = Html.component({
       previousWorktree: null,
       projectQuery: "",
       projectOrder: [],
+      environmentOrder: [],
       favicons: {},
       startFromOrigin: session.startFromOrigin,
       worktreePath: session.worktreePath,
@@ -2285,12 +2327,19 @@ export const NewThreadViewNoDeps = Html.component({
               preferred: project ?? null,
             }).map((row) => row.key)
           : $.model.projectOrder;
+      const environmentOrder =
+        picker === "environment" || picker === "run-context"
+          ? projectEnvironments($.props, project, isScratchDraft($.model, project, facts)).map(
+              (env) => env.environmentId,
+            )
+          : $.model.environmentOrder;
       const opened = $.evolve({
         picker,
         branchQuery: "",
         projectQuery: "",
         repositoryFilter: "",
         projectOrder,
+        environmentOrder,
       });
       // A repository can get its first commit outside the app, so the list is read again.
       return picker === "repositories" && project !== undefined
@@ -2609,6 +2658,19 @@ export const NewThreadViewNoDeps = Html.component({
         }),
       ),
     FailedPinProject: ($, { message }) => $.evolve({ error: message }),
+    PressedPinEnvironment: ($, { environmentId, pinned }) =>
+      $.run(
+        setEnvironmentPinned(environmentId, pinned, (error) =>
+          NewThreadMessage.CompletedPinEnvironment({ pinned, error }),
+        ),
+      ),
+    CompletedPinEnvironment: ($, { pinned, error }) =>
+      error === null
+        ? $.model
+        : $.send(
+            Toast.Owner,
+            environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+          ),
     PressedCreateRef: ($, { name }) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       return project === undefined
@@ -2852,7 +2914,11 @@ export const NewThreadViewNoDeps = Html.component({
     const environment = environments.find(
       (env) => env.environmentId === model.selectedEnvironmentId,
     );
-    const environmentOptions = projectEnvironments(h.props, project, scratchDraft);
+    const pickerOpen = model.picker === "environment" || model.picker === "run-context";
+    const environmentOptions = keepOrderWhileOpen(
+      projectEnvironments(h.props, project, scratchDraft),
+      pickerOpen ? model.environmentOrder : null,
+    );
     const activeOption = environmentOptions.find(
       (env) => env.environmentId === model.selectedEnvironmentId,
     );
@@ -3023,6 +3089,42 @@ export const NewThreadViewNoDeps = Html.component({
         )
         .children(
           row.pinned
+            ? [
+                h.span
+                  .key("pin")
+                  .class("inline-flex group-hover/pin:hidden")
+                  .children(LucideIcon(h, Pin, { size: 14 })),
+                h.span
+                  .key("unpin")
+                  .class("hidden group-hover/pin:inline-flex")
+                  .children(LucideIcon(h, PinOff, { size: 14 })),
+              ]
+            : LucideIcon(h, Pin, { size: 14 }),
+        );
+    };
+
+    const environmentPinButton = (env: EnvironmentOption) => {
+      const action = env.pinned
+        ? m(msg`Unpin ${{ name: env.label }}`)
+        : m(msg`Pin ${{ name: env.label }}`);
+      const keys = shortcut("thread.pin");
+      return Button(h, {
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: NewThreadMessage.PressedPinEnvironment({
+          environmentId: env.environmentId,
+          pinned: !env.pinned,
+        }),
+      })
+        .attr("tabindex", "-1")
+        .attr("aria-label", action)
+        .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
+        .class(
+          "group/pin shrink-0",
+          env.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+        )
+        .children(
+          env.pinned
             ? [
                 h.span
                   .key("pin")
@@ -3231,6 +3333,39 @@ export const NewThreadViewNoDeps = Html.component({
         ? undefined
         : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
     };
+    // apps/web's RunContextSelector rows: pinned machines first, a separator, and a pin per row.
+    // The pin sits beside the item, so pressing it does not pick the machine.
+    const machineRows = (
+      menu: Parameters<typeof Menu.RadioItem>[1] & Parameters<typeof Menu.Separator>[1],
+    ) =>
+      environmentOptions.map((env, index) =>
+        h.div
+          .key(env.environmentId)
+          .attr("role", "none")
+          .class("group/row flex min-w-0 flex-col")
+          .children(
+            isPinnedSectionBoundary(environmentOptions, index, (option) => option.pinned)
+              ? Menu.Separator(h, menu)
+              : null,
+            h.div
+              .attr("role", "none")
+              .class("flex min-w-0 items-center gap-1")
+              .children(
+                Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
+                  .attr("aria-label", env.label)
+                  .class("min-w-0 flex-1")
+                  .children(
+                    h.span
+                      .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                      .children(
+                        MachineIcon(h, env.machine, 12),
+                        h.span.class("min-w-0 flex-1 truncate").children(env.label),
+                      ),
+                  ),
+                environmentPinButton(env),
+              ),
+          ),
+      );
     const environmentControl = canPickEnvironment
       ? Menu.Root(h, {
           key: "environment",
@@ -3268,22 +3403,9 @@ export const NewThreadViewNoDeps = Html.component({
                 .children(
                   menu.group({ element: h.div, group: "run-on" }).children(
                     Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
-                    menu.radioGroup(h.div).children(
-                      autoOffered && autoItem(menu),
-                      environmentOptions.map((env) =>
-                        Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
-                          .key(env.environmentId)
-                          .attr("aria-label", env.label)
-                          .children(
-                            h.span
-                              .class("col-start-2 flex min-w-0 items-center gap-1.5")
-                              .children(
-                                MachineIcon(h, env.machine, 12),
-                                h.span.class("min-w-0 truncate").children(env.label),
-                              ),
-                          ),
-                      ),
-                    ),
+                    menu
+                      .radioGroup(h.div)
+                      .children(autoOffered && autoItem(menu), machineRows(menu)),
                     addTargets.length > 0 &&
                       Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
                         .key(ADD_MACHINE_VALUE)
@@ -3476,22 +3598,7 @@ export const NewThreadViewNoDeps = Html.component({
                   Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
                     m(msg("Run on")),
                   ),
-                  menu.radioGroup(h.div).children(
-                    autoOffered && autoItem(menu),
-                    environmentOptions.map((env) =>
-                      Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
-                        .key(env.environmentId)
-                        .attr("aria-label", env.label)
-                        .children(
-                          h.span
-                            .class("col-start-2 flex min-w-0 items-center gap-1.5")
-                            .children(
-                              MachineIcon(h, env.machine, 12),
-                              h.span.class("min-w-0 truncate").children(env.label),
-                            ),
-                        ),
-                    ),
-                  ),
+                  menu.radioGroup(h.div).children(autoOffered && autoItem(menu), machineRows(menu)),
                   // apps/web's "Add to another machine" submenu, one item per machine.
                   addTargets.length > 0 &&
                     Menu.Root(h, {
@@ -4475,6 +4582,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       GetSourceControlWriteAccess.layer,
       ListIgnoredFiles.layer,
       PinProjectGroup.layer,
+      SetEnvironmentPinned.layer,
       ShowNativeMenu.layer,
       // These reach other machines, and outlive a draft moving between them.
       CheckMachines.layer,

@@ -82,6 +82,7 @@ import {
   LoadBalancingSection,
   PullRequestSharingSection,
   SavedRow,
+  savedHeading,
 } from "./connections/savedEnvironmentView.ts";
 import {
   ConnectSshEnvironment,
@@ -95,6 +96,12 @@ import {
   parseManualSshTarget,
   sshHostSuggestionValue,
 } from "./connections/sshEnvironment.ts";
+import {
+  environmentPinFailedToast,
+  isPinnedSectionBoundary,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./connections/environmentPin.ts";
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import {
@@ -513,6 +520,8 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   PressedToggleDiagnosis: { environmentId: EnvironmentId },
   ReceivedGrants: { environmentId: EnvironmentId, grants: SessionGrantsResult },
   ToggledEnabled: { environmentId: EnvironmentId, enabled: Schema.Boolean },
+  ToggledPinned: { environmentId: EnvironmentId, pinned: Schema.Boolean },
+  CompletedPin: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   CompletedAction: { error: Schema.NullOr(Schema.String) },
   PressedRetry: { environmentId: EnvironmentId },
   PressedCopyDiagnostics: { text: Schema.String },
@@ -2402,6 +2411,19 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               ),
             ),
       CompletedAction: ($, { error }) => $.evolve({ busy: null, error }),
+      ToggledPinned: ($, { environmentId, pinned }) =>
+        $.evolve({ rowMenu: null }).run(
+          setEnvironmentPinned(environmentId, pinned, (error) =>
+            ConnectionsSettingsMessage.CompletedPin({ pinned, error }),
+          ),
+        ),
+      CompletedPin: ($, { pinned, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+            ),
       PressedRetry: ($, { environmentId }) => $.run(RetrySavedEnvironment.make({ environmentId })),
       PressedCopyDiagnostics: ($, { text }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -2982,6 +3004,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }),
             onSetEnabled: (enabled) =>
               ConnectionsSettingsMessage.ToggledEnabled({ environmentId, enabled }),
+            onSetPinned: (pinned) =>
+              ConnectionsSettingsMessage.ToggledPinned({ environmentId, pinned }),
             onRetry: ConnectionsSettingsMessage.PressedRetry({ environmentId }),
             onCopyDiagnostics: (text) =>
               ConnectionsSettingsMessage.PressedCopyDiagnostics({ text }),
@@ -3000,6 +3024,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           },
           m,
         );
+      };
+      // apps/web: with any pinned, "Pinned" heads the list and "Other environments" the rest.
+      const savedRows = (list: ReadonlyArray<Environments.EnvironmentEntry>) => {
+        const anyPinned = list.some((env) => env.pinned === true);
+        return list.flatMap((env, index) => [
+          anyPinned && index === 0
+            ? savedHeading(
+                h,
+                "pinned-heading",
+                m(msg({ context: "section heading for pinned environments" })`Pinned`),
+              )
+            : null,
+          anyPinned && isPinnedSectionBoundary(list, index, (entry) => entry.pinned === true)
+            ? savedHeading(
+                h,
+                "other-heading",
+                m(
+                  msg({ context: "section heading for unpinned environments" })`Other environments`,
+                ),
+              )
+            : null,
+          savedRow(env),
+        ]);
       };
       const connectDiscovery = model.connectDiscovery;
       // A failed listing is not an account with no machines: say so, with a way to ask again.
@@ -3163,7 +3210,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 })
               : cloud
                 ? [
-                    ...saved.map((env) => savedRow(env)),
+                    ...savedRows(saved),
                     CloudEnvironmentConnectRows(h, { props: { empty: "remote-environments" } }),
                   ]
                 : saved.length === 0
@@ -3175,7 +3222,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         size: "list",
                       }),
                     ]
-                  : saved.map((env) => savedRow(env)),
+                  : savedRows(saved),
         }),
         ...(model.view === "list" ? linkedSections : []),
         LoadBalancingSection(h, {
@@ -3329,6 +3376,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       RetrySavedEnvironment.layer,
       CopyConnectionText.layer,
       SetEnvironmentEnabled.layer,
+      SetEnvironmentPinned.layer,
       RemoveEnvironmentRoute.layer,
       ReorderEnvironmentRoutes.layer,
       RenameEnvironment.layer,

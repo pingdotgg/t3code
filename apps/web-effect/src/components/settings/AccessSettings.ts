@@ -22,7 +22,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import { ChevronRight, Ellipsis, Plug, Plus, QrCode as QrCodeIcon } from "lucide";
+import { ChevronRight, Ellipsis, Pin, PinOff, Plug, Plus, QrCode as QrCodeIcon } from "lucide";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,6 +33,11 @@ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { GetCloudLinkState } from "../cloud/t3ConnectCommands.ts";
 import { accessMcpUrl, togglePairingScope } from "./connections/accessLogic.ts";
+import {
+  environmentPinFailedToast,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./connections/environmentPin.ts";
 import {
   defaultEndpointKey,
   isHostedAppPairingUrl,
@@ -106,6 +111,9 @@ const AccessEnvironment = Schema.Struct({
   address: Schema.NullOr(Schema.String),
   /** The environment the page or, in the desktop app, the app itself runs. */
   primary: Schema.Boolean,
+  /** Saved on this device, so it can be pinned; and whether it is. */
+  registered: Schema.Boolean,
+  pinned: Schema.Boolean,
   label: Schema.String,
   machine: EnvironmentMachineKind,
   /** What the server detected, or null when it reports none ("server" is then the default). */
@@ -240,6 +248,8 @@ class SaveServerSettings extends Command.Service<SaveServerSettings>()(
 
 const AccessSettingsMessage = UiSchema.TaggedEnum({
   ReceivedEnvironment: { environment: AccessEnvironment },
+  PressedPinMachine: { pinned: Schema.Boolean },
+  CompletedPinMachine: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   ToggledPermissions: {},
   RequestedOpenMachineMenu: {},
   RequestedCloseMachineMenu: {},
@@ -412,18 +422,28 @@ const MachineMenuState = Schema.Literals(["closed", "root", "icon"]);
 type MachineMenu = typeof MachineMenuState.Type;
 
 /** apps/web's "More actions for this machine" menu with its EnvironmentIconMenu submenu. */
-const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m: Messages) =>
-  Menu.Root(h, {
+const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m: Messages) => {
+  const pinLabel = environment.pinned
+    ? m(msg({ context: "verb, unpin an environment" })`Unpin`)
+    : m(msg({ context: "verb, pin an environment" })`Pin`);
+  return Menu.Root(h, {
     key: "machine-menu",
     props: {
       open: open !== "closed",
-      items: [{ value: "icon", label: m(msg("Icon")) }],
+      items: [
+        ...(environment.registered ? [{ value: "pin", label: pinLabel }] : []),
+        { value: "icon", label: m(msg("Icon")) },
+      ],
       side: "bottom",
       align: "end",
     },
     onEmit: Menu.events(h, {
       onOpen: () => AccessSettingsMessage.RequestedOpenMachineMenu(),
       onClose: () => AccessSettingsMessage.RequestedCloseMachineMenu(),
+      onPick: (value) =>
+        value === "pin"
+          ? AccessSettingsMessage.PressedPinMachine({ pinned: !environment.pinned })
+          : undefined,
     }),
     view: (menu) =>
       h.div.class("contents").children(
@@ -435,6 +455,11 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
           .attr("aria-label", m(msg("More actions for this machine")))
           .children(LucideIcon(h, Ellipsis, { size: 14 })),
         Menu.Popup(h, menu).children(
+          environment.registered
+            ? Menu.Item(h, menu, { value: "pin" })
+                .key("pin")
+                .children(LucideIcon(h, environment.pinned ? PinOff : Pin, { size: 16 }), pinLabel)
+            : null,
           Menu.Root(h, {
             key: "machine-icon-menu",
             props: {
@@ -500,6 +525,7 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
         ),
       ),
   });
+};
 
 const EnvironmentSection = (
   h: H,
@@ -1749,6 +1775,8 @@ export const AccessSettings = Html.component({
                       ...((entry) => ({
                         address: entry?.address ?? null,
                         primary: entry?.primary ?? false,
+                        registered: entry !== undefined,
+                        pinned: entry?.pinned === true,
                       }))(
                         entries.find(
                           (entry) => entry.environmentId === config.environment.environmentId,
@@ -1780,6 +1808,22 @@ export const AccessSettings = Html.component({
     update: {
       ReceivedEnvironment: ($, { environment }) => $.evolve({ environment }),
       ToggledPermissions: ($) => $.evolve({ permissionsOpen: (open) => !open }),
+      PressedPinMachine: ($, { pinned }) => {
+        const environment = $.model.environment;
+        if (environment === null) return $.evolve({ machineMenu: "closed" });
+        return $.evolve({ machineMenu: "closed" }).run(
+          setEnvironmentPinned(environment.environmentId, pinned, (error) =>
+            AccessSettingsMessage.CompletedPinMachine({ pinned, error }),
+          ),
+        );
+      },
+      CompletedPinMachine: ($, { pinned, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+            ),
       RequestedOpenMachineMenu: ($) => $.evolve({ machineMenu: "root" }),
       RequestedCloseMachineMenu: ($) => $.evolve({ machineMenu: "closed" }),
       RequestedOpenIconMenu: ($) => $.evolve({ machineMenu: "icon" }),
@@ -2077,6 +2121,7 @@ export const AccessSettings = Html.component({
   })
   .pipe(
     Component.provide([
+      SetEnvironmentPinned.layer,
       GetAgentsAccess.layer,
       GetSessionGrants.layer,
       GetDesktopNetworkAccess.layer,

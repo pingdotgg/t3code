@@ -200,6 +200,8 @@ export interface PaletteEnvironment {
   readonly desktopLocal?: boolean | undefined;
   /** The desktop app's WSL backend, which gets its own "Open WSL folder" row. */
   readonly wsl?: boolean | undefined;
+  /** Pinned on this device, so the environment lists show it first. */
+  readonly pinned?: boolean | undefined;
 }
 
 /** A port the desktop forwards from another environment, and its address on this machine. */
@@ -1270,13 +1272,14 @@ function addProjectSourceGroups(
 const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === "contents";
 
 /** The connected environments, this device first, as apps/web orders its environment picker. */
+// apps/web's add-project environment order: pinned first, then the primary, then by name.
 function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnvironment> {
-  return (input.environments ?? []).toSorted((left, right) =>
-    left.primary !== right.primary
-      ? left.primary
-        ? -1
-        : 1
-      : left.label.localeCompare(right.label),
+  return (input.environments ?? []).toSorted(
+    (left, right) =>
+      Number(right.pinned === true) - Number(left.pinned === true) ||
+      Number(right.primary) - Number(left.primary) ||
+      left.label.localeCompare(right.label) ||
+      left.id.localeCompare(right.id),
   );
 }
 

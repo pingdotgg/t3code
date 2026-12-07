@@ -272,7 +272,11 @@ export function AppView(
   // The environments a page can switch to.
   const connectedEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
-    .map((env) => ({ environmentId: env.environmentId, label: env.label }));
+    .map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+      ...(env.pinned === true ? { pinned: true } : {}),
+    }));
   // The new-thread picker tells two same-named environments apart by their address.
   const draftEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
@@ -283,6 +287,7 @@ export function AppView(
         label: env.label,
         address: env.address,
         ...(machine === undefined ? {} : { machine }),
+        ...(env.pinned === true ? { pinned: true } : {}),
       };
     });
   // Sidebar and palette show one row per project group, so a repository on two machines is one.
@@ -939,6 +944,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             label: env.label,
             primary: env.primary,
             address: env.address,
+            ...(env.pinned === true ? { pinned: true } : {}),
           })),
       },
       onEmit: (event) => {

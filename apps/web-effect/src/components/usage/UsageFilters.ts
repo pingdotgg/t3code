@@ -1,10 +1,11 @@
 import type { Html } from "effect/ui/html";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ChevronDown, CircleAlert, SlidersHorizontal } from "lucide";
+import { ChevronDown, CircleAlert, Pin, PinOff, SlidersHorizontal } from "lucide";
 
-import { LucideIcon, Menu } from "../../ui/index.ts";
+import { Button, LucideIcon, Menu } from "../../ui/index.ts";
+import { isPinnedSectionBoundary } from "../settings/connections/environmentPin.ts";
 import { BreadcrumbText, INLINE_BUTTON_CLASS } from "../workflows/breadcrumb.ts";
 import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import { ProviderMark } from "./UsageOverview.ts";
@@ -27,11 +28,49 @@ const chevron = (h: H, group: keyof typeof CHEVRON_CLASS) =>
 
 export interface EnvironmentRow {
   readonly key: string;
+  readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned: boolean;
   readonly checked: boolean;
   readonly status: string;
   readonly failed: boolean;
 }
+
+// apps/web's ProjectPinButton beside the row, so pressing it does not tick the environment.
+const pinToggle = (h: H, m: M, row: EnvironmentRow) => {
+  const action = row.pinned
+    ? m(msg`Unpin ${{ name: row.label }}`)
+    : m(msg`Pin ${{ name: row.label }}`);
+  return Button(h, {
+    variant: "ghost-muted",
+    size: "icon-xs",
+    onPress: UsageMessage.PressedPinEnvironment({
+      environmentId: row.environmentId,
+      pinned: !row.pinned,
+    }),
+  })
+    .attr("tabindex", "-1")
+    .attr("aria-label", action)
+    .attr("title", action)
+    .class(
+      "group/pin shrink-0",
+      row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+    )
+    .children(
+      row.pinned
+        ? [
+            h.span
+              .key("pin")
+              .class("inline-flex group-hover/pin:hidden")
+              .children(LucideIcon(h, Pin, { size: 14 })),
+            h.span
+              .key("unpin")
+              .class("hidden group-hover/pin:inline-flex")
+              .children(LucideIcon(h, PinOff, { size: 14 })),
+          ]
+        : LucideIcon(h, Pin, { size: 14 }),
+    );
+};
 
 /** apps/web's UsageEnvironmentFilter: which environments add up, their scan state and model prices. */
 export const EnvironmentFilter = (
@@ -97,25 +136,40 @@ export const EnvironmentFilter = (
             closeOnClick: false,
           }).children(m(msg("All environments"))),
           Menu.Separator(h, menu),
-          options.rows.map((row) =>
-            Menu.CheckboxItem(h, menu, {
-              value: row.key,
-              closeOnClick: false,
-            })
+          options.rows.map((row, index) =>
+            h.div
               .key(row.key)
+              .attr("role", "none")
+              .class("group/row flex min-w-0 flex-col")
               .children(
-                h.span
-                  .class("flex min-w-0 items-center gap-3")
+                isPinnedSectionBoundary(options.rows, index, (candidate) => candidate.pinned)
+                  ? Menu.Separator(h, menu)
+                  : null,
+                h.div
+                  .attr("role", "none")
+                  .class("flex min-w-0 items-center gap-1")
                   .children(
-                    h.span.class("min-w-0 flex-1 truncate").children(row.label),
-                    options.showUsageStatus
-                      ? h.span
-                          .class(
-                            "shrink-0 text-xs text-muted-foreground",
-                            row.failed ? "text-destructive" : "",
-                          )
-                          .children(row.status)
-                      : null,
+                    Menu.CheckboxItem(h, menu, {
+                      value: row.key,
+                      closeOnClick: false,
+                    })
+                      .class("min-w-0 flex-1")
+                      .children(
+                        h.span
+                          .class("flex min-w-0 items-center gap-3")
+                          .children(
+                            h.span.class("min-w-0 flex-1 truncate").children(row.label),
+                            options.showUsageStatus
+                              ? h.span
+                                  .class(
+                                    "shrink-0 text-xs text-muted-foreground",
+                                    row.failed ? "text-destructive" : "",
+                                  )
+                                  .children(row.status)
+                              : null,
+                          ),
+                      ),
+                    pinToggle(h, options.m, row),
                   ),
               ),
           ),

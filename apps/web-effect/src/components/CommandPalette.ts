@@ -263,6 +263,7 @@ const PaletteEnvironmentSchema = Schema.Struct({
   /** A backend the desktop app runs, such as its WSL one, whose folders the native picker sees. */
   desktopLocal: Schema.optional(Schema.Boolean),
   wsl: Schema.optional(Schema.Boolean),
+  pinned: Schema.optional(Schema.Boolean),
 });
 
 const InputMode = Schema.Literals([
@@ -2968,6 +2969,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     address: entry.address,
                     desktopLocal: desktopBackendIdOf(entry.address) !== null,
                     wsl: desktopBackendIdOf(entry.address)?.startsWith("wsl:") === true,
+                    pinned: entry.pinned === true,
                   })),
               }),
             ),
