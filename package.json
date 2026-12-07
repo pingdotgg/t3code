@@ -69,7 +69,7 @@
     "@effect/tsgo": "0.67.1",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
-    "knip": "6.34.0",
+    "knip": "6.53.0",
     "vite-plus": "catalog:"
   },
   "engines": {
