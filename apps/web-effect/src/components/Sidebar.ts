@@ -184,6 +184,7 @@ import {
   pressedSearchKey,
   clearSearch,
   pickedSearchHistory,
+  advanceFromThread,
   pressedShortcut,
   pressedTreeKey,
   focusedThreadRow,
@@ -965,6 +966,7 @@ export const SidebarNoDeps = SidebarDef.make({
     PickedCustomSnooze: ($, { snoozedUntil }) => $.combine(snoozeCustomUntil(snoozedUntil)),
     PressedSnoozeOptions: ($) =>
       $.evolve({ customSnooze: null }).emit(SidebarEvents.RequestedSnoozeSettings()),
+    ReceivedAdvanceRequest: ($, { seq, from }) => $.combine(advanceFromThread(seq, from)),
     PressedShortcut: ($, { command }) =>
       command === "chat.newWithoutProject"
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))
@@ -1219,7 +1221,13 @@ export const SidebarNoDeps = SidebarDef.make({
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
         ? null
         : (props.threads.find((thread) => sameThreadRef(thread.ref, intentRef)) ?? null);
+    const advance = props.advanceRequest ?? null;
     return [
+      advance !== null &&
+        Subscription.make(
+          `advance:${advance.seq}`,
+          Stream.succeed(SidebarMessage.ReceivedAdvanceRequest(advance)),
+        ),
       // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
       undoShown !== null &&
         Subscription.make("undoExpiry", undoShown.token, (token) =>

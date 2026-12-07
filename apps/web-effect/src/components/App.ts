@@ -499,6 +499,7 @@ export const AppNoDeps = Html.component({
         commandPaletteQuery: null,
         request: null,
         requestSeq: 0,
+        advanceRequest: null,
         error: null,
         focus: NO_FOCUS_CONTEXT,
         paintedRoute: "",
@@ -837,6 +838,30 @@ export const AppNoDeps = Html.component({
         return nextActive
           ? step.run(Router.push(AppRoute, threadRoute(nextActive)).pipe(Command.asNoop))
           : step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
+      },
+      RequestedNextThread: ($, { thread }) =>
+        isActive($.model, thread)
+          ? $.evolve({
+              advanceRequest: { seq: ($.model.advanceRequest?.seq ?? 0) + 1, from: thread },
+            })
+          : $.model,
+      // apps/web: the list's last thread starts a new one in its project instead of wrapping.
+      AdvancedFromThread: ($, { seq, from, next }) => {
+        if ($.model.advanceRequest?.seq !== seq) return $.model;
+        const step = $.evolve({ advanceRequest: null });
+        if (!isActive($.model, from)) return step;
+        if (next !== null) {
+          return step.run(Router.push(AppRoute, threadRoute(next)).pipe(Command.asNoop));
+        }
+        const project = threadContextOf(stateOf($.model, $.queries), from).project;
+        return step.run(
+          Router.push(
+            AppRoute,
+            AppRoute.NewThread({
+              search: project === null ? {} : { env: project.environmentId, project: project.id },
+            }),
+          ).pipe(Command.asNoop),
+        );
       },
       RequestedUnsettleThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unsettle" })),

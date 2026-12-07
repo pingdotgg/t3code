@@ -167,6 +167,19 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("answers a send-and-next with the next open row, and none past the last (#49032)", () => {
+    story()
+      .props((current) => ({ ...current, advanceRequest: { seq: 1, from: first!.ref } }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: first!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: first!.ref, next: second!.ref }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 2, from: second!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 2, from: second!.ref, next: null }));
+    story()
+      .props((current) => ({ ...current, threads: settled(current.threads, [second!]) }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: first!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: first!.ref, next: null }));
+  });
+
   // Story.explore can't give a component its shared reads in effect 4.2.0, and the Sidebar reads
   // SidebarClock, so these are the orders it would search, written out.
   it("grows one notice for repeated settles and undoes them together", () => {

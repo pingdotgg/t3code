@@ -476,6 +476,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
     targetId: Schema.optional(Schema.String),
   },
   RequestedOpenThread: { threadId: ThreadId },
+  /** apps/web's send-and-next: the composer sent, and the sidebar's next thread opens. */
+  RequestedNextThread: {},
   /** A response fork finished; it opens only while this thread is still the one on screen. */
   CreatedFork: { threadId: ThreadId },
   /** The view took App's `request`. */
@@ -2315,6 +2317,7 @@ const ThreadViewBase = Html.component({
           ? step
           : step.evolve({ revealedBranchMismatch: mismatch.key });
       },
+      RequestedNextThread: ($) => $.emit(ThreadViewEvents.RequestedNextThread()),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({
           actionError: null,
@@ -3629,6 +3632,8 @@ const ThreadViewBase = Html.component({
                                     : undefined;
                               case "SentPrompt":
                                 return ThreadViewMessage.SentComposerPrompt();
+                              case "RequestedNextThread":
+                                return ThreadViewMessage.RequestedNextThread();
                               case "FailedSendCommand":
                                 return ThreadViewMessage.FailedAction({ message: event.message });
                               case "StartedSideChat":

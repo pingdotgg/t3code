@@ -125,6 +125,8 @@ export const AppModel = Schema.Struct({
   request: Schema.NullOr(AppRequest),
   /** The last `seq` given to an ask. */
   requestSeq: Schema.Number,
+  /** apps/web's send-and-next: the sidebar's next row after `from`, asked once per `seq`. */
+  advanceRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, from: ScopedThreadRef })),
   error: Schema.NullOr(Schema.String),
   /** Where focus sits, as keybinding `when` clauses read it. */
   focus: Schema.Struct({
@@ -177,6 +179,14 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedSettleThread: {
     thread: ScopedThreadRef,
     nextThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
+  },
+  /** A send-and-next from `thread`'s composer: open the sidebar's next thread. */
+  RequestedNextThread: { thread: ScopedThreadRef },
+  /** The sidebar's answer to `advanceRequest`. */
+  AdvancedFromThread: {
+    seq: Schema.Number,
+    from: ScopedThreadRef,
+    next: Schema.NullOr(ScopedThreadRef),
   },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedArchiveThread: { thread: ScopedThreadRef },

@@ -185,6 +185,7 @@ import {
   compatibleRuntimeModes,
   DEFAULT_COMPOSER_PLACEHOLDER,
   dispatchModeFor,
+  composerRequiresModifier,
   editForEnter,
   editForTab,
   isRuntimeModeValue,
@@ -2020,6 +2021,7 @@ const resolveComposerCommand = (
     | "uploading"
     | "replacing"
     | "voice"
+    | "settings"
   >,
   props: ComposerProps,
   composerFocus: boolean,
@@ -2038,6 +2040,7 @@ const resolveComposerCommand = (
         model.uploading === 0 &&
         model.voice === "idle" &&
         model.draft.trim().length === 0,
+      composerRequiresModifier: composerRequiresModifier(model.settings.sendShortcut, model.draft),
       turnRunning: props.isRunning,
       draftThreadRoute: props.threadId === undefined,
       modelPickerOpen: model.panel === "model",
@@ -5014,7 +5017,7 @@ const blockedSideChat = ($: ComposerStep) =>
     ? $.props.sideChatDisabledReason
     : null;
 
-type SendVariant = "background" | "newThread" | undefined;
+type SendVariant = "background" | "newThread" | "next" | undefined;
 
 /** The composer's thread as a toast scope (`scopedThreadKey`); null on a new-thread draft. */
 const threadScopeOf = (props: ComposerProps) =>
@@ -5783,7 +5786,10 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         )
       : side === null
         ? // Its thread holds the sent message in view as the turn starts, as for SubmittedPrompt.
-          sent.emit(ComposerEvents.SentPrompt())
+          sent.emit(
+            ComposerEvents.SentPrompt(),
+            ...(variant === "next" ? [ComposerEvents.RequestedNextThread()] : []),
+          )
         : sent;
   }
   return cleared.run(...clearStored).emit(
@@ -8482,15 +8488,20 @@ export const ComposerNoDeps = ComposerDef.make({
         const command = resolveComposerCommand(p, model, props, true);
         // apps/web: a migrated non-Mac keymap keeps Mod+Enter after Ctrl+Enter, so Ctrl+Enter
         // in an empty composer still sends the first queued message.
+        const draftEmpty =
+          model.draft.trim().length === 0 &&
+          model.attachments.length === 0 &&
+          model.pending.length === 0 &&
+          model.replacing === null;
+        // Send-and-next takes the queue's Mod+Shift+Enter when sending needs a modifier.
         const steers =
           props.hasQueuedMessages === true &&
           (command === "thread.steerQueuedMessage" ||
-            (command === "composer.sendAlternate" &&
-              isPlainCtrlEnter(p) &&
-              model.draft.trim().length === 0 &&
-              model.attachments.length === 0 &&
-              model.pending.length === 0 &&
-              model.replacing === null));
+            (draftEmpty &&
+              ((command === "composer.sendAlternate" && isPlainCtrlEnter(p)) ||
+                (command === "composer.sendAndNextThread" &&
+                  (isPlainCtrlEnter(p) ||
+                    composerRequiresModifier(model.settings.sendShortcut, model.draft))))));
         if (steers) {
           return p.repeat
             ? ComposerMessage.RepeatedQueueKey()
@@ -8509,6 +8520,8 @@ export const ComposerNoDeps = ComposerDef.make({
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "background" });
           case "composer.sendAndNewThread":
             return ComposerMessage.PressedSendKey({ alternate: false, variant: "newThread" });
+          case "composer.sendAndNextThread":
+            return ComposerMessage.PressedSendKey({ alternate: false, variant: "next" });
           case "thread.editQueuedMessage":
             if (props.hasQueuedMessages === true) {
               return ComposerMessage.PressedShortcut({ command });

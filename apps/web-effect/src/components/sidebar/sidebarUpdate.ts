@@ -1714,3 +1714,26 @@ export const resizeByKey = (key: string) =>
       ),
     );
   });
+
+/**
+ * apps/web planForwardNavigation without wrapping: the first row after `from` that is neither
+ * settled nor snoozed, else none, which starts a new thread.
+ */
+export const advanceFromThread = (seq: number, from: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const refs = ctx.derived.visibleThreads;
+    const index = refs.findIndex((ref) => sameThreadRef(ref, from));
+    const next =
+      index === -1
+        ? undefined
+        : refs.slice(index + 1).find((ref) => {
+            const thread = threadOf(ctx.derived, ref);
+            return (
+              thread !== undefined &&
+              thread.settled !== true &&
+              !isSnoozedNow(thread, ctx.derived.now)
+            );
+          });
+    return $.emit(SidebarEvents.AdvancedFromThread({ seq, from, next: next ?? null }));
+  });

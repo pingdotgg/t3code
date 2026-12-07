@@ -630,7 +630,7 @@ export function editForTab(
 
 type SendIntent = "foreground" | "alternate";
 
-function composerRequiresModifier(
+export function composerRequiresModifier(
   sendShortcut: ComposerSettings["sendShortcut"],
   text: string,
 ): boolean {

@@ -344,6 +344,17 @@ describe("Composer send", () => {
     );
   });
 
+  it("Mod+Enter sends and asks for the sidebar's next thread (#49032)", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.PressedSendKey({ alternate: false, variant: "next" }));
+    const seq = s.current.model.pendingSend?.seq ?? 0;
+    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "Ship it", cursor: 7 })).emitted(
+      ComposerEvents.SentPrompt(),
+      ComposerEvents.RequestedNextThread(),
+    );
+  });
+
   it("a failed send restores its text into an empty draft", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));

@@ -94,6 +94,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   NavigatedTimelineAway: {},
   /** The composer sent a prompt into this thread itself. */
   SentComposerPrompt: {},
+  RequestedNextThread: {},
   DismissedErrors: {},
   /** The runtime error banner's Dismiss; `key` names the error, so a new one shows again. */
   DismissedRuntimeError: { key: Schema.String },

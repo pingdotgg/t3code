@@ -382,6 +382,8 @@ export function AppView(
     switch (event._tag) {
       case "RequestedOpenThreadRef":
         return AppMessage.SelectedThread({ thread: event.thread });
+      case "RequestedNextThread":
+        return AppMessage.RequestedNextThread({ thread: ref });
       case "RequestedCheckoutThread":
         return AppMessage.RequestedCheckoutThread({
           project: event.project,
@@ -512,6 +514,7 @@ export function AppView(
               connectionStatus: model.connectionStatus,
               theme: model.theme,
               collapsed: !model.sidebarOpen,
+              advanceRequest: model.advanceRequest,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -523,6 +526,12 @@ export function AppView(
                 case "RequestedCreateThread":
                   return AppMessage.RequestedCreateThread({
                     project: event.project,
+                  });
+                case "AdvancedFromThread":
+                  return AppMessage.AdvancedFromThread({
+                    seq: event.seq,
+                    from: event.from,
+                    next: event.next,
                   });
                 case "RequestedSettleThread":
                   return AppMessage.RequestedSettleThread({

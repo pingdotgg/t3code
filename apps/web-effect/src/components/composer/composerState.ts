@@ -474,7 +474,7 @@ export const ComposerModel = Schema.Struct({
     Schema.Struct({
       seq: Schema.Number,
       alternate: Schema.Boolean,
-      variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+      variant: Schema.optional(Schema.Literals(["background", "newThread", "next"])),
     }),
   ),
   /** The last answered send's `seq`, so the next request is always new to the editor. */
@@ -733,8 +733,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedPromptToSend: { seq: Schema.Number, value: Schema.String, cursor: Schema.Number },
   PressedSendKey: {
     alternate: Schema.Boolean,
-    /** `composer.sendBackground` (draft) or `composer.sendAndNewThread` (thread). */
-    variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+    /**
+     * `composer.sendBackground` (draft), or `composer.sendAndNewThread` or
+     * `composer.sendAndNextThread` (thread).
+     */
+    variant: Schema.optional(Schema.Literals(["background", "newThread", "next"])),
   },
   /** A document keybinding the composer handles, resolved against the user's keymap. */
   PressedShortcut: { command: Schema.String },
@@ -1115,6 +1118,8 @@ export type ComposerMessage = typeof ComposerMessage.Type;
 export const ComposerEvents = UiSchema.TaggedEnum({
   /** The composer sent a prompt into its thread itself, as `SubmittedPrompt` leaves to its owner. */
   SentPrompt: {},
+  /** apps/web's send-and-next: after the send, open the next thread in the sidebar. */
+  RequestedNextThread: {},
   /** A command sent for its thread (`SendCommand`) failed; the thread shows why. */
   FailedSendCommand: { message: Schema.String },
   /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */

@@ -11,6 +11,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   isMacPlatform,
   matchesKeybindingShortcut,
+  resolveShortcutForComposerModifier,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 
@@ -163,7 +164,11 @@ export function resolveShortcutCommand(
       const binding = keybindings[index];
       if (!binding) continue;
       if (!evaluateWhen(binding.whenAst, context)) continue;
-      if (!matchesPress(press, binding.shortcut, platform, allowDottedIFallback)) continue;
+      const shortcut = resolveShortcutForComposerModifier(
+        binding,
+        context.composerRequiresModifier === true,
+      );
+      if (!matchesPress(press, shortcut, platform, allowDottedIFallback)) continue;
       return binding.command;
     }
     return null;
@@ -205,10 +210,14 @@ export function shortcutForCommand(
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding || !evaluateWhen(binding.whenAst, context)) continue;
-    const key = conflictKey(binding.shortcut, platform);
+    const shortcut = resolveShortcutForComposerModifier(
+      binding,
+      context.composerRequiresModifier === true,
+    );
+    const key = conflictKey(shortcut, platform);
     if (claimed.has(key)) continue;
     claimed.add(key);
-    if (binding.command === command) return binding.shortcut;
+    if (binding.command === command) return shortcut;
   }
   return null;
 }
