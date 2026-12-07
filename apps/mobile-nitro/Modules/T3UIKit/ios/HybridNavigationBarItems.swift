@@ -208,12 +208,29 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    guard superview != nil else { return }
+    let host = hostViewController()
+    NotificationCenter.default.post(
+      name: Notification.Name("T3DiagLine"),
+      object: "barItems didMoveToSuperview host=\(host != nil) tabs=\(host?.tabBarController != nil) win=\(window != nil)")
+    if UserDefaults.standard.bool(forKey: "T3DiagHookSuperview") {
+      ComposeTab.refreshTabRootInsets(from: host)
+    }
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if window != nil {
+      NotificationCenter.default.post(
+        name: Notification.Name("T3DiagLine"),
+        object: "barItems didMoveToWindow tabs=\(hostViewController()?.tabBarController != nil)")
+    }
     if window == nil {
       removeItems()
     } else {
-      ComposeTab.refreshTabRootInsets()
+      ComposeTab.refreshTabRootInsets(from: hostViewController())
       apply()
       // The screen's list is often added after this view; register it once it exists.
       registerAttempts = 0

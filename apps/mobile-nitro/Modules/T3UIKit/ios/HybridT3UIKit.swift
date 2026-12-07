@@ -1080,8 +1080,31 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
-  static func refreshTabRootInsets() {
-    current?.applyPlacement()
+  /// At launch that is before `install` has found the tab bar controller, and a split column
+  /// first laid out under iPad's system tab bar keeps that bar's height in its safe area after
+  /// the bar hides. So the first screen to attach hides the bar itself.
+  static func refreshTabRootInsets(from screen: UIViewController?) {
+    if let current {
+      current.applyPlacement()
+    } else if let controller = screen?.tabBarController {
+      if UserDefaults.standard.bool(forKey: "T3DiagNoEarlyHide") { return }
+      let rail = hasVerticalRail(for: controller.traitCollection)
+      NotificationCenter.default.post(
+        name: Notification.Name("T3DiagLine"),
+        object: "early syncSystemTabBar rail=\(rail) top=\(Int(screen?.viewIfLoaded?.safeAreaInsets.top ?? -1))")
+      syncSystemTabBar(of: controller, rail: rail)
+    }
+  }
+
+  /// The system tab bar shows only as the iPhone Duo's vertical rail; elsewhere this view replaces it.
+  private static func syncSystemTabBar(of controller: UITabBarController, rail: Bool) {
+    if #available(iOS 18.0, *) {
+      if controller.isTabBarHidden != !rail {
+        controller.setTabBarHidden(!rail, animated: false)
+      }
+    } else {
+      controller.tabBar.isHidden = !rail
+    }
   }
 
   private var appliedRail: Bool?
@@ -1217,16 +1240,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
     appliedRail = rail
     let sidebarHidden = !rail && isActiveSplitSidebarHidden(in: controller)
     let hidden = rail || Self.pushed || sidebarHidden
-    if #available(iOS 18.0, *) {
-      if controller.isTabBarHidden != !rail {
-        NotificationCenter.default.post(
-          name: Notification.Name("T3DiagLine"),
-          object: "composeTab setTabBarHidden(\(!rail)) inWin=\(controller.view.window != nil) top=\(Int(controller.selectedViewController?.viewIfLoaded?.safeAreaInsets.top ?? -1))")
-        controller.setTabBarHidden(!rail, animated: false)
-      }
-    } else {
-      controller.tabBar.isHidden = !rail
+    if #available(iOS 18.0, *), controller.isTabBarHidden != !rail {
+      NotificationCenter.default.post(
+        name: Notification.Name("T3DiagLine"), object: "composeTab late setTabBarHidden(\(!rail))")
     }
+    Self.syncSystemTabBar(of: controller, rail: rail)
     if controller.additionalSafeAreaInsets.bottom != 0 {
       controller.additionalSafeAreaInsets.bottom = 0
     }
