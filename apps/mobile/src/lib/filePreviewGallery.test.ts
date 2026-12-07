@@ -3,7 +3,12 @@ import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { DraftComposerAttachment } from "./composerImages";
 import { composerImageGallery } from "./composerImageGallery";
 import { contextImageGallery } from "./contextImageGallery";
-import { messageImageGallery } from "../features/threads/messageImageGallery";
+import {
+  mergeConversationImageGallery,
+  messageImageGallery,
+  threadFeedImageGallery,
+} from "../features/threads/messageImageGallery";
+import type { ThreadFeedRow } from "../features/threads/pending-thread-feed";
 import { filePreviewGallery, filePreviewKey } from "./filePreviewGallery";
 
 vi.mock("./uuid", () => ({}));
@@ -125,5 +130,104 @@ describe("image preview groups", () => {
         },
       });
     }
+  });
+
+  it("collects user and agent images across a conversation in chronological order", () => {
+    const environmentId = EnvironmentId.make("test");
+    const threadId = ThreadId.make("thread");
+    const context = { environmentId, threadId, workspaceRoot: "/repo" };
+    const feed = [
+      {
+        type: "message",
+        id: "m1",
+        createdAt: "2026-01-01T00:00:00Z",
+        message: {
+          id: "m1",
+          role: "user",
+          text: "Here is the bug screenshot",
+          createdAt: "2026-01-01T00:00:00Z",
+          streaming: false,
+          attachments: [
+            {
+              type: "image",
+              id: "user-att-1",
+              name: "bug.png",
+              mimeType: "image/png",
+              sizeBytes: 100,
+            },
+            {
+              type: "file",
+              id: "user-pdf-1",
+              name: "spec.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 200,
+            },
+          ],
+        },
+      },
+      {
+        type: "viewed-images",
+        id: "v1",
+        createdAt: "2026-01-01T00:00:05Z",
+        images: [
+          { path: "/repo/before.png", pending: false },
+          { path: "/repo/in-flight.png", pending: true },
+        ],
+      },
+      {
+        type: "sent-message",
+        id: "s1",
+        createdAt: "2026-01-01T00:00:08Z",
+        text: "![mid-turn](https://example.com/mid.png)",
+      },
+      {
+        type: "message",
+        id: "m2",
+        createdAt: "2026-01-01T00:00:10Z",
+        message: {
+          id: "m2",
+          role: "assistant",
+          text: "Fixed layout:\n![after](https://example.com/after.png)",
+          createdAt: "2026-01-01T00:00:10Z",
+          streaming: false,
+          attachments: [
+            {
+              type: "image",
+              id: "agent-att-1",
+              name: "diff.png",
+              mimeType: "image/png",
+              sizeBytes: 120,
+            },
+          ],
+        },
+      },
+    ] as unknown as readonly ThreadFeedRow[];
+
+    const gallery = threadFeedImageGallery(feed, context);
+    expect(gallery).toHaveLength(5);
+    expect(gallery.map((item) => ("uri" in item ? item.uri : item.name))).toEqual([
+      "bug.png",
+      "before.png",
+      "https://example.com/mid.png",
+      "diff.png",
+      "https://example.com/after.png",
+    ]);
+
+    const selected = gallery[3]!;
+    const merged = mergeConversationImageGallery({ ...selected, gallery: [selected] }, gallery);
+    expect(merged.gallery).toHaveLength(5);
+    expect(merged.gallery?.map(filePreviewKey)).toEqual(gallery.map(filePreviewKey));
+
+    const toolOutputImage = {
+      kind: "image" as const,
+      name: "tool.png",
+      uri: "https://example.com/tool.png",
+    };
+    const mergedWithToolOutput = mergeConversationImageGallery(
+      { ...toolOutputImage, gallery: [toolOutputImage] },
+      gallery,
+    );
+    expect(mergedWithToolOutput.gallery).toHaveLength(6);
+    expect(mergedWithToolOutput.gallery?.at(-1)).toEqual(toolOutputImage);
   });
 });

@@ -195,7 +195,11 @@ import {
   sentImageHandoff,
   type SentImageHandoff,
 } from "../../lib/sentImageHandoff";
-import { messageImageGallery } from "./messageImageGallery";
+import {
+  mergeConversationImageGallery,
+  messageImageGallery,
+  threadFeedImageGallery,
+} from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
@@ -3672,12 +3676,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const scope = markdownLinkScope;
       const openMediaPreview = () => {
         if (request.signal.aborted) return;
-        openPreview(
-          scope,
-          media.kind === "video"
-            ? { video: media.source }
-            : { file: withGallery ? withGallery(media.source) : media.source },
-        );
+        if (media.kind === "video") {
+          openPreview(scope, { video: media.source });
+          return;
+        }
+        const file = withGallery ? withGallery(media.source) : media.source;
+        openPreview(scope, { file: withConversationGallery(file) });
       };
       const resource = "resource" in media.source ? media.source.resource : null;
       const mediaPath = resource && "path" in resource ? resource.path : null;
@@ -4697,9 +4701,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
+  const withConversationGallery = (source: FilePreviewSource): FilePreviewSource => {
+    if (Platform.OS !== "ios" || source.kind !== "image") return source;
+    return mergeConversationImageGallery(
+      source,
+      threadFeedImageGallery(presentedFeed, {
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        workspaceRoot: props.workspaceRoot,
+      }),
+    );
+  };
+
   const onPressPreview = (source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
-    openPreview(markdownLinkScope, { file: source });
+    openPreview(markdownLinkScope, { file: withConversationGallery(source) });
   };
 
   // Without this, every row above the viewport is assumed to be
