@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -104,7 +105,7 @@ const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
 const MANAGER_RETRY_INTERVAL = "100 millis";
-const MANAGER_RETRY_ATTEMPTS = 30;
+const MANAGER_RETRY_MILLIS = 3000;
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -201,9 +202,10 @@ export const make = Effect.gen(function* () {
       const untilManagerAnswers = Effect.fn("agentScope.untilManagerAnswers")(function* <A>(
         attempt: Effect.Effect<A | undefined>,
       ) {
-        for (let tries = 1; ; tries++) {
+        const deadline = (yield* Clock.currentTimeMillis) + MANAGER_RETRY_MILLIS;
+        for (;;) {
           const answer = yield* attempt;
-          if (answer !== undefined || tries >= MANAGER_RETRY_ATTEMPTS) return answer;
+          if (answer !== undefined || (yield* Clock.currentTimeMillis) >= deadline) return answer;
           if (!(yield* fileSystem.exists(managerDir).pipe(Effect.orElseSucceed(() => false)))) {
             return undefined;
           }

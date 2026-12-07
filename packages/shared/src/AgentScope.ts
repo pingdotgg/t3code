@@ -96,10 +96,9 @@ const SCOPED_LAUNCH_SCRIPT = [
   'exec "$@"',
 ].join("\n");
 
-// A user manager that is re-executing (a NixOS or home-manager switch) refuses calls for a
-// moment. systemd-run cannot be retried once it execs, and its exit code is the agent's, so
-// the launch asks the manager to move this shell into the scope and only execs the agent
-// once /proc shows it there. The properties are our own tokens, without spaces or globs.
+// A re-executing user manager refuses calls for a moment, and an exec'd systemd-run cannot be
+// retried, so this shell asks the user bus (never an inherited one) to move it into the scope
+// and execs the agent once /proc shows it there. Properties are our tokens, without spaces.
 const BUS_SCOPED_LAUNCH_SCRIPT = [
   RAISE_OOM_SCORE_LINE,
   ': "${XDG_RUNTIME_DIR:=$1}"',
@@ -108,12 +107,12 @@ const BUS_SCOPED_LAUNCH_SCRIPT = [
   "shift 5",
   "set -f",
   'in_scope() { case "$(cat /proc/$$/cgroup 2>/dev/null)" in *"/$unit"*) return 0;; esac; return 1; }',
-  "tries=0",
-  'until error=$("$busctl" --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \\',
+  "deadline=$(($(date +%s) + 3))",
+  'until error=$("$busctl" --address="unix:path=$XDG_RUNTIME_DIR/bus" --timeout=1 \\',
+  "  call org.freedesktop.systemd1 /org/freedesktop/systemd1 \\",
   "  org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \\",
   '  "$unit" fail "$count" PIDs au 1 $$ $properties 0 2>&1 >/dev/null) || in_scope; do',
-  "  tries=$((tries + 1))",
-  '  if [ "$tries" -ge 30 ]; then',
+  '  if [ "$(date +%s)" -ge "$deadline" ]; then',
   "    printf 'Failed to start transient scope unit: %s\\n' \"$error\" >&2",
   "    exit 1",
   "  fi",
