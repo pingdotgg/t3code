@@ -1796,6 +1796,36 @@ describe("parseAgentSessionTranscript", () => {
     },
   );
 
+  it("omits the Claude Desktop scratch workspace reminder from imported user text", () => {
+    const reminder =
+      "<system-reminder>\nThe user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it: /fixture.\n</system-reminder>";
+    const quoted = "<system-reminder>Example quoted by the user</system-reminder>";
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        ...[reminder, `${reminder}\nReview the fixture.`, quoted].map((content) =>
+          encodeTranscriptRecord({
+            type: "user",
+            sessionId: "claude-session",
+            message: { role: "user", content },
+          }),
+        ),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread).toMatchObject({
+      title: "Review the fixture.",
+      messages: [
+        { role: "user", text: "Review the fixture." },
+        { role: "user", text: quoted },
+        { role: "assistant", text: "Fixture answer" },
+      ],
+    });
+  });
+
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
