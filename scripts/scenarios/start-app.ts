@@ -28,16 +28,7 @@ const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // first enabled real provider, else its default, Codex. So every provider it could fall back to
 // is off and Codex is a command that only fails: no run reaches a paid model.
 // Mirror of TEXT_GENERATION_FALLBACK_DRIVERS in shared/serverSettings.
-const REAL_PROVIDERS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "muse",
-  "pi",
-  "opencode",
-  "antigravity",
-];
+const REAL_PROVIDERS = ["codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"];
 
 /** Captures must not depend on, or show, the machine that made them. */
 /** Where a scenario serves a fake Linear API; nothing listens there unless one does. */
@@ -62,9 +53,11 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
     directory: path.join(home, "bin"),
     name: "cursor",
     source: [
-      'import { writeFileSync } from "node:fs";',
+      'import { renameSync, writeFileSync } from "node:fs";',
       "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
-      'writeFileSync(new URL("../editor-args.txt", import.meta.url), lines.join(""));',
+      'const temp = new URL("../editor-args.txt.tmp", import.meta.url);',
+      'writeFileSync(temp, lines.join(""));',
+      'renameSync(temp, new URL("../editor-args.txt", import.meta.url));',
     ].join("\n"),
   });
   const noModel = writeFakeCli({

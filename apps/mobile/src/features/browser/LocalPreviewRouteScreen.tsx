@@ -48,7 +48,7 @@ export function LocalPreviewScreen(props: {
   const initialUrl = forDevice(props.url);
   const environmentLabel =
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
-    gt("the environment", { $context: "stands in for an environment name in a sentence" });
+    gt({ context: "stands in for an environment name in a sentence" })`the environment`;
   const { themeVariables } = useAppearancePreferences();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
@@ -137,12 +137,8 @@ export function LocalPreviewScreen(props: {
                 <View className="w-full max-w-md">
                   <EmptyState
                     variant="plain"
-                    title={gt("{environment} doesn't share its localhost", {
-                      environment: environmentLabel,
-                    })}
-                    detail={gt(
-                      "The preview tunnel is off there, so its local servers only open in the streamed browser.",
-                    )}
+                    title={gt`${{ environment: environmentLabel }} doesn't share its localhost`}
+                    detail={gt`The preview tunnel is off there, so its local servers only open in the streamed browser.`}
                   />
                 </View>
               </View>
@@ -154,10 +150,8 @@ export function LocalPreviewScreen(props: {
                 <View className="w-full max-w-md">
                   <EmptyState
                     variant="plain"
-                    title={gt("This device can't open localhost pages")}
-                    detail={gt("{reason} You can still use the streamed browser for this tab.", {
-                      reason: unsupported,
-                    })}
+                    title={gt`This device can't open localhost pages`}
+                    detail={gt`${{ reason: unsupported }} You can still use the streamed browser for this tab.`}
                   />
                 </View>
               </View>
@@ -172,28 +166,19 @@ export function LocalPreviewScreen(props: {
                     variant="plain"
                     title={
                       outdated
-                        ? gt("Update T3 Code on {environment}", { environment: environmentLabel })
+                        ? gt`Update T3 Code on ${{ environment: environmentLabel }}`
                         : disconnected
-                          ? gt("Not connected to {environment}", { environment: environmentLabel })
-                          : gt("Can't reach {host}", { host: hostOf(current) })
+                          ? gt`Not connected to ${{ environment: environmentLabel }}`
+                          : gt`Can't reach ${{ host: hostOf(current) }}`
                     }
                     detail={
                       outdated
-                        ? gt(
-                            "{environment} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.",
-                            { environment: environmentLabel },
-                          )
+                        ? gt`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`
                         : disconnected
-                          ? gt(
-                              "Pages on {environment}’s localhost load through its connection. Try again once it reconnects.",
-                              { environment: environmentLabel },
-                            )
-                          : gt(
-                              "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
-                              { port: portOf(current), environment: environmentLabel },
-                            )
+                          ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
+                          : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
                     }
-                    actionLabel={gt("Try again")}
+                    actionLabel={gt`Try again`}
                     onAction={retry}
                   />
                   {debug ? (
