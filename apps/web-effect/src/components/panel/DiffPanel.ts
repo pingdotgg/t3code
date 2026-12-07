@@ -925,13 +925,13 @@ function buildTreeRows(
   return rows;
 }
 
-/** apps/web's formatCompactDiffCount: 156376 reads "156k". */
-export const compactCount = (value: number): string => {
+/** apps/web's formatCompactDiffCount: 156376 reads "156k", 1250 "1.3k" in the app's language. */
+export const compactCount = (value: number, locale: string): string => {
   const scaled = (divisor: number, suffix: string) => {
     const n = value / divisor;
     // Rounded from the integer count, so an exact half-step such as 1250 rounds up.
     const tenths = Math.round(value / (divisor / 10)) / 10;
-    return `${n < 10 ? tenths : Math.round(n)}${suffix}`;
+    return `${n < 10 ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tenths) : Math.round(n)}${suffix}`;
   };
   if (value < 1000) return String(value);
   if (value < 999_500) return scaled(1000, "k");
@@ -2456,11 +2456,11 @@ export const DiffPanelNoDeps = Html.component({
                       h.span
                         .attr("aria-hidden", "true")
                         .class("font-mono text-diff-addition-foreground")
-                        .children(`+${compactCount(additions)}`),
+                        .children(`+${compactCount(additions, h.reads.i18n.locale)}`),
                       h.span
                         .attr("aria-hidden", "true")
                         .class("font-mono text-diff-deletion-foreground")
-                        .children(`-${compactCount(deletions)}`),
+                        .children(`-${compactCount(deletions, h.reads.i18n.locale)}`),
                     )
                 : null,
               // apps/web's RefreshIcon: the same glyph, spinning while the diff reads.
@@ -2692,11 +2692,11 @@ export const DiffPanelNoDeps = Html.component({
                 h.span
                   .attr("aria-hidden", "true")
                   .class("font-mono text-diff-addition-foreground")
-                  .children(`+${compactCount(file.patch.additions)}`),
+                  .children(`+${compactCount(file.patch.additions, h.reads.i18n.locale)}`),
                 h.span
                   .attr("aria-hidden", "true")
                   .class("font-mono text-diff-deletion-foreground")
-                  .children(`-${compactCount(file.patch.deletions)}`),
+                  .children(`-${compactCount(file.patch.deletions, h.reads.i18n.locale)}`),
               ),
           ),
         collapsed

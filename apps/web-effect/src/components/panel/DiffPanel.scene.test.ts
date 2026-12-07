@@ -128,8 +128,9 @@ it.effect("a diff still checking its untracked files shows only the loading skel
   }),
 );
 
-it("compacts line counts, rounding half-steps up", () => {
-  assert.strictEqual(compactCount(1050), "1.1k");
-  assert.strictEqual(compactCount(2000), "2k");
-  assert.strictEqual(compactCount(156_376), "156k");
+it("compacts line counts with the app language's decimal separator, rounding half-steps up", () => {
+  assert.strictEqual(compactCount(1050, "en"), "1.1k");
+  assert.strictEqual(compactCount(1250, "de"), "1,3k");
+  assert.strictEqual(compactCount(2000, "en"), "2k");
+  assert.strictEqual(compactCount(156_376, "en"), "156k");
 });
