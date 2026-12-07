@@ -8,9 +8,12 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -78,6 +81,7 @@ const withFakeSystemd = <A, E>(
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
     let refused = 0;
+    const refusals = yield* Queue.unbounded<void>();
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -121,14 +125,20 @@ const withFakeSystemd = <A, E>(
               : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
                   `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
-        }),
+        }).pipe(
+          Effect.tap((result) =>
+            result.stderr.startsWith("Failed to connect")
+              ? Queue.offer(refusals, undefined)
+              : Effect.void,
+          ),
+        ),
     });
     const fileSystem = yield* FileSystem.FileSystem;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
     }
-    const scope = yield* make.pipe(
+    const starting = yield* make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -153,7 +163,15 @@ const withFakeSystemd = <A, E>(
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
+      Effect.forkScoped,
     );
+    // Each refused probe is followed by one retry interval.
+    const retries = noUserManager ? 0 : refusedScopes;
+    for (let retry = 0; retry < retries; retry++) {
+      yield* Queue.take(refusals);
+      yield* TestClock.adjust("250 millis");
+    }
+    const scope = yield* Fiber.join(starting);
     return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
@@ -306,7 +324,7 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.live("keeps agent scopes on when the startup probe lands in a user manager re-exec", () =>
+  it.effect("keeps agent scopes on when the startup probe lands in a user manager re-exec", () =>
     withFakeSystemd(
       ({ scope, stateDir }) =>
         Effect.gen(function* () {

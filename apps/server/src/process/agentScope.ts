@@ -94,6 +94,11 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+// The same, for a launcher that asks the manager for its scope over D-Bus.
+const SCOPE_PROPERTIES = [
+  ["TimeoutStopUSec", "t", "10000000"],
+  ["Delegate", "b", "true"],
+] as const;
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
@@ -179,6 +184,7 @@ export const make = Effect.gen(function* () {
       const systemdRun = yield* resolve("systemd-run", hostEnvironment);
       const systemctl = yield* resolve("systemctl", hostEnvironment);
       if (systemdRun === null || systemctl === null) return undefined;
+      const busctl = (yield* resolve("busctl", hostEnvironment)) ?? undefined;
       const probe = (options: ReadonlyArray<string>) =>
         run(systemdRun, [
           "--user",
@@ -277,6 +283,7 @@ export const make = Effect.gen(function* () {
       return {
         systemdRun,
         systemctl,
+        busctl,
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
@@ -521,8 +528,10 @@ export const make = Effect.gen(function* () {
       const owned = threadId !== undefined && !continuing;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
+      const oomPolicy = continuing ? "continue" : "stop";
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
+        busctl: scope.busctl,
         runtimeDir: scope.runtimeDir,
         slice: survivesRestart === true ? AGENT_SLICE : ownedSlice,
         unit,
@@ -530,10 +539,13 @@ export const make = Effect.gen(function* () {
         // unload the unit even when it fails.
         options: [
           ...SCOPE_OPTIONS,
-          ...(scope.supportsOomPolicy
-            ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
-            : []),
+          ...(scope.supportsOomPolicy ? [`--property=OOMPolicy=${oomPolicy}`] : []),
           ...(owned ? [] : ["--collect"]),
+        ],
+        properties: [
+          ...SCOPE_PROPERTIES,
+          ...(scope.supportsOomPolicy ? [["OOMPolicy", "s", oomPolicy] as const] : []),
+          ...(owned ? [] : [["CollectMode", "s", "inactive-or-failed"] as const]),
         ],
       };
       return {

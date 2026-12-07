@@ -87,35 +87,19 @@ export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/o
 
 const LAUNCH_SCRIPT = [RAISE_OOM_SCORE_LINE, 'exec "$@"'].join("\n");
 
-// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager. A manager that
-// re-executes refuses scopes for a few seconds, and the exec below cannot be retried: it
-// becomes the agent. So a throwaway scope in the same slice ("$1" to "$5" are systemd-run
-// up to --slice) is retried first, until the manager takes one or its directory is gone.
-const SCOPED_LAUNCH_SCRIPT = [
-  RAISE_OOM_SCORE_LINE,
-  ': "${XDG_RUNTIME_DIR:=$1}"',
-  "export XDG_RUNTIME_DIR",
-  "shift",
-  "attempt=1",
-  'until "$1" "$2" "$3" "$4" "$5" --collect -- "$1" --version </dev/null >/dev/null 2>&1; do',
-  '  [ "$attempt" -lt 10 ] && [ -d "$XDG_RUNTIME_DIR/systemd" ] || break',
-  "  attempt=$((attempt + 1))",
-  "  sleep 1",
-  "done",
-  'exec "$@"',
-].join("\n");
-
 export interface AgentSystemdScope {
   readonly systemdRun: string;
   readonly slice: string;
   readonly unit: string;
   readonly runtimeDir: string;
   readonly options: ReadonlyArray<string>;
+  /** With `properties`, lets the launcher join its scope over the user bus. */
+  readonly busctl?: string | undefined;
+  /** `options` as D-Bus unit properties: name, signature, value. */
+  readonly properties?: ReadonlyArray<readonly [string, string, string]> | undefined;
 }
 
 const DEFAULT_SHELL = "/bin/sh";
-
-const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** An executable file for launchers that take a path, not a command line, such as Playwright. */
 export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
@@ -125,7 +109,77 @@ export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
   return `#!${interpreter}\nexec ${command} "$@"\n`;
 }
 
-/** Exec at every step preserves the agent PID, stdio, and signals; systemd-run places it and descendants in the scope. */
+const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * `exec systemd-run` cannot be retried when a re-executing user manager refuses it, so the
+ * shell asks over the user bus to be moved into the scope until its own cgroup says so.
+ * Without busctl or a bus, a throwaway systemd-run scope ("$1" to "$5") is retried instead.
+ */
+function scopedLaunchScript(scope: AgentSystemdScope): string {
+  const properties: ReadonlyArray<readonly [string, string, string]> = [
+    ["Slice", "s", scope.slice],
+    ...(scope.properties ?? []),
+  ];
+  const joinScope =
+    scope.busctl === undefined
+      ? []
+      : [
+          `  if [ -S "$XDG_RUNTIME_DIR/bus" ] && DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" ${[
+            scope.busctl,
+            "--user",
+            "call",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit",
+            "ssa(sv)a(sa(sv))",
+            scope.unit,
+            "fail",
+            String(properties.length + 1),
+            ...properties.flat(),
+          ]
+            .map(quoteShell)
+            .join(" ")} PIDs au 1 "$$" 0 </dev/null >/dev/null 2>&1; then`,
+          // The manager moves the shell after it replies.
+          "    poll=0",
+          '    until in_scope || [ "$poll" -ge 100 ]; do',
+          "      poll=$((poll + 1))",
+          "      sleep 0.02 2>/dev/null || sleep 1",
+          "    done",
+          "  fi",
+          "  if in_scope; then",
+          '    while [ "$1" != -- ]; do shift; done',
+          "    shift",
+          '    exec "$@"',
+          "  fi",
+        ];
+  return [
+    RAISE_OOM_SCORE_LINE,
+    // systemd-run and busctl need XDG_RUNTIME_DIR to reach this user's manager.
+    ': "${XDG_RUNTIME_DIR:=$1}"',
+    "export XDG_RUNTIME_DIR",
+    "shift",
+    `in_scope() { grep -qF -- ${quoteShell(`/${scope.unit}`)} /proc/self/cgroup 2>/dev/null; }`,
+    "attempt=0",
+    `ready=${scope.busctl === undefined ? "1" : ""}`,
+    'while [ "$attempt" -lt 10 ]; do',
+    "  attempt=$((attempt + 1))",
+    ...joinScope,
+    '  if "$1" "$2" "$3" "$4" "$5" --collect -- "$1" --version </dev/null >/dev/null 2>&1; then',
+    // The manager answers: busctl gets one more try before systemd-run makes the scope.
+    '    [ -n "$ready" ] && break',
+    "    ready=1",
+    "  else",
+    '    [ -d "$XDG_RUNTIME_DIR/systemd" ] || break',
+    "    sleep 1",
+    "  fi",
+    "done",
+    'exec "$@"',
+  ].join("\n");
+}
+
+/** Exec at every step preserves the agent PID, stdio, and signals; the agent and its descendants run in the scope. */
 export function agentScopeCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -140,7 +194,7 @@ export function agentScopeCommand(input: {
     command: shell,
     args: [
       "-c",
-      SCOPED_LAUNCH_SCRIPT,
+      scopedLaunchScript(scope),
       "t3-agent",
       scope.runtimeDir,
       scope.systemdRun,
