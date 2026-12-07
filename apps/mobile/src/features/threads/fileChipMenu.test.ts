@@ -36,7 +36,41 @@ describe("file chip downloads", () => {
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,
-      resource: { _tag: "media-file", threadId, path },
+      resource: {
+        _tag: "media-file",
+        threadId,
+        path,
+        disposition: "attachment",
+      },
     });
+  });
+
+  it.each(["src/app.ts", "/tmp/archive.7z", "/tmp/clip.mp4.txt", "Dockerfile"])(
+    "offers a download for files without a preview MIME type: %s",
+    (href) => {
+      const target = resolveFileChipTarget(href, "/repo")!;
+      expect(fileChipMenu(target).actions).toContainEqual({
+        id: "save",
+        title: "Save or share",
+      });
+      expect(fileChipShareSource(target, threadId)).toMatchObject({
+        mimeType: "application/octet-stream",
+        resource: { disposition: "attachment" },
+      });
+    },
+  );
+
+  it("uses the draft workspace resource when there is no thread", () => {
+    const target = resolveFileChipTarget("notes.txt", "/repo")!;
+    expect(fileChipShareSource(target, null, "/repo")).toMatchObject({
+      name: "notes.txt",
+      resource: {
+        _tag: "draft-workspace-file",
+        cwd: "/repo",
+        path: "notes.txt",
+        disposition: "attachment",
+      },
+    });
+    expect(fileChipShareSource(target, null, null)).toBeNull();
   });
 });

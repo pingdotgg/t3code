@@ -8,7 +8,8 @@ import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
-import { useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
+import { useFocusEffect } from "@react-navigation/native";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import {
@@ -22,10 +23,15 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { fileChipShareSource, type FileChipTarget } from "./fileChipMenu";
 
 export function useFileChipShare(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
   sourceIdentifier: string,
-  onSavedToPhotos?: () => void,
+  options?: {
+    readonly draftCwd?: string | null;
+    readonly filePath?: string | null;
+    readonly failureTitle?: string;
+    readonly onSavedToPhotos?: () => void;
+  },
 ) {
   const gt = useGT();
   const connection = usePreparedConnection(environmentId);
@@ -34,18 +40,29 @@ export function useFileChipShare(
     refresh: true,
     reportFailure: false,
   });
-  const requestRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
-  useEffect(() => () => requestRef.current?.abort(), []);
+  const requestRef = useRef<{ scope: string; controller: AbortController } | null>(null);
+  const scope = JSON.stringify([environmentId, threadId, options?.draftCwd, options?.filePath]);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        const request = requestRef.current;
+        if (request?.scope === scope) {
+          requestRef.current = null;
+          request.controller.abort();
+        }
+      },
+      [scope],
+    ),
+  );
 
-  return (target: FileChipTarget, mode: "share" | "save-to-library" = "share") => {
-    const source = fileChipShareSource(target, threadId);
-    if (!source || requestRef.current) return;
+  return (target: FileChipTarget, mode: "share" | "save-to-library" = "share"): Promise<void> => {
+    const source = fileChipShareSource(target, threadId, options?.draftCwd ?? null);
+    if (!source || requestRef.current || environmentId === null) return Promise.resolve();
     const libraryKind = mode === "save-to-library" ? mediaLibraryKind(source.mimeType) : null;
-    if (mode === "save-to-library" && libraryKind === null) return;
+    if (mode === "save-to-library" && libraryKind === null) return Promise.resolve();
     const request = new AbortController();
-    requestRef.current = request;
-    void (async () => {
+    requestRef.current = { scope, controller: request };
+    return (async () => {
       if (httpBaseUrl === null) throw new Error(gt`Reconnect to the environment and try again.`);
       const result = await createUrl(
         { environmentId, input: { resource: source.resource } },
@@ -73,7 +90,7 @@ export function useFileChipShare(
           const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
           ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
         } else if (Platform.OS === "ios") {
-          if (onSavedToPhotos) onSavedToPhotos();
+          if (options?.onSavedToPhotos) options.onSavedToPhotos();
           else AccessibilityInfo.announceForAccessibility(m(msg("Saved to Photos")));
         }
         return;
@@ -92,13 +109,13 @@ export function useFileChipShare(
               ? libraryKind === "video"
                 ? gt`Could not save video`
                 : gt`Could not save image`
-              : gt`Could not share file`,
+              : (options?.failureTitle ?? gt`Could not share file`),
             errorDisplayMessage(error, m) ?? gt`Try again.`,
           );
         }
       })
       .finally(() => {
-        if (requestRef.current === request) {
+        if (requestRef.current?.controller === request) {
           requestRef.current = null;
         }
       });

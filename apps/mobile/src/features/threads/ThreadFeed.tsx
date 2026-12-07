@@ -3381,6 +3381,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
     interactionState;
   const markdownLinkRequest = useRef<AbortController | null>(null);
+  const markdownSaveRequest = useRef<AbortController | null>(null);
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
   };
@@ -3391,6 +3392,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     useCallback(
       () => () => {
         markdownLinkRequest.current?.abort();
+        markdownSaveRequest.current?.abort();
         workRowCopyRef.current?.cancel();
       },
       [],
@@ -3409,6 +3411,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   useLayoutEffect(
     () => () => {
       markdownLinkRequest.current?.abort();
+      markdownSaveRequest.current?.abort();
       workRowCopyRef.current?.cancel();
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-run cleanup whenever scope changes
@@ -3460,7 +3463,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.environmentId,
     props.threadId,
     fileShareSourceIdentifier,
-    showSavedToPhotos,
+    { onSavedToPhotos: showSavedToPhotos },
   );
   const horizontalPadding = splitLayout ? 20 : 16;
   const contentLeftInset = props.contentSideInsets?.left ?? 0;
@@ -3627,6 +3630,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     };
     return lookup().catch(() => relativePath);
   };
+  const resolveLinkMedia = (href: string, imageEmbed = false) => {
+    const media = resolveMarkdownMediaPreview(href, {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      workspaceRoot: props.workspaceRoot,
+      imageEmbed,
+    });
+    if (!media || media.kind === "file") return null;
+    const resource = "resource" in media.source ? media.source.resource : null;
+    return { media, path: resource && "path" in resource ? resource.path : null };
+  };
   const onMarkdownLinkPress = (
     href: string,
     imageEmbed = false,
@@ -3656,13 +3670,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (target) openThreadLink(target);
       return;
     }
-    const media = resolveMarkdownMediaPreview(href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId,
-      workspaceRoot: props.workspaceRoot,
-      imageEmbed,
-    });
-    if (media && media.kind !== "file") {
+    const linkMedia = resolveLinkMedia(href, imageEmbed);
+    if (linkMedia) {
+      const { media, path: mediaPath } = linkMedia;
       void Haptics.selectionAsync();
       const scope = markdownLinkScope;
       const openMediaPreview = () => {
@@ -3674,8 +3684,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             : { file: withGallery ? withGallery(media.source) : media.source },
         );
       };
-      const resource = "resource" in media.source ? media.source.resource : null;
-      const mediaPath = resource && "path" in resource ? resource.path : null;
       if (
         typeof mediaPath === "string" &&
         readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
@@ -3826,49 +3834,61 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (!target) return;
       switch (actionId) {
         case "copy-full-path":
-        case "copy-relative-path": {
+        case "copy-relative-path":
+        case "save-to-library":
+        case "save": {
+          const isSaveAction = actionId === "save" || actionId === "save-to-library";
+          const shareMode = actionId === "save-to-library" ? "save-to-library" : "share";
+          if (isSaveAction) {
+            const mediaPath = resolveLinkMedia(href)?.path;
+            if (typeof mediaPath === "string") {
+              markdownSaveRequest.current?.abort();
+              void shareFileChip(
+                isAbsolutePath(mediaPath) ? { fullPath: mediaPath } : { relativePath: mediaPath },
+                shareMode,
+              );
+              return;
+            }
+          }
           const presentation = resolveMarkdownLinkPresentation(href);
           const path =
             presentation.kind === "file"
               ? resolveFileLinkPath(props.workspaceRoot, presentation.path)
               : null;
           if (presentation.kind !== "file" || path === null) return;
-          cancelPendingWorkRowCopy();
-          markdownLinkRequest.current?.abort();
+          if (!isSaveAction) cancelPendingWorkRowCopy();
+          const lookupRequest = isSaveAction ? markdownSaveRequest : markdownLinkRequest;
+          lookupRequest.current?.abort();
           const request = new AbortController();
-          markdownLinkRequest.current = request;
+          lookupRequest.current = request;
           void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
             if (request.signal.aborted) return;
             const fullPath =
               props.workspaceRoot && !isAbsolutePath(found)
                 ? resolveWorkspaceFilePath(props.workspaceRoot, found)
                 : found;
-            const clipboardPath = fileChipClipboardPath(
-              {
-                ...target,
-                ...(target.fullPath ? { fullPath } : {}),
-                ...(target.relativePath
-                  ? {
-                      relativePath:
-                        resolveWorkspaceRelativeFilePath(props.workspaceRoot, fullPath) ??
-                        target.relativePath,
-                    }
-                  : {}),
-              },
-              actionId,
-            );
+            const resolvedTarget = {
+              ...target,
+              ...(target.fullPath ? { fullPath } : {}),
+              ...(target.relativePath
+                ? {
+                    relativePath:
+                      resolveWorkspaceRelativeFilePath(props.workspaceRoot, fullPath) ??
+                      target.relativePath,
+                  }
+                : {}),
+            };
+            if (isSaveAction) {
+              void shareFileChip(resolvedTarget, shareMode);
+              return;
+            }
+            const clipboardPath = fileChipClipboardPath(resolvedTarget, actionId);
             if (clipboardPath !== undefined) copyTextWithHaptic(clipboardPath);
           });
           return;
         }
         case "open-file":
           onMarkdownLinkPress(href, false, reply);
-          return;
-        case "save-to-library":
-          shareFileChip(target, "save-to-library");
-          return;
-        case "save":
-          shareFileChip(target);
           return;
       }
     },
