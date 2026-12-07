@@ -1,10 +1,10 @@
-import { T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -53,6 +53,45 @@ export function installComposeTab(
 export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
   native ??= new T3UIKit();
   return native.rasterizeSvg(svg, pixelSize);
+}
+
+/** apps/mobile's native image gallery (iOS); `onDismiss` fires once it is gone. */
+export function presentImageViewer(
+  items: ImageViewerItem[],
+  selectedIndex: number,
+  onDismiss: () => void,
+): void {
+  native ??= new T3UIKit();
+  const position = "{position}";
+  const total = "{total}";
+  native.presentImageViewer(
+    items,
+    selectedIndex,
+    {
+      loadFailed: m(msg("This image could not be loaded.")),
+      tryAgain: m(msg("Try Again")),
+      save: m(msg("Save image")),
+      saved: m(msg("Saved to Photos")),
+      saveFailed: m(msg("Could not save image")),
+      saveFailedDetail: m(msg("Try again.")),
+      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      ok: m(msg("OK")),
+      counter: m(msg`${{ position }} of ${{ total }}`),
+    },
+    onDismiss,
+  );
+}
+
+/** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
+export function updateImageViewer(index: number, url: string): void {
+  native ??= new T3UIKit();
+  native.updateImageViewer(index, url);
+}
+
+/** A video's first frame as JPEG bytes, for an inline player's poster. */
+export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.videoPoster(url, maxEdge);
 }
 
 export interface AlertAction {
@@ -167,18 +206,36 @@ export function pickDate(input: {
   );
 }
 
-/** See T3UIKit.showToast. */
+let toastToken = 0;
+
+/** See T3UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
-}): void {
+}): () => void {
   native ??= new T3UIKit();
-  native.showToast(input.message, input.actionTitle, input.onAction, input.onDismiss);
+  const token = ++toastToken;
+  native.showToast(
+    input.message,
+    input.actionTitle,
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onAction();
+    },
+    () => {
+      if (toastToken === token) toastToken += 1;
+      input.onDismiss();
+    },
+  );
+  return () => {
+    if (toastToken === token) hideToast();
+  };
 }
 
 export function hideToast(): void {
+  toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
 }
@@ -208,7 +265,7 @@ export function setComposeTabHidden(hidden: boolean): void {
   native.setComposeTabHidden(hidden);
 }
 
-/** Android-only: switches bottom navigation style and syncs native chrome palette. */
+/** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
   native ??= new T3UIKit();
   native.setAndroidNavigationStyle(style);
@@ -244,7 +301,7 @@ export function confirmAction(input: {
 
 /** Puts `text` on the clipboard with apps/mobile's success haptic. */
 export function copyText(text: string): void {
-  t3Platform().copyText(text);
+  copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

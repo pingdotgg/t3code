@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from "nitro-core";
-import type { ViewController } from "nitro-ui-renderer/hybrids";
+import type { View, ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
@@ -60,6 +60,28 @@ export interface AttachmentPickResult {
   readonly failedNames: string[];
 }
 
+/** One page of {@linkcode T3UIKit.presentImageViewer}. */
+export interface ImageViewerItem {
+  /** Empty while JS still mints it; {@linkcode T3UIKit.updateImageViewer} delivers it later. */
+  readonly url: string;
+  readonly title: string;
+  /** The thumbnail the viewer opens from and closes into; its pixels show until the original loads. */
+  readonly source?: View;
+}
+
+/** The viewer's copy, translated in JS. `counter` holds `{position}` and `{total}`. */
+export interface ImageViewerLabels {
+  readonly loadFailed: string;
+  readonly tryAgain: string;
+  readonly save: string;
+  readonly saved: string;
+  readonly saveFailed: string;
+  readonly saveFailedDetail: string;
+  readonly photosDenied: string;
+  readonly ok: string;
+  readonly counter: string;
+}
+
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
@@ -70,10 +92,9 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
-   * navigation controller: medium and large detents, a close button and a native search field;
-   * an empty placeholder leaves the search field out.
-   * One sheet at a time; presenting again replaces the callbacks.
+   * Presents `content` (its React root already rendered) as a page sheet with medium and large
+   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
+   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -83,6 +104,7 @@ export declare class T3UIKit extends HybridObject {
     onDismiss: () => void,
   ): void;
 
+  /** Dismisses the topmost sheet. */
   dismissSheet(): void;
 
   /**
@@ -195,6 +217,12 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
+   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * rejects when there is no camera or access is denied.
+   */
+  takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
    * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
    */
@@ -215,6 +243,21 @@ export declare class T3UIKit extends HybridObject {
    */
   previewCacheFiles(paths: string[], names: string[], index: number): void;
 
+  /**
+   * apps/mobile's full-screen image gallery (iOS only): it grows out of the tapped thumbnail,
+   * pages, pinch- and double-tap-zooms, hides its bars on tap, closes on a vertical swipe and
+   * saves or shares the original. `onDismiss` fires once it is gone.
+   */
+  presentImageViewer(
+    items: ImageViewerItem[],
+    selectedIndex: number,
+    labels: ImageViewerLabels,
+    onDismiss: () => void,
+  ): void;
+
+  /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
+  updateImageViewer(index: number, url: string): void;
+
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 
@@ -232,6 +275,12 @@ export declare class T3UIKit extends HybridObject {
    * cannot decode SVG. Rejects when CoreSVG cannot read it.
    */
   rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
+
+  /**
+   * A video's first frame as JPEG bytes, at most `maxEdge` pixels on its longer edge, for an inline
+   * player's poster. Takes a signed HTTP(S) or `file://` URL; rejects when no frame can be read.
+   */
+  videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer>;
 
   /**
    * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
@@ -273,7 +322,10 @@ export declare class T3UIKit extends HybridObject {
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
 
-  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
+  /**
+   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
+   * only the TextInput colors.
+   */
   setAndroidNavigationStyle(style: string): void;
 
   /**
