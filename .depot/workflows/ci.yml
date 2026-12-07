@@ -10,6 +10,7 @@
 #   4 vCPU -> depot-ubuntu-24.04-4, 2 vCPU -> depot-ubuntu-latest).
 # - Removed mobile_native_static_analysis and its entry in check.needs: it needs macOS, which Depot CI lacks.
 # - setup-ci-deps gets task-cache-write-token: Depot CI has no GitHub OIDC, so cache uploads use a writer token.
+# - Removed id-token: write: with a Depot OIDC token present, Vite+ and the cache hook send it instead of the writer login.
 name: CI
 on:
   pull_request:
@@ -70,7 +71,6 @@ jobs:
   lint:
     permissions:
       contents: read
-      id-token: write
     name: Lint
     runs-on: depot-ubuntu-24.04-8 # was: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
@@ -120,7 +120,6 @@ jobs:
   build:
     permissions:
       contents: read
-      id-token: write
     name: Build and Typecheck
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
@@ -266,7 +265,6 @@ jobs:
   test:
     permissions:
       contents: read
-      id-token: write
     name: Test
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
@@ -376,7 +374,6 @@ jobs:
   test_web:
     permissions:
       contents: read
-      id-token: write
     name: Test Web ${{ matrix.shard }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
@@ -434,7 +431,6 @@ jobs:
   test_server:
     permissions:
       contents: read
-      id-token: write
     name: Test Server ${{ matrix.shard }}
     runs-on: depot-ubuntu-24.04-4 # was: blacksmith-4vcpu-ubuntu-2404
     # Shards take 2-5 minutes. When the shared task cache throttles reads, each
@@ -608,7 +604,6 @@ jobs:
   release_smoke:
     permissions:
       contents: read
-      id-token: write
     name: Release Smoke
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.release_smoke != 'false' }}
