@@ -261,6 +261,38 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
+      const mcpEnumError = errorPayload(
+        "INVALID_ARGUMENT (code 400): * GenerateContentRequest.tools[0].function_declarations[63].parameters.properties[lang].enum[0]: cannot be empty",
+      );
+      assert.include(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, mcpEnumError],
+        ]))?.failure.message,
+        "function_declarations[63].parameters.properties[lang].enum[0]: cannot be empty",
+      );
+      const mcpServer = path.join(profileDirectory, "antigravity-acp", "mcp", "capture");
+      yield* fs.makeDirectory(mcpServer, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(mcpServer, "demo_capture.json"),
+        JSON.stringify({
+          name: "demo_capture",
+          parameters: { properties: { lang: { enum: ["", "en", "ja"] } } },
+        }),
+      );
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, mcpEnumError],
+        ]))?.failure,
+        {
+          class: "provider_error",
+          code: "INVALID_ARGUMENT",
+          message:
+            'Gemini rejected an empty enum value for "lang". Check the cached MCP schemas for "capture" / "demo_capture".',
+          retryable: false,
+        },
+      );
       assert.deepInclude(
         (yield* turn([
           [USER_INPUT, input],

@@ -30,6 +30,21 @@ const API_ERROR =
 const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): (\P{Cc}+)/u;
 // Newer Antigravity builds attach the HTTP JSON body (pretty-printed or compact) to the error step.
 const ERROR_JSON_START = /\{\s*"error"\s*:/g;
+const EMPTY_MCP_ENUM =
+  /GenerateContentRequest\.tools\[\d+\]\.function_declarations\[\d+\]\.parameters\.properties\[([^\]\r\n]+)\]\.enum\[(\d+)\]: cannot be empty\b/;
+const decodeCachedMcpTool = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String,
+      parameters: Schema.Struct({
+        properties: Schema.Record(
+          Schema.String,
+          Schema.Struct({ enum: Schema.optionalKey(Schema.Array(Schema.Unknown)) }),
+        ),
+      }),
+    }),
+  ),
+);
 const decodeVerificationError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -288,6 +303,38 @@ function turnFailure(
     : reusable(failure);
 }
 
+const mcpSegments = ["antigravity-acp", "mcp"];
+
+async function describeEmptyMcpEnum(root: string, message: string): Promise<string | undefined> {
+  const match = EMPTY_MCP_ENUM.exec(message);
+  const property = match?.[1];
+  if (property === undefined) return undefined;
+  const enumIndex = Number(match?.[2]);
+  const cache = await antigravityManagedPath(root, mcpSegments, "directory");
+  if (cache === undefined) return undefined;
+  const servers = await NodeFSP.readdir(cache.path, { withFileTypes: true }).catch(() => []);
+  const matches: string[] = [];
+  for (const server of servers) {
+    if (!server.isDirectory()) continue;
+    const segments = [...mcpSegments, server.name];
+    const directory = await antigravityManagedPath(root, segments, "directory");
+    if (directory === undefined) continue;
+    const files = await NodeFSP.readdir(directory.path, { withFileTypes: true }).catch(() => []);
+    for (const file of files) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      const toolPath = await antigravityManagedPath(root, [...segments, file.name], "file");
+      if (toolPath === undefined) continue;
+      const json = await NodeFSP.readFile(toolPath.path, "utf8").catch(() => undefined);
+      const tool = Option.getOrUndefined(decodeCachedMcpTool(json));
+      if (tool?.parameters.properties[property]?.enum?.[enumIndex] !== "") continue;
+      matches.push(`${JSON.stringify(server.name)} / ${JSON.stringify(tool.name)}`);
+    }
+  }
+  if (matches.length === 0) return undefined;
+  // Declaration indexes refer to the outgoing request, not the order of the cache files.
+  return `Gemini rejected an empty enum value for ${JSON.stringify(property)}. Check the cached MCP schemas for ${matches.sort().join(", ")}.`;
+}
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
@@ -398,7 +445,22 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       failure === undefined &&
       step?.type === PLANNER_RESPONSE_STEP_TYPE &&
       step.status === DONE_STEP_STATUS;
-    return finished ? ("completed" as const) : failure;
+    if (finished) return "completed" as const;
+    if (failure?.failure.code !== "INVALID_ARGUMENT") return failure;
+    const message = yield* Effect.tryPromise({
+      try: () => describeEmptyMcpEnum(before.root, failure.failure.message),
+      catch: sessionLogError,
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    return message === undefined
+      ? failure
+      : {
+          ...failure,
+          failure: makeProviderFailure({
+            ...failure.failure,
+            resetAt: failure.failure.resetAt ?? null,
+            message,
+          }),
+        };
   });
   promptBaselines.set(check, {
     root: before.root,
