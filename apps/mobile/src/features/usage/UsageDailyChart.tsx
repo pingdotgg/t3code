@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
@@ -18,25 +18,40 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
   const max = chartDays.reduce((peak, day) => Math.max(peak, day.total), 0);
 
   return (
-    <View style={{ height }} className="flex-row items-end gap-px">
+    <View style={[styles.chart, { height }]}>
       {/* Use column-reverse: provider values are bottom-first and Hermes lacks toReversed. */}
       {chartDays.map((day) => (
         <View
           key={day.day}
-          style={{ height: max === 0 ? 0 : (day.total / max) * height }}
-          className="flex-1 flex-col-reverse overflow-hidden rounded-t-sm"
+          style={[styles.day, { height: max === 0 ? 0 : (day.total / max) * height }]}
         >
-          {day.values.map((entry) => (
-            <View
-              key={entry.provider}
-              style={{
-                height: max === 0 ? 0 : (entry.value / max) * height,
-                backgroundColor: colors[entry.provider],
-              }}
-            />
-          ))}
+          {day.values.map((entry) =>
+            entry.value === 0 ? null : (
+              <View
+                key={entry.provider}
+                style={{
+                  height: (entry.value / max) * height,
+                  backgroundColor: colors[entry.provider],
+                }}
+              />
+            ),
+          )}
         </View>
       ))}
     </View>
   );
 }
+
+// Plain styles: a 90-day window has a view per day and per provider, and resolving a
+// className for each one on every period switch blocked the JS thread.
+const styles = StyleSheet.create({
+  chart: { flexDirection: "row", alignItems: "flex-end", gap: 1 },
+  // rounded-t-sm at this app's 14pt rem.
+  day: {
+    flex: 1,
+    flexDirection: "column-reverse",
+    overflow: "hidden",
+    borderTopLeftRadius: 3.5,
+    borderTopRightRadius: 3.5,
+  },
+});
