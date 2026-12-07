@@ -1110,23 +1110,47 @@ const faviconsOf = (
   const cached = faviconMaps.get(results);
   if (cached?.projects === projects) return cached.urls;
   const urls = new Map<string, string>();
-  for (const project of projects) {
+  for (const folder of projects.flatMap(faviconFolders)) {
     const url = results.find(
       ({ args }) =>
-        args.environmentId === project.ref.environmentId && args.cwd === project.workspaceRoot,
+        args.environmentId === folder.ref.environmentId && args.cwd === folder.workspaceRoot,
     );
     const found = url === undefined ? null : Option.getOrNull(AsyncResult.value(url.result));
-    if (found != null) urls.set(projectKey(project.ref), found);
+    if (found != null) urls.set(projectKey(folder.ref), found);
   }
   faviconMaps.set(results, { projects, urls });
   return urls;
 };
 
-const withFavicon = (project: SidebarProject | undefined, favicons: ProjectFaviconUrls) => {
-  const url = project === undefined ? undefined : favicons.get(projectKey(project.ref));
-  return url === undefined || project === undefined || project.icon != null
-    ? project
-    : { ...project, faviconUrl: url };
+/** The folders whose icon files a project row may show: its own, then a group's fallbacks. */
+const faviconFolders = (project: SidebarProject) => [
+  { ref: project.ref, workspaceRoot: project.workspaceRoot, faviconPath: project.faviconPath },
+  ...(project.groupIconFallbacks ?? []).map((member) => ({
+    ref: { environmentId: member.environmentId, projectId: member.id },
+    workspaceRoot: member.workspaceRoot,
+    faviconPath: member.faviconPath,
+  })),
+];
+
+/**
+ * A project's icon setting, else its folder's icon file, else the next group member's, as
+ * apps/web's ProjectFavicon falls back: a repository root often has none while a nested one does.
+ */
+export const withFavicon = (
+  project: SidebarProject | undefined,
+  favicons: ProjectFaviconUrls,
+): SidebarProject | undefined => {
+  if (project === undefined || project.icon != null) return project;
+  const own = favicons.get(projectKey(project.ref));
+  if (own !== undefined) return { ...project, faviconUrl: own };
+  for (const member of project.groupIconFallbacks ?? []) {
+    if (member.icon != null) return { ...project, icon: member.icon };
+    const url = favicons.get(
+      projectKey({ environmentId: member.environmentId, projectId: member.id }),
+    );
+    if (url !== undefined) return { ...project, faviconUrl: url };
+  }
+  return project;
 };
 
 const configIn = (configs: PaletteResults["configs"], environmentId: EnvironmentId | null) => {
@@ -2068,10 +2092,11 @@ const CommandPaletteDef = Html.component({
         props.open
           ? props.projects
               .filter((project) => project.icon == null)
-              .map((project) => ({
-                environmentId: project.ref.environmentId,
-                cwd: project.workspaceRoot,
-                faviconPath: project.faviconPath ?? null,
+              .flatMap(faviconFolders)
+              .map((folder) => ({
+                environmentId: folder.ref.environmentId,
+                cwd: folder.workspaceRoot,
+                faviconPath: folder.faviconPath ?? null,
               }))
           : [],
       restore: false,

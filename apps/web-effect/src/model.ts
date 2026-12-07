@@ -84,6 +84,12 @@ export const ProjectScriptItem = Schema.Struct({
 });
 export type ProjectScriptItem = typeof ProjectScriptItem.Type;
 
+const ProjectIconSetting = Schema.Struct({
+  kind: Schema.Literals(["lucide", "emoji", "monogram"]),
+  value: Schema.String,
+  color: Schema.optional(Schema.String),
+});
+
 export const ProjectItem = Schema.Struct({
   id: ProjectId,
   environmentId: EnvironmentId,
@@ -102,17 +108,21 @@ export const ProjectItem = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScriptItem)),
   pinned: Schema.optional(Schema.Boolean),
   archived: Schema.optional(Schema.Boolean),
-  icon: Schema.optional(
-    Schema.NullOr(
+  icon: Schema.optional(Schema.NullOr(ProjectIconSetting)),
+  /** A sidebar group's representative: every project grouped under it, itself included. */
+  groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
+  /** The other members whose icons stand in, in order, when the representative has none. */
+  groupIconFallbacks: Schema.optional(
+    Schema.Array(
       Schema.Struct({
-        kind: Schema.Literals(["lucide", "emoji", "monogram"]),
-        value: Schema.String,
-        color: Schema.optional(Schema.String),
+        environmentId: EnvironmentId,
+        id: ProjectId,
+        workspaceRoot: Schema.String,
+        faviconPath: Schema.optional(Schema.NullOr(Schema.String)),
+        icon: Schema.optional(Schema.NullOr(ProjectIconSetting)),
       }),
     ),
   ),
-  /** A sidebar group's representative: every project grouped under it, itself included. */
-  groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
 });
 export type ProjectItem = typeof ProjectItem.Type;
 
