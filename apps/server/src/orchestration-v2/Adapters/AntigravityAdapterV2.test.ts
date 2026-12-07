@@ -3091,6 +3091,85 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
     );
+
+    it.effect(
+      "releases a mid-tool steer on the next step even when no assistant text preceded it",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+          );
+          const { session, providerThread, usage, send, startTurn, until } = opened;
+          const steerId = MessageId.make("message-antigravity-mid-tool-steer");
+          const tool = {
+            toolCallId: "call_check_1",
+            kind: "execute" as const,
+            title: "git status",
+          };
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Checking repository state." },
+          });
+          yield* send({ sessionUpdate: "tool_call", ...tool, status: "in_progress" });
+          const started = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === tool.toolCallId,
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Skip git status and answer directly"),
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...tool,
+            status: "completed",
+            rawOutput: { output: "clean", exit_code: 0 },
+          });
+          // Tool-only planner step ends with usage_update and no assistant text.
+          yield* send(usage);
+          // Next step begins processing the steer while the turn is still open.
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Answering the steer directly." },
+          });
+          const released = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "completed",
+          );
+          assert.deepEqual(steerEvents(released), [
+            [steerId, "pending", false],
+            [steerId, "completed", true],
+          ]);
+
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Direct answer to the steer." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          const terminal = finished.at(-1);
+          assert.equal(
+            terminal?.type === "turn.terminal" ? terminal.status : undefined,
+            "completed",
+          );
+        }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
