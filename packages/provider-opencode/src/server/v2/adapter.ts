@@ -3490,6 +3490,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!contextWindows.has(directory)) continue;
           compactionReads.delete(directory);
           yield* Effect.forkIn(readCompaction(directory), sessionScope);
+          yield* Effect.forkIn(readModels(directory), sessionScope);
         }
         return;
       }

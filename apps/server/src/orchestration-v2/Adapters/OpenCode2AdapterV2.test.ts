@@ -240,9 +240,12 @@ const opening: ReadonlyArray<ProviderReplayEntry> = [
   out("model.list", "<any>"),
   reply("model.list", modelCatalog),
 ];
-const directoryModels = (directory: string): ReadonlyArray<ProviderReplayEntry> => [
+const directoryModels = (
+  directory: string,
+  catalog = modelCatalog,
+): ReadonlyArray<ProviderReplayEntry> => [
   out("model.list", { "location[directory]": directory }),
-  reply("model.list", { ...modelCatalog, location: { directory } }),
+  reply("model.list", { ...catalog, location: { directory } }),
 ];
 
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
@@ -4422,6 +4425,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("skill.list", { "location[directory]": WORK }),
           reply("skill.list", { location: { directory: WORK }, data: [] }),
         ];
+        const updatedModels = directoryModels(WORK, {
+          ...modelCatalog,
+          data: modelCatalog.data.map((model) => ({
+            ...model,
+            limit: { ...model.limit, input: 96000 },
+          })),
+        });
         const measuredTurn = [
           ...prompt,
           step,
@@ -4442,10 +4452,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               : [event("session.execution.succeeded", { sessionID: SESSION })]),
             ...prompt,
             step,
-            ...(change === "config update" ? [event("config.updated", {})] : []),
+            ...(change === "config update" ? [event("config.updated", {}), ...updatedModels] : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
             ...(change === "config update"
-              ? [...emptySkills, ...directoryModels(WORK), ...emptySkills, ...measuredTurn]
+              ? [...emptySkills, ...updatedModels, ...emptySkills, ...measuredTurn]
               : []),
             ...measuredTurn,
           ],
@@ -4481,13 +4491,21 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           assert(completed?.type === "provider_turn.updated");
           return completed.providerTurn.tokenUsage?.autoCompactThreshold;
         });
-        assert.equal(yield* completeTurn(), change === "config update" ? 152000 : 160000);
+        const threshold = yield* completeTurn();
         if (change === "config update") {
-          assert.equal(yield* completeTurn("$unlisted"), 152000);
+          yield* Effect.yieldNow.pipe(
+            Effect.repeat({
+              until: () => runtime.getModelContextWindow?.(bigPickle, WORK) === 96000,
+            }),
+            Effect.timeout("5 seconds"),
+          );
+          assert.equal(yield* completeTurn("$unlisted"), 88000);
           yield* Deferred.succeed(releaseConfig, undefined);
           yield* Deferred.await(refreshCompleted);
+        } else {
+          assert.equal(threshold, 160000);
         }
-        assert.equal(yield* completeTurn(), 160000);
+        assert.equal(yield* completeTurn(), change === "config update" ? 96000 : 160000);
       }),
   );
 
