@@ -122,6 +122,28 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
+  it("does not recover a closed tab's focus into the browser address bar", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const closeOther = document.createElement("button");
+    closeOther.setAttribute("aria-label", "Close Page A");
+    panel.element.prepend(closeOther);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    // Mirrors PreviewChromeRow's address bar, which selects the whole URL on focus.
+    const address = document.createElement("input");
+    address.value = "http://127.0.0.1:8977/b.html";
+    address.dataset.workspaceFocusDefault = "";
+    content.append(address);
+    panel.element.append(content);
+    closeOther.focus();
+    closeOther.remove();
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(panel.element.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(address);
+  });
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
