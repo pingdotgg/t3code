@@ -7908,6 +7908,142 @@ describe("watchAntigravityPromptOutcome", () => {
         "503 Service Unavailable",
         "C's predecessor floor (idx 2) must not clamp A's upper bound and hide A's own 503 at idx 3",
       );
+
+      // P2: An unrelated malformed/unrecognized later prompt D after maybeRejected C must not
+      // prevent settled prefix [A, B] from providing B (idx 2) as A's upper bound and catching A's 503.
+      const upperFallbackSessionId = "session-upper-bound-settled-prefix-fallback";
+      const upperFallbackDbPath = path.join(conversations, `${upperFallbackSessionId}.db`);
+      const resetUpperFallbackSteps = (rows: ReadonlyArray<readonly [number, number, Buffer]>) => {
+        const database = new NodeSqlite.DatabaseSync(upperFallbackDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB NOT NULL); DELETE FROM steps;",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          rows.forEach(([type, status, payload], idx) => {
+            insert.run(idx, type, status, payload);
+          });
+        } finally {
+          database.close();
+        }
+      };
+      resetUpperFallbackSteps([]);
+      const upperEntryA = {
+        needle: "upper-prefix-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const upperEntryB = {
+        needle: "upper-prefix-b",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const upperEntryC = {
+        needle: "upper-prefix-c",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const upperEntryD = {
+        needle: "upper-prefix-d-expected",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const upperFallbackChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [upperEntryA, upperEntryB, upperEntryC, upperEntryD],
+      };
+      const upperCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        upperFallbackSessionId,
+      );
+      upperCheckA.attachPromptSequence!({
+        chain: upperFallbackChain,
+        targetEntry: upperEntryA,
+        targetIndex: 0,
+      });
+      const upperCheckB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        upperFallbackSessionId,
+        upperCheckA,
+        { priorPromptCount: 1, promptCountBaseline: upperCheckA },
+      );
+      upperCheckB.attachPromptSequence!({
+        chain: upperFallbackChain,
+        targetEntry: upperEntryB,
+        targetIndex: 1,
+      });
+      const upperCheckC = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        upperFallbackSessionId,
+        upperCheckA,
+        { priorPromptCount: 2, promptCountBaseline: upperCheckA },
+      );
+      upperCheckC.attachPromptSequence!({
+        chain: upperFallbackChain,
+        targetEntry: upperEntryC,
+        targetIndex: 2,
+      });
+      const upper503 = errorPayload(
+        "Error 503, Message: Service Unavailable, Status: 503 Service Unavailable, Details: []",
+      );
+      resetUpperFallbackSteps([
+        [USER_INPUT, 3, Buffer.from("upper-prefix-a")],
+        [ERROR_MESSAGE, 3, upper503],
+        [USER_INPUT, 3, Buffer.from("upper-prefix-b")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("unrecognized-d-payload")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        yield* upperCheckB.ownUserInputIndex!(),
+        2,
+        "B's own watcher must prove B at idx 2",
+      );
+      assert.equal(
+        failureOf(
+          yield* upperCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              stopBeforeUserInputAfter: () => upperCheckB,
+            },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "settled prefix [A, B] must preserve B (idx 2) as A's upper bound despite unrecognized D",
+      );
+      assert.equal(
+        failureOf(
+          yield* upperCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              requireUserInputUpperBound: true,
+              stopBeforeUserInputAfter: () => upperCheckB,
+            },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "strict upper-bound check must also accept proven settled-prefix B (idx 2)",
+      );
+      // Control: using maybeRejected C as an upper bound when D breaks alignment must stay conservative.
+      assert.isUndefined(
+        yield* upperCheckA(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            stopBeforeUserInputAfter: () => upperCheckC,
+          },
+        ),
+        "maybeRejected C must remain ambiguous when full alignment fails on unrecognized D",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

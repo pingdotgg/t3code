@@ -2516,8 +2516,74 @@ const resolveSingleUpperBound = (
       entryForLocal: PromptSequenceEntry | undefined,
       minTargetRowIndex: number,
     ): SingleUpperBoundResolution => {
+      const entry = entryForLocal ?? chain.entries[localIndex];
+      // When full alignment fails or overflows, a proven settled prefix with no rejected or
+      // unsettled predecessors still fixes localIndex's row (or earliest candidate if extra
+      // completions remain) so a later unrecognized prompt cannot hide an earlier failure.
+      const fallbackUpperBoundWhenAlignmentUnavailable = (): SingleUpperBoundResolution => {
+        if (
+          localIndex < 0 ||
+          localIndex >= chain.entries.length ||
+          entry === undefined ||
+          entry.confirmedAbsent ||
+          entry.maybeRejected ||
+          (!entry.settled && localIndex < chain.entries.length - 1)
+        ) {
+          return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        }
+        let activeBeforeLocal = 0;
+        let hasConfirmedAbsentBeforeLocal = false;
+        for (let i = 0; i < localIndex; i += 1) {
+          const pred = chain.entries[i]!;
+          if (pred.maybeRejected || (!pred.settled && !pred.confirmedAbsent)) {
+            return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+          }
+          if (pred.confirmedAbsent) {
+            hasConfirmedAbsentBeforeLocal = true;
+          } else {
+            activeBeforeLocal += 1;
+          }
+        }
+        let confirmedAbsentAfterLocal = 0;
+        for (let i = localIndex + 1; i < chain.entries.length; i += 1) {
+          if (chain.entries[i]!.confirmedAbsent) confirmedAbsentAfterLocal += 1;
+        }
+        const targetLocal =
+          targetEntry !== undefined
+            ? chain.entries.indexOf(targetEntry)
+            : sequence.targetIndex - chain.baseIndex;
+        const hasChainAnchor =
+          chain.anchorStartIndex !== undefined ||
+          (sequence.targetIndex === 0 && baseline.ownUserInputOffset === 0);
+        let anchor: number;
+        let offset: number;
+        if (hasChainAnchor) {
+          anchor = chain.anchorStartIndex ?? baseline.startIndex;
+          offset = activeBeforeLocal;
+        } else if (
+          localIndex === targetLocal &&
+          chain.baseIndex === 0 &&
+          !hasConfirmedAbsentBeforeLocal &&
+          confirmedAbsentAfterLocal === 0
+        ) {
+          anchor = baseline.startIndex;
+          offset = baseline.ownUserInputOffset;
+        } else {
+          return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        }
+        const baseIdx = selectAfter(anchor, offset);
+        if (baseIdx === undefined) {
+          return { _tag: "unresolved" };
+        }
+        if (baseIdx <= minTargetRowIndex) {
+          return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        }
+        return effectiveExtraCompletion === 0
+          ? { _tag: "found", index: baseIdx }
+          : { _tag: "ambiguous", earliestCandidateIndex: baseIdx };
+      };
       if (chain.entries.length + effectiveExtraCompletion > MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES) {
-        return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        return fallbackUpperBoundWhenAlignmentUnavailable();
       }
       const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
       const { prepared, minByteLength } = prepareSequenceEntries(chain.entries);
@@ -2529,7 +2595,6 @@ const resolveSingleUpperBound = (
         rowLimit,
         minByteLength,
       );
-      const entry = entryForLocal ?? chain.entries[localIndex];
       const evaluateAlignedUpperBound = (
         evalSeq: ReadonlyArray<PromptSequenceEntry>,
         evalAligned: Extract<
@@ -2685,7 +2750,7 @@ const resolveSingleUpperBound = (
           undefined,
           chain.frozenAtReanchor === true ? chain.frozenAtStepIndex : undefined,
         );
-        if (!aligned.matched) return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        if (!aligned.matched) return fallbackUpperBoundWhenAlignmentUnavailable();
         const { resolution } = evaluateAlignedUpperBound(chain.entries, aligned, localIndex);
         if (
           canCompactUpperBoundChain(localIndex) &&
@@ -2760,7 +2825,7 @@ const resolveSingleUpperBound = (
         }
       }
       if (viable.length === 0) {
-        return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        return fallbackUpperBoundWhenAlignmentUnavailable();
       }
       const provenAbsentAfterTarget = countProvenAbsentAfterInAllViable(chain, viable, localIndex);
       const effectiveSubsequentCount = Math.max(0, subsequentCount - provenAbsentAfterTarget);
@@ -4569,6 +4634,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     typeof turnStart.minTurnStartIndex === "number"
       ? Math.min(startIndex, Math.max(baseTurnStartIndex, turnStart.minTurnStartIndex))
       : baseTurnStartIndex;
+  // Untraced: callers own the named outcome-operation spans.
   const lookupManagedLogAfter = Effect.fnUntraced(function* () {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const afterPath = NodePath.join(before.root, ...segments);
@@ -4694,6 +4760,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     userInputOffsetDelta > 0
       ? userInputOffsetDelta
       : 0;
+  // Untraced: callers own the named user-input-index operation spans.
   const readUserInputIndexAtDelta = Effect.fnUntraced(function* (
     offsetDelta: number,
     mode: "own" | "completion" | "errorExclusion",
