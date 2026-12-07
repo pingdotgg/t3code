@@ -271,3 +271,15 @@ it.effect("Usage lists pinned environments in the registry's order, as apps/web"
     yield* play.expect(firstRow).toHaveText(/Build box/);
   }).pipe(Effect.provide(twoPinnedMachines)),
 );
+
+it.effect("the settings environment scope picker shows each row's host, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "labs" } }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Environment scope: / }));
+    const buildBox = HtmlLocator.role("menuitem", { name: /^Build box/ });
+    yield* play.expect(buildBox).toHaveText(/Build box\s*build-box\.example/);
+  }).pipe(Effect.provide(twoMachines)),
+);

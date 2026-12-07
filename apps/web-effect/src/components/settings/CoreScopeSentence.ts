@@ -424,7 +424,9 @@ export function CoreScopeSentence<Msg>(
     )
     .map((environment) => ({
       value: environment.environmentId,
-      label: nameOf(environment),
+      label: environment.label,
+      // apps/web's host line under each row, once there is more than one environment.
+      secondary: multipleEnvironments ? environment.address : undefined,
       icon: MachineIcon(h, environment.machine, 14),
       ...(options.onPinEnvironment === undefined
         ? {}
