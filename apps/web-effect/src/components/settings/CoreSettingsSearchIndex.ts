@@ -1117,6 +1117,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       ),
     ],
     requires: ["environmentOnly"],
+    scope: "project-defaults",
   },
   {
     id: "follow-change-request-templates",
@@ -1126,6 +1127,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg("repository pr pull request merge request change request description structure"),
     ],
     requires: ["environmentOnly"],
+    scope: "project-defaults",
   },
   {
     id: "source-control-writer-model",

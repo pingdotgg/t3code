@@ -2,7 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { loadLocale, messagesFor } from "../../i18n/messages.ts";
-import { searchSettings } from "./CoreSettingsSearch.ts";
+import {
+  isSettingsSearchScopeAvailable,
+  searchSettings,
+  settingsSearchTargetScope,
+} from "./CoreSettingsSearch.ts";
 
 const idsFor = (locale: string, query: string) =>
   Effect.gen(function* () {
@@ -23,4 +27,12 @@ describe("settings search", () => {
       assert.include(yield* idsFor("ja", "サーバー環境"), "source-control");
     }),
   );
+
+  it("opens commit and pull request writing targets from project and checkout scopes", () => {
+    for (const id of ["source-control-writing-style", "follow-change-request-templates"]) {
+      const scope = settingsSearchTargetScope(id)?.scope ?? null;
+      assert.isTrue(isSettingsSearchScopeAvailable(scope, "project"));
+      assert.isTrue(isSettingsSearchScopeAvailable(scope, "checkout"));
+    }
+  });
 });
