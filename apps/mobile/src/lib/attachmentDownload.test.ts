@@ -132,6 +132,20 @@ describe("downloadAndShareAttachment", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
+  it("reuses a completed download when the same file is saved and then shared", async () => {
+    const attachment = { name: "clip.mp4", mimeType: "video/mp4" };
+    const url = "https://chosen-environment.example/api/assets/signed-token/clip.mp4";
+    const saved = await downloadAttachmentForPreview({
+      url,
+      attachment,
+      signal: new AbortController().signal,
+    });
+    saved?.dispose();
+    await downloadAndShareAttachment({ url, attachment, signal: new AbortController().signal });
+
+    expect(mocks.download).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["../../résumé.pdf", "application/pdf", "résumé.pdf"],
     ["Generated clip", "video/mp4", "Generated clip.mp4"],
