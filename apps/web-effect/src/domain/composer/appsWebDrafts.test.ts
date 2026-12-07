@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
@@ -14,7 +14,9 @@ import {
   imageDataUrl,
   lostFileChip,
   reviewComment,
+  terminalContext,
 } from "./appsWebDrafts.test-fixtures.ts";
+import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 
 const threadComposerKey = `${environmentId}\u0000thread-1`;
 
@@ -86,6 +88,18 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
     ],
   ]);
   assert.deepStrictEqual(imported.reviewComments, [[threadComposerKey, [reviewComment]]]);
+  assert.deepStrictEqual(imported.contexts, [
+    [
+      threadComposerKey,
+      {
+        annotations: [terminalContextRecord({ ...terminalContext, text: terminalContext.text })],
+        threadMentions: [
+          { threadId: ThreadId.make("thread-9"), title: "Fix the build", environmentId },
+        ],
+        replyTo: null,
+      },
+    ],
+  ]);
   assert.deepStrictEqual(imported.runtimeModes, { [threadComposerKey]: "approval-required" });
   assert.deepStrictEqual(imported.stickyModel, {
     provider: ProviderInstanceId.make("codex"),
@@ -118,6 +132,7 @@ it("reads nothing from storage that isn't apps/web's drafts", () => {
   for (const raw of ["", "not json", "null", '{"state":7}', '{"state":{"draftsByThreadKey":3}}']) {
     assert.deepStrictEqual(convertAppsWebComposerDrafts(raw), {
       drafts: [],
+      contexts: [],
       sessions: [],
       reviewComments: [],
       runtimeModes: {},

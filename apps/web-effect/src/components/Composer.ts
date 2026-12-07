@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
 import {
   shortcutValuesKey,
   ThreadShortcutContext,
@@ -6502,6 +6503,8 @@ export const ComposerNoDeps = ComposerDef.make({
     const key = storageKeyOf($.props);
     // The saved draft is there from the first frame, so a long one never grows the composer late.
     const saved = key === null ? null : ComposerApi.readStoredDraft(key);
+    // apps/web's draft keeps the context its chips stand for across a reload.
+    const savedContext = key === null ? null : readDraftContext(key);
     return $.set({
       draft: saved?.text ?? "",
       cursor: saved === null ? null : saved.text.length,
@@ -6532,8 +6535,8 @@ export const ComposerNoDeps = ComposerDef.make({
       threadQuery: null,
       threadResults: [],
       projectResults: [],
-      threadMentions: [],
-      annotations: [],
+      threadMentions: savedContext?.threadMentions ?? [],
+      annotations: savedContext?.annotations ?? [],
       retainedReviewComments: [],
       sendAfterUpload: false,
       previewFilesPending: false,
@@ -6583,7 +6586,7 @@ export const ComposerNoDeps = ComposerDef.make({
       stopPhase: null,
       alternateHeld: false,
       questionDraft: null,
-      replyTo: null,
+      replyTo: savedContext?.replyTo ?? null,
       voiceTarget: "prompt",
       dismissedFallback: Option.getOrNull(fallbackNoticeDismissal($.props.environmentId).read()),
       scannedWorkspaces: [],
@@ -8550,6 +8553,11 @@ export const ComposerNoDeps = ComposerDef.make({
   subscriptions: ({ props, model: stored, queries }) => {
     const model = withData(stored, queries);
     return [
+      persistDraftContext(model.replacing === null ? storageKeyOf(props) : null, {
+        annotations: model.annotations,
+        threadMentions: model.threadMentions,
+        replyTo: model.replyTo,
+      }),
       // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
       // is hidden first, which saves what is left.
       model.unsavedEdits > 0 &&

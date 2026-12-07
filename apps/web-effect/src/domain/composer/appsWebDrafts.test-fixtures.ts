@@ -1,5 +1,7 @@
+import { ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
+  threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -25,6 +27,22 @@ export const lostFileChip = formatComposerContextReference({
   contextId: toKindScopedComposerContextId("file", "file-2"),
   label: "big.zip",
 });
+
+export const terminalContext = {
+  id: "term-ctx-1",
+  threadId: "thread-1",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  terminalId: "terminal-1",
+  terminalLabel: "Terminal 1",
+  lineStart: 3,
+  lineEnd: 4,
+  text: "npm test\nok",
+};
+
+const mentionedThread = threadContextRecord(
+  { environmentId, threadId: ThreadId.make("thread-9") },
+  "Fix the build",
+);
 
 export const reviewComment = {
   id: "review-1",
@@ -67,6 +85,8 @@ export const appsWebComposerDrafts = {
           { id: "file-2", name: "big.zip", mimeType: "application/zip", sizeBytes: 9000 },
         ],
         reviewComments: [reviewComment],
+        terminalContexts: [terminalContext],
+        threadContexts: [mentionedThread],
         modelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.4" } },
         activeProvider: "codex",
         runtimeMode: "approval-required",

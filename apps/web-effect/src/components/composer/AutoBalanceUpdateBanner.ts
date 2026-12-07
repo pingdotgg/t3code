@@ -273,6 +273,8 @@ const machineDetail = (h: Html.H<BannerMsg>, m: M, machine: BannerMachine) => {
                 props: {
                   environmentId: machine.environmentId,
                   label: machine.label,
+                  // apps/web's notice names each machine by its own label.
+                  serverLabel: machine.label,
                   appearance: "button",
                 },
               }),

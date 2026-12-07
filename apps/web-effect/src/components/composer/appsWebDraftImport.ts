@@ -9,6 +9,7 @@ import { StashEntry, StoredDraft } from "../../domain/composer/composerSchemas.t
 import { BooleanFlag, storedJson, storedString } from "../../lib/storage.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { DRAFT_SESSION_PREFIX } from "../sidebar/draftSessions.ts";
+import { draftContextStorageKey, writeDraftContext } from "./draftContext.ts";
 import { RuntimeModePicks } from "./runtimeModePicks.ts";
 import { StickyModel } from "./stickyModel.ts";
 
@@ -52,6 +53,10 @@ export const importAppsWebComposerDrafts = (): void => {
   for (const [draftId, session] of imported.sessions) {
     const key = `${DRAFT_SESSION_PREFIX}${draftId}`;
     fill(key, () => rawAt(key).write(JSON.stringify(session)));
+  }
+  for (const [key, context] of imported.contexts) {
+    const storageKey = draftContextStorageKey(key);
+    fill(storageKey, () => writeDraftContext(key, context));
   }
   for (const [key, comments] of imported.reviewComments) {
     const storageKey = reviewCommentsStorageKey(key);

@@ -3,7 +3,10 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   EnvironmentId,
   PastedTextAttachmentSource,
+  PreviewAnnotationPayloadSchema,
   ProjectId,
+  ResponseContextRecord,
+  ThreadContextRecord,
   ThreadId,
   type ComposerContextKind,
 } from "@t3tools/contracts";
@@ -16,7 +19,10 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { DraftContext } from "../../components/composer/draftContext.ts";
 import { ReviewCommentContext } from "../../components/panel/reviewCommentContext.ts";
+import { previewAnnotationContextRecord } from "../../components/preview/previewAnnotation.ts";
+import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 import { UploadedAttachment } from "../../model.ts";
 import { attachmentReference } from "./composerLogic.ts";
 import {
@@ -67,12 +73,57 @@ const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeModeValue);
 const decodeInteractionMode = Schema.decodeUnknownOption(InteractionModeValue);
 const decodeModelChoice = Schema.decodeUnknownOption(ModelChoice);
 
+/** apps/web's PersistedTerminalContextDraft. */
+const AppsWebTerminalContext = Schema.Struct({
+  id: Schema.String,
+  terminalId: Schema.String,
+  terminalLabel: Schema.String,
+  lineStart: Schema.Number,
+  lineEnd: Schema.Number,
+  text: Schema.optional(Schema.String),
+});
+const decodeTerminalContext = Schema.decodeUnknownOption(AppsWebTerminalContext);
+const decodePreviewAnnotation = Schema.decodeUnknownOption(PreviewAnnotationPayloadSchema);
+const decodeThreadContext = Schema.decodeUnknownOption(ThreadContextRecord);
+const decodeResponse = Schema.decodeUnknownOption(ResponseContextRecord);
+
+/**
+ * The context records apps/web keeps beside a draft or stash entry, as this app's composer
+ * holds them: terminal excerpts and preview annotations as records, threads as mentions.
+ */
+const contextOf = (input: {
+  readonly terminalContexts?: unknown;
+  readonly previewAnnotations?: unknown;
+  readonly threadContexts?: unknown;
+  readonly replyTo?: unknown;
+}): DraftContext => ({
+  annotations: [
+    ...each(input.terminalContexts, decodeTerminalContext).map((context) =>
+      terminalContextRecord({ ...context, text: context.text ?? "" }),
+    ),
+    ...each(input.previewAnnotations, decodePreviewAnnotation).map(previewAnnotationContextRecord),
+  ],
+  threadMentions: each(input.threadContexts, decodeThreadContext).map((record) => ({
+    threadId: record.threadId,
+    title: record.title,
+    environmentId: record.environmentId,
+  })),
+  replyTo: Option.getOrNull(decodeResponse(input.replyTo)),
+});
+
+const hasContext = (context: DraftContext) =>
+  context.annotations.length > 0 || context.threadMentions.length > 0 || context.replyTo !== null;
+
 /** apps/web's PersistedComposerThreadDraftState, each field checked where it is used. */
 const AppsWebDraft = Schema.Struct({
   prompt: Schema.optional(Schema.Unknown),
   attachments: Schema.optional(Schema.Unknown),
   files: Schema.optional(Schema.Unknown),
   reviewComments: Schema.optional(Schema.Unknown),
+  terminalContexts: Schema.optional(Schema.Unknown),
+  previewAnnotations: Schema.optional(Schema.Unknown),
+  threadContexts: Schema.optional(Schema.Unknown),
+  replyTo: Schema.optional(Schema.Unknown),
   runtimeMode: Schema.optional(Schema.Unknown),
   interactionMode: Schema.optional(Schema.Unknown),
   activeProvider: Schema.optional(Schema.Unknown),
@@ -243,6 +294,8 @@ export interface ImportedComposerDrafts {
   readonly drafts: ReadonlyArray<readonly [string, StoredDraft]>;
   /** Draft sessions by draft id, which apps/web's `/draft/<id>` routes keep naming. */
   readonly sessions: ReadonlyArray<readonly [string, ImportedDraftSession]>;
+  /** Cited context by composer key. */
+  readonly contexts: ReadonlyArray<readonly [string, DraftContext]>;
   /** Review comments by composer key. */
   readonly reviewComments: ReadonlyArray<readonly [string, ReadonlyArray<ReviewCommentContext>]>;
   /** Thread composers' permission picks, by `threadKey`. */
@@ -252,6 +305,7 @@ export interface ImportedComposerDrafts {
 
 const EMPTY_IMPORT: ImportedComposerDrafts = {
   drafts: [],
+  contexts: [],
   sessions: [],
   reviewComments: [],
   runtimeModes: {},
@@ -316,6 +370,7 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
   const keptSessions = new Set(sessions.map(([draftId]) => draftId));
   const drafts: Array<readonly [string, StoredDraft]> = [];
   const reviewComments: Array<readonly [string, ReadonlyArray<ReviewCommentContext>]> = [];
+  const contexts: Array<readonly [string, DraftContext]> = [];
   const runtimeModes: Record<string, RuntimeModeValue> = {};
   for (const [key, draft] of draftRows) {
     if (isTransientDraftKey(key)) continue;
@@ -328,6 +383,8 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
         drafts.push([composerKey, converted]);
       }
     }
+    const context = contextOf(draft);
+    if (hasContext(context)) contexts.push([composerKey, context]);
     const comments = each(draft.reviewComments, decodeReviewComment);
     if (comments.length > 0) reviewComments.push([composerKey, comments]);
     if (ref !== null) {
@@ -337,6 +394,7 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
   }
   return {
     drafts,
+    contexts,
     sessions,
     reviewComments,
     runtimeModes,

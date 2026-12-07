@@ -71,6 +71,15 @@ it.effect("a composer opened with only apps/web's drafts in storage shows its un
       dataUrl: imageDataUrl,
     });
     assert.strictEqual(s.current.model.runtimeModeOverride, "approval-required");
+    // The context its chips stand for comes along.
+    assert.deepStrictEqual(
+      s.current.model.annotations.map((record) => [record.kind, record.label]),
+      [["terminal", "Terminal 1 lines 3-4"]],
+    );
+    assert.deepStrictEqual(
+      s.current.model.threadMentions.map((mention) => mention.title),
+      ["Fix the build"],
+    );
 
     const sessions = yield* listDraftSessions;
     assert.deepStrictEqual(

@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { storedJson } from "../../lib/storage.ts";
 import { DRAFT_SESSION_PREFIX } from "../sidebar/draftSessions.ts";
 import { draftStorageKey, reviewCommentsStorageKey } from "./appsWebDraftImport.ts";
+import { draftContextStorageKey } from "./draftContext.ts";
 import { RuntimeModePicks } from "./runtimeModePicks.ts";
 
 const SessionEnvironment = Schema.Struct({ environmentId: EnvironmentId });
@@ -38,6 +39,8 @@ export const clearComposerDraftsEnvironment = (environmentId: EnvironmentId): vo
       composerKeys.add(key.slice(draftStorageKey("").length));
     } else if (key.startsWith(reviewCommentsStorageKey(threadPrefix))) {
       composerKeys.add(key.slice(reviewCommentsStorageKey("").length));
+    } else if (key.startsWith(draftContextStorageKey(threadPrefix))) {
+      composerKeys.add(key.slice(draftContextStorageKey("").length));
     } else if (key.startsWith(DRAFT_SESSION_PREFIX)) {
       const draftId = key.slice(DRAFT_SESSION_PREFIX.length);
       const session = storedJson(key, SessionEnvironment).read();
@@ -50,6 +53,7 @@ export const clearComposerDraftsEnvironment = (environmentId: EnvironmentId): vo
   for (const key of composerKeys) {
     remove(draftStorageKey(key));
     remove(reviewCommentsStorageKey(key));
+    remove(draftContextStorageKey(key));
   }
   const picks = RuntimeModePicks.readOr({});
   const kept = Object.fromEntries(

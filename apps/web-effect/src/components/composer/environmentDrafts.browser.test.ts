@@ -12,6 +12,10 @@ const kept = EnvironmentId.make("laptop");
 const seeded: Record<string, string> = {
   "t3code.effect.draft.studio\u0000thread-1": '{"text":"on studio","attachments":[]}',
   "t3code.effect.reviewComments:studio\u0000thread-1": "[]",
+  "t3code.effect.draftContext.studio\u0000thread-1":
+    '{"annotations":[],"threadMentions":[],"replyTo":null}',
+  "t3code.effect.draftContext.draft:draft-studio":
+    '{"annotations":[],"threadMentions":[],"replyTo":null}',
   "t3code.effect.draftSession.draft-studio": '{"environmentId":"studio","projectId":"p"}',
   "t3code.effect.draft.draft:draft-studio": '{"text":"new on studio","attachments":[]}',
   "t3code.effect.draft.laptop\u0000thread-1": '{"text":"on laptop","attachments":[]}',

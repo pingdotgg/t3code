@@ -224,3 +224,15 @@ it.effect("an update notice's machine action names the machine by its own label,
     yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
   }).pipe(Effect.scoped, withFleet([], ComposerApiFixtures.makeMemory({}), false)),
 );
+
+it.effect("the notice's manual machine is named by its own label in its toasts", () =>
+  Effect.gen(function* () {
+    yield* freshStorage;
+    const play = yield* HtmlPlay.make(HostedComposer, draftProps);
+    yield* play.click(
+      HtmlLocator.role("button", { name: "Update available for 1 machine. View machines" }),
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
+    yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
+  }).pipe(Effect.scoped, withFleet([], ComposerApiFixtures.makeMemory({}), false)),
+);
