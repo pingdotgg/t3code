@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
@@ -107,6 +108,8 @@ export const WelcomeModel = Schema.Struct({
   scanRequested: Schema.Boolean,
   /** Finding projects also allows usage stats from the agents it reads. */
   includeUsage: Schema.Boolean,
+  /** From Start until the landing: leaving earlier would drop the import or the landing. */
+  finishing: Schema.Boolean,
 });
 export type WelcomeModel = typeof WelcomeModel.Type;
 
@@ -147,6 +150,8 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   PressedSelectNoProjects: {},
   PressedStart: {},
   CompletedOnboarding: {},
+  /** A navigation tried to leave while setup was finishing; the page holds. */
+  TriedLeavingWhileFinishing: {},
 });
 export type WelcomeMessage = typeof WelcomeMessage.Type;
 
@@ -176,6 +181,31 @@ const loadWelcome = (api: typeof OnboardingApi.OnboardingApi.Service) =>
 
 const failed = (error: { readonly _tag: string; readonly message: string }) =>
   WelcomeMessage.FailedAction({ message: OnboardingApi.onboardingErrorText(error) });
+
+/**
+ * The Router's held blocks warn before unload, but apps/web's finishing hold does not: Electron
+ * cancels a quit silently when unload is blocked, and a later visit resumes the import. While it
+ * holds, a capture listener on the window runs first and keeps the warning from being raised.
+ */
+const noUnloadWarning = Stream.callback<never>(() =>
+  Effect.asVoid(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const quiet = (event: Event) => event.stopImmediatePropagation();
+        if (typeof window !== "undefined") {
+          window.addEventListener("beforeunload", quiet, { capture: true });
+        }
+        return quiet;
+      }),
+      (quiet) =>
+        Effect.sync(() => {
+          if (typeof window !== "undefined") {
+            window.removeEventListener("beforeunload", quiet, { capture: true });
+          }
+        }),
+    ),
+  ),
+);
 
 /** The project-import section, which `#projects:<environment>` scrolls to. */
 const ProjectsSection = Html.ref("WelcomeProjectsSection", "section");
@@ -475,6 +505,7 @@ export const WelcomeView = Html.component({
         reviewingProjects: false,
         scanRequested: false,
         includeUsage: true,
+        finishing: false,
       }).run(ReadResumeHash.make({})),
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
@@ -572,7 +603,7 @@ export const WelcomeView = Html.component({
               .run(LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true }))
           : step;
       },
-      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+      FailedAction: ($, { message }) => $.evolve({ actionError: message, finishing: false }),
       PressedOpenSettings: ($) => $.emit(WelcomeEvents.RequestedOpenProviderSettings()),
       PressedRecheck: ($) =>
         $.run(LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true })),
@@ -633,13 +664,29 @@ export const WelcomeView = Html.component({
             title: candidate.title,
             projectId: candidate.projectId ?? null,
           }));
-        return $.evolve({ actionError: null }).run(
+        return $.evolve({ actionError: null, finishing: true }).run(
           ImportAndStart.make({ environmentId: $.model.environmentId, projects }),
         );
       },
-      CompletedOnboarding: ($) => $.emit(WelcomeEvents.Finished()),
+      // The hold ends before the landing, so the landing's own navigation goes through.
+      CompletedOnboarding: ($) => $.evolve({ finishing: false }).emit(WelcomeEvents.Finished()),
+      TriedLeavingWhileFinishing: ($) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "welcome-finishing",
+            variant: "info",
+            title: messagesFor($.reads.i18n.locale)(msg("Finishing setup")),
+            description: messagesFor($.reads.i18n.locale)(msg("One moment.")),
+          }),
+        ).run(DeclineNavigation.make({})),
     },
     subscriptions: ({ model }) => [
+      // apps/web's useBlocker while setup finishes. No unload warning: Electron cancels a quit
+      // silently when unload is blocked, and a later visit resumes the import.
+      model.finishing &&
+        Router.blocked("welcome-finishing", () => WelcomeMessage.TriedLeavingWhileFinishing()),
+      model.finishing && Subscription.make("welcome-finishing-unload", "", () => noUnloadWarning),
       model.signIn !== null &&
         model.signIn.phase !== "succeeded" &&
         Subscription.make(
@@ -1313,4 +1360,5 @@ export const WelcomeView = Html.component({
     Component.provide(StartChatGptSignIn.layer),
     Component.provide(UseExistingCli.layer),
     Component.provide(ImportAndStart.layer),
+    Component.provide(DeclineNavigation.layer),
   );
