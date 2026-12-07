@@ -5,6 +5,7 @@ import type {
   LanGroupMemberId,
   LanGroupMessage,
   LanGroupWorkPlan,
+  ModelSelection,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -66,6 +67,7 @@ export const makeChat = Effect.gen(function* () {
   const ask = Effect.fn("LanGroupAiChat.ask")(function* (
     prompt: string,
     images: ReadonlyArray<LanGroupAttachmentData>,
+    chosen: ModelSelection | null,
   ) {
     const settings = yield* serverSettings.getSettings;
     // Providers run in a working directory; a chat answer must not read a checkout.
@@ -75,7 +77,8 @@ export const makeChat = Effect.gen(function* () {
       .generateTranscriptionPostProcessing({
         cwd,
         prompt,
-        modelSelection: settings.textGenerationModelSelection,
+        // The owner's pick for this group's AI, else this machine's setting for such answers.
+        modelSelection: chosen ?? settings.textGenerationModelSelection,
         ...(attachments.length === 0 ? {} : { attachments }),
       })
       .pipe(Effect.timeout(GENERATE_TIMEOUT));
@@ -105,7 +108,11 @@ export const makeChat = Effect.gen(function* () {
       images:
         wanted.length === 0 ? "none" : images.length === wanted.length ? "attached" : "missing",
     });
-    return yield* ask(prompt, images.length === wanted.length ? images : []);
+    return yield* ask(
+      prompt,
+      images.length === wanted.length ? images : [],
+      group.groupAi.modelSelection ?? null,
+    );
   });
 
   const answer = Effect.fn("LanGroupAiChat.answer")(function* (

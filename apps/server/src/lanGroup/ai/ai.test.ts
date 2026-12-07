@@ -186,6 +186,8 @@ function makeWorld() {
     runs: new Map<string, Array<FakeRun>>(),
     replies: new Map<string, string>(),
     prompts: [] as Array<string>,
+    /** The model each prompt was asked of. */
+    promptModels: [] as Array<unknown>,
     /** The images each prompt came with. */
     promptImages: [] as Array<ReadonlyArray<{ readonly name: string; readonly mimeType: string }>>,
     /** The host's stored messages, which the group AI reads as history. */
@@ -437,6 +439,7 @@ function makeWorld() {
       generateTranscriptionPostProcessing: (input) =>
         Effect.sync(() => {
           world.prompts.push(input.prompt);
+          world.promptModels.push(input.modelSelection);
           world.promptImages.push(
             (input.attachments ?? []).map(({ name, mimeType }) => ({ name, mimeType })),
           );
@@ -857,6 +860,30 @@ it.effect("offers each ready AI task once with one progress card, and records re
         )
         .pipe(Effect.flip);
       assert.strictEqual(forbidden.code, "forbidden");
+    }),
+  ),
+);
+
+it.effect("answers in the chat with the model the owner picked for the group AI", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      world.modelAnswer = '{"reply":"hi","draft":null}';
+      const ask = () =>
+        ai.chat.onHumanMessage(
+          GROUP,
+          message({ type: "member", memberId: OWNER }, "@群AI 进度如何", [{ type: "group-ai" }]),
+        );
+      // None picked: this machine's setting for such answers.
+      yield* ask();
+      yield* ai.drain;
+      world.group = {
+        ...world.group,
+        groupAi: { ...world.group.groupAi, modelSelection: model("group-ai") },
+      };
+      yield* ask();
+      yield* ai.drain;
+      assert.deepStrictEqual(world.promptModels, [{}, model("group-ai")]);
     }),
   ),
 );
