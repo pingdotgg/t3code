@@ -65,10 +65,7 @@ export const LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES = 256 * 1024 * 1024;
 export const LAN_GROUP_DELEGATION_MAX_TASKS = 8;
 /** @public */
 export const LAN_GROUP_DELEGATION_MAX_DEPTH = 3;
-/**
- * Image types shown inline; every other file is only offered as a download.
- * @public
- */
+/** Image types shown inline; every other file is only offered as a download. */
 export const LAN_GROUP_INLINE_IMAGE_TYPES = [
   "image/png",
   "image/jpeg",

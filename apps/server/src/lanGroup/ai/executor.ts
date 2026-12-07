@@ -658,21 +658,23 @@ export const makeExecutor = Effect.gen(function* () {
       SELECT * FROM lan_group_ai_job_requests WHERE job_id = ${jobId}
     `;
     const stored = all.filter((entry) => entry.status === "pending");
-    const current =
-      row.thread_id !== null && WATCHED.has(row.status) && watched.get(row.thread_id) === jobId;
-    if (!current && stored.length === 0) return;
-    const threadId = ThreadId.make(row.thread_id ?? "");
-    const pending = current
-      ? yield* threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
-          Effect.map(({ runtimeRequests }) => runtimeRequests.filter(isMirrorable)),
-          Effect.orElseSucceed(() => []),
-        )
-      : [];
+    const threadId =
+      row.thread_id !== null && WATCHED.has(row.status) && watched.get(row.thread_id) === jobId
+        ? ThreadId.make(row.thread_id)
+        : null;
+    if (threadId === null && stored.length === 0) return;
+    const pending =
+      threadId !== null
+        ? yield* threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
+            Effect.map(({ runtimeRequests }) => runtimeRequests.filter(isMirrorable)),
+            Effect.orElseSucceed(() => []),
+          )
+        : [];
     const at = yield* now;
     // One settled from the group before is not new: the thread just has not caught up yet.
     const known = new Set(all.map((entry) => entry.request_id));
     const fresh = pending.filter((request) => !known.has(request.id));
-    if (fresh.length > 0) {
+    if (threadId !== null && fresh.length > 0) {
       const job = yield* decodeJob(row);
       const deciders = yield* decidersOf(job);
       const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"]);
