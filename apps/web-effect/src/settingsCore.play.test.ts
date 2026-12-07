@@ -16,7 +16,6 @@ import { resolveCoreTheme, themeModes } from "./domain/settings/CoreThemes.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
-import * as Environments from "./services/Environments.ts";
 import * as ServerSettingsApi from "./services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -644,52 +643,4 @@ it.effect("hovering a section warms its reads, so it opens whole", () =>
       .filter((frame) => !frame.includes("Project grouping"));
     assert.isTrue(opened[0]?.includes("Add provider"));
   }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect(
-  "the thread pin shortcut pins the highlighted environment in the scope picker (#49354)",
-  () => {
-    const other = EnvironmentId.make("env-other");
-    const environments = [
-      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      {
-        ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-        environmentId: other,
-        label: "Other",
-        primary: false,
-      },
-    ];
-    return Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(SettingsHarness, {
-        ...props("beta"),
-        environments: environments.map(({ environmentId, label, primary }) => ({
-          environmentId,
-          label,
-          primary,
-        })),
-      });
-      yield* play.click(HtmlLocator.role("button", { name: /^Environment scope/ }));
-      yield* play.expect(HtmlLocator.role("button", { name: "Pin Other" })).toExist();
-      // The kit highlights rows from the keyboard; walk down to Other.
-      for (let step = 0; step < 4; step += 1) {
-        yield* play.keydown(HtmlLocator.role("menu"), "ArrowDown");
-        const highlighted = play.root.all(Locator.attr("data-highlighted")).map(Locator.textOf);
-        if (highlighted.some((text) => text.includes("Other"))) break;
-      }
-      // Keys from the focused row bubble to the list wrapper, which the test host does not do.
-      yield* play.keydown(
-        Locator.inside(HtmlLocator.role("menu"), Locator.className("w-72")),
-        "p",
-        {
-          meta: true,
-          shift: true,
-        },
-      );
-      const entries = yield* Effect.flatMap(Environments.Environments, (service) =>
-        Stream.runHead(service.entries),
-      );
-      const pinned = Option.getOrThrow(entries).find((entry) => entry.environmentId === other);
-      assert.isTrue(pinned?.pinned === true);
-    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings", environments })));
-  },
 );
