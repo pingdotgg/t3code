@@ -326,7 +326,7 @@ const failureDetail = (cause: unknown) =>
       : String(cause);
 
 /** The deepest folder that holds every one of `folders`, or null when they share none. */
-export const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
+const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
   let ancestor = folders[0]!;
   for (const folder of folders.slice(1)) {
     while (!isWithinRoot(path, folder, ancestor)) {
@@ -343,7 +343,7 @@ export const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) 
  * The folder a task folder mirrors: the deepest one holding the project and every tracked
  * repository that shares a root with it. The rest are `unreachable` and cannot be laid out.
  */
-export const layoutAnchor = (
+const layoutAnchor = (
   path: Path.Path,
   projectRoot: string,
   repositories: ReadonlyArray<string>,
@@ -544,6 +544,9 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
   /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
   const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
     const pointer = yield* fileSystem
@@ -553,7 +556,7 @@ const make = Effect.gen(function* () {
     const gitDir = pointer.startsWith(prefix)
       ? pointer.slice(prefix.length).replace(/[\r\n]+$/u, "")
       : "";
-    return gitDir === "" ? null : path.resolve(folder, gitDir);
+    return gitDir === "" ? null : path.resolve(yield* real(folder), gitDir);
   });
   // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
   const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
@@ -569,14 +572,13 @@ const make = Effect.gen(function* () {
   // rename: a worktree linked to the repository, on the thread's branch. Null when it is.
   /** The checkout's own Git directory when it is a worktree linked to its repository. */
   const linkedGitDir = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
-    const real = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const resolved = yield* gitDirPointer(checkout.worktreePath);
+    if (resolved === null) return null;
+    const realResolved = yield* real(resolved);
     if (
-      resolved === null ||
       !isWithinRoot(
         path,
-        yield* real(resolved),
+        realResolved,
         path.join(yield* real(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
       )
     )
@@ -586,7 +588,8 @@ const make = Effect.gen(function* () {
       .readFileString(path.join(resolved, "gitdir"))
       .pipe(Effect.orElseSucceed(() => ""))).trim();
     return registered !== "" &&
-      (yield* real(path.dirname(registered))) === (yield* real(checkout.worktreePath))
+      (yield* real(path.dirname(path.resolve(realResolved, registered)))) ===
+        (yield* real(checkout.worktreePath))
       ? resolved
       : null;
   });
@@ -1763,9 +1766,10 @@ const make = Effect.gen(function* () {
             : checkout.worktreePath,
         });
       }
+      // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
-        .pipe(Effect.mapError(restoreFailed));
+        .pipe(Effect.ignore);
       yield* recreate(checkout);
     });
     if (taskFolder.projectIsWorktree) {

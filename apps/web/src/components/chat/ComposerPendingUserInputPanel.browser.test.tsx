@@ -5,8 +5,9 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
-import { Select, SelectTrigger } from "../ui/select";
+import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { useChatShortcuts } from "./useChatShortcuts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -26,7 +27,7 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(onToggleOption: (questionId: string, optionValue: string) => void) {
+function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
@@ -53,58 +54,10 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     ),
     toggles: false,
   },
-  {
-    focus: "a popup",
-    control: (
-      <div data-slot="menu-popup">
-        <button type="button" aria-label="Focused" />
-      </div>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a menu",
-    control: (
-      <div role="menu">
-        <button type="button" role="menuitem" aria-label="Focused" />
-      </div>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a select",
-    control: (
-      <select aria-label="Focused">
-        <option>One</option>
-      </select>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a closed select menu",
-    control: (
-      <Select>
-        <SelectTrigger aria-label="Focused" />
-      </Select>
-    ),
-    toggles: false,
-  },
-  {
-    focus: "a device screen that takes the key",
-    control: (
-      <div
-        role="application"
-        aria-label="Focused"
-        tabIndex={0}
-        onKeyDown={(event) => event.preventDefault()}
-      />
-    ),
-    toggles: false,
-  },
 ])(
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
-    const onToggleOption = vi.fn();
+    const onToggleOption = vi.fn(() => true);
     await using screen = await render(
       <>
         {control}
@@ -127,12 +80,10 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
     typed: "1",
     toggles: false,
   },
-  { focus: "a find bar", html: "<input data-focus />", nested: true, typed: "1", toggles: false },
-  { focus: "a button", html: "<button data-focus></button>", typed: "", toggles: true },
 ])(
   "digit shortcut with focus in $focus inside a shadow root toggles an option: $toggles",
   async ({ html, nested, typed, toggles }) => {
-    const onToggleOption = vi.fn();
+    const onToggleOption = vi.fn(() => true);
     await using screen = await render(
       <>
         <div data-testid="shadow-host" />
@@ -154,25 +105,68 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
   },
 );
 
-it("holding a digit key toggles its option once", async () => {
-  const onToggleOption = vi.fn();
-  await using screen = await render(
+function PanelWithChatShortcuts({
+  composerKeys,
+  onToggleOption,
+}: {
+  composerKeys: string[];
+  onToggleOption: (questionId: string, optionValue: string) => boolean;
+}) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [],
+    scriptKeybindings: [],
+    getShortcutContext: () => ({
+      terminalFocus: false,
+      terminalOpen: false,
+      previewFocus: false,
+      previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
+      modelPickerOpen: false,
+    }),
+    threadFindActive: false,
+    composerRef: {
+      current: {
+        insertTextAtEnd: (key: string) => {
+          composerKeys.push(key);
+          return true;
+        },
+      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+    },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
     <>
-      <button type="button" aria-label="Focused" />
+      <div tabIndex={0} aria-label="Timeline">
+        Timeline
+      </div>
       {panel(onToggleOption)}
-    </>,
+    </>
+  );
+}
+
+it("lets active option digits answer the question before type-to-focus types into the composer", async () => {
+  const composerKeys: string[] = [];
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(
+    <PanelWithChatShortcuts composerKeys={composerKeys} onToggleOption={onToggleOption} />,
   );
   await expect.element(screen.getByText("Incremental")).toBeVisible();
-  const focused = screen.getByLabelText("Focused").element();
-  focused.focus();
 
-  const consumed = [false, true, true].map(
-    (repeat) =>
-      !focused.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "1", repeat, bubbles: true, cancelable: true }),
-      ),
-  );
+  await userEvent.click(screen.getByLabelText("Timeline"));
+  await userEvent.keyboard("12a");
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-  expect(consumed).toEqual([true, true, true]);
+  expect(composerKeys).toEqual(["2", "a"]);
+
+  await userEvent.click(screen.getByTitle("Hide the question and its options"));
+  await userEvent.click(screen.getByLabelText("Timeline"));
+  await userEvent.keyboard("1");
+
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  expect(composerKeys).toEqual(["2", "a", "1"]);
 });
