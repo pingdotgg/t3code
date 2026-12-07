@@ -1,4 +1,3 @@
-import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -16,14 +15,13 @@ import {
   useCommandOutputStreaming,
   useStreamedCommandOutput,
 } from "./thread-command-output";
-import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   getQuestionAnswerPreview,
   hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
@@ -31,7 +29,6 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -106,7 +103,6 @@ import {
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-  type ToolGroupSummaryKind,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -114,7 +110,7 @@ import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText"
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
-import { ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
+import { HaloCopyErrorButton, HaloCopyOutputButton } from "./thread-work-log.halo";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -572,6 +568,17 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   );
   const useGroupList =
     props.activities[0]?.groupedToolDetail === true && props.activities.length > 1;
+  const renderReasoningRow = (row: ThreadFeedActivity) => (
+    <View className="ml-1 border-l border-border py-1 pl-3">
+      <ThreadReasoningGroupEntry
+        row={row}
+        environmentId={props.environmentId}
+        renderReasoning={(text) =>
+          props.renderReasoning(text, undefined, row.lifecycleStatus === "inProgress")
+        }
+      />
+    </View>
+  );
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
       {useGroupList ? (
@@ -583,36 +590,10 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           rowSizing={props.rowSizing}
           scrollPositions={props.scrollPositions}
           variableHeightRows={reasoningGroup}
-          renderRow={
-            reasoningGroup
-              ? (row) => (
-                  <View className="ml-1 border-l border-border py-1 pl-3">
-                    <ThreadReasoningGroupEntry
-                      row={row}
-                      environmentId={props.environmentId}
-                      renderReasoning={(text) =>
-                        props.renderReasoning(text, undefined, row.lifecycleStatus === "inProgress")
-                      }
-                    />
-                  </View>
-                )
-              : renderRow
-          }
+          renderRow={reasoningGroup ? renderReasoningRow : renderRow}
         />
       ) : props.activities[0]?.groupedToolDetail && reasoningGroup ? (
-        <View className="ml-1 border-l border-border py-1 pl-3">
-          <ThreadReasoningGroupEntry
-            row={props.activities[0]}
-            environmentId={props.environmentId}
-            renderReasoning={(text) =>
-              props.renderReasoning(
-                text,
-                undefined,
-                props.activities[0]?.lifecycleStatus === "inProgress",
-              )
-            }
-          />
-        </View>
+        renderReasoningRow(props.activities[0])
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
@@ -1104,20 +1085,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 <T>Copied</T>
               </Text>
             ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Copy error`}
-                hitSlop={10}
+              <HaloCopyErrorButton
+                iconColor={props.iconSubtleColor}
                 onPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
-                className="size-7 items-center justify-center rounded-md active:bg-subtle"
-              >
-                <SymbolView
-                  name="doc.on.doc"
-                  size={13}
-                  tintColor={props.iconSubtleColor}
-                  type="monochrome"
-                />
-              </Pressable>
+              />
             )}
             <Text
               accessibilityLabel={timestamp.toLocaleString()}
@@ -1230,7 +1201,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const output =
     expanded && !streamsOutput && reasoning === null ? turnItemOutputText(shownItem) : null;
-  const outputText =
+  const fetchedOutput =
     output ??
     (!expanded || streamsOutput || reasoning !== null || outputImages.length > 0 || viewedImagePath
       ? null
@@ -1273,8 +1244,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
-  const streamedText = streamsOutput ? (streamedCommandOutput.data?.output.text ?? "") : null;
-  const copyDisabled = streamsOutput && (streamedText?.trim().length ?? 0) === 0;
 
   return (
     <Animated.View
@@ -1443,7 +1412,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       (reasoning ||
         fullDetail ||
         call ||
-        outputText ||
+        fetchedOutput ||
         viewedImagePath ||
         outputImages.length > 0 ||
         row.workEntry.questionAnswer) ? (
@@ -1573,7 +1542,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 )}
               </Text>
             ) : null}
-            {outputText ? (
+            {fetchedOutput ? (
               <Text
                 selectable
                 className={cn(
@@ -1581,10 +1550,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
               >
-                {isJsonToolText(outputText) ? (
-                  <ToolCodeText code={outputText} language="json" theme={props.themeAppearance} />
+                {isJsonToolText(fetchedOutput) ? (
+                  <ToolCodeText
+                    code={fetchedOutput}
+                    language="json"
+                    theme={props.themeAppearance}
+                  />
                 ) : (
-                  outputText
+                  fetchedOutput
                 )}
               </Text>
             ) : null}
@@ -1599,188 +1572,27 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               {exitLine}
             </>
           ) : null}
-          <View className="mt-1.5 flex-row justify-end">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={props.copied ? gt`Copied` : gt`Copy output`}
-              accessibilityState={{ disabled: copyDisabled }}
-              disabled={copyDisabled}
-              hitSlop={8}
-              onPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
-              className={cn(
-                "flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-subtle",
-                copyDisabled && "opacity-40",
-              )}
-            >
-              <SymbolView
-                name={props.copied ? "checkmark" : "doc.on.doc"}
-                size={12}
-                tintColor={props.iconSubtleColor}
-                type="monochrome"
-              />
-              <Text className="text-xs font-t3-medium text-foreground-muted">
-                {props.copied ? gt`Copied` : gt`Copy`}
-              </Text>
-            </Pressable>
-          </View>
+          <HaloCopyOutputButton
+            copied={props.copied}
+            disabled={streamsOutput && !streamedCommandOutput.data?.output.text.trim()}
+            iconColor={props.iconSubtleColor}
+            onPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
+          />
         </Animated.View>
       ) : null}
     </Animated.View>
   );
 };
 
-export function ThreadWorkGroupToggle(props: {
-  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
-  readonly expanded: boolean;
-  readonly hiddenCount: number;
-  readonly iconSubtleColor: import("react-native").ColorValue;
-  readonly summary: string;
-  readonly summaryKind: ToolGroupSummaryKind;
-  readonly themeAppearance: "light" | "dark";
-  readonly hasFailure: boolean;
-  readonly shimmer: boolean;
-  readonly currentOperation?: string | undefined;
-  readonly onToggle: () => void;
-}) {
-  const gt = useGT();
-  const visible = useContext(ThreadMediaVisibleContext);
-  const statusLabel = props.hasFailure
-    ? gt`${{ preview: props.summary }}, tool call failed`
-    : props.summary;
-  const accessibilityLabel = props.currentOperation
-    ? `${statusLabel}. ${props.currentOperation}`
-    : statusLabel;
-  const isThought = props.summaryKind === "reasoning";
-
-  return (
-    <WorkLogBlock layout="group-header">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: props.expanded }}
-        accessibilityLabel={accessibilityLabel}
-        accessibilityHint={
-          isThought
-            ? props.expanded
-              ? gt`Double tap to hide thought process.`
-              : gt`Double tap to show thought process.`
-            : props.expanded
-              ? gt`${plural(
-                  { count: props.hiddenCount },
-                  {
-                    one: part`Double tap to hide ${{ count: props.hiddenCount }} tool call.`,
-                    other: part`Double tap to hide ${{ count: props.hiddenCount }} tool calls.`,
-                  },
-                )}`
-              : gt`${plural(
-                  { count: props.hiddenCount },
-                  {
-                    one: part`Double tap to show ${{ count: props.hiddenCount }} tool call.`,
-                    other: part`Double tap to show ${{ count: props.hiddenCount }} tool calls.`,
-                  },
-                )}`
-        }
-        hitSlop={6}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          props.onToggle();
-        }}
-        className="max-w-full self-start justify-center py-0.5 active:opacity-70"
-        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
-      >
-        <View className="max-w-full flex-row items-center gap-1.5">
-          {/* An expected non-zero exit is routine work; the failed step shows red when expanded. */}
-          <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
-            {props.summary}
-          </Text>
-          <ThreadDisclosureChevron
-            expanded={props.expanded}
-            collapsedDirection="right"
-            size={11}
-            tintColor={props.iconSubtleColor}
-          />
-        </View>
-        {props.currentOperation ? (
-          <View className="mt-0.5 max-w-full flex-row items-center gap-1.5">
-            {props.shimmer ? (
-              <ShimmeringWorkContent
-                animate={visible}
-                className="flex-none shrink"
-                compact
-                icon="ellipsis"
-                iconSubtleColor={props.iconSubtleColor}
-                label={props.currentOperation}
-                showIcon={false}
-                themeAppearance={props.themeAppearance}
-              />
-            ) : (
-              <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
-                {props.currentOperation}
-              </Text>
-            )}
-          </View>
-        ) : null}
-      </Pressable>
-    </WorkLogBlock>
-  );
-}
-
-export function ThreadThinkingRow(props: {
-  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
-  readonly iconSubtleColor: ColorValue;
-  readonly label?: string;
-  readonly pausedLabel: string | null;
-  /** Replaces "Thinking" while the provider has not started a turn. */
-  readonly providerStartingLabel?: string | undefined;
-  /** The starting provider, whose logo replaces the activity marker. */
-  readonly providerStartingDriver?: string | undefined;
-}) {
-  const gt = useGT();
-  const visible = useContext(ThreadMediaVisibleContext);
-  const label = props.pausedLabel ?? props.providerStartingLabel ?? props.label ?? gt`Thinking`;
-  const driver = props.providerStartingDriver;
-  return (
-    <View
-      accessible
-      accessibilityLabel={label}
-      className="min-h-8 flex-row items-center gap-2 px-1 py-0.5"
-      style={{ minHeight: props.rowSizing.estimatedRowHeight }}
-    >
-      {props.pausedLabel ? (
-        <Text numberOfLines={1} className="text-sm text-foreground-muted">
-          {label}
-        </Text>
-      ) : (
-        <>
-          {driver === undefined ? (
-            <LiveActivityDots animate={visible} />
-          ) : (
-            <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
-            </View>
-          )}
-          <LiveActivityLabel label={label} />
-        </>
-      )}
-    </View>
-  );
-}
-
 function ToolActivityIconView(props: {
   readonly environmentId: EnvironmentId;
   readonly icon?: ToolActivityIcon;
   readonly fallback: WorkContentIcon;
   readonly fallbackColor: ColorValue;
-  readonly fallbackColorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   if (!props.icon) {
-    return (
-      <WorkLogIcon
-        icon={props.fallback}
-        color={props.fallbackColor}
-        {...(props.fallbackColorClassName ? { colorClassName: props.fallbackColorClassName } : {})}
-      />
-    );
+    return <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />;
   }
   if (props.icon._tag === "website") {
     const source = toolActivityFaviconUrl(props.icon, props.themeAppearance, 32);
@@ -1790,15 +1602,10 @@ function ToolActivityIconView(props: {
         source={source}
         fallback={props.fallback}
         color={props.fallbackColor}
-        colorClassName={props.fallbackColorClassName}
         themeAppearance={props.themeAppearance}
       />
     ) : (
-      <WorkLogIcon
-        icon={props.fallback}
-        color={props.fallbackColor}
-        {...(props.fallbackColorClassName ? { colorClassName: props.fallbackColorClassName } : {})}
-      />
+      <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />
     );
   }
   if (props.icon._tag === "themed-logo") {
@@ -1812,7 +1619,6 @@ function ToolActivityIconView(props: {
         source={source}
         fallback={props.fallback}
         color={props.fallbackColor}
-        colorClassName={props.fallbackColorClassName}
         themeAppearance={props.themeAppearance}
       />
     );
@@ -1823,7 +1629,6 @@ function ToolActivityIconView(props: {
       app={props.icon.app}
       fallback={props.fallback}
       color={props.fallbackColor}
-      colorClassName={props.fallbackColorClassName}
       themeAppearance={props.themeAppearance}
     />
   );
@@ -1834,7 +1639,6 @@ function NativeAppToolActivityIcon(props: {
   readonly app: Extract<ToolActivityIcon, { readonly _tag: "native-app" }>["app"];
   readonly fallback: WorkContentIcon;
   readonly color: ColorValue;
-  readonly colorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   const source = useAssetUrl(props.environmentId, {
@@ -1847,15 +1651,10 @@ function NativeAppToolActivityIcon(props: {
       source={source}
       fallback={props.fallback}
       color={props.color}
-      colorClassName={props.colorClassName}
       themeAppearance={props.themeAppearance}
     />
   ) : (
-    <WorkLogIcon
-      icon={props.fallback}
-      color={props.color}
-      {...(props.colorClassName ? { colorClassName: props.colorClassName } : {})}
-    />
+    <WorkLogIcon icon={props.fallback} color={props.color} />
   );
 }
 
@@ -1863,20 +1662,13 @@ function ToolActivityImage(props: {
   readonly source: string;
   readonly fallback: WorkContentIcon;
   readonly color: ColorValue;
-  readonly colorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
     <View className="h-4 w-4 items-center justify-center overflow-hidden rounded-[3px] bg-screen">
-      {!loaded || failed ? (
-        <WorkLogIcon
-          icon={props.fallback}
-          color={props.color}
-          {...(props.colorClassName ? { colorClassName: props.colorClassName } : {})}
-        />
-      ) : null}
+      {!loaded || failed ? <WorkLogIcon icon={props.fallback} color={props.color} /> : null}
       {!failed ? (
         <View
           style={[

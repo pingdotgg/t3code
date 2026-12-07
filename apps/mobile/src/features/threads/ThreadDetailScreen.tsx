@@ -196,8 +196,6 @@ import type {
 } from "../../lib/threadActivity";
 import { threadFeedEntryMatchesSource } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { modelAccentColor } from "./model-preset-switcher";
-import { LiveAccentColorContext } from "./live-activity-dots";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -230,11 +228,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ModelSwitcherBackdrop } from "./ModelSwitcherBackdrop";
-import type { ModelPresetRailHandle } from "./ModelPresetRail";
-import { ThreadChangesPill } from "./ThreadChangesPill";
 import type { ThreadChangeSummary } from "./thread-changes-summary";
-import { setReviewSelectedSectionId } from "../review/reviewState";
-import { useHardwareBack } from "../../lib/backHandler";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { DraftKeyboardDismissSurface } from "./DraftKeyboardDismissSurface";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -250,7 +244,13 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
-import { McpServerIconsProvider } from "./McpServerIconsContext";
+import {
+  HaloThreadChangesPill,
+  HaloThreadFeedProviders,
+  useHaloActivityPauseLabel,
+  useHaloFeedTapGuard,
+  useHaloModelSwitcher,
+} from "./ThreadDetailScreen.halo";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -554,17 +554,6 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-  const changeSummary = props.changeSummary;
-  const openChangeReview = () => {
-    if (!changeSummary) return;
-    Keyboard.dismiss();
-    setReviewSelectedSectionId(selectedThreadKey, changeSummary.sectionId);
-    navigation.navigate("ThreadReview", {
-      environmentId: props.environmentId,
-      threadId: props.selectedThread.id,
-      ...(changeSummary.repositoryCwd ? { repositoryCwd: changeSummary.repositoryCwd } : {}),
-    });
-  };
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1086,30 +1075,6 @@ function ThreadDetailBody(
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
-  const showContent = props.showContent ?? true;
-  const modelSwitcherDraftKey = props.composerDraftKey ?? selectedThreadKey;
-  const [openModelSwitcherKey, setOpenModelSwitcherKey] = useState<string | null>(null);
-  const modelPresetRailActions = useRef<ModelPresetRailHandle | null>(null);
-  const registerModelPresetRailActions = useCallback((actions: ModelPresetRailHandle | null) => {
-    modelPresetRailActions.current = actions;
-  }, []);
-  const canShowModelSwitcher =
-    showContent && !composerSlotHidden && props.activePendingApproval === null;
-  const showModelSwitcher = canShowModelSwitcher && openModelSwitcherKey === modelSwitcherDraftKey;
-  if (openModelSwitcherKey !== null && !showModelSwitcher) setOpenModelSwitcherKey(null);
-  const dismissModelSwitcher = () => setOpenModelSwitcherKey(null);
-  const confirmModelSwitcher = () => {
-    const rail = modelPresetRailActions.current;
-    if (rail) rail.confirm();
-    else dismissModelSwitcher();
-  };
-  useHardwareBack(showModelSwitcher, () => {
-    const rail = modelPresetRailActions.current;
-    if (rail) rail.cancel();
-    else dismissModelSwitcher();
-    return true;
-  });
-  useFocusEffect(useCallback(() => () => setOpenModelSwitcherKey(null), []));
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
@@ -1350,6 +1315,16 @@ function ThreadDetailBody(
       setUserInputToggle({ requestId: activeUserInputRequestId, collapsed: true });
     }
   };
+  const showContent = props.showContent ?? true;
+  const {
+    showModelSwitcher,
+    registerModelPresetRailActions,
+    confirmModelSwitcher,
+    onModelSwitcherOpenChange,
+  } = useHaloModelSwitcher(
+    props.composerDraftKey ?? selectedThreadKey,
+    showContent && !composerSlotHidden && props.activePendingApproval === null,
+  );
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
@@ -1378,11 +1353,6 @@ function ThreadDetailBody(
     : null;
   const providerSubagentCatalogModel = providerSubagentProvider?.models.find(
     (model) => model.slug === providerSubagentModelSlug,
-  );
-  const liveAccentColor = modelAccentColor(
-    props.selectedThread.modelSelection.model,
-    providerSubagentProvider?.driver,
-    providerSubagentProvider?.accentColor,
   );
   const workspaceContentWidth = useWorkspaceContentWidth();
   // Clearing animated width can retain the unfolded width after Android resumes folded.
@@ -1588,10 +1558,11 @@ function ThreadDetailBody(
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
-  const feedInteractiveTapRef = useRef(false);
+  const feedTapGuard = useHaloFeedTapGuard();
+  const activityPauseLabel = useHaloActivityPauseLabel(props.connectionStateLabel);
 
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
-    feedInteractiveTapRef.current = false;
+    feedTapGuard.onTouchStart();
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
@@ -1612,12 +1583,7 @@ function ThreadDetailBody(
 
   const handleFeedTouchEnd = () => {
     if (feedTouchStartRef.current) {
-      queueMicrotask(() => {
-        if (!feedInteractiveTapRef.current) {
-          collapseComposer();
-        }
-        feedInteractiveTapRef.current = false;
-      });
+      feedTapGuard.unlessInteractive(collapseComposer);
     }
     feedTouchStartRef.current = null;
   };
@@ -1662,96 +1628,87 @@ function ThreadDetailBody(
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
-                <LiveAccentColorContext value={liveAccentColor}>
-                  <McpServerIconsProvider environmentId={props.environmentId}>
-                    <ThreadFeed
-                      toolCallVisibility={toolCallVisibility}
-                      environmentId={props.environmentId}
-                      threadId={props.selectedThread.id}
-                      detailRef={props.selectedThreadDetailRef}
-                      workspaceRoot={props.threadCwd}
-                      feed={props.selectedThreadFeed}
-                      pendingHandoff={props.pendingHandoff}
-                      statusLines={statusLines}
-                      footer={
-                        props.missingWorkspace ? (
-                          <MissingWorkspaceCard
-                            thread={props.selectedThread}
-                            workspace={props.missingWorkspace}
-                          />
-                        ) : null
-                      }
-                      worktreeSetup={props.worktreeSetup}
-                      preparingWorktree={
-                        props.creationState?.kind === "preparing" &&
-                        props.creationState.preparingWorktree &&
-                        !props.worktreeSetup
-                      }
-                      queuedMessages={props.queuedMessages}
-                      dispatchingMessageId={props.dispatchingMessageId}
-                      // A native subagent has no composer to edit a pending message in;
-                      // Cancel on the edit banner would discard it.
-                      onEditPendingMessage={
-                        isProviderSubagent || pendingMessageEditBlocked
-                          ? null
-                          : handleEditPendingMessage
-                      }
-                      contentPresentation={props.contentPresentation}
-                      threadTitle={props.selectedThread.title}
-                      latestRun={props.activityRun}
-                      activityPauseLabel={
-                        props.connectionStateLabel === "connected"
-                          ? null
-                          : props.connectionStateLabel === "reconnecting" ||
-                              props.connectionStateLabel === "connecting"
-                            ? gt`Reconnecting…`
-                            : gt`Offline`
-                      }
-                      activeWorkStartedAt={props.activeWorkStartedAt}
-                      runlessWorkActive={props.runlessWorkActive ?? false}
-                      activePlanStep={props.activePlanStep ?? null}
-                      listRef={listRef}
-                      freeze={freeze}
-                      anchorMessageId={anchorMessageId}
-                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                      onInteractiveTap={() => {
-                        feedInteractiveTapRef.current = true;
-                      }}
-                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                      keyboardOffset={composerKeyboardOffset}
-                      sendingWithKeyboard={sendingWithKeyboard}
-                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                      contentBottomInset={
-                        questionInFlow
-                          ? 0
-                          : estimatedOverlayHeight +
-                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                      }
-                      contentMaxWidth={contentMaxWidth}
-                      historyControls={props.historyControls}
-                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                      layoutVariant={layoutVariant}
-                      usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                      onIsAtEndChange={setIsAtEnd}
-                      skills={selectedProviderSkills}
-                      onCiteAssistantText={
-                        canCiteAssistantText ? handleCiteAssistantText : undefined
-                      }
-                      onAttachPreviewFile={
-                        props.canOperateThread &&
-                        !isProviderSubagent &&
-                        !composerSlotHidden &&
-                        !props.isSavingQueuedEdit &&
-                        props.composerDraftKey !== null
-                          ? props.onAttachPreviewFile
-                          : undefined
-                      }
-                      onUseArtifactTemplate={handleUseArtifactTemplate}
-                    />
-                  </McpServerIconsProvider>
-                </LiveAccentColorContext>
+                <HaloThreadFeedProviders
+                  environmentId={props.environmentId}
+                  model={props.selectedThread.modelSelection.model}
+                  provider={providerSubagentProvider}
+                >
+                  <ThreadFeed
+                    toolCallVisibility={toolCallVisibility}
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    detailRef={props.selectedThreadDetailRef}
+                    workspaceRoot={props.threadCwd}
+                    feed={props.selectedThreadFeed}
+                    pendingHandoff={props.pendingHandoff}
+                    statusLines={statusLines}
+                    footer={
+                      props.missingWorkspace ? (
+                        <MissingWorkspaceCard
+                          thread={props.selectedThread}
+                          workspace={props.missingWorkspace}
+                        />
+                      ) : null
+                    }
+                    worktreeSetup={props.worktreeSetup}
+                    preparingWorktree={
+                      props.creationState?.kind === "preparing" &&
+                      props.creationState.preparingWorktree &&
+                      !props.worktreeSetup
+                    }
+                    queuedMessages={props.queuedMessages}
+                    dispatchingMessageId={props.dispatchingMessageId}
+                    // A native subagent has no composer to edit a pending message in;
+                    // Cancel on the edit banner would discard it.
+                    onEditPendingMessage={
+                      isProviderSubagent || pendingMessageEditBlocked
+                        ? null
+                        : handleEditPendingMessage
+                    }
+                    contentPresentation={props.contentPresentation}
+                    threadTitle={props.selectedThread.title}
+                    latestRun={props.activityRun}
+                    activityPauseLabel={activityPauseLabel}
+                    activeWorkStartedAt={props.activeWorkStartedAt}
+                    runlessWorkActive={props.runlessWorkActive ?? false}
+                    activePlanStep={props.activePlanStep ?? null}
+                    listRef={listRef}
+                    freeze={freeze}
+                    anchorMessageId={anchorMessageId}
+                    jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    onInteractiveTap={feedTapGuard.onInteractiveTap}
+                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                    keyboardOffset={composerKeyboardOffset}
+                    sendingWithKeyboard={sendingWithKeyboard}
+                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                    contentBottomInset={
+                      questionInFlow
+                        ? 0
+                        : estimatedOverlayHeight +
+                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                    }
+                    contentMaxWidth={contentMaxWidth}
+                    historyControls={props.historyControls}
+                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                    layoutVariant={layoutVariant}
+                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                    onIsAtEndChange={setIsAtEnd}
+                    skills={selectedProviderSkills}
+                    onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
+                    onAttachPreviewFile={
+                      props.canOperateThread &&
+                      !isProviderSubagent &&
+                      !composerSlotHidden &&
+                      !props.isSavingQueuedEdit &&
+                      props.composerDraftKey !== null
+                        ? props.onAttachPreviewFile
+                        : undefined
+                    }
+                    onUseArtifactTemplate={handleUseArtifactTemplate}
+                  />
+                </HaloThreadFeedProviders>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
@@ -2124,13 +2081,18 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {changeSummary &&
+                      {props.changeSummary &&
                       !props.draftMode &&
                       props.activePendingApproval === null &&
                       props.queuedRunEdit === null &&
                       !showModelSwitcher &&
                       contentPresentationKind === "ready" ? (
-                        <ThreadChangesPill summary={changeSummary} onPress={openChangeReview} />
+                        <HaloThreadChangesPill
+                          summary={props.changeSummary}
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                          threadKey={selectedThreadKey}
+                        />
                       ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
@@ -2151,9 +2113,7 @@ function ThreadDetailBody(
                         modelSwitcherOpen={showModelSwitcher}
                         registerModelPresetRailActions={registerModelPresetRailActions}
                         onConfirmModelSwitcher={confirmModelSwitcher}
-                        onModelSwitcherOpenChange={(open) =>
-                          setOpenModelSwitcherKey(open ? modelSwitcherDraftKey : null)
-                        }
+                        onModelSwitcherOpenChange={onModelSwitcherOpenChange}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
