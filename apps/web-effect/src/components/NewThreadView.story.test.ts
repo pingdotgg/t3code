@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RepositoryIdentity,
   type ServerConfig as ServerConfigValue,
+  VcsStatusResult,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -172,6 +173,24 @@ const appRefs = NewThreadMessage.LoadedRefs({
   ],
 });
 
+/** The project checkout's git status: on `refName`, or a plain folder. */
+const decodeStatus = Schema.decodeSync(VcsStatusResult);
+const checkoutStatus = (refName: string | null, isRepo = true) =>
+  decodeStatus({
+    isRepo,
+    hasPrimaryRemote: false,
+    isDefaultRef: false,
+    refName,
+    hasWorkingTreeChanges: false,
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  });
+const plainFolder = checkoutStatus(null, false);
+const onMain = checkoutStatus("main");
+
 const submitted = NewThreadMessage.SubmittedComposerPrompt({
   text: "Ship it",
   attachments: [],
@@ -226,6 +245,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
@@ -242,6 +262,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(submitted)
         .expectExact(LaunchThreads)
         .resolve(
@@ -271,6 +292,7 @@ describe("NewThreadView", () => {
           .loaded("catalog", catalog(false))
           .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
           .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
           .send(submitted)
           .expectExact(LaunchThreads);
         // Codex is out of usage: the server's fallback stands in.
@@ -295,6 +317,7 @@ describe("NewThreadView", () => {
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
         .send(submitted)
         .expectExact(LaunchThreads);
@@ -322,7 +345,7 @@ describe("NewThreadView", () => {
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
           // A detached HEAD: a repository with no current branch.
-          .send(NewThreadMessage.LoadedRefs({ cwd: "/workspace/app", refs: [ref("main")] }))
+          .loaded("status", checkoutStatus(null))
           .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
           .send(submitted)
           .expectNone();
@@ -351,6 +374,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
         .expectExact(PersistStoredValue)
         .resolve(PersistStoredValue, Component.noop)
@@ -372,6 +396,7 @@ describe("NewThreadView", () => {
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in plain"]);
@@ -389,6 +414,7 @@ describe("NewThreadView", () => {
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(named), ["codex/gpt-5 in app"]);
@@ -425,6 +451,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launchedRuntimeModes(s), ["approval-required"]);
@@ -463,10 +490,12 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
         .keepPending("catalog")
         .keepPending("config")
-        .keepPending("repositories");
+        .keepPending("repositories")
+        .keepPending("status");
       assert.deepStrictEqual(
         [s.model.selectedEnvironmentId, s.model.selectedProjectId],
         [remoteEnvironmentId, ProjectId.make("remote-app")],
@@ -491,6 +520,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .expectExact(MintDraftThread)
         .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
 
@@ -521,6 +551,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(NewThreadMessage.RightClickedBranch({ branch: "feature/x", x: 10, y: 20 }));
       assert.deepStrictEqual(s.model.branchMenu, { branch: "feature/x", x: 10, y: 20 });
       s.send(NewThreadMessage.PickedCopyBranchName({ branch: "feature/x" }))
@@ -539,6 +570,7 @@ describe("NewThreadView", () => {
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
         .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
         .send(NewThreadMessage.PressedStartWithoutProject())
         .expectExact(EnsureScratch)
         .resolve(
@@ -549,7 +581,8 @@ describe("NewThreadView", () => {
         )
         .expectExact(HtmlCommand.Focus)
         .resolve(HtmlCommand.Focus, { found: true })
-        .loaded("repositories", NO_REPOSITORIES);
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder);
     }),
   );
 
@@ -564,14 +597,16 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
-        .loaded("repositories", fields.repositories ?? NO_REPOSITORIES);
+        .loaded("repositories", fields.repositories ?? NO_REPOSITORIES)
+        .loaded("status", plainFolder);
       return s;
     });
 
   it.effect("asks before a project's worktree commands run, then starts the thread", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
-      s.send(appRefs)
+      s.loaded("status", onMain)
+        .send(appRefs)
         .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
         .send(submitted)
         .expectExact(CheckWorktreeLayout)
@@ -595,7 +630,8 @@ describe("NewThreadView", () => {
   it.effect("a cancelled or blocked approval hands the prompt back to the composer", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
-      s.send(appRefs)
+      s.loaded("status", onMain)
+        .send(appRefs)
         .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
         .send(submitted)
         .resolve(
@@ -620,7 +656,8 @@ describe("NewThreadView", () => {
   it.effect("a New worktree starts from remote as Settings says, and can switch it off", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
-      s.send(appRefs)
+      s.loaded("status", onMain)
+        .send(appRefs)
         .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
         .send(NewThreadMessage.PickedBranch({ branch: "origin/main" }))
         .send(submitted)
@@ -647,7 +684,8 @@ describe("NewThreadView", () => {
   it.effect("a branch checked out in another worktree moves the draft into it", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
-      s.send(appRefs)
+      s.loaded("status", onMain)
+        .send(appRefs)
         .send(NewThreadMessage.PickedBranch({ branch: "feature" }))
         .send(submitted)
         .expectExact(LaunchThreads);
@@ -657,6 +695,101 @@ describe("NewThreadView", () => {
         branch: "feature",
       });
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  const pendingStatusStory = Effect.gen(function* () {
+    const s = yield* Story.make(NewThreadViewNoDeps, {
+      ...props,
+      projects: [project("app", "/workspace/app")],
+    });
+    s.shared(I18n, { locale: "en" })
+      .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+      .shared(SidebarClock, AFTER_RESET)
+      .loaded("catalog", catalog(false))
+      .loaded("config", config({}))
+      .loaded("repositories", NO_REPOSITORIES)
+      .keepPending("status");
+    return s;
+  });
+  const heldSend = `held-send:${JSON.stringify(`${memoryEnvironmentId}:app`)}`;
+  const listsRefs = (s: { readonly subscriptions: ReadonlyArray<string> }) =>
+    s.subscriptions.some((key) => key.startsWith("refs:"));
+
+  it.effect("lists the checkout's refs only while the branch menu is open", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.loaded("status", onMain);
+      assert.isFalse(listsRefs(s));
+      s.send(NewThreadMessage.RequestedOpenPicker({ picker: "branch" }));
+      assert.isTrue(listsRefs(s));
+      s.send(NewThreadMessage.RequestedClosePicker());
+      assert.isFalse(listsRefs(s));
+    }),
+  );
+
+  it.effect("a New worktree send waits for git status, then starts from the current branch", () =>
+    Effect.gen(function* () {
+      const s = yield* pendingStatusStory;
+      s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(submitted)
+        .expectNone();
+      assert.isNotNull(s.model.heldSend);
+      assert.notInclude(s.subscriptions, heldSend);
+      s.loaded("status", onMain).subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine());
+      assert.isNull(s.model.heldSend);
+      s.resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout()).expectExact(
+        LaunchThreads,
+      );
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: true,
+      });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect(
+    "a held New worktree send in a plain folder runs in the folder once status says so",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* pendingStatusStory;
+        s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+          .send(submitted)
+          .expectNone()
+          .loaded("status", plainFolder)
+          .subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine())
+          .expectExact(LaunchThreads);
+        assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, { type: "root" });
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+  );
+
+  it.effect("a send that needs no base branch goes before git status arrives", () =>
+    Effect.gen(function* () {
+      const s = yield* pendingStatusStory;
+      s.send(submitted).expectExact(LaunchThreads);
+      assert.isNull(s.model.heldSend);
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, { type: "root" });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("a New worktree from remote looks up its unlisted base by name", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      const lookup = (k: string) => k.startsWith("selected-ref:");
+      s.loaded("status", onMain)
+        .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin: true }));
+      assert.isTrue(s.subscriptions.some(lookup));
+      s.send(NewThreadMessage.LoadedSelectedRef({ cwd: "/workspace/app", ref: ref("main") }));
+      assert.isFalse(s.subscriptions.some(lookup));
+      assert.deepStrictEqual(
+        s.model.refs.map((listed) => listed.name),
+        ["main"],
+      );
     }),
   );
 
@@ -729,7 +862,8 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, BEFORE_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
-        .loaded("repositories", NO_REPOSITORIES);
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder);
       const fallback = () => draftModelFallback(s.model, appProps, s.queries, BEFORE_RESET);
       assert.deepStrictEqual(fallback(), {
         key: `codex:${RESETS_AT}`,
@@ -790,7 +924,8 @@ describe("NewThreadView", () => {
         .loaded("clientSettings", balancing)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
-        .loaded("repositories", NO_REPOSITORIES);
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder);
       return s;
     });
 
@@ -814,7 +949,8 @@ describe("NewThreadView", () => {
         )
           .keepPending("catalog")
           .keepPending("config")
-          .keepPending("repositories");
+          .keepPending("repositories")
+          .keepPending("status");
         assert.deepStrictEqual(
           [s.model.selectedProjectId, s.model.loadBalancedEnvironmentId],
           [ProjectId.make("remote-app"), remoteEnvironmentId],

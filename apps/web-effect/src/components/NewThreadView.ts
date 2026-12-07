@@ -15,6 +15,7 @@ import {
   type ServerConfig as ServerConfigValue,
   type ServerProvider,
   type ServerSettings,
+  type VcsStatusResult,
   EnvironmentId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -109,6 +110,7 @@ import { ListIgnoredFiles } from "../queries/ListIgnoredFiles.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import {
   LiveWorktreeRepositories,
   type WorktreeRepositories,
@@ -464,6 +466,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   FailedApproveWorktreeLayout: { message: Schema.String },
   HandledComposerRequest: { seq: Schema.Number },
   LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
+  /** The New worktree's base, found by name while the branch menu's list is not loaded. */
+  LoadedSelectedRef: { cwd: Schema.String, ref: ComposerApi.DraftRef },
   SubmittedComposerPrompt: Submission.fields,
   PickedAutoEnvironment: {},
   /** The draft's saved composer holds attachments, which stay on the machine they're on. */
@@ -476,7 +480,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     failed: Schema.Boolean,
     forSend: Schema.Boolean,
   },
-  /** The machine a held send moved to has loaded the draft's project. */
+  /** The held send's machine has loaded what a send reads for the draft's project. */
   LoadedHeldSendMachine: {},
   PickedAddToMachine: { targetEnvironmentId: Schema.NullOr(EnvironmentId) },
   ClosedAddToMachine: {},
@@ -1026,6 +1030,8 @@ interface EnvironmentResults {
   readonly config: AsyncResult.AsyncResult<ServerConfigValue, unknown>;
   readonly repositories?: AsyncResult.AsyncResult<WorktreeRepositories, never> | undefined;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+  /** The project checkout's git status. */
+  readonly status?: AsyncResult.AsyncResult<VcsStatusResult, unknown> | undefined;
   readonly clientSettings?:
     | AsyncResult.AsyncResult<
         {
@@ -1281,12 +1287,12 @@ const draftEnvironmentsOf = (
 const offersWorkspaceModes = (
   model: NewThreadModel,
   project: ProjectItem | undefined,
-  facts: EnvironmentFacts,
+  queries: EnvironmentResults,
   tracksGitRepositories: boolean,
 ) =>
   project !== undefined &&
-  !isScratchDraft(model, project, facts) &&
-  ((model.refsCwd === project.workspaceRoot && model.refs.length > 0) || tracksGitRepositories);
+  !isScratchDraft(model, project, environmentFactsOf(queries)) &&
+  (isRepoOf(queries) || tracksGitRepositories);
 
 /** The draft moves to a project, on its machine; another machine brings that machine's models. */
 const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
@@ -1777,7 +1783,15 @@ const runtimeModeOf = (
     : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
         .defaultRuntimeMode);
 
-const currentRef = (model: NewThreadModel) => model.refs.find((ref) => ref.current)?.name ?? null;
+const checkoutStatusOf = (queries: EnvironmentResults) =>
+  queries.status === undefined ? null : Option.getOrNull(AsyncResult.value(queries.status));
+
+/** The checkout's status has answered, or failed to. */
+const checkoutStatusSettled = (queries: EnvironmentResults) =>
+  queries.status !== undefined && !AsyncResult.isInitial(queries.status);
+
+/** apps/web's currentGitBranch, from the checkout's git status. */
+const currentRef = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.refName ?? null;
 
 const NEW_WORKTREE = msg("New worktree");
 const CURRENT_CHECKOUT = msg("Current checkout");
@@ -1789,7 +1803,8 @@ const compatibleRuntimeMode = (
   modes: ReadonlyArray<RuntimeModeValue>,
 ): RuntimeModeValue => (modes.includes(mode) ? mode : (modes[0] ?? mode));
 
-const isRepoOf = (model: NewThreadModel) => model.refsCwd !== null && model.refs.length > 0;
+/** apps/web's isGitRepo: the folder counts as a repository until its git status says otherwise. */
+const isRepoOf = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.isRepo ?? true;
 
 const NO_REPOSITORIES: WorktreeRepositories = { choices: [], tracksGitRepositories: false };
 
@@ -1848,6 +1863,25 @@ const promptHandedBack = (
   };
 };
 
+/** The New worktree base to look up by name: picked or current, and not among the listed refs. */
+const selectedRefLookupOf = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  queries: EnvironmentResults,
+) => {
+  const startsNewWorktree =
+    (model.envMode === "worktree" ||
+      extraModelsOf(model, environmentFactsOf(queries)).length > 0) &&
+    model.worktreePath === null;
+  const name = model.selectedBranch ?? currentRef(queries);
+  if (project === undefined || !startsNewWorktree || !model.startFromOrigin || name === null) {
+    return null;
+  }
+  const listed =
+    model.refsCwd === project.workspaceRoot && model.refs.some((ref) => ref.name === name);
+  return listed ? null : { cwd: project.workspaceRoot, name };
+};
+
 /** Hands a held worktree send's prompt back to the composer. */
 const restoredPrompt = (model: NewThreadModel) =>
   promptHandedBack(
@@ -1862,21 +1896,33 @@ const launchStep = (
   props: NewThreadProps,
   queries: EnvironmentResults,
   now: string,
-  { text, attachments, modelOptions, threadMentions, background }: Submission,
+  submission: Submission,
   /** The UI's language, for the title seed. */
   locale?: string,
 ) => {
+  const { text, attachments, modelOptions, threadMentions, background } = submission;
   const facts = environmentFactsOf(queries);
   const project = projectOf(model, props, facts);
   if (!project)
     return { patch: { error: msg("Choose a project above to start a thread") }, commands: [] };
   const primary = resolveModel(model, props, facts, now);
   if (!primary) return { patch: { error: msg("No model to start.") }, commands: [] };
-  const branch = model.selectedBranch ?? currentRef(model);
+  // apps/web's send: until git status loads the folder counts as a repository, which would refuse
+  // a plain folder's worktree send for want of a base branch, so the send waits for the status.
+  if (
+    !checkoutStatusSettled(queries) &&
+    (model.envMode === "worktree" || extraModelsOf(model, facts).length > 0) &&
+    model.selectedBranch === null &&
+    model.worktreePath === null &&
+    !isScratchDraft(model, project, facts)
+  ) {
+    return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
+  }
+  const branch = model.selectedBranch ?? currentRef(queries);
   const extras = extraModelsOf(model, facts);
   const previous = model.previousWorktree;
   const previousBranch = model.selectedBranch ?? previous?.branch ?? null;
-  const isRepo = isRepoOf(model);
+  const isRepo = isRepoOf(queries);
   const repositories = repositoriesOf(queries.repositories);
   // A plain folder that tracks repositories still gets worktrees, one per repository.
   const offersWorktree =
@@ -1928,7 +1974,7 @@ const launchStep = (
             }
           : {
               type: "root" as const,
-              ...(model.selectedBranch !== null && model.selectedBranch !== currentRef(model)
+              ...(model.selectedBranch !== null && model.selectedBranch !== currentRef(queries)
                 ? { branch: model.selectedBranch }
                 : {}),
             };
@@ -2017,6 +2063,18 @@ export const NewThreadViewNoDeps = Html.component({
     catalog: {
       query: LiveComposerCatalog,
       args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
+      restore: false,
+      dropPrevious: true,
+    },
+    // apps/web decides the repository and its current branch from git status, not the ref list.
+    status: {
+      query: LiveVcsStatus,
+      args: ({ model, props, queries }) => {
+        const project = projectOf(model, props, environmentFactsOf(queries));
+        return project === undefined
+          ? undefined
+          : { environmentId: model.selectedEnvironmentId, cwd: project.workspaceRoot };
+      },
       restore: false,
       dropPrevious: true,
     },
@@ -2260,9 +2318,9 @@ export const NewThreadViewNoDeps = Html.component({
           held.submission,
           $.reads.i18n.locale,
         );
-        return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+        return $.evolve({ heldSend: null, ...step.patch }).run(...step.commands);
       }
-      // The send waits for the new machine's project, config and refs (`LoadedHeldSendMachine`).
+      // The send waits for the new machine's project, config and status (`LoadedHeldSendMachine`).
       return $.evolve({ ...retargetAuto($.model, option), heldSend: { ...held, moving: true } });
     },
     LoadedHeldSendMachine: ($) => {
@@ -2276,7 +2334,7 @@ export const NewThreadViewNoDeps = Html.component({
         held.submission,
         $.reads.i18n.locale,
       );
-      return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+      return $.evolve({ heldSend: null, ...step.patch }).run(...step.commands);
     },
     PickedAddToMachine: ($, { targetEnvironmentId }) =>
       $.evolve({ picker: "none", addToMachine: { targetEnvironmentId } }),
@@ -2521,6 +2579,14 @@ export const NewThreadViewNoDeps = Html.component({
       cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
         ? $.evolve({ refs, refsCwd: cwd })
         : $.model,
+    LoadedSelectedRef: ($, { cwd, ref }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      if (cwd !== project?.workspaceRoot) return $.model;
+      const refs = $.model.refsCwd === cwd ? $.model.refs : [];
+      return refs.some((listed) => listed.name === ref.name)
+        ? $.model
+        : $.evolve({ refs: [...refs, ref], refsCwd: cwd });
+    },
     SubmittedComposerPrompt: (
       $,
       { text, attachments, modelOptions, threadMentions, background },
@@ -2733,7 +2799,7 @@ export const NewThreadViewNoDeps = Html.component({
       const workspaces = offersWorkspaceModes(
         $.model,
         project,
-        facts,
+        $.queries,
         repositoriesOf($.queries.repositories).tracksGitRepositories,
       );
       const environments = draftEnvironmentsOf($.model, $.props, facts);
@@ -2743,7 +2809,7 @@ export const NewThreadViewNoDeps = Html.component({
             ? $.evolve({ picker: "workspace" })
             : $.model;
         case "composer.branch":
-          return workspaces && isRepoOf($.model)
+          return workspaces && isRepoOf($.queries)
             ? $.evolve({ picker: "branch", branchQuery: "" })
             : $.model;
         case "composer.previousWorktree":
@@ -2782,6 +2848,7 @@ export const NewThreadViewNoDeps = Html.component({
       automaticEnvironmentOf(model, props, facts, balancing) &&
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
+    const selectedRefLookup = selectedRefLookupOf(model, project, queries);
     return [
       // apps/web's useWorktreeRepositoryChoices: while no tracked folder offers a worktree, the
       // folders are read again when the user comes back, as one may have become a repository or
@@ -2803,13 +2870,13 @@ export const NewThreadViewNoDeps = Html.component({
               Stream.map(() => NewThreadMessage.ElapsedMachineCheckInterval()),
             ),
         ),
-      // A send moved by load balancing goes once its new machine has what a send reads.
+      // A held send goes once its machine has what a send reads.
       held !== null &&
         held.moving &&
         project !== undefined &&
         facts.config !== null &&
         facts.catalog !== null &&
-        model.refsCwd === project.workspaceRoot &&
+        checkoutStatusSettled(queries) &&
         queries.repositories !== undefined &&
         !AsyncResult.isInitial(queries.repositories) &&
         Subscription.make("held-send", `${model.selectedEnvironmentId}:${project.id}`, () =>
@@ -2830,8 +2897,27 @@ export const NewThreadViewNoDeps = Html.component({
           },
           { preventDefault: true },
         ),
-      // Refs follow the selected project's checkout; projects can arrive after the view mounts.
+      // apps/web's needsRemoteBranchCheck: a New worktree from remote names its base's kind.
+      selectedRefLookup !== null &&
+        Subscription.make("selected-ref", [selectedRefLookup.cwd, selectedRefLookup.name], () =>
+          Stream.fromEffect(
+            Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+              api.listDraftRefs(selectedRefLookup.cwd, selectedRefLookup.name),
+            ),
+          ).pipe(
+            Stream.flatMap((refs) => {
+              const found = refs.find((ref) => ref.name === selectedRefLookup.name);
+              return found === undefined
+                ? Stream.empty
+                : Stream.succeed(
+                    NewThreadMessage.LoadedSelectedRef({ cwd: selectedRefLookup.cwd, ref: found }),
+                  );
+            }),
+          ),
+        ),
+      // apps/web lists the checkout's refs only while the branch menu is open.
       project !== undefined &&
+        model.picker === "branch" &&
         Subscription.make("refs", project.workspaceRoot, (cwd) =>
           Stream.fromEffect(
             Effect.gen(function* () {
@@ -2999,12 +3085,12 @@ export const NewThreadViewNoDeps = Html.component({
       fileCopy?.failures == null
         ? null
         : { failures: fileCopy.failures, targetLabel: fileCopy.targetLabel };
-    const isRepo = isRepoOf(model);
+    const isRepo = isRepoOf(h.queries);
     const repositories = repositoriesOf(h.queries.repositories);
     const workspaces = offersWorkspaceModes(
       model,
       project,
-      facts,
+      h.queries,
       repositories.tracksGitRepositories,
     );
     const envMode = extraModels.length > 0 ? "worktree" : model.envMode;
@@ -3013,7 +3099,7 @@ export const NewThreadViewNoDeps = Html.component({
     const branch =
       envMode === "previous"
         ? (model.selectedBranch ?? previous?.branch ?? null)
-        : (model.selectedBranch ?? currentRef(model));
+        : (model.selectedBranch ?? currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
     const normalizedBranchQuery = foldRefSearchText(branchQuery);
     const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
@@ -4703,6 +4789,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       LiveServerConfig.layer,
       LiveComposerCatalog.layer,
       LiveWorktreeRepositories.layer,
+      LiveVcsStatus.layer,
       LiveClientSettings.layer,
       GetSourceControlWriteAccess.layer,
       ListIgnoredFiles.layer,

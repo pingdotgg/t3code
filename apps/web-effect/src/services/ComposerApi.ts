@@ -373,8 +373,8 @@ export class ComposerApi extends Context.Service<
       input: LaunchThreadInput,
       threadId?: ThreadId,
     ) => Effect.Effect<ThreadId, ComposerError>;
-    /** A new-thread draft's branches, each with the worktree it is checked out in. */
-    readonly listDraftRefs: (cwd: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
+    /** A new-thread draft's branches, each with the worktree it is checked out in; `query` finds a few by name. */
+    readonly listDraftRefs: (cwd: string, query?: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
     /** Whether the project tracks folders, so a worktree thread can take its repositories. */
@@ -1333,9 +1333,11 @@ const make = Effect.gen(function* () {
     return result.threadId;
   });
 
-  const listDraftRefs = (cwd: string) =>
+  const listDraftRefs = (cwd: string, query?: string) =>
     rpc.client.pipe(
-      Effect.flatMap((client) => client[WS_METHODS.vcsListRefs]({ cwd })),
+      Effect.flatMap((client) =>
+        client[WS_METHODS.vcsListRefs](query === undefined ? { cwd } : { cwd, query, limit: 10 }),
+      ),
       Effect.map((result) =>
         result.refs.map((ref): DraftRef => ({
           name: ref.name,

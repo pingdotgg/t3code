@@ -2,6 +2,7 @@ import {
   type AssistantCitation,
   ChatAttachmentId,
   EnvironmentId,
+  GitRefName,
   MessageId,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -62,6 +63,7 @@ import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtur
 import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fixtures.ts";
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
@@ -767,7 +769,25 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     Effect.provide(
       LayersFixtures.makeTestWith(
         { url: "/new" },
-        ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
+        Layer.mergeAll(
+          ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
+          ThreadApiFixtures.makeMemory({
+            vcs: {
+              status: {
+                isRepo: true,
+                hasPrimaryRemote: false,
+                isDefaultRef: true,
+                refName: GitRefName.make("main"),
+                hasWorkingTreeChanges: false,
+                workingTree: { files: [], insertions: 0, deletions: 0 },
+                hasUpstream: false,
+                aheadCount: 0,
+                behindCount: 0,
+                pr: null,
+              },
+            },
+          }),
+        ),
       ),
     ),
   );
