@@ -1,7 +1,7 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -73,7 +73,7 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -215,8 +215,8 @@ export function ThreadDetailsPrRow({
     writeHandoffToComposer(composerTarget, task);
     toastManager.add({
       type: "success",
-      title: gt("Added to the composer"),
-      description: gt("The task is in the composer. Read it over, then send."),
+      title: gt`Added to the composer`,
+      description: gt`The task is in the composer. Read it over, then send.`,
     });
   };
 
@@ -285,111 +285,138 @@ export function ThreadDetailsPrRow({
   const title = (detail?.title ?? pr?.title)?.trim();
   const openAriaLabel =
     stateLabel && title
-      ? gt(
-          "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}, {state}: {title}",
-          { term, number, state: stateLabel, title },
-        )
+      ? gt`${select(
+          { term },
+          {
+            mr: "Merge request",
+            cr: "Change request",
+            other: "Pull request",
+          },
+        )} #${{ number }}, ${{ state: stateLabel }}: ${{ title }}`
       : stateLabel
-        ? gt(
-            "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}, {state}",
-            { term, number, state: stateLabel },
-          )
+        ? gt`${select(
+            { term },
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )} #${{ number }}, ${{ state: stateLabel }}`
         : title
-          ? gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}: {title}",
-              { term, number, title },
-            )
-          : gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}",
-              { term, number },
-            );
+          ? gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} #${{ number }}: ${{ title }}`
+          : gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} #${{ number }}`;
 
   const rowTooltip =
-    detail === null || statePresentation === null ? (
-      <TooltipPopup side="top">
-        {status?.tooltip ??
-          gt(
-            "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}",
-            {
-              term,
-              number,
-            },
-          )}
-      </TooltipPopup>
-    ) : (
-      <TooltipPopup
-        side="top"
-        align="start"
-        sideOffset={4}
-        variant="glass"
-        className="max-w-80 text-left whitespace-normal"
-      >
-        <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
-          <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
-            <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
-            <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
-          </div>
-          <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
-            <div className="flex min-w-0 items-center gap-2">
-              <statePresentation.Icon
-                aria-hidden
-                className={cn("size-3 shrink-0", statePresentation.toneClassName)}
-              />
-              <div className="min-w-0 truncate text-foreground/75">{statePresentation.label}</div>
-            </div>
-            <div className="flex min-w-0 items-center gap-2">
-              <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-              <div className="min-w-0 truncate text-foreground/75">
-                {detail.baseBranch} ← {detail.headBranch}
+    detail === null || statePresentation === null
+      ? {
+          label:
+            status?.tooltip ??
+            gt`${select(
+              { term },
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} #${{ number }}`,
+        }
+      : ({
+          align: "start",
+          sideOffset: 4,
+          variant: "glass",
+          className: "max-w-80 text-left whitespace-normal",
+          label: (
+            <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+              <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
+                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+                <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
               </div>
-            </div>
-            {detail.state === "open" && checksState !== "none" ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <PullRequestCheckStatusIcon
-                  status={
-                    checksState === "failing"
-                      ? "failure"
-                      : checksState === "pending"
-                        ? "pending"
-                        : "success"
-                  }
-                />
-                <div className="min-w-0 truncate text-foreground/75">
-                  {describePullRequestChecks(detail.checks, m)}
+              <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-2">
+                  <statePresentation.Icon
+                    aria-hidden
+                    className={cn("size-3 shrink-0", statePresentation.toneClassName)}
+                  />
+                  <div className="min-w-0 truncate text-foreground/75">
+                    {statePresentation.label}
+                  </div>
                 </div>
-              </div>
-            ) : null}
-            {detail.isDraft && conflicting ? (
-              <div className="flex min-w-0 items-start gap-2 text-destructive">
-                <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
-                <div className="min-w-0 flex-1 wrap-break-word">
-                  <T>
-                    Merge conflicts with <Var>{detail.baseBranch}</Var>
-                  </T>
+                <div className="flex min-w-0 items-center gap-2">
+                  <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
+                  <div className="min-w-0 truncate text-foreground/75">
+                    {detail.baseBranch} ← {detail.headBranch}
+                  </div>
                 </div>
-              </div>
-            ) : null}
-            <div className="flex min-w-0 items-center gap-2">
-              <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
-              <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
-                {gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
-                  count: detail.changedFiles,
-                  formatted: detail.changedFiles.toLocaleString(),
-                })}
-                <PullRequestDiffStat additions={detail.additions} deletions={detail.deletions} />
+                {detail.state === "open" && checksState !== "none" ? (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PullRequestCheckStatusIcon
+                      status={
+                        checksState === "failing"
+                          ? "failure"
+                          : checksState === "pending"
+                            ? "pending"
+                            : "success"
+                      }
+                    />
+                    <div className="min-w-0 truncate text-foreground/75">
+                      {describePullRequestChecks(detail.checks, m)}
+                    </div>
+                  </div>
+                ) : null}
+                {detail.isDraft && conflicting ? (
+                  <div className="flex min-w-0 items-start gap-2 text-destructive">
+                    <TriangleAlertIcon
+                      aria-hidden
+                      className="mt-0.5 size-3 shrink-0 stroke-current"
+                    />
+                    <div className="min-w-0 flex-1 wrap-break-word">
+                      <T>
+                        Merge conflicts with <Var>{detail.baseBranch}</Var>
+                      </T>
+                    </div>
+                  </div>
+                ) : null}
+                <div className="flex min-w-0 items-center gap-2">
+                  <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
+                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
+                    {gt`${plural(
+                      { count: detail.changedFiles },
+                      {
+                        one: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} file`,
+                        other: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} files`,
+                      },
+                    )}`}
+                    <PullRequestDiffStat
+                      additions={detail.additions}
+                      deletions={detail.deletions}
+                    />
+                  </div>
+                </div>
+                {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
+                  <PullRequestChangeBreakdownRows
+                    environmentId={environmentId}
+                    reference={reference}
+                    className="pl-5 text-foreground/75"
+                  />
+                ) : null}
               </div>
             </div>
-            {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
-              <PullRequestChangeBreakdownRows
-                environmentId={environmentId}
-                reference={reference}
-                className="pl-5 text-foreground/75"
-              />
-            ) : null}
-          </div>
-        </div>
-      </TooltipPopup>
-    );
+          ),
+        } as const);
 
   const newThreadSuffix =
     composerTarget === undefined ? (
@@ -398,62 +425,76 @@ export function ThreadDetailsPrRow({
   const trailingAction =
     rowAction === "resolve"
       ? {
-          label: gt("Resolve", { $context: "verb, resolves merge conflicts" }),
-          pendingLabel: gt("Preparing..."),
+          label: gt({ context: "verb, resolves merge conflicts" })`Resolve`,
+          pendingLabel: gt`Preparing...`,
           pending: handoff === "conflicts",
           destructive: true,
           suffix: newThreadSuffix,
           tooltip:
             composerTarget === undefined
-              ? gt("Check the branch out and resolve the conflicts in a new thread")
-              : gt("Resolve the conflicts in this thread"),
+              ? gt`Check the branch out and resolve the conflicts in a new thread`
+              : gt`Resolve the conflicts in this thread`,
           onClick: startResolveConflicts,
         }
       : rowAction === "ready"
         ? {
-            label: gt("Ready", { $context: "verb, marks a draft pull request ready for review" }),
-            pendingLabel: gt("Marking..."),
+            label: gt({ context: "verb, marks a draft pull request ready for review" })`Ready`,
+            pendingLabel: gt`Marking...`,
             pending: actionPending,
             destructive: false,
             suffix: null,
-            tooltip: gt(
-              "Mark this {term, select, mr {merge request} cr {change request} other {pull request}} as ready for review",
+            tooltip: gt`Mark this ${select(
               { term },
-            ),
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} as ready for review`,
             onClick: () => void perform("ready"),
           }
         : rowAction === "fix"
           ? {
-              label: gt("Fix", { $context: "verb, fixes failing checks" }),
-              pendingLabel: gt("Fix", { $context: "verb, fixes failing checks" }),
+              label: gt({ context: "verb, fixes failing checks" })`Fix`,
+              pendingLabel: gt({ context: "verb, fixes failing checks" })`Fix`,
               pending: handoff === "findings",
               destructive: true,
               suffix:
                 handoff === "findings" ? (
-                  <Spinner size="xs" aria-label={gt("Preparing fix")} />
+                  <Spinner size="xs" aria-label={gt`Preparing fix`} />
                 ) : (
                   newThreadSuffix
                 ),
               tooltip:
                 composerTarget === undefined
-                  ? gt("Fix the failing checks in a new thread")
-                  : gt("Fix the failing checks in this thread"),
+                  ? gt`Fix the failing checks in a new thread`
+                  : gt`Fix the failing checks in this thread`,
               onClick: startFixChecks,
             }
           : rowAction === "merge"
             ? {
-                label: gt("Merge", { $context: "verb, merges a pull request" }),
-                pendingLabel: gt("Merging..."),
+                label: gt({ context: "verb, merges a pull request" })`Merge`,
+                pendingLabel: gt`Merging...`,
                 pending: actionPending,
                 destructive: false,
                 suffix: null,
-                tooltip: gt(
-                  "Merge this {term, select, mr {merge request} cr {change request} other {pull request}} ({method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}})",
+                tooltip: gt`Merge this ${select(
+                  { term },
                   {
-                    term,
-                    method: mergeMethodKey,
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
                   },
-                ),
+                )} (${select(
+                  { method: mergeMethodKey },
+                  {
+                    merge: "merge",
+                    squash: "squash",
+                    rebase: "rebase",
+                    fastForward: "fast-forward",
+                    other: "merge",
+                  },
+                )})`,
                 onClick: () => {
                   setArmedMergeHead(detail?.headSha);
                   setConfirmingMerge(true);
@@ -465,71 +506,66 @@ export function ThreadDetailsPrRow({
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
   const watchControl = (part: "secondary" | "icon") =>
     watching ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ThreadDetailsControl
-              type="button"
-              variant="ghost"
-              size="sm"
-              part={part}
-              className="group/watch"
-              aria-label={gt("Stop watching #{number}", { number })}
-              onClick={onStopWatching}
-            />
-          }
-        >
-          <EyeIcon
-            aria-hidden
-            className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
-          />
-          <EyeOffIcon
-            aria-hidden
-            className={cn(
-              part === "icon" ? "size-3.5" : "size-4",
-              "hidden group-hover/watch:block",
-            )}
-          />
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          <T>
-            Watching: the agent wakes when checks finish, someone comments, or the branch conflicts.
-            Click to stop.
-          </T>
-        </TooltipPopup>
-      </Tooltip>
-    ) : null;
-
-  // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
-  const openRow = (text: string, part: "row" | "primary", wrap = false) => (
-    <Tooltip>
-      <TooltipTrigger
+      <SharedTooltipTrigger
         render={
           <ThreadDetailsControl
             type="button"
             variant="ghost"
             size="sm"
-            part={wrap ? "title" : part}
-            aria-label={openAriaLabel}
-            onClick={onOpen}
-            onAuxClick={onOpen}
+            part={part}
+            className="group/watch"
+            aria-label={gt`Stop watching #${{ number }}`}
+            onClick={onStopWatching}
           />
         }
+        label={
+          <>
+            <T>
+              Watching: the agent wakes when checks finish, someone comments, or the branch
+              conflicts. Click to stop.
+            </T>
+          </>
+        }
       >
-        {icon}
-        <span
-          className={cn(
-            "min-w-0 flex-1 text-left",
-            wrap
-              ? "line-clamp-2 whitespace-normal leading-4.5"
-              : cn("truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
-          )}
-        >
-          {text}
-        </span>
-      </TooltipTrigger>
-      {rowTooltip}
-    </Tooltip>
+        <EyeIcon
+          aria-hidden
+          className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
+        />
+        <EyeOffIcon
+          aria-hidden
+          className={cn(part === "icon" ? "size-3.5" : "size-4", "hidden group-hover/watch:block")}
+        />
+      </SharedTooltipTrigger>
+    ) : null;
+
+  // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
+  const openRow = (text: string, part: "row" | "primary", wrap = false) => (
+    <SharedTooltipTrigger
+      {...rowTooltip}
+      render={
+        <ThreadDetailsControl
+          type="button"
+          variant="ghost"
+          size="sm"
+          part={wrap ? "title" : part}
+          aria-label={openAriaLabel}
+          onClick={onOpen}
+          onAuxClick={onOpen}
+        />
+      }
+    >
+      {icon}
+      <span
+        className={cn(
+          "min-w-0 flex-1 text-left",
+          wrap
+            ? "line-clamp-2 whitespace-normal leading-4.5"
+            : cn("truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
+        )}
+      >
+        {text}
+      </span>
+    </SharedTooltipTrigger>
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
@@ -554,25 +590,23 @@ export function ThreadDetailsPrRow({
             {watchControl("icon")}
             <span className="flex-1" />
             {trailingAction ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      part="meta"
-                      tone={trailingAction.destructive ? "destructive" : "primary"}
-                      disabled={actionPending || handoff !== null}
-                      onClick={trailingAction.onClick}
-                    />
-                  }
-                >
-                  {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
-                  {trailingAction.suffix}
-                </TooltipTrigger>
-                <TooltipPopup side="top">{trailingAction.tooltip}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    part="meta"
+                    tone={trailingAction.destructive ? "destructive" : "primary"}
+                    disabled={actionPending || handoff !== null}
+                    onClick={trailingAction.onClick}
+                  />
+                }
+                label={trailingAction.tooltip}
+              >
+                {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
+                {trailingAction.suffix}
+              </SharedTooltipTrigger>
             ) : null}
           </div>
         </div>
@@ -590,19 +624,26 @@ export function ThreadDetailsPrRow({
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {gt(
-                  "Merge {term, select, mr {merge request} cr {change request} other {pull request}}?",
+                {gt`Merge ${select(
                   { term },
-                )}
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {gt(
-                  "This merges #{number} using {method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}}.",
+                {gt`This merges #${{ number }} using ${select(
+                  { method: mergeMethodKey },
                   {
-                    number,
-                    method: mergeMethodKey,
+                    merge: "merge",
+                    squash: "squash",
+                    rebase: "rebase",
+                    fastForward: "fast-forward",
+                    other: "merge",
                   },
-                )}
+                )}.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
