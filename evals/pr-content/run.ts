@@ -192,7 +192,8 @@ await Effect.runPromise(
                 ({ model, harness }) =>
                   generated.body.includes(model) && generated.body.includes(harness),
               ) &&
-                !generated.body.includes(model))) &&
+                !generated.body.includes(model) &&
+                !/\bcodex\b/i.test(generated.body))) &&
             (fixture.conventionalTitle === undefined ||
               hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle),
         });
