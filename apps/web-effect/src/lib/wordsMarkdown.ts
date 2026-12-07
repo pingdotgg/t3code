@@ -172,7 +172,7 @@ const MAX_RENDERED_CACHE = 300;
 
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
- * renders as apps/web's sent messages: raw HTML stays text, a single `~` stays text and the
+ * renders as apps/web's sent messages: raw HTML, math and a single `~` stay text and the
  * spaces typed at a line's start are kept.
  */
 export function renderWordsHtml(
@@ -196,6 +196,16 @@ export function renderWordsHtml(
   return html;
 }
 
+/** Words' options for `renderWordsHtml`; a sent message keeps its math as typed, as apps/web's. */
+export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean) {
+  return {
+    math: !userMessage,
+    incomplete: true,
+    ...(sourcePositions ? { sourcePositions: true } : {}),
+    ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
+  };
+}
+
 function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
@@ -209,12 +219,7 @@ function renderUncachedWordsHtml(
       .replaceAll("\n", "<br>")}</p>`;
   }
   try {
-    const bytes = wordsRenderToHtml(markdown, {
-      math: true,
-      incomplete: true,
-      ...(sourcePositions ? { sourcePositions: true } : {}),
-      ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
-    });
+    const bytes = wordsRenderToHtml(markdown, wordsRenderOptions(sourcePositions, userMessage));
     const rawHtml = decoder.decode(bytes);
     return DOMPurify.sanitize(rawHtml, {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },

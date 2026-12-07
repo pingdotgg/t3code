@@ -1,10 +1,10 @@
 import { ThreadId } from "@t3tools/contracts";
-import { assert, layer } from "@effect/vitest";
+import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
-import { ResolveMarkdownImages } from "./wordsMarkdown.ts";
+import { ResolveMarkdownImages, wordsRenderOptions } from "./wordsMarkdown.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -43,4 +43,9 @@ layer(
       });
     }),
   );
+});
+
+it("keeps math as source in a sent message, as apps/web", () => {
+  assert.isFalse(wordsRenderOptions(false, true).math);
+  assert.isTrue(wordsRenderOptions(false, false).math);
 });
