@@ -868,11 +868,13 @@ it.effect.each([
               return sequence;
             }),
           restartContinuationPending: () => Effect.succeed(false),
-          streamStoredEventsFrom: () =>
-            Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-              Stream.drain,
-              Stream.concat(Stream.fromQueue(events)),
-            ),
+          streamStoredEventsFrom: (input) =>
+            input?.throughSequence !== undefined
+              ? Stream.empty
+              : Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                ),
           getThreadRecords: (_threadId, _fields, filter) =>
             Effect.sync(
               () =>

@@ -26,6 +26,7 @@ const setup = vi.hoisted(() => ({
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
   confirm: vi.fn(),
+  openExternal: vi.fn(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -76,7 +77,11 @@ const publish = () =>
   });
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
+  ensureLocalApi: () =>
+    ({
+      dialogs: { confirm: setup.confirm },
+      shell: { openExternal: setup.openExternal },
+    }) as never,
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
@@ -128,6 +133,8 @@ function section(options: SectionOptions = {}) {
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
       onEnable={vi.fn()}
+      displayName="Antigravity"
+      managedRuntime
     />
   );
 }
@@ -171,6 +178,7 @@ function resetSetup() {
   for (const command of [
     setup.startAuth,
     setup.completeAuth,
+    setup.respondAuth,
     setup.cancelAuth,
     setup.logoutAuth,
     setup.startInstall,
@@ -180,6 +188,7 @@ function resetSetup() {
     command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
   setup.confirm.mockReset().mockResolvedValue(false);
+  setup.openExternal.mockReset().mockResolvedValue(undefined);
 }
 
 describe("Antigravity setup", () => {
@@ -213,6 +222,44 @@ describe("Antigravity setup", () => {
     );
     expect(screen.occurrences("Signed in.")).toBe(1);
     await expect.element(page.getByRole("button", { name: "Done" })).toBeVisible();
+  });
+
+  it("shows Open browser and Copy link alongside the code field for Antigravity code sign-in", async () => {
+    resetSetup();
+    const authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=code-login";
+    setup.auth = authState({
+      authorizationUrl,
+      message: "Open the Google sign-in link, then paste the code from the Antigravity page here.",
+      interaction: {
+        type: "credentials",
+        id: "flow-1",
+        fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }],
+      },
+    });
+    await using screen = await renderSetup();
+
+    await screen.click("Continue sign-in");
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByText(setup.auth.message!)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Open browser" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy sign-in link" })).toBeVisible();
+
+    await screen.click("Open browser");
+    expect(setup.openExternal).toHaveBeenCalledWith(authorizationUrl);
+
+    const codeInput = page.getByLabelText("Code from the Antigravity page");
+    await userEvent.fill(codeInput, "4/test-auth-code");
+    await screen.click("Connect");
+
+    expect(setup.respondAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        instanceId,
+        flowId: "flow-1",
+        interactionId: "flow-1",
+        response: { type: "credentials", values: { code: "4/test-auth-code" } },
+      },
+    });
   });
 
   it("renders structured full-width installation progress across download, extract, and verify phases", async () => {

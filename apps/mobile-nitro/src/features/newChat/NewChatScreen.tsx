@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -410,8 +411,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             }
           : {})}
         {...(gitMenu === null ? {} : { menus: [gitMenu] })}
-        // The Duo's rail folds both into one menu, which lists Open files first.
-        menusFirst={!posture.startsWith("duo")}
+        androidMenuButtons
+        // Android lists Open files first; so does the menu the Duo's rail folds both into.
+        menusFirst={Platform.OS === "ios" && !posture.startsWith("duo")}
       />
       <View
         layout={{

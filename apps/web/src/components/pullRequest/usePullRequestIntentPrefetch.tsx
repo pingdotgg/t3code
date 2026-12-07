@@ -19,10 +19,10 @@ interface PullRequestIntentTarget {
 type IntentTargetSetter = (target: PullRequestIntentTarget | null) => void;
 
 /**
- * Reads the detail and activity a row's panel will ask for once the pointer or focus rests on it,
- * so the click paints from them. Passing over rows asks the host nothing, and leaving a row stops
- * reading it. The reads live in the returned element, so a resting pointer re-renders that element
- * and not the list around it.
+ * Reads the detail a row's panel will ask for once the pointer or focus rests on it, so the click
+ * paints from it without eagerly fetching full activity payloads on row hover. Passing over rows
+ * asks the host nothing, and leaving a row stops reading it. The reads live in the returned
+ * element, so a resting pointer re-renders that element and not the list around it.
  */
 export function usePullRequestIntentPrefetch(
   isListed: (target: PullRequestIntentTarget) => boolean,
@@ -54,11 +54,6 @@ function PullRequestIntentReads({
           environmentId: target.environmentId,
           input: { ...reference, allowStale: false },
         }),
-  );
-  useEnvironmentQuery(
-    target === null || reference === null
-      ? null
-      : pullRequestEnvironment.activity({ environmentId: target.environmentId, input: reference }),
   );
   return null;
 }

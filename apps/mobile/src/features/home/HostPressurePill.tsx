@@ -226,9 +226,7 @@ function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt`Memory is slowing agents down`
-        : gt`Memory is slowing agents on ${{ name }}`;
+      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
     case "disk":
       return name === null
         ? gt`Almost out of disk space`

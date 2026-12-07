@@ -1,5 +1,6 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   computeStableMessagesTimelineRows,
   handoffRunsSignature,
@@ -54,6 +55,40 @@ export function useStableHandoffRuns(
   return value;
 }
 
+interface TimelineRowsEntry {
+  readonly identity: string;
+  readonly locale: string;
+  readonly projection: ReturnType<typeof deriveMessagesTimelineRowsWithState>;
+}
+
+function createRowsProjector() {
+  let current: TimelineRowsEntry | undefined;
+  // Retain derived rows only while their exact timelineEntries array stays alive.
+  const cachedByEntries = new WeakMap<
+    MessagesTimelineRowsInput["timelineEntries"],
+    TimelineRowsEntry
+  >();
+  return (
+    identity: string,
+    locale: string,
+    input: MessagesTimelineRowsInput,
+    resolve: MessageResolver,
+  ) => {
+    if (current?.identity !== identity) {
+      if (current && current.projection.input.timelineEntries.length > 0) {
+        cachedByEntries.set(current.projection.input.timelineEntries, current);
+      }
+      current = cachedByEntries.get(input.timelineEntries);
+    }
+    const previous =
+      current?.identity === identity && current.locale === locale ? current.projection : null;
+    if (previous && sameRowsInput(previous.input, input)) return previous.rows;
+    const projection = deriveMessagesTimelineRowsWithState(input, previous, resolve);
+    current = { identity, locale, projection };
+    return projection.rows;
+  };
+}
+
 /**
  * Rows derived from the previous projection of the same list, so a streamed
  * text update patches its message rows instead of deriving every row again.
@@ -65,23 +100,124 @@ export function useIncrementalTimelineRows(
   // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
   const locale = useLocale();
   const resolve = useMessages();
-  const [state, setState] = useState(() => ({
-    identity,
-    input,
-    locale,
-    projection: deriveMessagesTimelineRowsWithState(input, null, resolve),
-  }));
-  const reusable = state.identity === identity && state.locale === locale;
-  if (reusable && sameRowsInput(state.input, input)) {
-    return state.projection.rows;
-  }
-  const projection = deriveMessagesTimelineRowsWithState(
-    input,
-    reusable ? state.projection : null,
-    resolve,
+  const [project] = useState(createRowsProjector);
+  return project(identity, locale, input, resolve);
+}
+
+function sameStableRowsInput(a: StableTimelineRowsInput, b: StableTimelineRowsInput): boolean {
+  const {
+    expandedWorkGroupIds: aGroups,
+    pendingApprovalRequestIds: aApprovals,
+    childApprovalThreadIds: aChildApprovals,
+    ...aRest
+  } = a;
+  const {
+    expandedWorkGroupIds: bGroups,
+    pendingApprovalRequestIds: bApprovals,
+    childApprovalThreadIds: bChildApprovals,
+    ...bRest
+  } = b;
+  return (
+    shallow(aGroups, bGroups) &&
+    shallow(aApprovals, bApprovals) &&
+    shallow(aChildApprovals, bChildApprovals) &&
+    shallow(aRest, bRest)
   );
-  setState({ identity, input, locale, projection });
-  return projection.rows;
+}
+
+function createStableRowsProjector() {
+  let currentIdentity = "";
+  let currentSource: MessagesTimelineRow[] | null = null;
+  let currentInput: StableTimelineRowsInput | null = null;
+  let currentStable: StableMessagesTimelineRowsState = { byId: new Map(), result: [] };
+  let currentHoldAnswers = false;
+  const cachedBySource = new WeakMap<
+    MessagesTimelineRow[],
+    {
+      readonly identity: string;
+      readonly input: StableTimelineRowsInput;
+      readonly stable: StableMessagesTimelineRowsState;
+      readonly holdAnswers: boolean;
+    }
+  >();
+  return (
+    rows: MessagesTimelineRow[],
+    identity: string,
+    input: StableTimelineRowsInput,
+  ): MessagesTimelineRow[] => {
+    if (
+      currentIdentity === identity &&
+      currentSource === rows &&
+      currentInput !== null &&
+      sameStableRowsInput(currentInput, input)
+    ) {
+      return currentStable.result;
+    }
+    if (currentIdentity !== identity) {
+      if (currentSource && currentSource.length > 0 && currentInput !== null) {
+        cachedBySource.set(currentSource, {
+          identity: currentIdentity,
+          input: currentInput,
+          stable: currentStable,
+          holdAnswers: currentHoldAnswers,
+        });
+      }
+      const restored = cachedBySource.get(rows);
+      if (
+        restored &&
+        restored.identity === identity &&
+        sameStableRowsInput(restored.input, input)
+      ) {
+        currentIdentity = identity;
+        currentSource = rows;
+        currentInput = input;
+        currentStable = restored.stable;
+        currentHoldAnswers = restored.holdAnswers;
+        return currentStable.result;
+      }
+    }
+    const previous = currentIdentity === identity ? currentStable : { byId: new Map(), result: [] };
+    // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
+    if (!input.turnWorkFold) {
+      const stable = computeStableMessagesTimelineRows(rows, previous);
+      currentIdentity = identity;
+      currentSource = rows;
+      currentInput = input;
+      currentStable = stable;
+      currentHoldAnswers = false;
+      return stable.result;
+    }
+    const windowed = input.windowlessCitation
+      ? rows
+      : applyWorkingWindow(rows, input, input.workingHistoryKey);
+    const visibleRows =
+      input.activeFindEntryId !== null &&
+      windowed.some(
+        (row) =>
+          row.kind === "working" &&
+          (row.window?.items.some((item) => item.id === input.activeFindEntryId) ||
+            row.window?.warnings.some((warning) => warning.id === input.activeFindEntryId)),
+      )
+        ? rows
+        : windowed;
+    // Read when the timeline changes, so returning to the end does not pull an answer from view.
+    const holdAnswers =
+      currentIdentity === identity && currentInput?.timelineEntries === input.timelineEntries
+        ? currentHoldAnswers
+        : !input.following;
+    const groupedRows = applyBackgroundActivityGroups(
+      visibleRows,
+      { ...input, holdAnswers },
+      previous.result,
+    );
+    const stable = computeStableMessagesTimelineRows(groupedRows, previous);
+    currentIdentity = identity;
+    currentSource = rows;
+    currentInput = input;
+    currentStable = stable;
+    currentHoldAnswers = holdAnswers;
+    return stable.result;
+  };
 }
 
 export function useStableRows(
@@ -89,74 +225,8 @@ export function useStableRows(
   identity: string,
   input: StableTimelineRowsInput,
 ): MessagesTimelineRow[] {
-  const [state, setState] = useState<{
-    readonly identity: string;
-    readonly source: MessagesTimelineRow[] | null;
-    readonly input: StableTimelineRowsInput | null;
-    readonly stable: StableMessagesTimelineRowsState;
-    readonly holdAnswers: boolean;
-  }>({
-    identity,
-    source: null,
-    input: null,
-    stable: { byId: new Map(), result: [] },
-    holdAnswers: false,
-  });
-  if (state.identity === identity && state.source === rows && state.input !== null) {
-    const {
-      expandedWorkGroupIds: previousGroups,
-      pendingApprovalRequestIds: previousApprovals,
-      childApprovalThreadIds: previousChildApprovals,
-      ...previousInput
-    } = state.input;
-    const {
-      expandedWorkGroupIds: nextGroups,
-      pendingApprovalRequestIds: nextApprovals,
-      childApprovalThreadIds: nextChildApprovals,
-      ...nextInput
-    } = input;
-    if (
-      shallow(previousGroups, nextGroups) &&
-      shallow(previousApprovals, nextApprovals) &&
-      shallow(previousChildApprovals, nextChildApprovals) &&
-      shallow(previousInput, nextInput)
-    ) {
-      return state.stable.result;
-    }
-  }
-  const previous = state.identity === identity ? state.stable : { byId: new Map(), result: [] };
-  // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
-  if (!input.turnWorkFold) {
-    const stable = computeStableMessagesTimelineRows(rows, previous);
-    setState({ identity, source: rows, input, stable, holdAnswers: false });
-    return stable.result;
-  }
-  const windowed = input.windowlessCitation
-    ? rows
-    : applyWorkingWindow(rows, input, input.workingHistoryKey);
-  const visibleRows =
-    input.activeFindEntryId !== null &&
-    windowed.some(
-      (row) =>
-        row.kind === "working" &&
-        (row.window?.items.some((item) => item.id === input.activeFindEntryId) ||
-          row.window?.warnings.some((warning) => warning.id === input.activeFindEntryId)),
-    )
-      ? rows
-      : windowed;
-  // Read when the timeline changes, so returning to the end does not pull an answer from view.
-  const holdAnswers =
-    state.identity === identity && state.input?.timelineEntries === input.timelineEntries
-      ? state.holdAnswers
-      : !input.following;
-  const groupedRows = applyBackgroundActivityGroups(
-    visibleRows,
-    { ...input, holdAnswers },
-    previous.result,
-  );
-  const stable = computeStableMessagesTimelineRows(groupedRows, previous);
-  setState({ identity, source: rows, input, stable, holdAnswers });
-  return stable.result;
+  const [project] = useState(createStableRowsProjector);
+  return project(rows, identity, input);
 }
 
 type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[1] & {

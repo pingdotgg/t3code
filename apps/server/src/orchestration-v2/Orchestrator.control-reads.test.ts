@@ -7,6 +7,7 @@ import {
   EventId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   PlanId,
   ProjectId,
   ProviderDriverKind,
@@ -2498,8 +2499,20 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }
     }
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
-    const activeRun = runs.at(-1)!;
     const oldRun = runs[0]!;
+    // Stop disposes the active run's open delegated cohort.
+    const activeRun = {
+      ...runs.at(-1)!,
+      delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
+    } satisfies OrchestrationV2Run;
+    yield* projections.apply({
+      id: EventId.make("event:long-history-reads:open-cohort"),
+      type: "run.updated",
+      threadId,
+      runId: activeRun.id,
+      occurredAt: now,
+      payload: activeRun,
+    });
     // Stop needs a live provider turn to interrupt.
     yield* projections.apply({
       id: EventId.make("event:long-history-reads:active-turn"),

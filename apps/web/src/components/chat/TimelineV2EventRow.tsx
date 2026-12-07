@@ -30,7 +30,6 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         <V2LifecycleRow
           environmentId={ctx.activeThreadEnvironmentId}
           item={item}
-          runs={ctx.runs}
           onOpenThread={ctx.onOpenThread}
           onRetryWorkspacePreparation={
             retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
@@ -80,7 +79,6 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       environmentId={ctx.activeThreadEnvironmentId}
       item={item}
       resourceSummary={row.resourceSummary}
-      runs={ctx.runs}
       onOpenThread={ctx.onOpenThread}
       onRetryWorkspacePreparation={
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
@@ -104,7 +102,6 @@ export const V2SubagentGroup = memo(function V2SubagentGroup({
             environmentId={ctx.activeThreadEnvironmentId}
             key={item.id}
             item={item}
-            runs={ctx.runs}
             onOpenThread={ctx.onOpenThread}
           />
         ) : null,

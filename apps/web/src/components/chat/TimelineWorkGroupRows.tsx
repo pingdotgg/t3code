@@ -47,6 +47,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
@@ -272,7 +273,7 @@ function ExpandedWorkGroupEntries({
     viewedImages,
     onToggleEntry: () => onToggleWorkEntry(anchorKey),
   };
-  const updateScrollFades = () => {
+  const updateScrollFades = useStableCallback(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
@@ -286,7 +287,7 @@ function ExpandedWorkGroupEntries({
         ? previous
         : { top, bottom, viewportHeight },
     );
-  };
+  });
 
   const handleScroll = () => {
     const state = listRef.current?.getState();
@@ -325,13 +326,15 @@ function ExpandedWorkGroupEntries({
       const overflow = element.scrollHeight - element.clientHeight;
       // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
       // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+      setFitsWithAllowance(
+        (previous) => overflow <= (previous ? 1 : workGroupOverflowAllowance - 1),
+      );
       updateScrollFades();
     };
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [fitsWithAllowance, updateScrollFades]);
+  }, [updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-7">
@@ -1703,34 +1706,49 @@ export function SlashCommandTimelineRow({
   } = presentSlashCommand(command, command.state, command.result, messages);
   const skill = command.skill ? ctx.skills.find((entry) => entry.name === command.name) : undefined;
   const compacting = command.name === "compact" && !command.skill && command.state === "running";
+  const wrapFailureDetail = command.state === "failed" && target !== null;
   return (
     <WorkLogRow
+      wrapLabel={wrapFailureDetail}
       icon={
         <Icon
           aria-hidden="true"
           className={cn(
             "size-3.5",
-            command.state === "failed" ? "text-muted-foreground" : "text-dim-foreground",
+            command.state === "failed" ? "text-error-foreground" : "text-dim-foreground",
           )}
         />
       }
       label={
-        <span className="flex min-w-0 items-center gap-1.5">
-          <WorkLogVerb
-            tone={
-              command.state === "failed" ? "error" : command.state === "done" ? "default" : "muted"
-            }
-          >
-            {compacting && activeTurnStartedAt ? (
-              <T>
-                Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
-              </T>
-            ) : (
-              verb
-            )}
-          </WorkLogVerb>
-          {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
-        </span>
+        wrapFailureDetail ? (
+          <span className="block min-w-0 wrap-break-word">
+            <WorkLogVerb tone="error">{verb}</WorkLogVerb>{" "}
+            <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
+              {target}
+            </span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <WorkLogVerb
+              tone={
+                command.state === "failed"
+                  ? "error"
+                  : command.state === "done"
+                    ? "default"
+                    : "muted"
+              }
+            >
+              {compacting && activeTurnStartedAt ? (
+                <T>
+                  Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
+                </T>
+              ) : (
+                verb
+              )}
+            </WorkLogVerb>
+            {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
+          </span>
+        )
       }
       trailing={
         <span className="relative flex shrink-0 items-center">
