@@ -135,6 +135,16 @@ export function handoffBudget(input: {
   );
 }
 
+const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+
+// Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
+export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "command_execution" || item.output === undefined) return item;
+  if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
+  const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -225,6 +235,7 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -275,9 +286,17 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  tryAdd(messages.findLastIndex((message) => message.role === "user"));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
-  tryAdd(messages.findIndex((message) => message.role === "user"));
+  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
+  // tool activity, except the latest activity item, which holds the newest outcome.
+  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
+    CONVERSATION_KINDS.has(message.kind);
+  tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (isTurn(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
@@ -294,7 +313,7 @@ export function selectHistory(input: {
 export function handoffCoverage(input: {
   readonly threadId: string;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly items: ReadonlyArray<{ readonly id: string }>;
 }): string {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
