@@ -20,6 +20,8 @@ export interface PullRequestBadgePresentation {
   /** Opens the thread's linked items instead of the pull request itself. */
   readonly opensList: boolean;
   readonly url: string | null;
+  /** The state the badge shows, once known: its stack's or linked set's, else the one's. */
+  readonly state: BadgeState | null;
 }
 
 // apps/web's PULL_REQUEST_STATE_PRESENTATION.
@@ -135,6 +137,7 @@ export function pullRequestBadge(
       label: stackLabel(badge.state, badge.layers, termOf(current?.url), m),
       opensList: true,
       url: null,
+      state: badge.state,
     };
   }
   const target = current ?? thread.pullRequest ?? null;
@@ -163,6 +166,7 @@ export function pullRequestBadge(
       label: moreLinkedLabel(badge.state, tooltip, badge.others, m),
       opensList: true,
       url: target.url,
+      state: badge.state,
     };
   }
   return {
@@ -172,5 +176,6 @@ export function pullRequestBadge(
     label: tooltip,
     opensList: false,
     url: target.url,
+    state,
   };
 }

@@ -11,6 +11,7 @@ import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
+import { threadPreviewTriggerId } from "./components/sidebar/SidebarRows.ts";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -634,4 +635,59 @@ it.effect("after 250 ms the shown results hold their places for a late machine, 
   Effect.gen(function* () {
     assert.deepStrictEqual(yield* searchWithLateMachine(1000), ["Try Effect UI", "Tune the cache"]);
   }),
+);
+
+const resultsShell: ShellState = {
+  projects: shell.projects,
+  threads: [
+    {
+      ...thread("thread-1", "Port the sidebar", "2026-11-26T01:00:00.000Z"),
+      pullRequest: { number: 142, url: "https://github.com/pingdotgg/t3code/pull/142" },
+    },
+    { ...thread("thread-2", "Port the palette", "2026-11-26T02:00:00.000Z"), settled: true },
+    thread("thread-3", "Wire keybindings", "2026-11-26T03:00:00.000Z"),
+  ],
+};
+
+it.effect("search results are apps/web's result rows: options with the PR, age and highlight", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const search = HtmlLocator.label("Search threads");
+    const option = (name: RegExp) => HtmlLocator.role("option", { name });
+    yield* play.type(search, "port");
+    // A listbox option named by its title and project, not its status, as apps/web.
+    const sidebarRow = option(/^Port the sidebar, codething-mvp$/);
+    yield* play
+      .expect(option(/^Port the palette, codething-mvp$/))
+      .toHaveAttribute("aria-selected", "true");
+    yield* play.expect(sidebarRow).toHaveAttribute("aria-selected", "false");
+    // The project icon (its monogram), the title, then its age: no status, and no pull request
+    // until the query names one.
+    assert.match(Locator.textOf(play.root.get(sidebarRow)), /^CMPort the sidebar(now|\d+[mhdwy])$/);
+    // Moving the pointer over a row takes the highlight, and focus stays in the search box.
+    yield* play.fire(sidebarRow, "pointermove", { ...pointer, button: 0 });
+    yield* play.expect(sidebarRow).toHaveAttribute("aria-selected", "true");
+    yield* play.expect(search).toHaveAttribute(
+      "aria-activedescendant",
+      threadPreviewTriggerId({
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+      }),
+    );
+
+    // Named by the query, the pull request's number sits between the title and the age.
+    yield* play.type(search, "#142");
+    yield* play.expect(option(/^Port the sidebar/)).toExist();
+    assert.match(
+      Locator.textOf(play.root.get(option(/^Port the sidebar/))),
+      /^CMPort the sidebar142(now|\d+[mhdwy])$/,
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell: resultsShell }, url: "/threads/thread-3" },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

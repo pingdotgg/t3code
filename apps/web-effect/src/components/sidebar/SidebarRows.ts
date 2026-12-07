@@ -60,6 +60,7 @@ import {
   resolveThreadStatus,
   resolveTopStatus,
   settledTimestamp,
+  pullRequestMatchesSearchQuery,
   shortAge,
   shouldRecede,
   type SidebarProject,
@@ -74,6 +75,7 @@ import {
 } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
+import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
 const BADGE_CLASS =
@@ -624,32 +626,10 @@ const trackRowFocus = (li: H["li"], row: string) =>
     .on("focusin", ({ within }) => (within ? undefined : SidebarMessage.FocusedThreadRow({ row })))
     .on("focusout", ({ within }) => (within ? undefined : SidebarMessage.LeftThreadRow({ row })));
 
-/**
- * apps/web's search result row: an option the search box points at (focus stays in the box), whose
- * highlight the mouse takes as it moves over it.
- */
-function searchOption(
-  surface: ReturnType<typeof rowSurface>,
-  thread: SidebarThread,
-  search: { readonly highlighted: boolean } | undefined,
-) {
-  return search === undefined
-    ? surface
-    : surface
-        .attr("role", "option")
-        .attr("tabindex", "-1")
-        .attr("aria-selected", search.highlighted ? "true" : "false")
-        .on("pointermove", () =>
-          search.highlighted
-            ? undefined
-            : SidebarMessage.HighlightedSearchResult({ thread: thread.ref }),
-        );
-}
-
-function surfaceClass(view: RowView, recede: boolean, highlighted = false) {
+function surfaceClass(view: RowView, recede: boolean) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    view.isActive || highlighted
+    view.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : view.isSelected
         ? "bg-sidebar-row-selected text-sidebar-foreground"
@@ -1286,20 +1266,13 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
     );
 }
 
-/** The one-line row for working, snoozed, settled and search rows. */
+/** The one-line row for working, snoozed and settled rows. */
 export function SlimRow(
   h: H,
   ctx: RowContext,
   thread: SidebarThread,
-  section: SidebarSection | "search",
+  section: SidebarSection,
   jumpIndex: number,
-  match?: {
-    readonly snippet: string;
-    readonly source: "user" | "assistant" | undefined;
-    readonly query: string;
-  },
-  /** A search result: an option of the search box's listbox, which may hold its highlight. */
-  search?: { readonly highlighted: boolean },
 ) {
   const view = rowViewOf(ctx, thread, jumpIndex);
   const { m } = view;
@@ -1370,16 +1343,8 @@ export function SlimRow(
     .key(`${section}:${key}`)
     .class("list-none")
     .children(
-      searchOption(
-        rowSurface(h, view, state, thread, section === "search" ? "active" : section),
-        thread,
-        search,
-      )
-        .class(
-          surfaceClass(view, receded, search?.highlighted === true),
-          match === undefined ? "flex h-9 items-center" : "flex flex-col justify-center py-1",
-          "px-2.5",
-        )
+      rowSurface(h, view, state, thread, section)
+        .class(surfaceClass(view, receded), "flex h-9 items-center", "px-2.5")
         .children(
           h.div.class("flex h-7 min-w-0 flex-1 items-center gap-2.5").children(
             // A folder already names the project, so its rows keep only the indent.
@@ -1443,10 +1408,6 @@ export function SlimRow(
                   .children(actions),
               ),
           ),
-          match !== undefined &&
-            h.div
-              .class("truncate ps-6.5 pb-0.5 text-xs text-sidebar-muted-foreground")
-              .children(SearchMatchExcerpt(h, m, match)),
         ),
     );
 }
@@ -1630,5 +1591,195 @@ export function FolderShowMore(h: H, m: M, folder: FolderPage) {
               )
             : m(msg("Show less")),
         ),
+    );
+}
+
+// apps/web's settledPrHoverColorClass: a settled row's pull request takes its colour on hover.
+const SETTLED_PULL_REQUEST_HOVER: Record<
+  NonNullable<PullRequestBadgePresentation["state"]>,
+  string
+> = {
+  draft: "group-hover/sidebar-row:text-zinc-500 dark:group-hover/sidebar-row:text-zinc-400/80",
+  open: "group-hover/sidebar-row:text-emerald-600 dark:group-hover/sidebar-row:text-emerald-300/90",
+  merged: "group-hover/sidebar-row:text-violet-600 dark:group-hover/sidebar-row:text-violet-300/90",
+  closed: "group-hover/sidebar-row:text-red-600 dark:group-hover/sidebar-row:text-red-300/90",
+};
+
+/**
+ * apps/web's ThreadSearchPullRequestNumber: the badge's look without its controls (the row is
+ * the button), shown only when the query names one of the thread's pull requests.
+ */
+function SearchPullRequestNumber(
+  h: H,
+  m: M,
+  thread: SidebarThread,
+  query: string,
+  settled: boolean,
+) {
+  if (!pullRequestMatchesSearchQuery(thread, query)) return null;
+  const badge = pullRequestBadge(thread, m);
+  if (badge === null) return null;
+  return h.span
+    .attr("aria-label", badge.label)
+    .class(
+      "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
+      settled
+        ? [
+            "text-secondary-label transition-colors",
+            badge.state === null ? "" : SETTLED_PULL_REQUEST_HOVER[badge.state],
+          ].join(" ")
+        : badge.tone,
+    )
+    .children(
+      LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 })
+        .attr("aria-hidden", "true")
+        .attr("class", "size-3 shrink-0 text-current"),
+      h.span.children(badge.text),
+    );
+}
+
+/**
+ * apps/web's SidebarSearchResultRow: an option of the search box's listbox (focus stays in the
+ * box) with the project icon, title, a pull request the query names, the age and, for a message
+ * match, its excerpt. The mouse takes the highlight as it moves over it; it opens the thread's
+ * hover card, drags out as chat context and takes dropped files.
+ */
+export function SearchResultRow(
+  h: H,
+  ctx: RowContext,
+  thread: SidebarThread,
+  options: {
+    readonly highlighted: boolean;
+    /** A file drag is over the row. */
+    readonly fileDragOver: boolean;
+    /** The search as typed, which a pull request number shows for. */
+    readonly query: string;
+    readonly match?: {
+      readonly snippet: string;
+      readonly source: "user" | "assistant" | undefined;
+      readonly query: string;
+    };
+  },
+) {
+  const view = rowViewOf(ctx, thread, -1);
+  const { m } = view;
+  const state = rowState(view, thread);
+  const key = threadKey(thread.ref);
+  const id = threadPreviewTriggerId(thread.ref);
+  const settled = thread.settled === true;
+  const lit = options.highlighted || view.isActive;
+  const regenerating = thread.titleRegenerating === true;
+  const title = h.span
+    .class(
+      "min-w-0 flex-1 truncate",
+      settled ? "font-normal" : "font-medium",
+      regenerating
+        ? "relative text-muted-foreground"
+        : settled && !lit
+          ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
+          : "text-foreground",
+    )
+    .children(
+      thread.title,
+      regenerating &&
+        h.span
+          .attr("aria-hidden", "true")
+          .class("live-activity-focus pointer-events-none absolute inset-y-0 select-none")
+          .children(
+            h.span
+              .class("live-activity-focus-counter block")
+              .children(
+                h.span
+                  .class("live-activity-focus-aligned block truncate text-foreground")
+                  .children(thread.title),
+              ),
+          ),
+    );
+  const option = h.div
+    .attr("id", id)
+    .attr("role", "option")
+    .attr("tabindex", "-1")
+    .attr("aria-selected", options.highlighted ? "true" : "false")
+    .attr("aria-current", view.isActive ? "page" : undefined)
+    .attr("aria-describedby", `${id}-pr`)
+    .attr(
+      "aria-label",
+      [thread.title, state.project?.title ?? null].filter((part) => part !== null).join(", "),
+    )
+    .ref(ThreadRowRef.at(key))
+    .attr("data-sidebar-row", key)
+    .class(
+      "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+      lit
+        ? "bg-sidebar-row-active text-sidebar-foreground"
+        : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+      options.fileDragOver ? "ring-1 ring-inset ring-primary/70" : "",
+      options.fileDragOver && !view.isActive ? "bg-sidebar-row-hover" : "",
+    )
+    .on("pointermove", () =>
+      options.highlighted
+        ? undefined
+        : SidebarMessage.HighlightedSearchResult({ thread: thread.ref }),
+    )
+    // Focus stays in the search box, as for Enter: a focused result would lose focus as the
+    // results close, and its recovery scrolls the list away from the opened thread.
+    .on("pointerdown", () => undefined, { preventDefault: "always" })
+    .on("click", () =>
+      SidebarMessage.ClickedThread({ thread: thread.ref, meta: false, ctrl: false, shift: false }),
+    )
+    .on(
+      "contextmenu",
+      ({ x, y }) => SidebarMessage.RightClickedThread({ thread: thread.ref, x, y }),
+      { preventDefault: true },
+    )
+    // Results drag out only as chat context.
+    .draggable({ [THREAD_DRAG_TYPE]: key }, { effectAllowed: "move" })
+    .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+    .on("dragenter", () => SidebarMessage.EnteredSearchResultFileDrop({ thread: thread.ref }))
+    .on("dragleave", () => SidebarMessage.LeftSearchResultFileDrop({ thread: thread.ref }))
+    .on("drop", ({ files }) =>
+      files.length > 0
+        ? SidebarMessage.DroppedFilesOnThread({ thread: thread.ref, files: [...files] })
+        : undefined,
+    )
+    .children(
+      state.avatar !== undefined &&
+        h.span
+          .class(
+            "flex size-4 shrink-0 items-center transition-opacity",
+            settled && !lit
+              ? "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0"
+              : "",
+          )
+          .children(ProjectBadge(h, state.avatar)),
+      h.span.class("flex min-w-0 flex-1 flex-col").children(
+        h.span.class("flex min-w-0 items-center gap-2.5").children(
+          regenerating ? title.onMount(ObserveVisibleAnimation({})) : title,
+          h.span
+            .attr("id", `${id}-pr`)
+            .class("contents")
+            .children(SearchPullRequestNumber(h, m, thread, options.query, settled)),
+          h.span
+            .class("min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums")
+            .children(view.age),
+        ),
+        options.match !== undefined &&
+          h.span
+            .class("truncate text-xs text-muted-foreground/85")
+            .children(SearchMatchExcerpt(h, m, options.match)),
+      ),
+    );
+  return h.li
+    .key(`search:${key}`)
+    .attr("role", "presentation")
+    .class("list-none")
+    .children(
+      // As apps/web's ThreadHoverCardTrigger: the whole row opens the thread's hover card.
+      PreviewCard.TriggerOn(option, {
+        open: view.preview,
+        popupId: THREAD_PREVIEW_ID,
+        delay: 600,
+        closeDelay: 200,
+      }),
     );
 }

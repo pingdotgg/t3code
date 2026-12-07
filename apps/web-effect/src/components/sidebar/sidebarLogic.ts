@@ -547,6 +547,32 @@ export function threadSearchSubjectOf(
   };
 }
 
+/** apps/web's normalizeSearchText: accents dropped, lower case, spaces collapsed. */
+const normalizeSearchText = (value: string) =>
+  value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** apps/web's pullRequestMatchesSearchQuery: every word of `query` is in a linked pull request. */
+export function pullRequestMatchesSearchQuery(thread: SidebarThread, query: string): boolean {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery.length === 0) return false;
+  const haystack = normalizeSearchText(
+    (threadSearchSubjectOf(thread, null).pullRequests ?? [])
+      .flatMap((pullRequest) => [
+        `#${pullRequest.number}`,
+        ...(pullRequest.references ?? []),
+        ...(pullRequest.title ? [pullRequest.title] : []),
+      ])
+      .join(" "),
+  );
+  return normalizedQuery.split(" ").every((token) => haystack.includes(token));
+}
+
 /**
  * Ranks threads for the sidebar filter with the palette's thread matcher, as client-runtime's
  * `searchThreadList`: by title, branch, pull request, project (`projectTitleOf`) and machine

@@ -123,6 +123,7 @@ import {
   type RowContext,
   rowLayoutOf,
   SectionHeader,
+  SearchResultRow,
   SlimRow,
   ThreadCard,
   avatarProject,
@@ -737,7 +738,8 @@ const historyButton = (
 /** Opens a thread's menu, which the desktop shows as its native menu. */
 const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
   SidebarDef.update(($) => {
-    const menu = threadMenuOf($.model.selection, thread, x, y);
+    // Search results aren't selectable rows, so they always act on their own thread.
+    const menu = threadMenuOf(ctxFor($).derived.searching ? [] : $.model.selection, thread, x, y);
     return $.combine(openThreadMenu(menu)).run(
       ...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu),
     );
@@ -810,6 +812,7 @@ export const SidebarNoDeps = SidebarDef.make({
       search: "",
       searchHighlight: null,
       messageOrder: null,
+      searchFileDrop: null,
       searchHistoryOpen: false,
       hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
@@ -1169,23 +1172,29 @@ export const SidebarNoDeps = SidebarDef.make({
         ? step
         : step.emit(SidebarEvents.RequestedCreateThread({ project: last }));
     },
+    // A drop ends the search result's drag-over ring.
     DroppedFilesOnThread: ($, { thread, files }) =>
-      files.length === 0
-        ? $.model
-        : sameThreadRef($.props.selectedThread, thread)
-          ? $.combine(attachDroppedFiles(thread, files))
-          : // As apps/web: the files go to the composer only once this drop's own navigation
-            // commits, so one an unsaved-changes prompt stops waits for Leave, and Stay cancels it.
-            (() => {
-              const count = ($.model.fileDrops ?? 0) + 1;
-              const id = `sidebar-file-drop-${count}`;
-              return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
-                NavigateForFileDrop.make({
-                  href: `${AppRoute.print(threadRoute(thread))}#${id}`,
-                  replace: false,
-                }).pipe(Command.asNoop),
-              );
-            })(),
+      $.combine(($) =>
+        files.length === 0
+          ? $.model
+          : sameThreadRef($.props.selectedThread, thread)
+            ? $.combine(attachDroppedFiles(thread, files))
+            : // As apps/web: the files go to the composer only once this drop's own navigation
+              // commits, so one an unsaved-changes prompt stops waits for Leave, and Stay cancels it.
+              (() => {
+                const count = ($.model.fileDrops ?? 0) + 1;
+                const id = `sidebar-file-drop-${count}`;
+                return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
+                  NavigateForFileDrop.make({
+                    href: `${AppRoute.print(threadRoute(thread))}#${id}`,
+                    replace: false,
+                  }).pipe(Command.asNoop),
+                );
+              })(),
+      ).evolve({ searchFileDrop: null }),
+    EnteredSearchResultFileDrop: ($, { thread }) => $.evolve({ searchFileDrop: threadKey(thread) }),
+    LeftSearchResultFileDrop: ($, { thread }) =>
+      $.model.searchFileDrop === threadKey(thread) ? $.evolve({ searchFileDrop: null }) : $.model,
     ArrivedForFileDrop: ($, { id }) => {
       const held = $.model.heldFileDrop;
       if (held === undefined || held.id !== id) return $.model;
@@ -1574,9 +1583,16 @@ export const SidebarNoDeps = SidebarDef.make({
     const highlighted = derived.searching
       ? derived.visibleThreads[searchHighlightIndex(derived.visibleThreads, model.searchHighlight)]
       : undefined;
-    const searchRow = (thread: SidebarThread) => ({
-      highlighted: highlighted !== undefined && sameThreadRef(highlighted, thread.ref),
-    });
+    const searchRow = (
+      thread: SidebarThread,
+      match?: { readonly snippet: string; readonly source: "user" | "assistant" | undefined },
+    ) =>
+      SearchResultRow(h, rows, thread, {
+        highlighted: highlighted !== undefined && sameThreadRef(highlighted, thread.ref),
+        fileDragOver: model.searchFileDrop === threadKey(thread.ref),
+        query: model.search,
+        ...(match === undefined ? {} : { match: { ...match, query: model.search.trim() } }),
+      });
     const listChildren = derived.searching
       ? [
           derived.searchResults.length + derived.messageResults.length === 0
@@ -1592,9 +1608,7 @@ export const SidebarNoDeps = SidebarDef.make({
                       : m(msg("No threads found")),
                 )
             : null,
-          ...derived.searchResults.map((thread) =>
-            SlimRow(h, rows, thread, "search", jumpOf(thread.ref), undefined, searchRow(thread)),
-          ),
+          ...derived.searchResults.map((thread) => searchRow(thread)),
           derived.messageResults.length > 0
             ? h.li
                 .key("in-messages")
@@ -1604,15 +1618,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 .children(m(msg("In messages")))
             : null,
           ...derived.messageResults.map(({ thread, snippet, source }) =>
-            SlimRow(
-              h,
-              rows,
-              thread,
-              "search",
-              jumpOf(thread.ref),
-              { snippet, source, query: model.search.trim() },
-              searchRow(thread),
-            ),
+            searchRow(thread, { snippet, source }),
           ),
           // Titles still match locally; only the server's message search is missing.
           messageSearchFailed(messageSearchOf(h.queries)) &&
