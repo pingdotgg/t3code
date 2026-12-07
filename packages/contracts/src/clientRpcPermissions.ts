@@ -58,6 +58,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.slackMarkUnseen]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.slackUndismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.reviewAskSend]: AuthOrchestrationOperateScope,
+  [WS_METHODS.reviewAskDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.reviewAskUndismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.reviewAskStop]: AuthOrchestrationOperateScope,
   // A tracker credential and a project's binding are settings, saved under the same grant.
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,

@@ -44,6 +44,7 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <ReviewAskRow />
         <PromptSuggestionsRow />
         <WhoseTurnCardRow />
         <SimlockHostsRow />
@@ -255,6 +256,31 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function ReviewAskRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("review-ask-beta")}
+      settingKeys={["reviewAskEnabled"]}
+      description={gt(
+        "When a merge request's pipeline passes, offer to ask a reviewer in Slack from above the composer. Nothing is sent until you click Send. Web and desktop only.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["reviewAskEnabled"]}
+          checked={settings.reviewAskEnabled}
+          onCheckedChange={(checked) => updateSettings({ reviewAskEnabled: Boolean(checked) })}
+          aria-label={gt("Ask for review")}
         />
       }
     />

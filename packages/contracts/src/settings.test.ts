@@ -722,6 +722,10 @@ describe("voice settings", () => {
 });
 
 describe("ServerSettings outbound defaults", () => {
+  it("keeps review asks off for settings without a saved preference", () => {
+    expect(decodeServerSettings({}).reviewAskEnabled).toBe(false);
+  });
+
   it("defaults GitLab stream hosts to an empty map", () => {
     expect(DEFAULT_SERVER_SETTINGS.gitlabStreamHosts).toEqual({});
     expect(decodeServerSettings({}).gitlabStreamHosts).toEqual({});

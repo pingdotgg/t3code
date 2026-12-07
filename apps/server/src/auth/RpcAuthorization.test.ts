@@ -111,6 +111,30 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it.each([
+    {
+      scope: AuthOrchestrationReadScope,
+      methods: [
+        WS_METHODS.reviewAskSuggest,
+        WS_METHODS.reviewAskSearchPeople,
+        WS_METHODS.reviewAskSubscribe,
+      ],
+    },
+    {
+      scope: AuthOrchestrationOperateScope,
+      methods: [
+        WS_METHODS.reviewAskSend,
+        WS_METHODS.reviewAskDismiss,
+        WS_METHODS.reviewAskUndismiss,
+        WS_METHODS.reviewAskStop,
+      ],
+    },
+  ])("requires $scope for its review ask methods", ({ scope, methods }) => {
+    for (const method of methods) {
+      expect(requiredScopeForRpcMethod(method)).toBe(scope);
+    }
+  });
+
   it("lets thread readers observe and refresh checkout branches", () => {
     for (const method of [WS_METHODS.subscribeVcsBranch, WS_METHODS.vcsRefreshBranch]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);

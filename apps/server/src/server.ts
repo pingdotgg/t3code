@@ -65,6 +65,7 @@ import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderR
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as SlackLayer from "./slack/SlackLayer.ts";
+import * as ReviewAskService from "./reviewAsk/ReviewAskService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
@@ -1046,6 +1047,7 @@ const layerMakeRoutes = Layer.mergeAll(
       HttpRouter.provideRequest(
         ProjectActionSuggestions.layer.pipe(Layer.provide(ProjectActionSuggestionLedger.layer)),
       ),
+      Layer.provide(ReviewAskService.layer),
     ),
     speechStreamRouteLayer,
   ),
