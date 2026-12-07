@@ -224,9 +224,13 @@ it.effect("tools: sign in to a server, and add one an agent uses", () =>
     // A server added at an address starts its sign-in once the environment says it offers one.
     yield* play.expect(Locator.text("Sign in to linear")).toExist();
     yield* play.click(dialogButton("Cancel"));
+    // The table groups servers by sign-in, and marks the agent's server as added.
+    yield* play.expect(HtmlLocator.role("heading", { name: "Signed in" })).toExist();
+    yield* play.expect(HtmlLocator.role("heading", { name: "Needs sign-in" })).toExist();
     yield* play
-      .expect(Locator.text("Already in T3 Code. From Claude.", { exact: false }))
-      .toExist();
+      .expect(HtmlLocator.role("button", { name: "Add Linear to T3 Code" }))
+      .toHaveCount(0);
+    yield* play.expect(Locator.text("Added")).toExist();
     const api = yield* SettingsAgentsApi.SettingsAgentsApi;
     const { configs } = yield* api.mcpServerSettings;
     assert.deepStrictEqual(Object.keys(configs).toSorted(), ["linear", "tracker"]);
