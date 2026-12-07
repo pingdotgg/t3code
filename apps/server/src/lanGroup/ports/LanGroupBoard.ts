@@ -105,6 +105,15 @@ export class LanGroupBoard extends Context.Service<
       groupId: LanGroupId,
       taskId: LanGroupTaskId,
     ) => Effect.Effect<LanGroupTask, LanGroupError>;
+    /**
+     * Who asked for the task's current round when that is not its requester: the reviewer who
+     * sent it back, the person who retried it, or the assignee who handed it to their own AI.
+     * Null for a first round, and for a round sent back before the board kept this.
+     */
+    readonly roundRequester: (
+      groupId: LanGroupId,
+      taskId: LanGroupTaskId,
+    ) => Effect.Effect<LanGroupMemberId | null, LanGroupError>;
     /** AI tasks in todo whose waits are all done; the AI line offers each round once. */
     readonly readyAiTasks: (
       groupId: LanGroupId,

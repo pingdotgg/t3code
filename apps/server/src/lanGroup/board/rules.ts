@@ -3,6 +3,7 @@ import type {
   LanGroupAssignee,
   LanGroupDraftTask,
   LanGroupJobStage,
+  LanGroupMember,
   LanGroupTask,
   LanGroupTaskId,
   LanGroupTaskProgress,
@@ -36,10 +37,107 @@ export function waitsMet(task: LanGroupTask, byId: ReadonlyMap<string, LanGroupT
   return task.kind !== "review" || task.reviews.every((id) => reachedReview(byId.get(id)));
 }
 
-/** AI work in todo whose waits are done: the AI line offers each round of these once. */
+/** The stage the AI reported for the task's current round, if it reported one. */
+export const currentStage = (task: LanGroupTask): LanGroupJobStage | null =>
+  task.progress !== null && task.progress.round === task.round ? task.progress.stage : null;
+
+export const isArchived = (task: LanGroupTask) => task.archivedAt != null;
+
+/**
+ * AI work in todo whose waits are done: the AI line offers each round of these once. A round that
+ * failed or was declined waits for a person to retry or remove it, and a removed task never goes.
+ */
 export function readyAiTasks(tasks: ReadonlyArray<LanGroupTask>): Array<LanGroupTask> {
   const byId = new Map(tasks.map((task) => [task.id, task]));
-  return tasks.filter((task) => isAiWork(task) && task.column === "todo" && waitsMet(task, byId));
+  return tasks.filter((task) => {
+    const stage = currentStage(task);
+    return (
+      isAiWork(task) &&
+      task.column === "todo" &&
+      !isArchived(task) &&
+      stage !== "failed" &&
+      stage !== "declined" &&
+      waitsMet(task, byId)
+    );
+  });
+}
+
+/** Why a task cannot go to this assignee, or null when it can. */
+export function assigneeProblem(
+  assignee: LanGroupAssignee,
+  members: ReadonlyArray<LanGroupMember>,
+): string | null {
+  if (assignee.type === "group-ai") return null;
+  const member = members.find((entry) => entry.id === assignee.memberId);
+  if (member === undefined) return "The task goes to someone who is not in the group.";
+  if (assignee.type === "member-ai" && member.ai === null) {
+    return `${member.name} does not offer their AI to the group.`;
+  }
+  return null;
+}
+
+/**
+ * What a new task waits on, from the tasks it should come after: work under review is done only
+ * when its review passes, so the new task waits on that review instead. Null when one of them is
+ * not on the board.
+ */
+export function waitsFor(
+  after: ReadonlyArray<LanGroupTaskId>,
+  tasks: ReadonlyArray<LanGroupTask>,
+): Array<LanGroupTaskId> | null {
+  const waits = new Set<LanGroupTaskId>();
+  for (const id of after) {
+    const task = tasks.find((entry) => entry.id === id);
+    if (task === undefined || isArchived(task)) return null;
+    const review = tasks.find((entry) => entry.kind === "review" && entry.reviews.includes(id));
+    waits.add(review?.id ?? id);
+  }
+  return [...waits];
+}
+
+const aiKey = (ai: LanGroupAssignee) =>
+  ai.type === "group-ai" ? "group-ai" : `${ai.type}:${ai.memberId}`;
+
+/**
+ * Where a task an AI hands out sits in its chain, or why it cannot be handed out: at most
+ * `maxTasks` handed-out tasks under one root, `maxDepth` levels, and never back to an AI already
+ * working up the chain (it could hand the work back and forth for ever).
+ */
+export function delegationPlace(
+  parent: LanGroupTask,
+  assignee: LanGroupAssignee,
+  tasks: ReadonlyArray<LanGroupTask>,
+  limits: { readonly maxTasks: number; readonly maxDepth: number },
+): { readonly rootTaskId: LanGroupTaskId; readonly depth: number } | { readonly problem: string } {
+  const rootTaskId = parent.origin?.rootTaskId ?? parent.id;
+  const depth = (parent.origin?.depth ?? 0) + 1;
+  if (depth > limits.maxDepth) {
+    return {
+      problem: `Work handed out by AIs goes at most ${limits.maxDepth} levels deep; this would be level ${depth}.`,
+    };
+  }
+  const handedOut = tasks.filter((task) => task.origin?.rootTaskId === rootTaskId).length;
+  if (handedOut >= limits.maxTasks) {
+    return {
+      problem: `AIs already handed out ${limits.maxTasks} tasks for the task a person asked for, the most they may.`,
+    };
+  }
+  if (assignee.type !== "member") {
+    const chain = new Set<string>();
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    let task: LanGroupTask | undefined = parent;
+    for (let step = 0; task !== undefined && step < depth; step++) {
+      chain.add(aiKey(task.assignee));
+      task = task.origin == null ? undefined : byId.get(task.origin.parentTaskId);
+    }
+    if (chain.has(aiKey(assignee))) {
+      return {
+        problem:
+          "That AI already works on a task further up this chain; handing it work could go round in circles.",
+      };
+    }
+  }
+  return { rootTaskId, depth };
 }
 
 /**
@@ -88,17 +186,17 @@ export const isUnderReview = (taskId: LanGroupTaskId, tasks: ReadonlyArray<LanGr
 
 /**
  * The column an AI's report moves its task to. Waiting for the AI's owner to agree stays in
- * todo, since nothing has started yet.
+ * todo, since nothing has started yet; a failed round goes back there to be retried or removed.
  */
 export function columnForStage(stage: LanGroupJobStage, underReview: boolean): BoardColumn {
   switch (stage) {
     case "offered":
     case "waiting-approval":
     case "declined":
+    case "failed":
       return "todo";
     case "started":
     case "pr-opened":
-    case "failed":
       return "doing";
     case "awaiting-review":
       return underReview ? "review" : "done";

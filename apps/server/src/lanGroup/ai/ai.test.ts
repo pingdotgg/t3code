@@ -152,6 +152,8 @@ function makeWorld() {
       member(XIAOWANG, "小王", false),
     ],
     tasks: new Map<string, LanGroupTask>(),
+    /** Who asked for a task's current round, as the board recorded it. */
+    roundRequesters: new Map<string, LanGroupMemberId>(),
     drafts: [] as Array<LanGroupDraft>,
     posted: [] as Array<LanGroupMessage>,
     published: [] as Array<{
@@ -217,6 +219,8 @@ function makeWorld() {
             (entry) => entry.column === "todo" && entry.assignee.type !== "member",
           ),
         ),
+      roundRequester: (_groupId, taskId) =>
+        Effect.sync(() => world.roundRequesters.get(taskId) ?? null),
       getTask: (_groupId, taskId) => {
         const found = world.tasks.get(taskId);
         return found === undefined
@@ -870,6 +874,77 @@ it.effect("asks again when a reviewer who may not command the group AI returns i
       assert.deepStrictEqual(
         reports().map((report) => report.stage),
         ["waiting-approval"],
+      );
+    }),
+  ),
+);
+
+it.effect("offers a retried round as asked for by whoever retried it, with the task's files", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      world.hosted = true;
+      const ai = yield* buildAi;
+      const sheet = {
+        id: "att-sheet" as never,
+        name: "订单导出.png",
+        mimeType: "image/png",
+        bytes: 12,
+      };
+      const origin = {
+        dispatchedBy: { type: "group-ai" as const },
+        parentTaskId: "task-code" as LanGroupTaskId,
+        rootTaskId: "task-code" as LanGroupTaskId,
+        depth: 1,
+      };
+      // A round after the first is not always a review sending it back.
+      world.tasks.set(
+        "task-tests",
+        task("task-tests", {
+          assignee: { type: "member-ai", memberId: LISI },
+          round: 2,
+          roundKind: "retry",
+          returnReason: "金额要保留两位小数",
+          attachments: [sheet],
+          origin,
+          aiModel: { instanceId: "codex", model: "gpt-5" } as never,
+        }),
+      );
+      world.tasks.set(
+        "task-review",
+        task("task-review", {
+          kind: "review",
+          assignee: { type: "member", memberId: XIAOWANG },
+          waitsOn: ["task-tests" as LanGroupTaskId],
+          reviews: ["task-tests" as LanGroupTaskId],
+        }),
+      );
+      world.roundRequesters.set("task-tests", LISI);
+      yield* ai.jobs.offerReady(GROUP);
+      const offered = world.published.flatMap(({ event }) =>
+        event.type === "job.offered" ? [event.job] : [],
+      );
+      assert.strictEqual(offered.length, 1);
+      assert.strictEqual(offered[0]?.id, lanGroupJobId("task-tests" as LanGroupTaskId, 2));
+      assert.strictEqual(offered[0]?.requestedBy.memberId, LISI);
+      assert.strictEqual(offered[0]?.roundKind, "retry");
+      assert.deepStrictEqual(offered[0]?.attachments, [sheet]);
+      assert.deepStrictEqual(offered[0]?.origin, origin);
+      assert.deepStrictEqual(offered[0]?.aiModel, { instanceId: "codex", model: "gpt-5" } as never);
+
+      // Without a record, a retried round is still asked for by the task's requester.
+      world.roundRequesters.clear();
+      world.tasks.set("task-tests", { ...world.tasks.get("task-tests")!, round: 3 });
+      yield* ai.jobs.offerReady(GROUP);
+      const again = world.published.flatMap(({ event }) =>
+        event.type === "job.offered" ? [event.job] : [],
+      );
+      assert.strictEqual(again.length, 2);
+      assert.strictEqual(again[1]?.requestedBy.memberId, OWNER);
+      // Each round is offered once.
+      yield* ai.jobs.offerReady(GROUP);
+      assert.strictEqual(
+        world.published.filter(({ event }) => event.type === "job.offered").length,
+        2,
       );
     }),
   ),

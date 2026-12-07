@@ -58,12 +58,8 @@ export const LAN_GROUP_MESSAGE_ATTACHMENTS_MAX = 4;
  * @public
  */
 export const LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES = 256 * 1024 * 1024;
-/**
- * Tasks AIs may hand out under one task a person asked for, and how deep the hand-offs go.
- * @public
- */
+/** Tasks AIs may hand out under one task a person asked for, and how deep the hand-offs go. */
 export const LAN_GROUP_DELEGATION_MAX_TASKS = 8;
-/** @public */
 export const LAN_GROUP_DELEGATION_MAX_DEPTH = 3;
 /**
  * Image types shown inline; every other file is only offered as a download.
