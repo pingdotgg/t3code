@@ -472,6 +472,31 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
       });
       expect(yield* atWork()).toEqual([]);
+
+      // Inbox files live in different directories and have no common enumeration order.
+      // With no timestamp in the legacy notice, compare parent instructions to its file time.
+      yield* writeJson(noticePath, notice);
+      const noticeTime = new Date("2026-01-01T00:00:02Z");
+      const noticeFile = path.join(profile, "antigravity-acp", "brain", ...noticePath);
+      yield* fs.utimes(noticeFile, noticeTime, noticeTime);
+      const instructionPath = [CHILD, ".system_generated", "messages", "instruction.json"];
+      yield* writeJson(instructionPath, {
+        sender: ROOT,
+        timestamp: "2026-01-01T00:00:01Z",
+        content: "Earlier task",
+      });
+      expect(yield* atWork()).toEqual([]);
+      yield* writeJson(instructionPath, {
+        sender: ROOT,
+        timestamp: "2026-01-01T00:00:03Z",
+        content: "New task after the idle notice",
+      });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // A new dated idle notice retires the child again, even if its file time is older.
+      yield* writeJson(noticePath, { ...notice, timestamp: "2026-01-01T00:00:04Z" });
+      yield* fs.utimes(noticeFile, noticeTime, noticeTime);
+      expect(yield* atWork()).toEqual([]);
     }),
   );
 
