@@ -53,7 +53,7 @@ jobs:
     name: App identity and affected checks
     needs: changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - &checkout
         name: Check out the upstream candidate
@@ -89,7 +89,8 @@ jobs:
       - name: Check changed code and affected packages
         env:
           BASE_SHA: ${{ needs.changes.outputs.base }}
-        run: vp run check:changed "$BASE_SHA" --concurrency 2
+        # Large upstream merges touch hundreds of test files; the default 900s step limit kills them.
+        run: vp run check:changed "$BASE_SHA" --concurrency 2 --timeout 3600
 
   ios:
     name: iOS prebuild and Swift syntax
