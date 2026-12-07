@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatRelativeTime } from "../../lib/time.ts";
+import { comboboxContains } from "../../lib/comboboxFilter.ts";
 
 import {
   hasUnseenCompletion,
@@ -806,14 +807,14 @@ export function filterProjectsByQuery(
   projects: ReadonlyArray<SidebarProject>,
   query: string,
 ): SidebarProject[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const visible = projects.filter((project) => project.archived !== true);
   if (q.length === 0) return visible;
   return visible.filter(
     (project) =>
-      project.title.toLowerCase().includes(q) ||
-      (project.repoName?.toLowerCase().includes(q) ?? false) ||
-      project.workspaceRoot.toLowerCase().includes(q),
+      comboboxContains(project.title, q) ||
+      comboboxContains(project.repoName ?? "", q) ||
+      comboboxContains(project.workspaceRoot, q),
   );
 }
 

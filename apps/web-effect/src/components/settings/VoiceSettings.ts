@@ -82,6 +82,7 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { MicrophoneTest } from "./CoreMicrophoneTest.ts";
+import { comboboxContains } from "../../lib/comboboxFilter.ts";
 
 /** A product name, shown untranslated, as apps/web. */
 const APPLE_SPEECH_LABEL = "Apple Speech";
@@ -384,14 +385,13 @@ const CloudVoiceDialog = Html.component({
                   : m(msg`Anyone with dictation access to ${{ environment }} can bill this key.`),
           ),
       ];
-      const query = model.modelQuery.trim().toLowerCase();
+      const query = model.modelQuery.trim();
       const picked = model.models?.find((entry) => entry.id === model.model);
       const listed = (model.models ?? []).filter(
         (entry) =>
-          query === "" ||
           entry.name === model.modelQuery ||
-          entry.name.toLowerCase().includes(query) ||
-          entry.id.toLowerCase().includes(query),
+          comboboxContains(entry.name, query) ||
+          comboboxContains(entry.id, query),
       );
       const delisted =
         active &&

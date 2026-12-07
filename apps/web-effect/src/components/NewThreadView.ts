@@ -178,6 +178,7 @@ import {
   RuntimeModeIcon,
 } from "./composer/ComposerControls.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
+import { comboboxContains } from "../lib/comboboxFilter.ts";
 import {
   type ComposerCatalog,
   LaunchThreadInput,
@@ -3024,11 +3025,8 @@ export const NewThreadViewNoDeps = Html.component({
       model.picker === "project" ? [...rows].sort((a, b) => rank(a) - rank(b)) : rows;
     const showProjectEnvironments =
       new Set(rows.flatMap((row) => row.members.map((member) => member.environmentId))).size > 1;
-    const projectQuery = model.projectQuery.trim().toLowerCase();
-    const rowMatches =
-      projectQuery.length === 0
-        ? orderedRows
-        : orderedRows.filter((row) => row.label.toLowerCase().includes(projectQuery));
+    const projectQuery = model.projectQuery.trim();
+    const rowMatches = orderedRows.filter((row) => comboboxContains(row.label, projectQuery));
     const avatar = (target: ProjectItem) =>
       ProjectAvatar(h, {
         title: target.title,

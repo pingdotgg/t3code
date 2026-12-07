@@ -216,6 +216,7 @@ import {
   messageSearchWaiting,
 } from "./sidebar/sidebarUpdate.ts";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
+import { comboboxContains } from "../lib/comboboxFilter.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 
@@ -862,12 +863,11 @@ export const SidebarNoDeps = SidebarDef.make({
           }),
         );
       }
-      const q = $.model.projectQuery.trim().toLowerCase();
+      const q = $.model.projectQuery.trim();
       const picked =
         active ??
         $.props.projects.find(
-          (project) =>
-            project.archived !== true && (q === "" || project.title.toLowerCase().includes(q)),
+          (project) => project.archived !== true && comboboxContains(project.title, q),
         );
       if (!picked) return $.model;
       return shift
