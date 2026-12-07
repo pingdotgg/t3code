@@ -59,6 +59,8 @@ import {
   type DeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { fetchEnvironmentSessionState } from "@t3tools/client-runtime/state/session";
+import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type AuthEnvironmentScope,
@@ -366,6 +368,29 @@ export const sessionGrantsScopeOnceConnected = (
     Effect.map((grants) => grants.authenticated && grants.scopes.includes(scope)),
   );
 
+/**
+ * The scopes the host grants this session, read as apps/web's loadEnvironmentSessionState reads
+ * them: a relay session signs its request, and an expired one renews.
+ */
+export const readSessionGrants = Effect.fn("Environments.readSessionGrants")(function* (
+  prepared: PreparedConnection,
+  services: {
+    readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+    readonly remoteAuthorization: Option.Option<
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+    >;
+  },
+) {
+  const state = yield* fetchEnvironmentSessionState({ prepared, ...services });
+  return {
+    authenticated: state.authenticated,
+    scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
+      sessionGrantsScope(state, scope) ? [scope] : [],
+    ),
+    legacyPermissions: sessionHasLegacyPermissions(state),
+  } satisfies SessionGrants;
+});
+
 const CLIENT_WAIT = "20 seconds";
 
 function entryAddress(entry: ConnectionCatalogEntry): string | null {
@@ -561,6 +586,10 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
   const mediaHttp = yield* HttpClient.HttpClient;
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
   const sameOriginHttp = mediaHttp.pipe(HttpClient.filterStatusOk);
 
   const catalog = SubscriptionRef.changes(registry.entries);
@@ -968,17 +997,10 @@ const make = Effect.gen(function* () {
       if (Option.isNone(prepared)) {
         return yield* fail(new EnvironmentNotConnectedError({ environmentId }));
       }
-      const state = yield* fetchEnvironmentSessionState({
-        prepared: prepared.value,
-        signer: Option.none(),
-      }).pipe(Effect.provideService(HttpClient.HttpClient, mediaHttp), Effect.mapError(fail));
-      return {
-        authenticated: state.authenticated,
-        scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
-          sessionGrantsScope(state, scope) ? [scope] : [],
-        ),
-        legacyPermissions: sessionHasLegacyPermissions(state),
-      } satisfies SessionGrants;
+      return yield* readSessionGrants(prepared.value, { signer, remoteAuthorization }).pipe(
+        Effect.provideService(HttpClient.HttpClient, mediaHttp),
+        Effect.mapError(fail),
+      );
     }),
   });
 });
