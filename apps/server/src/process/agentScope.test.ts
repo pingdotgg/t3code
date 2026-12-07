@@ -336,7 +336,7 @@ describe("AgentScope service", () => {
     });
     return withFakeSystemd(() => Effect.void, { noScopes: true }).pipe(
       Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-      Effect.andThen(() =>
+      Effect.map(() =>
         expect(messages.filter((message) => message.startsWith("Agent scopes are"))).toEqual([
           "Agent scopes are off: XDG_RUNTIME_DIR is not set",
         ]),
