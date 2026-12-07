@@ -209,6 +209,11 @@ import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.t
 import { LiveMcpServerIcons } from "../../queries/LiveMcpServerIcons.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
 import type { MarkdownContextChip } from "../../lib/markdown/contextChips.ts";
+import {
+  escapeAsterisksOutsideMath,
+  MountThoughtPreview,
+  thoughtPreviewSource,
+} from "../../lib/markdown/thoughtPreview.ts";
 
 // Opened only from a plan card's menu; it loads on first use.
 const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
@@ -553,6 +558,13 @@ function markdown(
     onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
   });
 }
+
+/**
+ * apps/web's collapsed thought: its Markdown as one inline line, formulas drawn; `text` shows
+ * until the mount draws it.
+ */
+const thoughtPreview = (h: H, markdown: string, fallback: string, text: string) =>
+  h.span.onMount(MountThoughtPreview({ markdown, fallback })).children(text);
 
 /** The text a selection can cite, as apps/web's AssistantCitationSource marks it. */
 const citationSource = (h: H, messageId: string, content: ReturnType<typeof markdown>) =>
@@ -2004,8 +2016,12 @@ function renderEntry(
     )
     .attr("title", name)
     .children(
-      // A row that opens on press cannot hold another control, so its title stays text.
-      read !== null && !hasDetail ? threadReadLabel(h, m, read, props) : name,
+      entry.itemType === "reasoning" && !open
+        ? thoughtPreview(h, thoughtPreviewSource(entry.output), thoughtHeading, name)
+        : // A row that opens on press cannot hold another control, so its title stays text.
+          read !== null && !hasDetail
+          ? threadReadLabel(h, m, read, props)
+          : name,
     );
   const additions =
     entry.itemType === "file_change" &&
@@ -2309,6 +2325,8 @@ function liveActivityRow(
   options: {
     readonly icon: () => ReturnType<typeof entryIcon>;
     readonly label: string;
+    /** Drawn in place of `label`, such as a thought's inline Markdown preview. */
+    readonly labelContent?: () => ReturnType<typeof thoughtPreview>;
     readonly active: boolean;
     readonly shimmer: boolean;
     /** apps/web LiveActivityContent's `failed`: the icon takes the failure's tint. */
@@ -2337,7 +2355,7 @@ function liveActivityRow(
             highlighted ? "text-foreground" : "text-secondary-label",
             options.active && !options.shimmer ? "live-tool-shine" : "",
           )
-          .children(options.label),
+          .children(options.labelContent?.() ?? options.label),
         options.failureMark === true &&
           h.span
             .attr("aria-hidden", "true")
@@ -2403,6 +2421,17 @@ function renderLiveWorkGroup(
   const thoughtIsStatus = thoughtLine !== "" && latest === thought;
   const thinking = active ? m(msg("Thinking")) : m(msg("Thought"));
   const read = latest.itemType === "reasoning" ? null : threadReadOf(latest, props, model, active);
+  // apps/web: a latest thought reads as its inline Markdown preview.
+  const thoughtLabel =
+    !thoughtIsStatus && latest.itemType === "reasoning"
+      ? () =>
+          thoughtPreview(
+            h,
+            thoughtPreviewSource(latest.output),
+            thinking,
+            liveThoughtPreview(latest) || thinking,
+          )
+      : undefined;
   const label = thoughtIsStatus
     ? thinking
     : latest.itemType === "reasoning"
@@ -2436,12 +2465,22 @@ function renderLiveWorkGroup(
               .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed")
               .children(
                 workIcon(h, ThreadIcons.brain(h, 16)),
-                h.span.class("line-clamp-4 min-w-0 text-secondary-label").children(thoughtLine),
+                h.span
+                  .class("line-clamp-4 min-w-0 text-secondary-label")
+                  .children(
+                    thoughtPreview(
+                      h,
+                      escapeAsterisksOutsideMath(thoughtLine),
+                      m(msg("Thought")),
+                      thoughtLine,
+                    ),
+                  ),
               ),
           liveActivityRow(h, {
             // apps/web LiveWorkEntryTimelineRow: the step's own icon, even a destructive one's.
             icon: () => entryIcon(h, latest, props, model, { muted: true, own: false }),
             label,
+            ...(thoughtLabel ? { labelContent: thoughtLabel } : {}),
             active,
             shimmer: false,
             failed: latest.failed,

@@ -179,21 +179,22 @@ const MAX_RENDERED_CACHE = 300;
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
  * renders as apps/web's sent messages: raw HTML stays text, a single `~` stays text and the
- * spaces typed at a line's start are kept.
+ * spaces typed at a line's start are kept. `preview` renders as apps/web's thought previews.
  */
 export function renderWordsHtml(
   markdown: string,
   sourcePositions = false,
   userMessage = false,
+  preview = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${preview ? "\u0002" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage);
+  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, preview);
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -206,6 +207,7 @@ function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
   userMessage: boolean,
+  preview: boolean,
 ): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
@@ -220,6 +222,8 @@ function renderUncachedWordsHtml(
       incomplete: true,
       ...(sourcePositions ? { sourcePositions: true } : {}),
       ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
+      // apps/web's thought preview: `\(…\)` math too, and raw HTML dropped.
+      ...(preview ? { texDelimiters: true, skipHtml: true, cjk: true } : {}),
     });
     const rawHtml = decoder.decode(bytes);
     return DOMPurify.sanitize(rawHtml, {

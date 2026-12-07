@@ -1,0 +1,36 @@
+import { expect, it } from "vite-plus/test";
+
+import { thoughtPreviewNodes } from "./thoughtPreview.ts";
+
+const textOf = (nodes: ReadonlyArray<Node>) =>
+  nodes.map((node) => (node instanceof Text ? node.data : "[math]")).join("");
+
+it("flattens a thought to one line of text, keeping its formulas drawn inline", () => {
+  const nodes = thoughtPreviewNodes(
+    [
+      "Weigh $x^2$ against **the cost** and `code`, see [the docs](https://example.com) <b>now</b>.",
+      "",
+      "- one",
+      "- two",
+      "",
+      "$$y=1$$",
+    ].join("\n"),
+    "Thought",
+  );
+  expect(textOf(nodes)).toBe(
+    "Weigh [math] against the cost and code, see the docs now. one two [math]",
+  );
+  const formulas = nodes.filter((node): node is Element => node instanceof Element);
+  expect(formulas.map((svg) => svg.getAttribute("aria-label"))).toEqual(["x^2", "y=1"]);
+  // A display formula shows inline, as apps/web's preview draws it.
+  expect(formulas[1]?.getAttribute("style")).toBe(
+    "display:inline;vertical-align:middle;overflow:visible",
+  );
+});
+
+it("shows the fallback for a thought with no text, and cuts a long one", () => {
+  expect(textOf(thoughtPreviewNodes("", "Thought"))).toBe("Thought");
+  expect(textOf(thoughtPreviewNodes("a ".repeat(3_000), "Thought")).length).toBeLessThanOrEqual(
+    2_048,
+  );
+});

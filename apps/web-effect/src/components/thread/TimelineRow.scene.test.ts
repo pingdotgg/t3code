@@ -9,6 +9,7 @@ import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/t
 import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
 import type { TurnItemFields } from "../../services/ThreadProjection.test-fixtures.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
+import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
@@ -600,6 +601,58 @@ describe("TimelineRow", () => {
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
         .toExist();
+    }),
+  );
+
+  it.effect("previews a thought as inline Markdown, as apps/web's collapsed thoughts", () =>
+    Effect.gen(function* () {
+      const thought: WorkEntry = {
+        id: "t",
+        createdAt: "",
+        itemType: "reasoning",
+        label: "Thinking",
+        detail: "",
+        command: "",
+        status: "completed",
+        failed: false,
+        action: "",
+        output: "Weigh $x^2$ against **the cost**. Then decide.",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "",
+        qa: [],
+        links: [],
+        fetch: null,
+      };
+      const group = (live: boolean) =>
+        ThreadRow.WorkGroup({
+          id: "group:t",
+          foldId: null,
+          summary: "Thought",
+          hasFailure: false,
+          live,
+          kind: "other",
+          entries: [{ ...thought, id: "u", output: "First." }, thought],
+        });
+      // The live line: the thought's opening sentence, emphasis resolved, its math still math.
+      const live = yield* HtmlScene.make(TimelineRow, { ...base, row: group(true) });
+      live
+        .expectMount(
+          MountThoughtPreview({ markdown: "Weigh $x^2$ against the cost.", fallback: "Thought" }),
+        )
+        .expectMount(ObserveVisibleAnimation({}));
+      // Opened, each collapsed thought previews its whole text.
+      const shut = yield* HtmlScene.make(TimelineRow, { ...base, row: group(false) });
+      shut
+        .click(HtmlLocator.role("button", { expanded: false }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expectMount(MountThoughtPreview({ markdown: "First.", fallback: "Thought" }))
+        .expectMount(MountThoughtPreview({ markdown: thought.output, fallback: "Thought" }));
     }),
   );
 
