@@ -2811,6 +2811,8 @@ const ThreadViewBase = Html.component({
       RequestedFloatPreview: ($, { tabId }) =>
         $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
+      // A closed popup's opener, still open, floats in its place, as in apps/web.
+      EndedFloatingPreview: ($, { openerTabId }) => $.evolve({ floatingPreviewTabId: openerTabId }),
       ExpandedFloatingPreview: ($) => {
         const step = $.evolve({ floatingPreviewTabId: null });
         return $.props.diffPanelOpen
@@ -3690,10 +3692,18 @@ const ThreadViewBase = Html.component({
                       tabId: model.floatingPreviewTabId,
                       title: m(msg("Preview")),
                     },
-                    onEmit: (event) =>
-                      event._tag === "RequestedClose"
-                        ? ThreadViewMessage.ClosedFloatingPreview()
-                        : ThreadViewMessage.ExpandedFloatingPreview(),
+                    onEmit: (event) => {
+                      switch (event._tag) {
+                        case "RequestedClose":
+                          return ThreadViewMessage.ClosedFloatingPreview();
+                        case "EndedSession":
+                          return ThreadViewMessage.EndedFloatingPreview({
+                            openerTabId: event.openerTabId,
+                          });
+                        case "RequestedExpand":
+                          return ThreadViewMessage.ExpandedFloatingPreview();
+                      }
+                    },
                   }),
               ),
             (h.props.terminalOpen || h.props.terminalMounted === true) &&

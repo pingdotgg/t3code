@@ -178,6 +178,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedParentTitle: { title: Schema.String },
   RequestedFloatPreview: { tabId: Schema.String },
   ClosedFloatingPreview: {},
+  EndedFloatingPreview: { openerTabId: Schema.NullOr(Schema.String) },
   ExpandedFloatingPreview: {},
   RequestedOpenFileInPanel: {
     path: Schema.String,

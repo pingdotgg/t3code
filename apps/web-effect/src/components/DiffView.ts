@@ -783,6 +783,25 @@ function reconcilePreviewTabs(
   return added.length === 0 && kept.length === surfaces.length ? surfaces : [...kept, ...added];
 }
 
+/**
+ * apps/web's closed-popup return: when the tab in front was a popup whose session ended, the tab
+ * that opened it comes to the front, while it is still open.
+ */
+const openerAfterClose = (
+  surfaces: ReadonlyArray<Surface>,
+  activeId: string,
+  previous: DiffViewModel["sessions"],
+  sessions: DiffViewModel["sessions"],
+) => {
+  const closed = Object.values(previous).find(
+    (session) => previewSurfaceId(session.tabId) === activeId && !sessions[session.tabId],
+  );
+  const opener = closed?.openerTabId;
+  if (opener === undefined || !sessions[opener]) return activeId;
+  const id = previewSurfaceId(opener);
+  return surfaces.some((surface) => surface.id === id) ? id : activeId;
+};
+
 const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbackIndex = 0) =>
   surfaces.some((surface) => surface.id === activeId)
     ? activeId
@@ -1615,7 +1634,10 @@ export const DiffViewNoDeps = Html.component({
     ListedPreviews: ($, { sessions }) => {
       const byTab = Object.fromEntries(sessions.map((session) => [session.tabId, session]));
       const surfaces = reconcilePreviewTabs($.model.surfaces, byTab);
-      const activeId = activeAfter(surfaces, $.model.activeId);
+      const activeId = activeAfter(
+        surfaces,
+        openerAfterClose(surfaces, $.model.activeId, $.model.sessions, byTab),
+      );
       return $.evolve({ sessions: byTab, surfaces, activeId }).run(
         ...focusChanged($.model.activeId, activeId),
       );
@@ -1625,7 +1647,10 @@ export const DiffViewNoDeps = Html.component({
       if (event.type === "closed") {
         const { [event.tabId]: _closed, ...sessions } = $.model.sessions;
         const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
-        const activeId = activeAfter(surfaces, $.model.activeId);
+        const activeId = activeAfter(
+          surfaces,
+          openerAfterClose(surfaces, $.model.activeId, $.model.sessions, sessions),
+        );
         return $.evolve({ sessions, surfaces, activeId }).run(
           ...focusChanged($.model.activeId, activeId),
         );

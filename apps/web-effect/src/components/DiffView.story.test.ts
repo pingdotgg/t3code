@@ -295,3 +295,43 @@ it("a file browsed to replaces the last one's preview tab until that tab is kept
   browse("b.ts");
   assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*", "f.ts"]);
 });
+
+it("closing a popup's tab in front returns to the tab that opened it", () => {
+  const session = (tabId: string, openerTabId?: string) =>
+    ({
+      threadId: props.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      ...(openerTabId === undefined ? {} : { openerTabId }),
+    }) as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ListedPreviews({
+        sessions: [session("other"), session("opener"), session("popup", "opener")],
+      }),
+    )
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PressedTab({ id: "browser:popup" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ReceivedPreviewEvent({
+        event: {
+          type: "closed",
+          threadId: props.threadId,
+          tabId: "popup",
+          createdAt: "2026-12-02T00:00:01.000Z",
+          serverEpoch: "epoch-1",
+          revision: 2,
+        },
+      }),
+    );
+  assert.strictEqual(s.current.model.activeId, "browser:opener");
+});
