@@ -16,12 +16,13 @@ import * as UpdateEverything from "../../services/desktop/UpdateEverything.ts";
 import * as UpdateFleet from "../../services/desktop/UpdateFleet.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { Composer, ComposerProps } from "../Composer.ts";
-import { CLIENT_VERSION } from "../settings/connections/ServerUpdate.ts";
+import { CLIENT_VERSION, ServerUpdateAction } from "../settings/connections/ServerUpdate.ts";
 
 const KEY = "t3code:version-mismatch-dismissals:v1";
 const STUDIO = EnvironmentId.make("studio");
@@ -64,7 +65,7 @@ const draftProps = {
   autoBalanceUpdateEnvironments: [STUDIO],
 };
 
-const behindFleet = (updated: Array<string>) =>
+const behindFleet = (updated: Array<string>, selfUpdates = true) =>
   UpdateFleet.layerFor({
     machines: [
       {
@@ -78,7 +79,7 @@ const behindFleet = (updated: Array<string>) =>
         serverConfig: ServerConfigFixtures.serverConfig({
           environment: {
             serverVersion: "0.0.1",
-            capabilities: { serverSelfUpdate: "respawn" },
+            capabilities: selfUpdates ? { serverSelfUpdate: "respawn" } : {},
           },
         }),
       },
@@ -90,13 +91,24 @@ const behindFleet = (updated: Array<string>) =>
       }),
   });
 
-const withFleet = (updated: Array<string>, notices = ComposerApiFixtures.makeMemory({})) =>
+const withFleet = (
+  updated: Array<string>,
+  notices = ComposerApiFixtures.makeMemory({}),
+  selfUpdates = true,
+) =>
   Effect.provide(
     LayersFixtures.makeTestWith(
       { url: "/new" },
       Layer.mergeAll(
         notices,
-        UpdateEverything.layerFor(behindFleet(updated), DesktopHost.layerUnavailable),
+        UpdateEverything.layerFor(behindFleet(updated, selfUpdates), DesktopHost.layerUnavailable),
+        // The memory fixture has no clipboard; copying always works here.
+        Layer.effect(
+          SettingsAgentsApi.SettingsAgentsApi,
+          Effect.map(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+            SettingsAgentsApi.SettingsAgentsApi.of({ ...api, copyText: () => Effect.void }),
+          ),
+        ),
       ),
     ),
   );
@@ -176,4 +188,39 @@ it.effect("the update notice comes last among the machine's notices, as apps/web
       }),
     ),
   ),
+);
+
+const HostedAction = Html.component({
+  name: "HostedServerUpdateAction",
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            ServerUpdateAction(h, {
+              props: {
+                environmentId: STUDIO,
+                label: "Studio",
+                serverLabel: "Studio",
+                appearance: "button",
+              },
+            }),
+          ],
+        }),
+    }),
+});
+
+it.effect("an update notice's machine action names the machine by its own label, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* freshStorage;
+    const play = yield* HtmlPlay.make(HostedAction, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
+    yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
+  }).pipe(Effect.scoped, withFleet([], ComposerApiFixtures.makeMemory({}), false)),
 );
