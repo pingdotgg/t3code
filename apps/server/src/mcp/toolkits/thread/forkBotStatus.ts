@@ -1,7 +1,6 @@
 import {
-  ForkBotReport,
+  ForkBotItems,
   type ForkBotItem,
-  NonNegativeInt,
   OrchestrationV2DispatchCommandResult,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
@@ -17,13 +16,16 @@ import { dispatchFailure, newCommandId, readThread } from "../../threadAccess.ts
 
 export const ForkBotStatusTool = Tool.make("t3_bot_status", {
   description:
-    "End every bot run with this, on your own bot thread. `items`: the user's queue from you, each a `decide` (a decision only they can make) or a `do` (a message or act only they can do), with your id for it, a summary of at most 120 characters, and an ISO `due` date when there is one; the counts and `due` are read from it. Without `items`, send `asks` (decisions) and `owed` (acts), with `due: true` only if a counted one is due within 48 hours. `status`: one line, under 80 characters, on where your area stands. The sidebar shows it on your row and the queue lists the items.",
+    "End every bot run with this, on your own bot thread. `items`: your whole queue for the user, one entry per open ask (`decide`: a decision only they can make) or owed act (`do`: a message or act only they can do), each with your id for it, a summary of at most 120 characters, and an ISO `due` date when there is one; `[]` when nothing is open. The counts and whether something is due are derived from it. `status`: one line, under 80 characters, on where your area stands. The sidebar shows it on your row and the queue lists the items.",
   parameters: Schema.Struct({
-    items: ForkBotReport.fields.items,
-    asks: Schema.optional(NonNegativeInt),
-    owed: Schema.optional(NonNegativeInt),
+    items: ForkBotItems.annotate({
+      description:
+        "Required. One entry per open ask (`decide`) or owed act (`do`), or `[]` if none. Counts are derived from it.",
+    }).annotateKey({
+      messageMissingKey:
+        "Send `items`: one entry per open ask (`decide`) or owed act (`do`), or `[]` if none. Counts are derived from it.",
+    }),
     status: Schema.String.check(Schema.isMaxLength(2000)),
-    due: Schema.optional(Schema.Boolean),
   }),
   success: OrchestrationV2DispatchCommandResult,
   failure: OrchestratorMcpFailure,
@@ -40,32 +42,8 @@ export const ForkBotStatusTool = Tool.make("t3_bot_status", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const forkBotStatusHandler = McpToolAccess.actsAsCaller(
-  (input: {
-    readonly items?: ReadonlyArray<ForkBotItem> | undefined;
-    readonly asks?: number | undefined;
-    readonly owed?: number | undefined;
-    readonly status: string;
-    readonly due?: boolean | undefined;
-  }) =>
+  (input: { readonly items: ReadonlyArray<ForkBotItem>; readonly status: string }) =>
     Effect.gen(function* () {
-      if (input.items === undefined && input.asks === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "Send `items`, or `asks` with the number of decisions waiting on the user.",
-        });
-      }
-      if (
-        input.items === undefined &&
-        input.due === true &&
-        (input.asks ?? 0) === 0 &&
-        (input.owed ?? 0) === 0
-      ) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "`due: true` needs something counted: set `asks` or `owed` to the items that are due, or drop `due`.",
-        });
-      }
       const { threads, projection } = yield* readThread();
       if (!projection.thread.botId) {
         return yield* new OrchestratorMcpFailure({
@@ -78,11 +56,11 @@ export const forkBotStatusHandler = McpToolAccess.actsAsCaller(
           type: "thread.bot.report",
           commandId: yield* newCommandId(),
           threadId: projection.thread.id,
-          asks: input.asks ?? 0,
-          ...(input.owed === undefined ? {} : { owed: input.owed }),
+          // The report reads asks, owed and due from the items.
+          asks: 0,
           status: input.status,
-          due: input.due ?? false,
-          ...(input.items === undefined ? {} : { items: input.items }),
+          due: false,
+          items: input.items,
         })
         .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };

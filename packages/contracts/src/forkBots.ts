@@ -99,6 +99,9 @@ export const ForkBotItem = Schema.Struct({
 });
 export type ForkBotItem = typeof ForkBotItem.Type;
 
+/** A bot's whole queue for the user: every open ask and owed act, or none. */
+export const ForkBotItems = Schema.Array(ForkBotItem).check(Schema.isMaxLength(FORK_BOT_MAX_ITEMS));
+
 /** What a bot said at the end of its last run: a note on its door, not the record. */
 export const ForkBotReport = Schema.Struct({
   /** Open questions or decisions waiting on the user. */
@@ -110,7 +113,7 @@ export const ForkBotReport = Schema.Struct({
   /** An ask or owed item is due within 48 hours. */
   due: Schema.Boolean,
   /** The queue itself; when present, `asks`, `owed` and `due` are read from it. */
-  items: Schema.optional(Schema.Array(ForkBotItem).check(Schema.isMaxLength(FORK_BOT_MAX_ITEMS))),
+  items: Schema.optional(ForkBotItems),
   reportedAt: IsoDateTime,
 });
 export type ForkBotReport = typeof ForkBotReport.Type;

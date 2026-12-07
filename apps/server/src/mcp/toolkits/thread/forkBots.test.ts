@@ -156,56 +156,7 @@ const reportStatus = (args: Record<string, unknown>) =>
     Effect.provide(bots(listing)),
   );
 
-it.effect("t3_bot_status reports asks, status, and due on the calling bot thread", () => {
-  const dispatched: Array<OrchestrationV2ServerCommand> = [];
-  return Effect.gen(function* () {
-    const reported = yield* reportStatus({ asks: 2, status: "Two offers wait on you", due: true });
-    expect(reported.isError).toBe(false);
-    yield* reportStatus({ asks: 0, status: "Nothing for you" });
-    expect(dispatched).toMatchObject([
-      { type: "thread.bot.report", threadId, asks: 2, status: "Two offers wait on you", due: true },
-      { type: "thread.bot.report", threadId, asks: 0, status: "Nothing for you", due: false },
-    ]);
-  }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
-});
-
-it.effect("t3_bot_status refuses a thread with no bot, and a negative count", () => {
-  const dispatched: Array<OrchestrationV2ServerCommand> = [];
-  return Effect.gen(function* () {
-    const plain = yield* reportStatus({ asks: 1, status: "hi" });
-    expect(declaredFailure(plain)).toMatchObject({
-      code: "invalid_request",
-      message: "This thread has no bot. Only a bot thread reports its status.",
-    });
-    const negative = yield* Effect.flip(reportStatus({ asks: -1, status: "hi" }));
-    expect(negative).toBeInstanceOf(McpSchema.InvalidParams);
-    expect(dispatched).toEqual([]);
-  }).pipe(Effect.provide(withServer(dispatched)));
-});
-
-it.effect("t3_bot_status keeps owed apart from asks, and refuses due with nothing counted", () => {
-  const dispatched: Array<OrchestrationV2ServerCommand> = [];
-  return Effect.gen(function* () {
-    const owed = yield* reportStatus({
-      asks: 0,
-      owed: 5,
-      status: "Five replies are yours",
-      due: true,
-    });
-    expect(owed.isError).toBe(false);
-    const empty = yield* reportStatus({ asks: 0, owed: 0, status: "Nothing for you", due: true });
-    expect(declaredFailure(empty)).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringContaining("`due: true` needs something counted"),
-    });
-    expect(dispatched).toMatchObject([
-      { type: "thread.bot.report", threadId, asks: 0, owed: 5, due: true },
-    ]);
-    expect(dispatched).toHaveLength(1);
-  }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
-});
-
-it.effect("t3_bot_status takes the queue as items, and needs items or asks", () => {
+it.effect("t3_bot_status reports the queue as items, with [] when nothing is open", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   return Effect.gen(function* () {
     const items = [
@@ -214,17 +165,43 @@ it.effect("t3_bot_status takes the queue as items, and needs items or asks", () 
     ];
     const reported = yield* reportStatus({ items, status: "Two for you" });
     expect(reported.isError).toBe(false);
-    const neither = yield* reportStatus({ status: "Nothing" });
-    expect(declaredFailure(neither)).toMatchObject({
-      message: "Send `items`, or `asks` with the number of decisions waiting on the user.",
-    });
-    const tooLong = yield* Effect.flip(
-      reportStatus({ items: [{ id: "X", kind: "do", summary: "x".repeat(121) }], status: "" }),
-    );
-    expect(tooLong).toBeInstanceOf(McpSchema.InvalidParams);
-    expect(dispatched).toMatchObject([{ type: "thread.bot.report", threadId, items }]);
-    expect(dispatched).toHaveLength(1);
+    yield* reportStatus({ items: [], status: "Nothing for you" });
+    expect(dispatched).toMatchObject([
+      { type: "thread.bot.report", threadId, items, status: "Two for you" },
+      { type: "thread.bot.report", threadId, items: [], status: "Nothing for you" },
+    ]);
   }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+});
+
+it.effect(
+  "t3_bot_status needs items, refuses bare counts and long summaries, and needs a bot",
+  () => {
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    return Effect.gen(function* () {
+      const counts = yield* Effect.flip(reportStatus({ asks: 2, status: "Two offers" }));
+      expect(counts).toBeInstanceOf(McpSchema.InvalidParams);
+      expect(String(counts.message)).toContain("items");
+      const missing = yield* Effect.flip(reportStatus({ status: "Two offers" }));
+      expect(String(missing.message)).toContain("Send `items`");
+      const tooLong = yield* Effect.flip(
+        reportStatus({ items: [{ id: "X", kind: "do", summary: "x".repeat(121) }], status: "" }),
+      );
+      expect(tooLong).toBeInstanceOf(McpSchema.InvalidParams);
+      expect(dispatched).toEqual([]);
+    }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+  },
+);
+
+it.effect("t3_bot_status refuses a thread with no bot", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const plain = yield* reportStatus({ items: [], status: "hi" });
+    expect(declaredFailure(plain)).toMatchObject({
+      code: "invalid_request",
+      message: "This thread has no bot. Only a bot thread reports its status.",
+    });
+    expect(dispatched).toEqual([]);
+  }).pipe(Effect.provide(withServer(dispatched)));
 });
 
 it.effect("set_owner hands a thread to a live bot thread, and clear_owner takes it back", () => {
