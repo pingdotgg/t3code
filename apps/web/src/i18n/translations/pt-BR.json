@@ -23043,5 +23043,6 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
   "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
-  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
 }
