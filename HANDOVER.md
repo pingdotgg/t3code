@@ -16,7 +16,9 @@ fork-only: never include it in a pull request to another repository.
 
 Refresh these with `node scripts/fork-check.ts status`.
 
-The stable branch has five commits the nightly branch lacks, oldest first:
+The stable branch has five provider commits the nightly branch lacks, oldest first. It also has
+the commits after `6dd28744c4` that add this file and the `dry` and `live` checks; nightly needs
+those too, because the `FORK.md` it takes from stable tells agents to run them.
 
 | Commit       | What it does                                                                                    |
 | ------------ | ----------------------------------------------------------------------------------------------- |
@@ -68,8 +70,36 @@ Manual and Assisted mode, and in a trusted git repository. The owner's installed
 suspect. The owner will retest on a machine whose sign-in has named models; leave the code until
 then.
 
+This gap only shows where every request needs approval. T3 Code answers Copilot's approval
+requests itself, from the thread's access mode, and the owner works in auto or full access. Run
+through the whole adapter, one read turn and one write turn per mode:
+
+| Access mode       | Read  | Write |
+| ----------------- | ----- | ----- |
+| Full access       | ran   | ran   |
+| Auto              | ran   | ran   |
+| Auto-accept edits | asked | asked |
+| Approval required | asked | asked |
+
+Auto approves everything Copilot asks, shell commands included, so with this provider it is the
+same as full access. Auto-accept edits asked for a file write inside the project folder, which
+that mode is meant to approve; not investigated, since the owner does not use it.
+
 Not testable there: the Default / Long context choice (`auto` has no long-context tier) and the
 incompatible-CLI error (no incompatible CLI at hand). Both have unit tests only.
+
+### `fork-check.ts dry` and `live`
+
+Both are new and have only run on the owner's Windows machine:
+
+- `dry` has never run on Linux. The first cloud run is its real test.
+- `live` measures on-demand MCP loading in a throwaway Copilot home. That worked because the
+  sign-in came from `COPILOT_GITHUB_TOKEN`. With a stored `copilot login` instead, the check
+  should print SKIP with the reason; that path is untested.
+- `live` failed once in six runs: full access finished both turns without asking, but the file
+  was missing. The likeliest cause is the model answering without writing anything. A turn that
+  makes no tool call is now asked once more, and a failure prints each turn's tool calls and
+  prompts. The cause was not proven, so read that detail if it repeats.
 
 ## Open work
 
@@ -95,7 +125,7 @@ branch: ask the owner before force-pushing.
    - Its typings still have `maxPromptTokens` and no `contextMax`, so `copilotContextTiers`
      (`copilotSdkEvents.ts`) should keep its sizes. Confirm on a sign-in that lists named models.
    - `@microsoft/copilot-sdk-win32-x64@2.0.9` has 122 files; the payload limit is 260.
-3. **Bring the nightly branch level.** Move it to the latest nightly and put the five stable-only
+3. **Bring the nightly branch level.** Move it to the latest nightly and put the stable-only
    commits on it. `FORK.md` on stable is the newer text; take it over nightly's and then remove the
    line "The three entries above are on the stable branch only so far."
 4. **Fix the stable provider commit message.** `34178749a7` still says it sits on nightly
@@ -130,14 +160,12 @@ branch: ask the owner before force-pushing.
 - The GitHub API for `sensslen/t3code` is blocked, so `fork-check.ts status` prints "state
   unavailable" for the pull request. Anonymous git works: `git ls-remote` and
   `git fetch https://github.com/sensslen/t3code refs/pull/<n>/head`.
-- There is no Windows machine and no Copilot sign-in. To exercise the shipped runtime on Linux:
-  install `@microsoft/copilot-sdk@<pin>` with npm in a scratch folder, link its
-  `@microsoft/copilot-sdk-linux-x64` into the repository's `node_modules/@microsoft`, and run
-  `checkGitHubCopilotProviderStatus` with default settings from `packages/provider-copilot`. It
-  should report the SDK's Copilot version and "not signed in". Remove the link afterwards.
+- There is no Windows machine and no Copilot sign-in, so `fork-check.ts live` cannot run there.
+  `fork-check.ts dry` can: it starts the SDK's Linux runtime and expects the pinned Copilot
+  version, signed in or not.
 
 ## Windows check for the next build
 
-Step 5 of "Verifying an update" in `FORK.md` lists the checks. Before building, back up
+Step 7 of "Verifying an update" in `FORK.md` lists the checks. Before building, back up
 `~/.t3/userdata` by copying it, and set `$env:T3CODE_DESKTOP_VERSION` to the release version, or
 the build reports the previous one. Installing replaces the official app.

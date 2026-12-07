@@ -3,8 +3,9 @@
 Read this before working in this checkout. It explains what this branch is, how it differs from
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
 the two working branches below. Never include it, `HANDOVER.md`, the pointers to it in `AGENTS.md`
-and `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-copilot-gaps.txt` and the
-`fork-check.ts` entry in `knip.jsonc` in a pull request to another repository.
+and `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-mcp-fixture.mjs`,
+`scripts/fork-copilot-gaps.txt`, `packages/provider-copilot/src/server/forkLive.ts` and their
+entries in `knip.jsonc` in a pull request to another repository.
 
 Work in flight, if any, is in [HANDOVER.md](HANDOVER.md).
 
@@ -122,7 +123,11 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
    - `vp run check:changed` against the release tag. This runs format, lint, knip, i18n, typecheck
      of every affected package and its dependents, and the tests beside our changed files, which
      include all of `packages/provider-copilot`.
-4. Act only on what it reports:
+4. `node scripts/fork-check.ts dry`. It needs no Copilot sign-in, so it runs in a cloud session.
+   It fetches the SDK's runtime for the machine it runs on, starts it through the provider with
+   Binary path empty, and expects the Copilot version the pin is built for. It also checks that
+   the Windows runtime still fits the payload file limit.
+5. Act only on what these report:
    - **Provider list** (new file listing other providers but not Copilot): add Copilot to it, or
      list it in `scripts/fork-copilot-gaps.txt` with a reason. Delete stale lines it reports.
    - **Test failure in a file our commits do not touch**: run that one test on the bare release
@@ -132,13 +137,23 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
      `git range-diff <old base>..<old head> <new base>..HEAD` for those commits only. A few changed
      context lines are normal. A fresh reviewer is worth it only when a commit's own hunks had to
      change; give it just that range-diff.
-5. On the Windows machine, after a rebuild or SDK bump only: build with
-   `vp run dist:desktop:win:x64`, install it, and in one Copilot thread check that
-   - a reply streams,
-   - `git status` runs without an approval prompt and a file write asks for one,
-   - the thread gets a title,
-   - Settings > Providers shows the SDK's `copilotCliVersion` with Binary path empty, and no
-     incompatibility error.
+6. On a machine with a Copilot sign-in, from the checkout: `node scripts/fork-check.ts live`. It
+   takes about a minute and nine short Copilot turns, in a temporary git repository. It checks
+   - the shipped runtime and the installed CLI (`--binary <path>` to name one) both start on the
+     pin, signed in;
+   - full access and auto: a read and a write run without asking, and the file exists;
+   - approval required: a write asks, and declining it leaves no file;
+   - on-demand MCP loading shrinks the first request and the tool is still found;
+   - a thread title is generated.
+
+   It runs in the signed-in user's own Copilot home, so each run adds about six short sessions
+   to their Copilot history. SKIP and INFO lines are not failures: the Long context check needs a sign-in that lists such
+   a model, and whether `git status` asks under approval required is Copilot's decision.
+
+7. On the Windows machine, after a rebuild or SDK bump only: build with
+   `vp run dist:desktop:win:x64`, install it, and look at what `live` cannot reach: Settings >
+   Providers shows the SDK's `copilotCliVersion` with Binary path empty and the on-demand
+   switch, and one Copilot thread streams a reply.
 
 ## Pull request to sensslen
 
