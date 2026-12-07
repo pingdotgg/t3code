@@ -9,7 +9,9 @@ import {
   removeCatalogValue,
   removeConnectionFromCatalog,
   replaceCatalogValue,
+  forgetRemovedConnectionsInCatalog,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
@@ -123,9 +125,11 @@ const makeCatalog = Effect.gen(function* () {
     desktopBridge === undefined ? browserCatalogBackend : desktopCatalogBackend(desktopBridge);
   const state = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
   const lock = yield* Semaphore.make(1);
-  const load = Effect.gen(function* () {
+  // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
+  // here starts from their changes and does not undo them, such as a removal record.
+  const load = Effect.fnUntraced(function* (stored: boolean) {
     const cached = yield* Ref.get(state);
-    if (Option.isSome(cached)) return cached.value;
+    if (!stored && Option.isSome(cached)) return cached.value;
     const raw = yield* backend.read.pipe(Effect.orElseSucceed(() => null));
     const catalog =
       raw === null || raw.trim() === ""
@@ -139,20 +143,21 @@ const makeCatalog = Effect.gen(function* () {
     yield* Ref.set(state, Option.some(catalog));
     return catalog;
   });
-  const read = lock.withPermits(1)(load);
+  const read = lock.withPermits(1)(load(false));
+  const readStored = lock.withPermits(1)(load(true));
   const update = (
     transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument,
     sshTunnelClaim?: string,
   ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        const next = transform(yield* load);
+        const next = transform(yield* load(true));
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(storageError));
         yield* backend.write(raw, sshTunnelClaim);
         yield* Ref.set(state, Option.some(next));
       }),
     );
-  return { read, update };
+  return { read, readStored, update };
 });
 
 const persistenceError =
@@ -170,6 +175,14 @@ const layerStorage = Layer.effectContext(
       listDisabled: catalog.read.pipe(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError(persistenceError("list-disabled-targets")),
+      ),
+      listRemoved: catalog.readStored.pipe(
+        Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError(persistenceError("list-targets")),
+      ),
+      listPinned: catalog.read.pipe(
+        Effect.map((document) => document.pinnedEnvironmentIds),
+        Effect.mapError(persistenceError("list-pinned-targets")),
       ),
     });
     const registrations = Persistence.ConnectionRegistrationStore.of({
@@ -190,9 +203,9 @@ const layerStorage = Layer.effectContext(
             .pipe(Effect.mapError(persistenceError("set-connection-routes")));
         },
       ),
-      remove: Effect.fn("ConnectionRegistrationStore.remove")(function (environmentId) {
+      remove: Effect.fn("ConnectionRegistrationStore.remove")(function (environmentId, options) {
         return catalog
-          .update((document) => removeConnectionFromCatalog(document, environmentId))
+          .update((document) => removeConnectionFromCatalog(document, environmentId, options))
           .pipe(Effect.mapError(persistenceError("remove-connection")));
       }),
       setEnabled: Effect.fn("ConnectionRegistrationStore.setEnabled")(
@@ -200,6 +213,16 @@ const layerStorage = Layer.effectContext(
           return catalog
             .update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled))
             .pipe(Effect.mapError(persistenceError("set-connection-enabled")));
+        },
+      ),
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError(persistenceError("remove-connection"))),
+      setPinned: Effect.fn("ConnectionRegistrationStore.setPinned")(
+        function (environmentId, pinned) {
+          return catalog
+            .update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned))
+            .pipe(Effect.mapError(persistenceError("set-connection-pinned")));
         },
       ),
     });
