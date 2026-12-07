@@ -5,6 +5,7 @@ import {
   type IssueListEntry,
   type ProjectId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { useState } from "react";
@@ -35,6 +36,11 @@ export function BoardAddIssueDialog(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const openTrackerSettings = () => {
+    props.onClose();
+    void navigate({ to: "/settings/source-control" });
+  };
   const { environmentId, projectId } = props;
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query.trim(), 300);
@@ -108,9 +114,19 @@ export function BoardAddIssueDialog(props: {
                   </p>
                 ))}
               </div>
-              <Button size="xs" variant="outline" onClick={list.refresh} disabled={list.isPending}>
-                <T>Retry</T>
-              </Button>
+              <div className="flex shrink-0 gap-2">
+                <Button size="xs" variant="outline" onClick={openTrackerSettings}>
+                  {gt`Open settings`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={list.refresh}
+                  disabled={list.isPending}
+                >
+                  <T>Retry</T>
+                </Button>
+              </div>
             </div>
           ) : null}
           {entries.length === 0 ? (
