@@ -79,9 +79,11 @@ import {
 } from "../model.ts";
 import {
   DEFAULT_PROJECT_GROUPING,
+  firstInProjectOrder,
   historyProjectKeyOf,
   projectDisplayTitle,
 } from "../lib/projectGroups.ts";
+import { readUiState } from "../lib/appsWebUiState.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
@@ -1065,7 +1067,9 @@ const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: Environm
   if (picked !== undefined) return picked;
   // Waiting for the scratch project: no other project stands in for it.
   if (model.scratch || model.selectedProjectId !== null) return undefined;
-  const lastUsed = lastUsedProjectOf(projectsIn(props, model.selectedEnvironmentId));
+  const candidates = projectsIn(props, model.selectedEnvironmentId);
+  const lastUsed =
+    lastUsedProjectOf(candidates) ?? firstInProjectOrder(candidates, readUiState().projectOrder);
   if (lastUsed !== undefined) return lastUsed;
   return pickableProjects(projectsIn(props, model.selectedEnvironmentId), {
     scratchRootFor: () => facts.scratchRoot,
@@ -2036,10 +2040,12 @@ export const NewThreadViewNoDeps = Html.component({
   init: ($) => {
     const draftId = $.props.draftId ?? null;
     const stored = draftId === null ? Option.none() : draftSessionStore(draftId).read();
-    // apps/web's defaultProjectRef: a draft opened without a project starts in the last used one.
+    // apps/web's defaultProjectRef: a draft opened without a project starts in the last used one,
+    // else the first in apps/web's manual project order.
     const lastUsed =
       $.props.initialProject === undefined && $.props.startWithoutProject !== true
-        ? lastUsedProjectOf($.props.projects)
+        ? (lastUsedProjectOf($.props.projects) ??
+          firstInProjectOrder($.props.projects, readUiState().projectOrder))
         : undefined;
     const initial =
       $.props.initialProject ??

@@ -113,7 +113,7 @@ export const parseUiState = (raw: string): UiState =>
   });
 
 /** apps/web's UI state file: its current key, else the first older file it finds, or null. */
-export const readUiStateText = (): string | null => {
+const readUiStateText = (): string | null => {
   for (const key of [UI_STATE_KEY, ...LEGACY_UI_STATE_KEYS]) {
     const raw = readStoredText(key);
     if (raw !== null && raw.length > 0) return raw;
@@ -121,10 +121,14 @@ export const readUiStateText = (): string | null => {
   return null;
 };
 
-/** apps/web's readPersistedState. */
+let lastRead: { readonly raw: string; readonly state: UiState } | null = null;
+
+/** apps/web's readPersistedState; parsed again only when the saved text changed. */
 export const readUiState = (): UiState => {
   const raw = readUiStateText();
-  return raw === null ? INITIAL_UI_STATE : parseUiState(raw);
+  if (raw === null) return INITIAL_UI_STATE;
+  if (lastRead?.raw !== raw) lastRead = { raw, state: parseUiState(raw) };
+  return lastRead.state;
 };
 
 /** apps/web's persistState file. */
@@ -156,7 +160,7 @@ const sameStrings = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** apps/web's uiStateStore setters; the state itself when nothing changes. */
-export function applyUiStateChange(state: UiState, change: UiStateChange): UiState {
+function applyUiStateChange(state: UiState, change: UiStateChange): UiState {
   switch (change._tag) {
     case "SetDefaultEndpoint": {
       const key = change.key !== null && change.key.length > 0 ? change.key : null;

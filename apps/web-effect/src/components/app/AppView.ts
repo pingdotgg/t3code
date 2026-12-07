@@ -743,6 +743,7 @@ export function AppView(
             projects: rows.projects,
             threads: rows.threads,
             archivedThreads: rows.archivedThreads,
+            projectSortOrder: model.projectSortOrder,
             olderSettled: model.olderSettled,
             olderSettledCuts: model.olderSettledCuts,
             theme: model.theme,

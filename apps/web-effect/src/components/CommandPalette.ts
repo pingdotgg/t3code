@@ -42,11 +42,13 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  SidebarProjectSortOrder,
   SourceControlProviderKind,
   ThreadId,
   WS_METHODS,
   type FilesystemBrowseResult,
 } from "@t3tools/contracts";
+import { readUiState } from "../lib/appsWebUiState.ts";
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -232,6 +234,8 @@ export const CommandPaletteProps = Schema.Struct({
   projects: Schema.Array(SidebarProject),
   threads: Schema.Array(SidebarThread),
   archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
+  /** The `sidebarProjectSortOrder` client setting, which the project rows follow. */
+  projectSortOrder: Schema.optional(SidebarProjectSortOrder),
   theme: Schema.Literals(["dark", "light"]),
   /** The applied palette and appearance setting, marked "Current" in their submenus. */
   palette: Schema.optional(ThemePaletteId),
@@ -1465,6 +1469,9 @@ function buildGroups(
       primaryEnvironmentId: props.primaryEnvironmentId ?? null,
       projects: props.projects,
       threads: props.threads,
+      ...(props.projectSortOrder === undefined ? {} : { projectSortOrder: props.projectSortOrder }),
+      // apps/web's manual order, which only apps/web writes.
+      projectOrder: readUiState().projectOrder,
       archivedThreads: props.archivedThreads ?? [],
       theme: props.theme,
       query: model.query,

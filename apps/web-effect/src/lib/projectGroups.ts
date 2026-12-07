@@ -159,6 +159,27 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
 }
 
 /**
+ * apps/web's resolveDefaultProjectRef fallback: the first open project in its manual project
+ * order (orderItemsByPreferredIds over getProjectOrderKey and the pre-v1 path key), or
+ * undefined while the order names none of them.
+ */
+export const firstInProjectOrder = <P extends ProjectItem>(
+  projects: ReadonlyArray<P>,
+  order: ReadonlyArray<string>,
+): P | undefined => {
+  for (const key of order) {
+    const project = projects.find(
+      (candidate) =>
+        candidate.archived !== true &&
+        (derivePhysicalProjectKey(candidate) === key ||
+          legacyProjectCwdPreferenceKey(candidate.workspaceRoot) === key),
+    );
+    if (project !== undefined) return project;
+  }
+  return undefined;
+};
+
+/**
  * apps/web's deriveHistoryProjectKey: the project group a thread's browser history is kept under,
  * shared by every project of the group.
  */

@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { assert, describe, it } from "@effect/vitest";
 
 import { parseUiState } from "../../lib/appsWebUiState.ts";
-import { groupProjects } from "../../lib/projectGroups.ts";
+import { firstInProjectOrder, groupProjects } from "../../lib/projectGroups.ts";
 import type { ProjectItem } from "../../model.ts";
 import { folderExpanded, inProjectOrder, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
 import { sidebarProjectOf } from "./sidebarLogic.ts";
@@ -81,5 +81,22 @@ describe("the sidebar's keys in apps/web's UI state", () => {
     );
     assert.deepStrictEqual(scopeRefsOf(["notes-env:/repo/notes"], rows), [notes.ref]);
     assert.deepStrictEqual(scopeKeysOf([app.ref], rows), ["github.com/acme/app"]);
+  });
+});
+
+describe("a new thread's default project", () => {
+  it("is the first open project in apps/web's manual order, by any checkout's key", () => {
+    const projects = [
+      project("laptop", "app", "/repo/app", true),
+      project("notes-env", "notes", "/repo/notes"),
+    ];
+    assert.strictEqual(
+      firstInProjectOrder(projects, ["gone:/x", "legacy-project-cwd:/repo/notes"])?.id,
+      "notes",
+    );
+    assert.isUndefined(firstInProjectOrder(projects, []));
+    assert.isUndefined(
+      firstInProjectOrder([{ ...projects[1]!, archived: true }], ["notes-env:/repo/notes"]),
+    );
   });
 });

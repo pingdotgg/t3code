@@ -447,3 +447,42 @@ describe("add project sources", () => {
     });
   });
 });
+
+describe("the palette's project rows", () => {
+  const keyed = (id: string, title: string, root: string, pinned = false): SidebarProject => ({
+    ...project(id, title, root),
+    ...(pinned ? { pinned: true } : {}),
+    layoutKeys: {
+      project: `${memoryEnvironmentId}:${root}`,
+      expansion: [],
+      order: [`${memoryEnvironmentId}:${root}`],
+    },
+  });
+  const rows = [
+    keyed("a", "Alpha", "/work/a"),
+    keyed("b", "Beta", "/work/b"),
+    keyed("c", "Gamma", "/work/c", true),
+  ];
+  // The "New thread in..." submenu lists every project.
+  const projectRows = (palette: PaletteInput) =>
+    ids({ ...palette, submenu: "new-thread-in" }).filter(
+      (id) => id.startsWith("new-in:") && id !== "new-in:no-project",
+    );
+
+  it("follow apps/web's Manual order, pinned projects first, as its project picker", () => {
+    assert.deepStrictEqual(
+      projectRows(
+        input({
+          projects: rows,
+          projectSortOrder: "manual",
+          projectOrder: [`${memoryEnvironmentId}:/work/b`, `${memoryEnvironmentId}:/work/a`],
+        }),
+      ),
+      [
+        `new-in:${memoryEnvironmentId}\u0000c`,
+        `new-in:${memoryEnvironmentId}\u0000b`,
+        `new-in:${memoryEnvironmentId}\u0000a`,
+      ],
+    );
+  });
+});
