@@ -1,10 +1,12 @@
 import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Component } from "effect/ui";
 import { Locator } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../../i18n/I18n.ts";
+import { PersistStoredValue } from "../../../lib/storage.ts";
 import { Toast } from "../../../ui/index.ts";
 import {
   CheckSetupAccess,
@@ -65,6 +67,9 @@ const opened =
     ...patch,
   });
 
+/** apps/web's clearSnapShotSetupResume: every way out of setup forgets an interrupted one. */
+const CLEARED_RESUME = { key: "t3code:snap-shot-setup-resume:v1", value: null };
+
 const scene = Effect.fnUntraced(function* (
   state: DesktopSnapShotState,
   wizard: SetupWizard | null,
@@ -101,7 +106,11 @@ describe("SnapShot setup on macOS", () => {
       assert.include(s.subscriptions, "snap-shot-permissions");
 
       s.click(button("Allow")).expectExact(RunSetup);
-      assert.deepStrictEqual(s.pending[0]?.command.args, { action: "allow-screen-recording" });
+      // macOS can quit the app from this prompt, so setup notes how to resume first.
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        action: "allow-screen-recording",
+        resumeWasEnabled: false,
+      });
       s.resolve(RunSetup, Message.Settled({ state: null }));
 
       // A failed poll says so, and Continue waits for the next one.
@@ -128,6 +137,7 @@ describe("SnapShot setup on macOS", () => {
         .expectExact(EnableForSetup);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         testMacCapture: true,
+        resumeWasEnabled: false,
         requestPermissions: true,
         includeAccessibility: false,
         turnOn: true,
@@ -184,7 +194,10 @@ describe("SnapShot setup on Linux", () => {
         .toExist()
         .click(button("Install extension"))
         .expectExact(RunSetup);
-      assert.deepStrictEqual(s.pending[0]?.command.args, { action: "install-extension" });
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        action: "install-extension",
+        resumeWasEnabled: null,
+      });
       assert.notInclude(s.subscriptions, "snap-shot-permissions");
       s.resolve(
         RunSetup,
@@ -223,7 +236,10 @@ describe("SnapShot setup on Linux", () => {
         access(),
       );
       disabled.click(button("Enable extension")).expectExact(RunSetup);
-      assert.deepStrictEqual(disabled.pending[0]?.command.args, { action: "enable-extension" });
+      assert.deepStrictEqual(disabled.pending[0]?.command.args, {
+        action: "enable-extension",
+        resumeWasEnabled: null,
+      });
       disabled.resolve(RunSetup, Message.Settled({ state: null }));
 
       const ready = yield* scene(
@@ -262,7 +278,10 @@ describe("SnapShot setup on Linux", () => {
         .toExist()
         .click(button("Install helper"))
         .expectExact(RunSetup);
-      assert.deepStrictEqual(missing.pending[0]?.command.args, { action: "install-kde-helper" });
+      assert.deepStrictEqual(missing.pending[0]?.command.args, {
+        action: "install-kde-helper",
+        resumeWasEnabled: null,
+      });
       missing
         .expect(button("Installing…"))
         .toHaveAttribute("disabled")
@@ -308,7 +327,10 @@ describe("SnapShot setup on Linux", () => {
         .toExist()
         .click(button("Update helper"))
         .expectExact(RunSetup);
-      assert.deepStrictEqual(s.pending[0]?.command.args, { action: "install-hyprland-helper" });
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        action: "install-hyprland-helper",
+        resumeWasEnabled: null,
+      });
       s.resolve(RunSetup, Message.Settled({ state: null }));
     }),
   );
@@ -423,9 +445,9 @@ describe("Opening and closing SnapShot setup", () => {
         requestPermissions: false,
         after: "close-setup",
       });
-      s.resolve(SaveSettings, Message.ClosedSetup({ state: null }))
-        .expect(button("Finish later"))
-        .toBeAbsent();
+      s.resolve(SaveSettings, Message.ClosedSetup({ state: null })).expectExact(PersistStoredValue);
+      assert.deepStrictEqual(s.pending[0]?.command.args, CLEARED_RESUME);
+      s.resolve(PersistStoredValue, Component.noop).expect(button("Finish later")).toBeAbsent();
 
       // A failed save keeps setup open, with the error.
       const failed = yield* scene(mac, access(false));
@@ -442,8 +464,11 @@ describe("Opening and closing SnapShot setup", () => {
   it.effect("Close leaves capture on when it was on before setup", () =>
     Effect.gen(function* () {
       const s = yield* scene(mac, access(true));
-      s.click(Locator.inside(Locator.attr("data-slot", "dialog-footer"), button("Close")))
-        .expectNone()
+      s.click(
+        Locator.inside(Locator.attr("data-slot", "dialog-footer"), button("Close")),
+      ).expectExact(PersistStoredValue);
+      assert.deepStrictEqual(s.pending[0]?.command.args, CLEARED_RESUME);
+      s.resolve(PersistStoredValue, Component.noop)
         .expect(button("Test capture and continue"))
         .toBeAbsent();
     }),
@@ -453,7 +478,12 @@ describe("Opening and closing SnapShot setup", () => {
     Effect.gen(function* () {
       const ready = { ...mac, shortcutRegistered: true, macPermissions: undefined };
       const done = yield* scene(ready, { ...access(false), step: "shortcut" });
-      done.click(button("Done")).expectNone().expect(button("Done")).toBeAbsent();
+      done
+        .click(button("Done"))
+        .expectExact(PersistStoredValue)
+        .resolve(PersistStoredValue, Component.noop)
+        .expect(button("Done"))
+        .toBeAbsent();
 
       const changed = yield* scene(
         ready,
@@ -491,6 +521,8 @@ describe("Opening and closing SnapShot setup", () => {
       });
       changed
         .resolve(SaveSettings, Message.SavedSetupShortcut({ state: ready }))
+        .expectExact(PersistStoredValue)
+        .resolve(PersistStoredValue, Component.noop)
         .expect(button("Save and finish"))
         .toBeAbsent();
     }),
@@ -543,6 +575,8 @@ describe("Opening and closing SnapShot setup", () => {
             description: "Use Ctrl+Shift+2 from another app.",
           }),
         )
+        .expectExact(PersistStoredValue)
+        .resolve(PersistStoredValue, Component.noop)
         .expect(button("Save shortcut"))
         .toBeAbsent();
     }),

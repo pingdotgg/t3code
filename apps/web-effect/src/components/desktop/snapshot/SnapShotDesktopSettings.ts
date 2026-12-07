@@ -46,6 +46,11 @@ import {
 import { SnapShotSetupDialog, wizardMacPermissionsReady } from "./SnapShotSetupDialog.ts";
 import { ShortcutRecorder } from "./SnapShotShortcutViews.ts";
 import {
+  clearSnapShotSetupResume,
+  readSnapShotSetupResume,
+  saveSnapShotSetupResume,
+} from "./snapShotSetupResume.ts";
+import {
   recorderStep,
   sameSnapShotShortcut,
   snapShotKeybindingConflict,
@@ -96,14 +101,21 @@ export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/S
 }
 
 export class RunSetup extends Command.Service<RunSetup>()("t3/snapShot/RunSetup", {
-  args: { action: Schema.NullOr(DesktopSnapShotSetupAction) },
+  args: {
+    action: Schema.NullOr(DesktopSnapShotSetupAction),
+    /** A macOS prompt can quit the app: whether capture was on before setup, to resume it. */
+    resumeWasEnabled: Schema.NullOr(Schema.Boolean),
+  },
   success: Message,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const snapShots = yield* SnapShots.SnapShots;
-      return ({ action }) =>
+      return ({ action, resumeWasEnabled }) =>
         Effect.gen(function* () {
+          if (resumeWasEnabled !== null) {
+            yield* Effect.sync(() => saveSnapShotSetupResume(resumeWasEnabled));
+          }
           if (action !== null) yield* snapShots.setup(action);
           return Message.Settled({ state: yield* snapShots.read });
         }).pipe(
@@ -193,6 +205,8 @@ export class EnableForSetup extends Command.Service<EnableForSetup>()(
   {
     args: {
       testMacCapture: Schema.Boolean,
+      /** Saved before the test capture, whose prompt can quit the app, as RunSetup's. */
+      resumeWasEnabled: Schema.NullOr(Schema.Boolean),
       requestPermissions: Schema.Boolean,
       includeAccessibility: Schema.Boolean,
       turnOn: Schema.Boolean,
@@ -204,8 +218,17 @@ export class EnableForSetup extends Command.Service<EnableForSetup>()(
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const snapShots = yield* SnapShots.SnapShots;
-      return ({ testMacCapture, requestPermissions, includeAccessibility, turnOn }) =>
+      return ({
+        testMacCapture,
+        resumeWasEnabled,
+        requestPermissions,
+        includeAccessibility,
+        turnOn,
+      }) =>
         Effect.gen(function* () {
+          if (resumeWasEnabled !== null) {
+            yield* Effect.sync(() => saveSnapShotSetupResume(resumeWasEnabled));
+          }
           if (testMacCapture) yield* snapShots.setup("test-mac-capture");
           if (requestPermissions) yield* snapShots.requestPermissions(includeAccessibility);
           if (turnOn) yield* core.updateClientSettings({ snapShotEnabled: true });
@@ -378,11 +401,13 @@ const openSetup = ($: Update, requested: CaptureSetupRequest) =>
         check: null,
         error: null,
         busy: true,
+        resume: null,
       }).run(PrepareSetup.make({ requested, enabled: $.model.enabled }));
 
 /** What apps/web's closeSetup resets once any save it needed is done. */
 const CLOSED_SETUP = {
   wizard: null,
+  resume: null,
   recording: null,
   heldCodes: [],
   error: null,
@@ -397,7 +422,7 @@ const closeSetup = ($: Update, completed: boolean) => {
       SaveSettings.make({ enabled: false, requestPermissions: false, after: "close-setup" }),
     );
   }
-  return $.evolve(CLOSED_SETUP);
+  return $.evolve(CLOSED_SETUP).run(clearSnapShotSetupResume());
 };
 
 /**
@@ -428,6 +453,7 @@ export const SnapShotDesktopSettings = Html.component({
       check: null,
       config: CLOSED_CONFIG,
       wizard: null,
+      resume: readSnapShotSetupResume(),
     }),
     update: {
       ReceivedSettings: ($, { enabled, includeAccessibility, animations, shortcut }) => {
@@ -443,7 +469,22 @@ export const SnapShotDesktopSettings = Html.component({
         });
       },
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
-      ReceivedState: ($, { state }) => $.evolve({ state }),
+      // Until the user opens or closes setup, an interrupted one reopens at Access on macOS.
+      ReceivedState: ($, { state }) =>
+        $.model.wizard === null && $.model.resume !== null && state.macPermissions
+          ? $.evolve({
+              state,
+              resume: null,
+              config: CLOSED_CONFIG,
+              wizard: {
+                step: "access",
+                wasEnabled: $.model.resume,
+                checking: false,
+                checked: false,
+                permissionCheckFailed: false,
+              },
+            })
+          : $.evolve({ state }),
       ToggledEnabled: ($) => {
         const checked = !($.model.enabled || $.model.wizard !== null);
         if (!checked || $.model.state?.windows) {
@@ -466,10 +507,18 @@ export const SnapShotDesktopSettings = Html.component({
         $.evolve({ busy: true, error: null }).run(
           SaveSettings.make({ animations: !$.model.animations, requestPermissions: false }),
         ),
-      PressedSetup: ($, { action }) =>
-        $.model.busy
-          ? $.model
-          : $.evolve({ busy: true, error: null }).run(RunSetup.make({ action })),
+      PressedSetup: ($, { action }) => {
+        const { busy, wizard, state } = $.model;
+        if (busy) return $.model;
+        const prompts = action === "allow-screen-recording" || action === "allow-accessibility";
+        return $.evolve({ busy: true, error: null }).run(
+          RunSetup.make({
+            action,
+            resumeWasEnabled:
+              prompts && wizard !== null && state?.macPermissions ? wizard.wasEnabled : null,
+          }),
+        );
+      },
       Settled: ($, { state }) => $.evolve({ busy: false, ...(state === null ? {} : { state }) }),
       Failed: ($, { message }) => $.evolve({ busy: false, error: message }),
       PressedRecord: ($, { target }) =>
@@ -611,15 +660,17 @@ export const SnapShotDesktopSettings = Html.component({
           return $.evolve({ config: { ...$.model.config, working: null, result }, ...known });
         }
         const m = messagesFor($.reads.i18n.locale);
-        return $.evolve({ ...CLOSED_SETUP, ...known }).send(
-          Toast.Owner,
-          Toast.add({
-            id: "snap-shot-shortcut-saved",
-            variant: "success",
-            title: m(msg("Shortcut saved")),
-            description: m(msg`Use ${{ shortcut: preview.shortcut }} from another app.`),
-          }),
-        );
+        return $.evolve({ ...CLOSED_SETUP, ...known })
+          .run(clearSnapShotSetupResume())
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: "snap-shot-shortcut-saved",
+              variant: "success",
+              title: m(msg("Shortcut saved")),
+              description: m(msg`Use ${{ shortcut: preview.shortcut }} from another app.`),
+            }),
+          );
       },
       FailedConfig: ($, { failure }) =>
         $.evolve({
@@ -698,6 +749,7 @@ export const SnapShotDesktopSettings = Html.component({
         return $.evolve({ busy: true, error: null }).run(
           EnableForSetup.make({
             testMacCapture: state.macPermissions !== undefined,
+            resumeWasEnabled: state.macPermissions !== undefined ? wizard.wasEnabled : null,
             requestPermissions: state.mode === "direct",
             includeAccessibility: $.model.includeAccessibility,
             turnOn: !$.model.enabled || Boolean(state.message),
@@ -731,11 +783,13 @@ export const SnapShotDesktopSettings = Html.component({
       // A finished setup never turns capture off, so closing it needs no save.
       SavedSetupShortcut: ($, { state }) =>
         state.shortcutRegistered || state.shortcutPending === true
-          ? $.evolve({ ...CLOSED_SETUP, busy: false, state })
+          ? $.evolve({ ...CLOSED_SETUP, busy: false, state }).run(clearSnapShotSetupResume())
           : $.evolve({ busy: false, state }),
       PressedCloseSetup: ($, { completed }) => closeSetup($, completed),
       ClosedSetup: ($, { state }) =>
-        $.evolve({ ...CLOSED_SETUP, busy: false, ...(state === null ? {} : { state }) }),
+        $.evolve({ ...CLOSED_SETUP, busy: false, ...(state === null ? {} : { state }) }).run(
+          clearSnapShotSetupResume(),
+        ),
     },
     subscriptions: ({ model }) => [
       model.recording !== null && Subscription.make("snap-shot-hold-shortcut", holdShortcut),

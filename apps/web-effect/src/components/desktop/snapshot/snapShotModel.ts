@@ -162,6 +162,11 @@ export const Model = Schema.Struct({
   ),
   config: ConfigPanel,
   wizard: Schema.NullOr(SetupWizard),
+  /**
+   * apps/web's resume marker as the page found it: whether capture was on before a setup macOS
+   * interrupted. Cleared once setup reopens, or the user opens or closes it.
+   */
+  resume: Schema.NullOr(Schema.Boolean),
 });
 export type Model = typeof Model.Type;
 

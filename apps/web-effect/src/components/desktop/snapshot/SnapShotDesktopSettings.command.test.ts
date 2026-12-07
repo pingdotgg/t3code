@@ -133,6 +133,7 @@ it.effect(
       const { result, enabled } = yield* run(
         EnableForSetup.make({
           testMacCapture: true,
+          resumeWasEnabled: null,
           requestPermissions: true,
           includeAccessibility: false,
           turnOn: true,

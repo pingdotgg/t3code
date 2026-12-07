@@ -28,6 +28,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { AppRoute } from "../../routes.ts";
+import { makeReopenInterruptedSnapShotSetup } from "../desktop/snapshot/snapShotSetupResume.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
 
@@ -39,6 +40,7 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
       const router = yield* Router.Router;
+      const reopenSnapShotSetup = yield* makeReopenInterruptedSnapShotSetup;
       // The pairing token leaves the URL: replacing the route drops undeclared search params.
       const dropPairingToken = Router.currentRoute(AppRoute).pipe(
         Effect.flatMap((route) => router.replace(route._tag === "Pair" ? AppRoute.Home() : route)),
@@ -50,6 +52,9 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
             result._tag === "Authenticated" && result.pairedFromUrl
               ? dropPairingToken
               : Effect.void,
+          ),
+          Effect.tap((result) =>
+            result._tag === "Authenticated" ? reopenSnapShotSetup : Effect.void,
           ),
           Effect.map((result) =>
             result._tag === "Authenticated"
