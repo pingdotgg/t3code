@@ -315,6 +315,10 @@ const REGEX_WORD_BRANCH = /^(?:[\p{Letter}\p{Mark}\p{Number}_]\+?)+$/u;
 
 function simplifyWholeWordRegex(query: string): string | undefined {
   const branches = query.split("|").filter((branch) => !REGEX_ASSERTIONS_ONLY.test(branch));
+  if (branches.length > 1 && branches.every((branch) => BARE_WORD.test(branch))) {
+    // fff picks the first alternative before the whole-word filter can reject a prefix.
+    return branches.sort((left, right) => right.length - left.length).join("|");
+  }
   return branches.every((branch) => REGEX_WORD_BRANCH.test(branch))
     ? branches.join("|")
     : undefined;
