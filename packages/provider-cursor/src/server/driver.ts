@@ -75,7 +75,7 @@ export const CursorDriver: ProviderDriver<
     kind: "scan",
     provider: "cursor",
     rateModel: cursorRateModel,
-    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
+    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh, fromMemory, maxStaleMs }) =>
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
@@ -83,6 +83,8 @@ export const CursorDriver: ProviderDriver<
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,
+            ...(fromMemory === undefined ? {} : { fromMemory }),
+            ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
           }),
         ),
       ),
