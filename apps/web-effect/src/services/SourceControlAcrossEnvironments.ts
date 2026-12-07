@@ -47,8 +47,8 @@ export function issueListErrors(
 
 /**
  * apps/web's mergePullRequestLists over each read's answer: a pull request read by several keeps
- * the first environment's, providers add up, and rows are newest first. Viewers stay per host,
- * the first environment's.
+ * the first environment's, providers add up, and rows are newest first. Viewers are keyed by
+ * machine and host (`${environmentId} ${host}`).
  */
 export function mergedListAnswer(
   answers: ReadonlyArray<Answer<SourceControlApi.PullRequestListAnswer>>,
@@ -67,7 +67,7 @@ export function mergedListAnswer(
     }
   }
   return {
-    viewers: Object.assign({}, ...answers.toReversed().map(({ value }) => value.viewers)),
+    viewers: merged?.viewers ?? {},
     providers: merged?.providers ?? [],
     entries: merged?.entries ?? [],
     errors: answers.flatMap(({ value }) => value.errors),

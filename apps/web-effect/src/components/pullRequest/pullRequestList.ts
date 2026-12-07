@@ -229,11 +229,14 @@ export const activeFilterCount = (search: PullRequestsSearch) =>
     search.environmentId !== undefined,
   ].filter(Boolean).length;
 
+/** apps/web's pullRequestEntryViewer: the row's machine's viewer on its host. */
 function viewerFor(
   entry: SourceControlApi.ListedPullRequest,
   viewers: Record<string, string>,
 ): string | null {
-  return viewers[entry.host]?.toLowerCase() ?? null;
+  return (
+    (viewers[`${entry.environmentId} ${entry.host}`] ?? viewers[entry.host])?.toLowerCase() ?? null
+  );
 }
 
 function matchesLocalFilters(

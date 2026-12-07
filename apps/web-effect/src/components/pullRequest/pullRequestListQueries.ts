@@ -170,7 +170,7 @@ export const restoredList = (
     page: {
       query: "",
       entries: main.entries,
-      viewers: Object.assign({}, ...main.answers.toReversed().map(([, answer]) => answer.viewers)),
+      viewers: main.merged.viewers,
       providers: main.merged.providers,
       refinedProjects: [...main.merged.refinedProjectKeys],
       errors: [],
