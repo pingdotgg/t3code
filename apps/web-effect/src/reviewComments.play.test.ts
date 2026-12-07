@@ -4,6 +4,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,7 +17,10 @@ import {
   MountPromptEditor,
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
+import { RenderPierreFile } from "./lib/pierreDiff.ts";
 import {
+  buildFileReviewComment,
+  reviewCommentContextId,
   reviewCommentContextRecord,
   reviewCommentContextReference,
   type ReviewCommentContext,
@@ -158,4 +162,50 @@ it.effect("a panel's Delete takes the comment and its reference out of the draft
       LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, ComposerApiFixtures.makeMemory({})),
     ),
   ),
+);
+
+it.effect(
+  "a file comment's chip shows its details, highlighting the lines in the file's language (#50398)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, { ...props, theme: "dark" });
+      const inbox = yield* ReviewCommentInbox;
+      const fileComment = buildFileReviewComment({
+        id: "file-comment-1",
+        filePath: "src/a.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Name this better",
+        contents: "const a = 1;\nconst b = 2;\n",
+      });
+      yield* play.mounted(MountPromptEditor, edited("See"));
+      yield* inbox.deliver(key, { _tag: "Add", comment: fileComment });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PressedContextDetails",
+        contextId: reviewCommentContextId(fileComment.id),
+        anchorId: "composer-context-details-1",
+      });
+      yield* play.expect(Locator.text("File comment · L2")).toExist();
+      yield* play.expectMount(
+        RenderPierreFile({
+          fileName: "review.ts",
+          contents: "const b = 2;",
+          theme: "dark",
+          wrap: false,
+          query: "",
+          activeMatch: 0,
+          revealLine: 0,
+          commentable: false,
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
+          ComposerApiFixtures.makeMemory({}),
+        ),
+      ),
+    ),
 );

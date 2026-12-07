@@ -539,6 +539,10 @@ export const ComposerModel = Schema.Struct({
   ),
   /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
   citationAnchor: Schema.NullOr(Schema.Number),
+  /** apps/web's ContextChipPopover: the prompt chip whose details show, over its element. */
+  contextDetails: Schema.NullOr(
+    Schema.Struct({ contextId: Schema.String, anchorId: Schema.String }),
+  ),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -858,6 +862,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A staged file's object URL, made to preview or play it. */
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
   ClosedAttachmentPreview: {},
+  PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
+  ClosedContextDetails: {},
   /** The replaced message's own attachment removed from the edit. */
   RemovedReplacedAttachment: { id: ChatAttachmentId },
   ToggledAttachMenu: { open: Schema.Boolean },

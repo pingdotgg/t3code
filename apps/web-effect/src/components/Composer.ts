@@ -236,6 +236,7 @@ import {
   StoredDraft,
   type StoredDraftFile,
   type ThreadMention,
+  type CitedContextRecord,
 } from "../domain/composer/composerSchemas.ts";
 import {
   classifyComposerAttachmentFile,
@@ -288,6 +289,11 @@ import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import {
+  contextDetailsLabel,
+  ContextDetailsPopover,
+  type ContextDetails,
+} from "./composer/ComposerContextDetails.ts";
 import { CodexFeedbackSubmissions, upsertSubmission } from "./composer/codexFeedback.ts";
 import {
   type CodexFeedbackSubmission,
@@ -298,6 +304,7 @@ import { nextId, nextMessageId } from "../lib/clientIds.ts";
 import { PendingQueuedSends, pendingQueuedSendOf } from "./composer/pendingQueuedSends.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import {
+  isPullRequestSummaryContext,
   reviewCommentContextId,
   reviewCommentContextLabel,
   reviewCommentContextRecord,
@@ -1532,6 +1539,11 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PressedMention({ path: event.path });
     case "PressedAttachment":
       return ComposerMessage.PressedAttachmentChip({ contextId: event.contextId });
+    case "PressedContextDetails":
+      return ComposerMessage.PressedContextDetails({
+        contextId: event.contextId,
+        anchorId: event.anchorId,
+      });
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
     case "SubmitRequested":
@@ -1816,7 +1828,14 @@ const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "compo
 export const promptEditorRecords = (
   model: Pick<
     ComposerView,
-    "draft" | "attachments" | "replacing" | "previews" | "pending" | "reattach" | "annotations"
+    | "draft"
+    | "attachments"
+    | "replacing"
+    | "previews"
+    | "pending"
+    | "reattach"
+    | "annotations"
+    | "screenshots"
   >,
   locale: string | undefined,
 ) => [
@@ -1865,19 +1884,69 @@ export const promptEditorRecords = (
           },
     ),
   ),
-  ...model.annotations.map((record) => ({
-    contextId: record.contextId,
-    title:
-      record.kind === "terminal"
-        ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
-        : record.kind === "preview-annotation"
-          ? [record.pageTitle || record.pageUrl, record.comment.trim()]
-              .filter((line) => line.length > 0)
-              .join("\n\n")
-          : record.label,
-    previewUrl: null,
-  })),
+  ...model.annotations.map((record) => {
+    const details = annotationDetails(model, record);
+    return {
+      contextId: record.contextId,
+      title:
+        record.kind === "terminal"
+          ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
+          : record.kind === "preview-annotation"
+            ? [record.pageTitle || record.pageUrl, record.comment.trim()]
+                .filter((line) => line.length > 0)
+                .join("\n\n")
+            : record.label,
+      previewUrl: null,
+      ...(details === null ? {} : { details: contextDetailsLabel(details, messagesFor(locale)) }),
+    };
+  }),
 ];
+
+/** What a draft's terminal, annotation or comment chip shows when pressed, as apps/web's popovers. */
+const annotationDetails = (
+  model: Pick<ComposerView, "attachments" | "previews" | "screenshots">,
+  record: CitedContextRecord,
+): ContextDetails | null => {
+  switch (record.kind) {
+    case "terminal":
+      // apps/web: an expired excerpt keeps its tooltip, which says to add it again.
+      return record.text.length > 0 ? { _tag: "Terminal", label: record.label, record } : null;
+    case "preview-annotation": {
+      const screenshot = model.attachments.find(
+        (entry) => model.screenshots[entry.id] === record.contextId,
+      );
+      return {
+        _tag: "PreviewAnnotation",
+        label: record.label,
+        record,
+        screenshotUrl: (screenshot && model.previews[screenshot.id]) ?? null,
+      };
+    }
+    case "review-comment":
+      return reviewDetails(record.label, record);
+    default:
+      return null;
+  }
+};
+
+const reviewDetails = (
+  label: string,
+  comment: Extract<ContextDetails, { _tag: "ReviewComment" }>["comment"],
+): ContextDetails | null =>
+  // A pull request named as a whole draws as its own chip, not these details.
+  isPullRequestSummaryContext(comment) ? null : { _tag: "ReviewComment", label, comment };
+
+/** The details of the chip `contextId` names, from the draft's records. */
+const contextDetailsOf = (
+  model: Pick<ComposerView, "attachments" | "previews" | "screenshots" | "annotations">,
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  contextId: string,
+): ContextDetails | null => {
+  const comment = reviewComments.find((entry) => reviewCommentContextId(entry.id) === contextId);
+  if (comment !== undefined) return reviewDetails(reviewCommentContextLabel(comment), comment);
+  const record = model.annotations.find((entry) => entry.contextId === contextId);
+  return record === undefined ? null : annotationDetails(model, record);
+};
 
 const questionPlaceholder = (progress: QuestionProgress) =>
   progress.question.allowCustomAnswer === false
@@ -1925,6 +1994,12 @@ const WaitBeforeAdvance = Command.make(
     ),
 );
 
+const composerTheme = (props: Pick<ComposerProps, "theme">) =>
+  props.theme ??
+  (typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+    ? "dark"
+    : "light");
+
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
   model: ComposerView,
@@ -1965,11 +2040,15 @@ const promptEditorArgs = (
   records: [
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
-    ...reviewComments.map((comment) => ({
-      contextId: reviewCommentContextId(comment.id),
-      title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
-      previewUrl: null,
-    })),
+    ...reviewComments.map((comment) => {
+      const details = reviewDetails(reviewCommentContextLabel(comment, m), comment);
+      return {
+        contextId: reviewCommentContextId(comment.id),
+        title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
+        previewUrl: null,
+        ...(details === null ? {} : { details: contextDetailsLabel(details, m) }),
+      };
+    }),
   ],
   openCitationStart: model.citationComment?.start ?? null,
   locale: locale ?? null,
@@ -3368,11 +3447,7 @@ function AttachmentPreviewDialog(
         : attachment !== undefined
           ? ComposerMessage.RemovedAttachment({ id: attachment.id })
           : ComposerMessage.ClosedAttachmentPreview();
-  const theme =
-    props.theme ??
-    (typeof document !== "undefined" && document.documentElement.classList.contains("dark")
-      ? "dark"
-      : "light");
+  const theme = composerTheme(props);
   return Dialog.Root(h, {
     key: `attachment-preview-${id}`,
     props: { open: true },
@@ -6261,6 +6336,7 @@ export const ComposerNoDeps = ComposerDef.make({
       mobileViewport: false,
       citationComment: null,
       citationAnchor: null,
+      contextDetails: null,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -7116,6 +7192,9 @@ export const ComposerNoDeps = ComposerDef.make({
       });
     },
     PressedAttachmentFile: ($, { id }) => openAttachment($, id),
+    PressedContextDetails: ($, { contextId, anchorId }) =>
+      $.evolve({ contextDetails: { contextId, anchorId } }),
+    ClosedContextDetails: ($) => $.evolve({ contextDetails: null }),
     PressedAttachmentChip: ($, { contextId }) => {
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
@@ -8471,6 +8550,10 @@ export const ComposerNoDeps = ComposerDef.make({
       props.cwd,
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    const contextDetails =
+      model.contextDetails === null
+        ? null
+        : contextDetailsOf(model, h.reads.reviewComments, model.contextDetails.contextId);
     // apps/web's isComposerCollapsedMobile: a question, an open panel or popover, or a multi-line
     // prompt keeps it open.
     const resting =
@@ -8807,6 +8890,20 @@ export const ComposerNoDeps = ComposerDef.make({
                                 ),
                           ),
                     ),
+                    contextDetails !== null &&
+                      model.contextDetails !== null &&
+                      h.span
+                        .key("context-details")
+                        .class("contents")
+                        .children(
+                          ContextDetailsPopover(
+                            h,
+                            m,
+                            model.contextDetails.anchorId,
+                            contextDetails,
+                            composerTheme(props),
+                          ),
+                        ),
                     model.citationComment !== null &&
                       model.citationAnchor === model.citationComment.start &&
                       h.span

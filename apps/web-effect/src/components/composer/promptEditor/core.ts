@@ -159,6 +159,11 @@ export type PromptEditorEvent =
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
   | { readonly _tag: "PressedAttachment"; readonly contextId: string }
+  | {
+      readonly _tag: "PressedContextDetails";
+      readonly contextId: string;
+      readonly anchorId: string;
+    }
   | { readonly _tag: "AnchoredCitation"; readonly start: number | null }
   /** The answer to a send: the text to send, after every edit reported before it. */
   | {
