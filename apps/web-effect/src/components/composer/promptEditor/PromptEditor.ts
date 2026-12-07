@@ -92,6 +92,67 @@ const stateOf = (args: Args): PromptEditorState => ({
  * shows here. Focusing `host` focuses the editor with the caret at the args' cursor, which is how
  * `HtmlCommand.focus` on the host's ref places the caret.
  */
+const IDLE_CARET_DELAY_MS = 15_000;
+
+/**
+ * apps/web's installSteadyIdleCaret: 15 seconds after the last key, click or caret move in the
+ * focused editor, its caret stops blinking until the next one.
+ */
+const steadyIdleCaret = (host: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const view = host.ownerDocument.defaultView;
+      if (view === null || view.CSS?.supports?.("caret-animation", "manual") !== true) {
+        return () => {};
+      }
+      const controller = new AbortController();
+      let timer: number | undefined;
+      let activeUntil = 0;
+      let composing = false;
+      const focused = () => host.contains(host.ownerDocument.activeElement);
+      const clearIdle = () => {
+        view.clearTimeout(timer);
+        timer = undefined;
+        delete host.dataset.idleCaret;
+      };
+      const settle = () => {
+        const remaining = activeUntil - view.performance.now();
+        if (remaining > 0) {
+          timer = view.setTimeout(settle, remaining);
+          return;
+        }
+        timer = undefined;
+        if (focused() && !composing) host.dataset.idleCaret = "";
+      };
+      const wake = () => {
+        activeUntil = view.performance.now() + IDLE_CARET_DELAY_MS;
+        if (timer !== undefined) return;
+        delete host.dataset.idleCaret;
+        timer = view.setTimeout(settle, IDLE_CARET_DELAY_MS);
+      };
+      const options = { signal: controller.signal };
+      for (const type of ["focusin", "keydown", "pointerdown", "beforeinput"]) {
+        host.addEventListener(type, wake, options);
+      }
+      host.addEventListener("compositionstart", () => ((composing = true), wake()), options);
+      host.addEventListener("compositionend", () => ((composing = false), wake()), options);
+      host.addEventListener("focusout", clearIdle, options);
+      host.ownerDocument.addEventListener(
+        "selectionchange",
+        () => {
+          if (focused()) wake();
+        },
+        options,
+      );
+      if (focused()) wake();
+      return () => {
+        controller.abort();
+        clearIdle();
+      };
+    }),
+    (stop) => Effect.sync(stop),
+  );
+
 export const MountPromptEditor = Mount.makeStream(
   "t3/ComposerPromptEditor",
   { args: PromptEditorArgs },
@@ -176,6 +237,8 @@ export const MountPromptEditor = Mount.makeStream(
               host.removeEventListener("focusout", onFocusOut);
             }),
         );
+
+        yield* steadyIdleCaret(host);
 
         if (latest.value.length > 0 || latest.autoFocus) start();
         if (latest.autoFocus) host.focus();

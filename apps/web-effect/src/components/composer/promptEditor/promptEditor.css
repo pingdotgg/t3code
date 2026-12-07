@@ -17,6 +17,12 @@
   margin: 0;
 }
 
+/* apps/web's steady idle caret: a caret at rest stops blinking, so the compositor idles. */
+[data-idle-caret] .composer-tiptap,
+[data-idle-caret] .ProseMirror {
+  caret-animation: manual;
+}
+
 .composer-tiptap:focus,
 .composer-tiptap .ProseMirror:focus {
   outline: none;
