@@ -44,6 +44,7 @@ import {
   type Case,
   type Idle,
   type InteractionCase,
+  type Load,
   type Memory,
   type Panel,
   type Run,
@@ -586,6 +587,104 @@ const evaluate = <S extends Schema.Top>(page: Page, script: string, schema: S) =
     ),
   );
 
+const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
+  page: Page,
+  url: string,
+  selector: string,
+  cache: Load["cache"],
+) {
+  const cdp = yield* Effect.acquireRelease(
+    browserPromise("CDP session", () => page.context().newCDPSession(page)),
+    (session) => Effect.promise(() => session.detach()).pipe(Effect.ignore),
+  );
+  return yield* browserPromise("page load", async () => {
+    await page.goto("about:blank");
+    if (cache === "cold") await cdp.send("Network.clearBrowserCache");
+    await cdp.send("Network.enable");
+    await using _probe = await page.addInitScript(`(() => {
+      const load = window.__pageLoad = { ready: null, long: [] };
+      new MutationObserver(() => {
+        if (load.ready === null && document.querySelector(${JSON.stringify(selector)}))
+          load.ready = performance.now();
+      }).observe(document, { childList: true, subtree: true });
+      new PerformanceObserver(list => {
+        for (const task of list.getEntries()) load.long.push([task.startTime, task.duration]);
+      }).observe({ type: 'longtask', buffered: true });
+    })()`);
+    const pending = new Set<string>();
+    let requests = 0;
+    let scripts = 0;
+    let bytes = 0;
+    let failure: string | undefined;
+    let lastRequest = performance.now();
+    cdp.on("Network.requestWillBeSent", ({ requestId, type }) => {
+      requests++;
+      lastRequest = performance.now();
+      if (type === "Script") {
+        scripts++;
+        pending.add(requestId);
+      }
+    });
+    cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
+      if (pending.has(requestId)) bytes += dataLength;
+    });
+    cdp.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
+    cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
+      if (pending.has(requestId)) failure ??= errorText;
+    });
+    cdp.on("Network.responseReceived", ({ requestId, response }) => {
+      if (pending.has(requestId) && response.status >= 400) failure = `HTTP ${response.status}`;
+    });
+    await page.goto(url, { waitUntil: "commit" });
+    const deadline = performance.now() + 90_000;
+    let readyAt: number | undefined;
+    for (;;) {
+      if (failure !== undefined) throw new Error(`Script download failed: ${failure}`);
+      const now = performance.now();
+      if (
+        readyAt === undefined &&
+        (await page.evaluate<boolean>("window.__pageLoad?.ready != null"))
+      ) {
+        readyAt = now;
+      }
+      if (readyAt !== undefined) {
+        if (pending.size === 0 && now - Math.max(lastRequest, readyAt) >= 1000) break;
+        if (now - readyAt >= 20_000) throw new Error("Page scripts did not settle within 20 s");
+      } else if (now >= deadline) throw new Error(`Timed out waiting for ${selector}`);
+      await page.waitForTimeout(100);
+    }
+    const network = { requests, scripts, scriptKiB: Math.round(bytes / 1024) };
+    const timing = await page.evaluate<{ readyMs: number; blockedMs: number }>(`(() => {
+      const {ready, long} = window.__pageLoad;
+      const blocked = long.reduce(
+        (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
+      return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
+    })()`);
+    return { ...timing, ...network };
+  });
+}, Effect.scoped);
+
+export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
+  page: Page,
+  seeded: Seeded,
+  pages: ReadonlyArray<Load["page"]>,
+  rounds: number,
+) {
+  const loads: Load[] = [];
+  for (const name of pages) {
+    const thread = name === "thread";
+    const path = thread ? `/${seeded.environmentId}/${seeded.threads.medium}` : "/welcome";
+    const selector = thread ? "[data-timeline-row-id]" : "#root h1";
+    for (let round = 0; round < rounds; round++) {
+      for (const cache of ["cold", "cached"] as const) {
+        const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
+        loads.push({ page: name, cache, ...reading });
+      }
+    }
+  }
+  return loads;
+});
+
 const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, cdp: CDPSession) {
   yield* browserPromise("collect garbage", async () => {
     await cdp.send("HeapProfiler.collectGarbage");
@@ -600,15 +699,21 @@ const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, c
   };
 });
 
-const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, label: string) {
+const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (
+  h: Harness,
+  cdp: CDPSession,
+  label: string,
+) {
   const read = browserPromise("performance metrics", () => cdp.send("Performance.getMetrics")).pipe(
     Effect.map(({ metrics }) => new Map(metrics.map(({ name, value }) => [name, value]))),
   );
+  yield* startRenders(h);
   const startedAt = yield* nowMs;
   const before = yield* read;
   yield* Effect.sleep(Duration.seconds(IDLE_SECONDS));
   const after = yield* read;
   const seconds = ((yield* nowMs) - startedAt) / 1_000;
+  const renders = yield* stopRenders(h, `idle:${label}`, 0);
   const pct = (name: string) =>
     Math.round((((after.get(name) ?? 0) - (before.get(name) ?? 0)) / seconds) * 1_000) / 10;
   const idle: Idle = {
@@ -618,6 +723,7 @@ const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, l
     scriptPct: pct("ScriptDuration"),
     stylePct: pct("RecalcStyleDuration"),
     layoutPct: pct("LayoutDuration"),
+    ...(renders === undefined ? {} : { renders }),
   };
   return idle;
 });
@@ -1140,6 +1246,7 @@ interface MeasureOptions {
   readonly checkout: string;
   readonly root: string;
   readonly cases: ReadonlyArray<Case>;
+  readonly loads: ReadonlyArray<Load["page"]>;
   readonly switchRounds: number;
   readonly longTurns: number;
   readonly trace: boolean;
@@ -1230,6 +1337,13 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     await page.goto(seeded.pairingUrl);
     await page.waitForSelector("[data-sidebar-row]", { timeout: 90_000 });
   });
+  // The soak's second pass repeats cases only.
+  const loads = yield* measureLoads(
+    page,
+    seeded,
+    soaking ? [] : options.loads,
+    options.switchRounds,
+  );
   const skipped: Array<{ case: string; reason: string }> = [];
   let cases = options.cases;
   const skip = Effect.fn("clientMetrics.skip")(function* (name: Case, reason: string) {
@@ -1412,9 +1526,11 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     ] as const) {
       yield* onThread(h, thread);
       const before = yield* seeded.workingStatus;
-      const sample = yield* idleCpu(cdp, label);
+      const loggedBefore = h.probeLog.length;
+      const sample = yield* idleCpu(h, cdp, label);
       const after = yield* seeded.workingStatus;
       if (before !== "running" || after !== "running") {
+        h.probeLog.splice(loggedBefore);
         const reason = `renderer CPU ${label}: the working thread was ${before === "running" ? after : before}, not streaming`;
         skipped.push({ case: "working", reason });
         yield* Console.error(`skipping ${reason}`);
@@ -1447,6 +1563,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     );
   }
   const result: Run = {
+    ...(loads.length === 0 ? {} : { loads }),
     switches,
     steps,
     panels,
@@ -1578,6 +1695,21 @@ const measureFlags = {
     ),
     Flag.withDefault(""),
   ),
+  loads: Flag.String("loads").pipe(
+    Flag.withDefault("thread,welcome"),
+    Flag.mapTryCatch((list) => {
+      const pages = ["thread", "welcome"] as const;
+      const names = list
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean);
+      for (const name of names) {
+        if (name !== "none" && !pages.some((page) => page === name))
+          throw new Error(`Unknown load page: ${name}`);
+      }
+      return pages.filter((page) => !names.length || names.includes(page));
+    }, String),
+  ),
   trace: Flag.Boolean("trace").pipe(
     Flag.withDefault(false),
     Flag.withDescription(
@@ -1587,7 +1719,7 @@ const measureFlags = {
   renders: Flag.Boolean("renders").pipe(
     Flag.withDefault(false),
     Flag.withDescription(
-      "Count React commits and component renders per measured step, with their top components and causes. Near-deterministic, so compare gates on them; the probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
+      "Count React commits and component renders per measured step and per window that samples renderer CPU while a thread streams, with their top components and causes. Step and switch counts are near-deterministic, so compare gates on them; a window's count varies with the replay's bursts. The probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
     ),
   ),
   slotDiff: Flag.String("slot-diff").pipe(
@@ -1641,6 +1773,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
   workload: {
     readonly renders: boolean;
     readonly cases: ReadonlyArray<Case>;
+    readonly loads: ReadonlyArray<Load["page"]>;
     readonly switchRounds: number;
     readonly longTurns: number;
     readonly soak: number;
@@ -1651,6 +1784,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
     minified,
     renders: workload.renders,
     cases: workload.cases.join(","),
+    loads: workload.loads.join(","),
     switchRounds: workload.switchRounds,
     longTurns: workload.longTurns,
     soak: workload.soak,
@@ -1682,6 +1816,7 @@ const runCommand = Command.make(
       checkout,
       root: yield* workRoot,
       cases,
+      loads: input.loads,
       switchRounds: input.switchRounds,
       longTurns: input.longTurns,
       trace: input.trace,
@@ -1760,6 +1895,7 @@ const abCommand = Command.make(
           checkout: checkouts[side],
           root,
           cases,
+          loads: input.loads,
           switchRounds: input.switchRounds,
           longTurns: input.longTurns,
           trace: input.trace,
@@ -1905,6 +2041,10 @@ const summaryCommand = Command.make(
 const clientMetricsCommand = Command.make("client-metrics").pipe(
   Command.withDescription(
     `Measure the web client in headless Chromium against a production build and a seeded server. Linux and macOS.
+
+Page loads (--loads; each from a blank tab, with an empty HTTP cache and then from the cache):
+  thread          A thread's URL: time until its timeline is there, requests, scripts, script bytes.
+  welcome         The setup page.
 
 Thread switches (each its own thread, switched to from a small hub thread by a sidebar click):
   short, long     Panel closed; one turn, and many heavy turns: the timeline's cost.
