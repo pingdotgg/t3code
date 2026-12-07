@@ -443,6 +443,50 @@ it.effect("says why a linked run could not be read, rather than that it is not t
   }),
 );
 
+/** The triage run invoked an older run the list has dropped; only its own detail names it. */
+const withDroppedChild = (() => {
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const triage = state.details["wf-1"];
+  if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+  const step = triage.steps[0];
+  if (step === undefined) throw new Error("the triage run lost its first step");
+  const later = "2026-11-26T00:04:00.000Z";
+  const child = {
+    ...triage.run,
+    runId: "dropped",
+    workflow: "label-sync",
+    title: "Label sync",
+    parentRunId: "wf-1",
+    parentStep: "sync",
+  };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    details: {
+      ...state.details,
+      "wf-1": {
+        ...triage,
+        steps: [
+          ...triage.steps,
+          { ...step, name: "sync/start", kind: "step", startedAt: later, endedAt: later },
+          { ...step, name: "sync", kind: "wait", startedAt: later, endedAt: later },
+        ],
+        children: [child],
+      },
+      dropped: { ...triage, run: child, steps: [], references: [] },
+    },
+  });
+})();
+
+it.effect("a run's feed shows the runs it invoked that the list has dropped", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The invoked run stands in for the wait on it, under its own title.
+    yield* play.expect(Locator.text("Label sync")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=wf-1" }, withDroppedChild)),
+  ),
+);
+
 it.effect("a link to a run the server does not have says it is not there", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

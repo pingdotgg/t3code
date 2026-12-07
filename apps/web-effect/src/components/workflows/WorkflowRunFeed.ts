@@ -15,6 +15,7 @@ import {
   workflowFlowFocus,
   workflowPausedBeat,
   workflowResultLines,
+  workflowRunChildren,
   workflowRunNow,
   workflowSaidStart,
   workflowStepReferences,
@@ -412,7 +413,7 @@ export const WorkflowRunFeed = Html.component({
               buildWorkflowTimeline({
                 run,
                 steps,
-                children: node.children.map((child) => child.run),
+                children: workflowRunChildren(node, detail),
                 nowMs,
               }),
             );
