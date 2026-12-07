@@ -34,6 +34,20 @@ describe("collectThreadFindRanges", () => {
       collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
     ).toEqual(["first\r\nneedle"]);
   });
+
+  it("matches collapsed spaces as shown, and keeps the spaces white-space preserves", () => {
+    const container = row(
+      '<p>The release  checklist <b> is</b>\n  ready.</p><p style="white-space: pre-wrap">a  b</p>',
+    );
+    document.body.append(container);
+    const ranges = (query: string) =>
+      collectThreadFindRanges(container, query).map((match) => match.range.toString());
+    expect(ranges("The release checklist is ready.")).toEqual([
+      "The release  checklist  is\n  ready.",
+    ]);
+    expect([ranges("a  b"), ranges("a b")]).toEqual([["a  b"], []]);
+    container.remove();
+  });
 });
 
 function Highlights(props: Parameters<typeof useThreadFindHighlights>[0]) {
