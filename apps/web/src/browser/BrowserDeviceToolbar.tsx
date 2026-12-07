@@ -101,6 +101,7 @@ export function BrowserDeviceToolbar({
   };
 
   const applyCustomSize = () => {
+    if (pending) return;
     if (!customValid || (customWidth === setting.width && customHeight === setting.height)) {
       setCustomSize(null);
       return;
@@ -237,6 +238,7 @@ export function BrowserDeviceToolbar({
       <form
         className="m-0 flex min-w-0 shrink-0 items-center gap-0.5 border-0 p-0"
         aria-label={gt`Viewport dimensions`}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           applyCustomSize();
@@ -290,6 +292,13 @@ export function BrowserDeviceToolbar({
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
+        />
+        <button
+          type="submit"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          disabled={pending}
         />
       </form>
 
