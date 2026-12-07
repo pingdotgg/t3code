@@ -97,6 +97,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -396,9 +397,15 @@ function errorMessage(error: unknown): string {
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
-  return isOrchestratorDispatchError(failure) && typeof failure.cause === "string"
-    ? (userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure))
-    : errorMessage(failure);
+  if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
+    return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
+  }
+  // A launch's string causes are its own short reasons, such as "Project no longer exists.";
+  // its message only names the command id and step.
+  if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
+    return failure.cause;
+  }
+  return errorMessage(failure);
 }
 
 function webhookPath(taskId: string, token: string): string {
@@ -895,18 +902,25 @@ export const layer = Layer.effect(
         ),
     );
 
-    // Reads every run row but only the candidate runs' messages, so the cost per
-    // due interval tracks the thread's run count, not its transcript.
+    // Reads only queued runs (and, for fresh-session tasks, any runs awaiting background work)
+    // plus their messages, so the cost per due interval stays bounded regardless of run history.
     const unfinishedOccurrence = Effect.fn("ScheduledTaskService.unfinishedOccurrence")(function* (
       taskId: ScheduledTaskId,
       threadId: ThreadId,
       freshSession: boolean,
     ) {
-      const { runs, providerThreads } = yield* threadManagement.getThreadRecords(threadId, [
-        "runs",
-        "providerThreads",
-      ]);
-      const queued = runs.filter((run) => run.status === "queued");
+      const { runs: queuedRuns, providerThreads } = freshSession
+        ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
+            runStatuses: ["queued"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          })
+        : {
+            ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runStatuses: ["queued"],
+            })),
+            providerThreads: [],
+          };
+      const queued = queuedRuns.filter((run) => run.status === "queued");
       // A fresh session leaves the previous one alive, so an occurrence still waiting on its
       // background work would resume beside the next one.
       const awaitingRunIds = new Set(
@@ -920,7 +934,12 @@ export const layer = Layer.effect(
             )
           : [],
       );
-      const awaiting = runs.filter((run) => awaitingRunIds.has(run.id));
+      const awaiting =
+        awaitingRunIds.size === 0
+          ? []
+          : (yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runIds: [...awaitingRunIds],
+            })).runs.filter((run) => awaitingRunIds.has(run.id));
       if (queued.length === 0 && awaiting.length === 0) return null;
       const candidateMessageIds = new Set([...queued, ...awaiting].map((run) => run.userMessageId));
       const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {

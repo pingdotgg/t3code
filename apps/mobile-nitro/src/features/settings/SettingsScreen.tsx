@@ -270,10 +270,25 @@ function settingsSections(input: {
           title: m(msg("Thread rows")),
           terms: [
             msg({ context: "settings search keyword" })`thread list`,
+            msg({ context: "settings search keyword" })`customize`,
+            msg({ context: "settings search keyword" })`layout`,
             msg({ context: "settings search keyword" })`row layout`,
+            msg({ context: "settings search keyword" })`sidebar`,
+            msg({ context: "settings search keyword" })`card`,
+            msg({ context: "settings search keyword" })`branch`,
+            msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`project name`,
+            msg({ context: "settings search keyword" })`environment`,
+            msg({ context: "settings search keyword" })`machine`,
+            msg({ context: "settings search keyword" })`pull request`,
+            msg({ context: "settings search keyword" })`issues`,
+            msg({ context: "settings search keyword" })`provider`,
+            msg({ context: "settings search keyword" })`agents`,
+            msg({ context: "settings search keyword" })`subagents`,
+            msg({ context: "settings search keyword" })`spacer`,
+            msg({ context: "settings search keyword" })`hide`,
             msg({ context: "settings search keyword" })`row height`,
             msg({ context: "settings search keyword" })`density`,
-            msg({ context: "settings search keyword" })`spacer`,
           ],
           open: openPage("ThreadRows"),
         },
@@ -299,6 +314,10 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg({ context: "settings search keyword" })`haptics`,
+            msg({ context: "settings search keyword" })`streaming haptics`,
+            msg({ context: "settings search keyword" })`vibration`,
+            msg({ context: "settings search keyword" })`vibrate`,
           ],
           open: openPage("Chat"),
         },
@@ -463,6 +482,9 @@ function settingsSections(input: {
           title: m(msg("Labs")),
           terms: [
             msg({ context: "settings search keyword" })`beta`,
+            msg({ context: "settings search keyword" })`boring sidebar`,
+            msg({ context: "settings search keyword" })`group by project`,
+            msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`agent feedback`,
@@ -547,6 +569,7 @@ export function SettingsScreen() {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
+        railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />

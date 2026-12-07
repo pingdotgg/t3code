@@ -108,6 +108,13 @@ private constructor(
   // The text view already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
+  override var preserveSoftBreaks: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
@@ -141,7 +148,7 @@ private constructor(
     val density = AndroidHost.context.resources.displayMetrics.density
     val style = parseStyle(styleJson)
     val links = parseLinkVariants(linksJson)
-    renderCached(markdown, styleJson, linksJson, style, links, density, null)
+    renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
   }
 
   override fun afterUpdate() {
@@ -205,10 +212,15 @@ private constructor(
     textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
     textView.setLinkTextColor(style.linkColor)
     val selfRef = WeakReference(this)
-    val rendered = renderCached(markdown, styleJson, linksJson, style, links, density) {
+    // What this render caches, which may no longer be what the view shows when its image arrives.
+    val shown = markdown
+    val shownStyle = styleJson
+    val shownLinks = linksJson
+    val softBreaks = preserveSoftBreaks
+    val rendered = renderCached(shown, shownStyle, shownLinks, style, links, density, softBreaks) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
-        host.onImageBitmapLoaded()
+        host.onImageBitmapLoaded(cacheKey(shownStyle, shownLinks, density, softBreaks, shown))
       }
     }
     textView.text = rendered
@@ -216,11 +228,13 @@ private constructor(
     nativeState.layoutNode.markDirty()
   }
 
-  private fun onImageBitmapLoaded() {
-    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
-    val density = textView.resources.displayMetrics.density
-    val key = cacheKey(styleJson, linksJson, density, markdown)
+  private fun onImageBitmapLoaded(key: String) {
+    // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap:
+    // the render that asked for the image, and what the view shows now, which may be a prewarmed
+    // entry with the same image and nobody waiting for it.
     renderedCache.remove(key)
+    val density = textView.resources.displayMetrics.density
+    renderedCache.remove(cacheKey(styleJson, linksJson, density, preserveSoftBreaks, markdown))
     applyRenderedMarkdown()
     onLayoutInvalidatedListener?.callAndForget()
   }
@@ -254,8 +268,15 @@ private constructor(
       return HybridT3MarkdownView(textView, ViewState(textView, measure))
     }
 
-    private fun cacheKey(styleJson: String, linksJson: String, density: Float, markdown: String): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:$markdown"
+    // The same text renders differently with its soft breaks kept, so that is part of the key.
+    private fun cacheKey(
+      styleJson: String,
+      linksJson: String,
+      density: Float,
+      softBreaks: Boolean,
+      markdown: String,
+    ): String =
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -461,12 +482,13 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): CharSequence {
       if (markdown.isEmpty()) return ""
-      val key = cacheKey(styleJson, linksJson, density, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, markdown)
       renderedCache.get(key)?.let { return it }
-      val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
       renderedCache.put(key, built)
       return built
     }
@@ -599,6 +621,8 @@ private constructor(
       val style: MarkdownStyle,
       val links: DocumentLinks,
       val density: Float,
+      /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
+      val softBreaks: Boolean,
       val onImageLoaded: (() -> Unit)?,
     ) {
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
@@ -620,10 +644,11 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): SpannableStringBuilder {
       val sb = SpannableStringBuilder()
-      val context = RenderContext(style, links, density, onImageLoaded)
+      val context = RenderContext(style, links, density, softBreaks, onImageLoaded)
       renderBlocks(sb, raw.replace("\r\n", "\n").split("\n"), context, 0)
       return sb
     }
@@ -860,23 +885,34 @@ private constructor(
             sb.setSpan(LeadingMarginSpan.Standard(itemIndent, itemMargin), itemStart, sb.length, EXCLUSIVE)
             itemStart = -1
           }
+          var itemBreak = false
+          // An indented line continues the item above it.
+          fun continuesItem(at: Int): Boolean {
+            val next = lines.getOrNull(at) ?: return false
+            return next.isNotBlank() &&
+              next.startsWith("  ") &&
+              !UL_RE.matches(next) &&
+              !OL_RE.matches(next) &&
+              !startsBlock(next.trim())
+          }
           while (i < lines.size) {
             val cur = lines[i]
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             if (u == null && o == null) {
-              // An indented line continues the item above it.
-              val continuation = cur.trim()
-              if (
-                itemStart < 0 ||
-                  continuation.isEmpty() ||
-                  !cur.startsWith("  ") ||
-                  startsBlock(continuation)
-              ) {
-                break
+              if (itemStart < 0 || !continuesItem(i)) break
+              if (itemBreak || context.softBreaks) {
+                // The line after a break is a paragraph of its own, which hangs at the item's text.
+                closeItem()
+                sb.append('\n')
+                itemStart = sb.length
+                itemIndent = itemMargin
+              } else {
+                sb.append(' ')
               }
-              sb.append(' ')
-              appendInline(sb, continuation, context)
+              val drawn = markdownLine(cur, continuesItem(i + 1))
+              itemBreak = drawn.hardBreak
+              appendInline(sb, drawn.text, context)
               i++
               continue
             }
@@ -912,7 +948,9 @@ private constructor(
               itemStart + marker.length,
               EXCLUSIVE,
             )
-            appendInline(sb, body.trimEnd(), context)
+            val drawn = markdownLine(body, continuesItem(i + 1))
+            itemBreak = drawn.hardBreak
+            appendInline(sb, drawn.text, context)
             i++
           }
           closeItem()
@@ -930,11 +968,16 @@ private constructor(
           if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
-          if (sb.length > paraStart) sb.append(if (hardBreak) '\n' else ' ')
-          val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
-          val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
-          hardBreak = backslash || cur.endsWith("  ")
-          appendInline(sb, if (backslash) curTrim.dropLast(1) else curTrim, context)
+          if (sb.length > paraStart) sb.append(if (hardBreak || context.softBreaks) '\n' else ' ')
+          val next = lines.getOrNull(i + 1)
+          val continues = next != null &&
+            next.isNotBlank() &&
+            !startsBlock(next.trim()) &&
+            !UL_RE.matches(next) &&
+            !OL_RE.matches(next)
+          val drawn = markdownLine(cur, continues)
+          hardBreak = drawn.hardBreak
+          appendInline(sb, drawn.text, context)
           i++
         }
         if (sb.length > paraStart) {

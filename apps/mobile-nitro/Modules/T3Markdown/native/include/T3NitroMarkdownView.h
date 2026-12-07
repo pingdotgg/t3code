@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, copy) NSString *markdown;
 @property (nonatomic, assign) BOOL streaming;
+/** A line break inside a paragraph is drawn as one (the parser's `hardSoftBreaks`). */
+@property (nonatomic, assign) BOOL preserveSoftBreaks;
 
 /**
  * Flat StyleConfig keys (`paragraphFontSize`, `codeBlockBackgroundColor`, ...); colors as `#RRGGBB[AA]`.
