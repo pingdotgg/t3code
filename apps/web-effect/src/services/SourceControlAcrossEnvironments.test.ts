@@ -21,6 +21,8 @@ import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 import * as SourceControlApiFixtures from "./SourceControlApi.test-fixtures.ts";
+import { listArgsOf } from "../components/pullRequest/pullRequestList.ts";
+import { listFilters } from "../components/pullRequest/pullRequestListQueries.ts";
 import { pullRequestListQueryKey } from "./pullRequestListQueryCache.ts";
 import { issueListErrors, mergedListAnswer } from "./SourceControlAcrossEnvironments.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
@@ -399,4 +401,47 @@ it("names a list read as apps/web's per-query cache does", () => {
       { state: "open", involvement: "all", projectIds: ["infra"] },
     ]),
   );
+});
+
+it.effect("a filtered list read is kept under apps/web's key for the same filters", () => {
+  const kept = new Map<string, string>();
+  return Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const filters = listFilters(
+      listArgsOf(
+        {
+          state: "open",
+          involvement: "all",
+          sort: "ready",
+          draft: "hide",
+          review: "all",
+          checks: "all",
+          author: "me",
+          labels: ["bug"],
+          q: "review:approved label:ui -label:wip checks:failing",
+        },
+        [],
+      ),
+    );
+    yield* api.listPullRequests({ state: "open", involvement: "all", limit: 99, filters });
+    // What apps/web's usePullRequestQueryFilters sends for that search: the menu's filters in
+    // its order, then the typed qualifiers in the order the query parser gives them.
+    const appsWebKey = JSON.stringify([
+      "environment-data:pull-requests:list",
+      {
+        state: "open",
+        involvement: "all",
+        limit: 99,
+        filters: {
+          draft: "hide",
+          author: "me",
+          labels: [["bug"], ["ui"]],
+          excludedLabels: ["wip"],
+          review: "approved",
+          checks: "failing",
+        },
+      },
+    ]);
+    assert.isTrue(kept.has(`${memoryEnvironmentId}:v1:${appsWebKey}`));
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connected" }, kept)));
 });
