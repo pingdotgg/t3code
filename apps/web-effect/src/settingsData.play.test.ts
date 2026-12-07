@@ -337,7 +337,7 @@ it.effect("all projects edits the environment's default actions", () =>
     // Delete asks about the saved action, not a name typed since.
     yield* play.click(HtmlLocator.role("button", { name: "Edit Lint" }));
     yield* play.type(HtmlLocator.label("Name"), "Format");
-    yield* play.click(HtmlLocator.role("button", { name: "Delete", exact: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Delete" }));
     yield* play.expect(Locator.text('Delete action "Lint"?')).toExist();
 
     const defaults = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
