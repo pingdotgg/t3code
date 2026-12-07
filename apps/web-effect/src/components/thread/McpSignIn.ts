@@ -280,6 +280,14 @@ const signInDialog = (h: H, m: M, server: string, model: DialogState) =>
 
 const closed = { phase: "idle" as const, url: null, message: "", callbackUrl: "" };
 
+/** apps/web's done: the dialog closes and a toast says the server is signed in. */
+const signedInToast = (m: M, server: string) =>
+  Toast.add({
+    id: `mcp-sign-in:${server}`,
+    variant: "success",
+    title: m(msg`Signed in to ${{ server }}`),
+  });
+
 /**
  * apps/web McpSignInAction and McpSignInCard: signs an MCP server in from the notice that says it
  * needs one. The agent keeps the credential, or T3 does when the Labs MCP gateway serves the
