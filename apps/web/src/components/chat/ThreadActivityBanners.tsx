@@ -147,10 +147,9 @@ export function goalNowItem(
             {(input.boardWaiting ?? 0) === 0 ? null : (
               <span data-board-waiting-count className="text-warning-foreground tabular-nums">
                 {resolve(
-                  msg("{count} waiting", {
-                    count: input.boardWaiting,
-                    $context: "how many things a context-agent Goal asks a person about",
-                  }),
+                  msg({
+                    context: "how many things a context-agent Goal asks a person about",
+                  })`${{ count: input.boardWaiting }} waiting`,
                 )}
               </span>
             )}

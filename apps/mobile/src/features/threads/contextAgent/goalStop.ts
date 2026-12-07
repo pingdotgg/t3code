@@ -37,8 +37,8 @@ export function askBeforeStoppingGoal(
       message: question.message,
       confirmText:
         action === "archive"
-          ? m(msg("Archive", { $context: "verb, thread action" }))
-          : m(msg("Settle", { $context: "verb, thread action" })),
+          ? m(msg({ context: "verb, thread action" })`Archive`)
+          : m(msg({ context: "verb, thread action" })`Settle`),
       destructive: true,
       onConfirm: () => resolve(true),
       onCancel: () => resolve(false),

@@ -665,7 +665,7 @@ function surfaceTitle(
       return surface.title;
     case "context-agent":
       return isContextAgentBoardSurface(surface)
-        ? resolve(msg("Board", { $context: "right panel tab: a context-agent Goal's board" }))
+        ? resolve(msg({ context: "right panel tab: a context-agent Goal's board" })`Board`)
         : surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));

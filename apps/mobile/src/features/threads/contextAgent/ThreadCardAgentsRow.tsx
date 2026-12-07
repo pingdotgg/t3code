@@ -22,22 +22,19 @@ export function ThreadCardAgentsRow(props: GoalBoardTarget) {
   const waiting = boardWaitingCount(data);
   const label =
     running > 0
-      ? gt("Card agents · {runningCount} running", { runningCount: running })
-      : gt("Card agents", {
-          $context: "thread details section: agents a context-agent Goal runs",
-        });
+      ? gt`Card agents · ${{ runningCount: running }} running`
+      : gt({ context: "thread details section: agents a context-agent Goal runs" })`Card agents`;
   const waitingLabel =
     waiting === 0
       ? null
-      : gt("{count} waiting", {
-          count: waiting,
-          $context: "how many things a context-agent Goal asks a person about",
-        });
+      : gt({
+          context: "how many things a context-agent Goal asks a person about",
+        })`${{ count: waiting }} waiting`;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={waitingLabel === null ? label : `${label}, ${waitingLabel}`}
-      accessibilityHint={gt("Opens the Goal board and its card agents")}
+      accessibilityHint={gt`Opens the Goal board and its card agents`}
       onPress={() => {
         Keyboard.dismiss();
         navigation.navigate("ContextAgentBoard", {
@@ -58,7 +55,7 @@ export function ThreadCardAgentsRow(props: GoalBoardTarget) {
         <Text className="text-xs tabular-nums text-warning-foreground">{waitingLabel}</Text>
       )}
       <Text className="font-t3-medium text-xs text-foreground">
-        {gt("Board", { $context: "opens a context-agent Goal's board" })}
+        {gt({ context: "opens a context-agent Goal's board" })`Board`}
       </Text>
       <SymbolView name="chevron.right" size={10} tintColorClassName="accent-foreground-muted" />
     </Pressable>

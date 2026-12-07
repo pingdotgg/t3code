@@ -117,18 +117,11 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
-  "/settings/context-agent/goals": msg("Goals", {
-    $context: "the context-agent app's settings page",
-  }),
-  "/settings/context-agent/memory": msg("Memory", {
-    $context: "the context-agent app's settings page about what it remembers of conversations",
-  }),
-  "/settings/context-agent/tools": msg("Tools", {
-    $context: "the context-agent app's settings page about the tools its models call",
-  }),
-  "/settings/context-agent/improvements": msg("Improvements", {
-    $context: "the context-agent app's settings page about improving projects",
-  }),
+  // Page titles are strings, so these carry no translator context; each names the page alone.
+  "/settings/context-agent/goals": msg("Goals"),
+  "/settings/context-agent/memory": msg("Memory"),
+  "/settings/context-agent/tools": msg("Tools"),
+  "/settings/context-agent/improvements": msg("Improvements"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -201,7 +194,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     ],
   },
   {
-    heading: msg("context-agent", { $context: "the context-agent app's name" }),
+    heading: msg("context-agent"),
     paths: CONTEXT_AGENT_SETTINGS_PATHS,
   },
   {

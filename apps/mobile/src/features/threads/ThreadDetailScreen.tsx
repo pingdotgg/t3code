@@ -989,13 +989,12 @@ function ThreadDetailBody(
               {
                 label:
                   goalBoardWaiting === 0
-                    ? gt("Board", { $context: "opens a context-agent Goal's board" })
-                    : gt("Board · {count} waiting", {
-                        count: goalBoardWaiting,
-                        $context:
+                    ? gt({ context: "opens a context-agent Goal's board" })`Board`
+                    : gt({
+                        context:
                           "opens a context-agent Goal's board; how many things it asks a person about",
-                      }),
-                accessibilityLabel: gt("Open the Goal board"),
+                      })`Board · ${{ count: goalBoardWaiting }} waiting`,
+                accessibilityLabel: gt`Open the Goal board`,
                 disabled: false,
                 onPress: openGoalBoard,
               },

@@ -10,7 +10,7 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { ChevronRightIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -31,48 +31,34 @@ type Translate = ReturnType<typeof useGT>;
 
 const scanFailureText = (failure: ContextAgentImprovementFailure, gt: Translate) =>
   ({
-    storage: gt("The context-agent app could not read the projects' history."),
-    report: gt("The context-agent app could not write or read the improvement documents."),
-    embedding: gt(
-      "The embedding model could not group similar corrections. Check the embedding settings under Memory search.",
-    ),
-    modelUnavailable: gt(
-      "No model can read the items. Choose an improvement scan model above, check that its provider is signed in, and try again.",
-    ),
-    modelUnreachable: gt(
-      "The model server did not answer, so the scan stopped. Check the connection to it and try again.",
-    ),
-    internal: gt("Something went wrong while scanning. Try again."),
-    other: gt("The scan stopped short. Try again."),
+    storage: gt`The context-agent app could not read the projects' history.`,
+    report: gt`The context-agent app could not write or read the improvement documents.`,
+    embedding: gt`The embedding model could not group similar corrections. Check the embedding settings under Memory search.`,
+    modelUnavailable: gt`No model can read the items. Choose an improvement scan model above, check that its provider is signed in, and try again.`,
+    modelUnreachable: gt`The model server did not answer, so the scan stopped. Check the connection to it and try again.`,
+    internal: gt`Something went wrong while scanning. Try again.`,
+    other: gt`The scan stopped short. Try again.`,
   })[failure];
 
 /** Where the scan stands, in one sentence; nothing while idle. */
 const stateText = (state: ContextAgentImprovementScanState, hasResult: boolean, gt: Translate) =>
   state._tag === "Running"
     ? state.repositories.total === 0
-      ? gt("Gathering corrections and failures from the history…")
-      : gt(
-          "Scanning: {repositoriesDone} of {repositoriesTotal} repositories, {itemsDone} of {itemsTotal} items read.",
-          {
-            repositoriesDone: state.repositories.done.toLocaleString(),
-            repositoriesTotal: state.repositories.total.toLocaleString(),
-            itemsDone: state.items.done.toLocaleString(),
-            itemsTotal: state.items.total.toLocaleString(),
-          },
-        )
+      ? gt`Gathering corrections and failures from the history…`
+      : gt`Scanning: ${{ repositoriesDone: state.repositories.done.toLocaleString() }} of ${{ repositoriesTotal: state.repositories.total.toLocaleString() }} repositories, ${{ itemsDone: state.items.done.toLocaleString() }} of ${{ itemsTotal: state.items.total.toLocaleString() }} items read.`
     : state._tag === "Failed"
       ? scanFailureText(state.failure, gt)
       : state._tag === "Stopped"
         ? hasResult
-          ? gt("The scan was stopped. The previous result stays.")
-          : gt("The scan was stopped.")
+          ? gt`The scan was stopped. The previous result stays.`
+          : gt`The scan was stopped.`
         : null;
 
 const sourceText = (source: ContextAgentImprovementSource, gt: Translate) =>
   ({
-    correction: gt("Repeated correction"),
-    toolFailure: gt("Repeated tool failure"),
-    cardFailure: gt("Board card failure"),
+    correction: gt`Repeated correction`,
+    toolFailure: gt`Repeated tool failure`,
+    cardFailure: gt`Board card failure`,
   })[source];
 
 /**
@@ -108,21 +94,19 @@ export function ImprovementScanRows(props: {
   const status =
     improvements === null
       ? query.error === null
-        ? gt("Reading the improvements…")
-        : gt("Could not read the context-agent app's improvements.")
+        ? gt`Reading the improvements…`
+        : gt`Could not read the context-agent app's improvements.`
       : improvements._tag === "Unreadable"
         ? improvements.failure === "other"
-          ? gt("The context-agent app could not read its improvements.")
+          ? gt`The context-agent app could not read its improvements.`
           : scanFailureText(improvements.failure, gt)
         : [
             stateText(improvements.state, improvements.scan !== null, gt),
             improvements.scan === null
-              ? gt("No scan has run yet.")
-              : gt("These are the results of the scan at {time}.", {
-                  time: formatDateTimeTimestamp(improvements.scan.generatedAt, timestampFormat),
-                }),
+              ? gt`No scan has run yet.`
+              : gt`These are the results of the scan at ${{ time: formatDateTimeTimestamp(improvements.scan.generatedAt, timestampFormat) }}.`,
             improvements.scan?.reports.length === 0
-              ? gt("None of the open projects is a git repository.")
+              ? gt`None of the open projects is a git repository.`
               : null,
           ]
             .filter((line) => line !== null)
@@ -149,9 +133,9 @@ export function ImprovementScanRows(props: {
               size="xs"
               variant="outline"
               disabled={pending}
-              onClick={() => void scan({ _tag: "Stop" }, gt("Could not stop the scan"))}
+              onClick={() => void scan({ _tag: "Stop" }, gt`Could not stop the scan`)}
             >
-              {gt("Stop", { $context: "stop the improvement scan" })}
+              {gt({ context: "stop the improvement scan" })`Stop`}
             </Button>
           ) : (
             <Button
@@ -159,11 +143,11 @@ export function ImprovementScanRows(props: {
               size="xs"
               variant="outline"
               disabled={pending || improvements === null}
-              onClick={() => void scan({ _tag: "Start" }, gt("Could not start the scan"))}
+              onClick={() => void scan({ _tag: "Start" }, gt`Could not start the scan`)}
             >
               {read?.scan === null || read === null
-                ? gt("Find improvements")
-                : gt("Find again", { $context: "run the improvement scan again" })}
+                ? gt`Find improvements`
+                : gt({ context: "run the improvement scan again" })`Find again`}
             </Button>
           )
         }
@@ -183,8 +167,8 @@ function ReportRow(props: { readonly report: ContextAgentImprovementReport }) {
     onError: () =>
       toastManager.add({
         type: "error",
-        title: gt("Could not copy the document"),
-        description: gt("Open the work specification below and copy its text yourself."),
+        title: gt`Could not copy the document`,
+        description: gt`Open the work specification below and copy its text yourself.`,
       }),
   });
   const name = report.repository.split(/[/\\]/u).findLast((part) => part !== "") ?? "";
@@ -194,9 +178,13 @@ function ReportRow(props: { readonly report: ContextAgentImprovementReport }) {
         <span className="flex flex-wrap items-center gap-2">
           {name}
           <Badge variant="secondary" size="sm">
-            {gt("{count, plural, one {{count} item} other {{count} items}}", {
-              count: report.items.length,
-            })}
+            {gt`${plural(
+              { count: report.items.length },
+              {
+                one: part`${{ count: report.items.length }} item`,
+                other: part`${{ count: report.items.length }} items`,
+              },
+            )}`}
           </Badge>
         </span>
       }
@@ -208,7 +196,7 @@ function ReportRow(props: { readonly report: ContextAgentImprovementReport }) {
           variant="outline"
           onClick={() => copyToClipboard(report.markdown, undefined)}
         >
-          {isCopied ? gt("Copied") : gt("Copy document")}
+          {isCopied ? gt`Copied` : gt`Copy document`}
         </Button>
       }
     >
@@ -252,13 +240,19 @@ function ItemLine(props: { readonly item: ContextAgentImprovementItem }) {
         </Badge>
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.title}</span>
         <span className="shrink-0 text-muted-foreground">
-          {gt("{count, plural, one {{count} time} other {{count} times}}", { count: item.count })}
+          {gt`${plural(
+            { count: item.count },
+            {
+              one: part`${{ count: item.count }} time`,
+              other: part`${{ count: item.count }} times`,
+            },
+          )}`}
         </span>
       </div>
       <span className="text-muted-foreground [overflow-wrap:anywhere]">
         {item.reading._tag === "Interpreted"
-          ? gt("Guidance: {rule}", { rule: item.reading.rule })
-          : gt("The model could not read this item. Check its evidence in the document.")}
+          ? gt`Guidance: ${{ rule: item.reading.rule }}`
+          : gt`The model could not read this item. Check its evidence in the document.`}
       </span>
     </li>
   );

@@ -1,5 +1,5 @@
 import type { ContextAgentBoardAgentStatus, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 
 import { contextAgentBoardEnvironment } from "../../../state/contextAgentBoard";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -36,11 +36,11 @@ export function useGoalBoard(target: GoalBoardTarget | null) {
 
 /** A board agent's status in the words and colors of the thread's own agents. */
 export const BOARD_AGENT_STATUS = {
-  running: { tone: "working", label: msg("Working", { $context: "agent status" }) },
-  completed: { tone: "completed", label: msg("Completed", { $context: "agent status" }) },
-  failed: { tone: "failed", label: msg("Failed", { $context: "agent status" }) },
-  cancelled: { tone: "stopped", label: msg("Cancelled", { $context: "agent status" }) },
+  running: { tone: "working", label: msg({ context: "agent status" })`Working` },
+  completed: { tone: "completed", label: msg({ context: "agent status" })`Completed` },
+  failed: { tone: "failed", label: msg({ context: "agent status" })`Failed` },
+  cancelled: { tone: "stopped", label: msg({ context: "agent status" })`Cancelled` },
 } satisfies Record<
   ContextAgentBoardAgentStatus,
-  { readonly tone: SubagentRowTone; readonly label: string }
+  { readonly tone: SubagentRowTone; readonly label: string | Msg }
 >;

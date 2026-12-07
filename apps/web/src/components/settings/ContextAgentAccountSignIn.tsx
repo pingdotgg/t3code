@@ -81,7 +81,7 @@ export function useAccountSignIn(props: {
             environmentId: props.environmentId,
             input: { instanceId: props.instanceId, methodId: provider },
           }),
-        gt("Could not start the sign-in"),
+        gt`Could not start the sign-in`,
       );
     },
     cancel: async () => {
@@ -92,7 +92,7 @@ export function useAccountSignIn(props: {
             environmentId: props.environmentId,
             input: { instanceId: props.instanceId, flowId },
           }),
-        gt("Could not cancel the sign-in"),
+        gt`Could not cancel the sign-in`,
       );
     },
     complete: (callbackUrl) =>
@@ -104,7 +104,7 @@ export function useAccountSignIn(props: {
                 environmentId: props.environmentId,
                 input: { instanceId: props.instanceId, flowId, callbackUrl },
               }),
-            gt("Could not finish the sign-in"),
+            gt`Could not finish the sign-in`,
           ),
   };
 }
@@ -127,8 +127,8 @@ export function SignInProgress(props: {
     onError: () =>
       toastManager.add({
         type: "error",
-        title: gt("Could not copy the sign-in link."),
-        description: gt("Open the browser from here instead."),
+        title: gt`Could not copy the sign-in link.`,
+        description: gt`Open the browser from here instead.`,
       }),
   });
   const { auth } = signIn;
@@ -136,7 +136,7 @@ export function SignInProgress(props: {
   if (!signIn.active)
     return auth.phase === "failed" && signIn.startedBy === props.provider ? (
       <p role="alert" className="pb-2 text-xs text-destructive [overflow-wrap:anywhere]">
-        {auth.message ?? gt("The sign-in failed. Try again.")}
+        {auth.message ?? gt`The sign-in failed. Try again.`}
       </p>
     ) : null;
 
@@ -150,7 +150,7 @@ export function SignInProgress(props: {
     if (!isWebUrl(url)) {
       toastManager.add({
         type: "error",
-        title: gt("This sign-in link is not a web address, so it was not opened."),
+        title: gt`This sign-in link is not a web address, so it was not opened.`,
       });
       return;
     }
@@ -159,18 +159,18 @@ export function SignInProgress(props: {
     } catch {
       toastManager.add({
         type: "error",
-        title: gt("Could not open the sign-in page. Copy the link and open it in your browser."),
+        title: gt`Could not open the sign-in page. Copy the link and open it in your browser.`,
       });
     }
   };
   const status =
     auth.phase === "starting"
-      ? gt("Starting sign-in…")
+      ? gt`Starting sign-in…`
       : auth.phase === "verifying"
-        ? gt("Checking your account…")
+        ? gt`Checking your account…`
         : url === null
-          ? gt("A sign-in is under way.")
-          : gt("Finish signing in in your browser.");
+          ? gt`A sign-in is under way.`
+          : gt`Finish signing in in your browser.`;
 
   return (
     <div className="grid gap-2 pb-2 text-xs">
@@ -199,7 +199,7 @@ export function SignInProgress(props: {
                 onClick={() => copyToClipboard(url, undefined)}
               >
                 <CopyIcon />
-                {isCopied ? gt("Copied") : gt("Copy sign-in link")}
+                {isCopied ? gt`Copied` : gt`Copy sign-in link`}
               </Button>
             </>
           ) : null}

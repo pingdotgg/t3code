@@ -111,10 +111,8 @@ export function ThreadCardAgentsPanel(props: {
       headingId="thread-details-card-agents-heading"
       title={
         running.length > 0
-          ? gt("Card agents · {runningCount} running", { runningCount: running.length })
-          : gt("Card agents", {
-              $context: "thread details section: agents a context-agent Goal runs",
-            })
+          ? gt`Card agents · ${{ runningCount: running.length }} running`
+          : gt({ context: "thread details section: agents a context-agent Goal runs" })`Card agents`
       }
       data-thread-card-agents-panel
       actions={
@@ -126,13 +124,12 @@ export function ThreadCardAgentsPanel(props: {
             onClick={() => useRightPanelStore.getState().openContextAgentBoard(threadRef)}
           >
             <SquareKanbanIcon aria-hidden className="size-3.5" />
-            {gt("Board", { $context: "opens a context-agent Goal's board" })}
+            {gt({ context: "opens a context-agent Goal's board" })`Board`}
             {waiting === 0 ? null : (
               <span data-board-waiting-count className="text-warning-foreground tabular-nums">
-                {gt("{count} waiting", {
-                  count: waiting,
-                  $context: "how many things a context-agent Goal asks a person about",
-                })}
+                {gt({
+                  context: "how many things a context-agent Goal asks a person about",
+                })`${{ count: waiting }} waiting`}
               </span>
             )}
           </ThreadDetailsControl>
@@ -140,13 +137,13 @@ export function ThreadCardAgentsPanel(props: {
       }
     >
       {agents.length === 0 ? (
-        <p className="px-2.5 text-xs text-muted-foreground">{gt("No card agents yet.")}</p>
+        <p className="px-2.5 text-xs text-muted-foreground">{gt`No card agents yet.`}</p>
       ) : null}
       <ThreadLineageGroup label={null} rows={running} expanded statusOf={agentStatus}>
         {renderRows}
       </ThreadLineageGroup>
       <ThreadLineageGroup
-        label={gt("Finished card agents")}
+        label={gt`Finished card agents`}
         rows={finished}
         expanded={false}
         statusOf={agentStatus}

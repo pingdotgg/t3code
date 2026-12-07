@@ -60,16 +60,16 @@ function TranscriptMessage({ message }: { readonly message: ContextAgentTranscri
     <View className={cn("gap-1.5", !fromAgent && "rounded-2xl bg-subtle px-3.5 py-2.5")}>
       <Text className="font-t3-medium text-xs text-foreground-muted">
         {fromAgent
-          ? gt("Agent", { $context: "heading of a context-agent board agent's own message" })
-          : gt("To the agent", {
-              $context: "heading of a message a context-agent board agent was sent",
-            })}
+          ? gt({ context: "heading of a context-agent board agent's own message" })`Agent`
+          : gt({
+              context: "heading of a message a context-agent board agent was sent",
+            })`To the agent`}
       </Text>
       {message.text.trim() === "" ? null : (
         <SelectableMarkdownText markdown={message.text} textStyle={styles.nativeTextStyle} />
       )}
       {message.tools.length === 0 ? null : (
-        <View accessibilityLabel={gt("Tools it called")} className="gap-0.5">
+        <View accessibilityLabel={gt`Tools it called`} className="gap-0.5">
           {message.tools.map((tool) => (
             <View
               key={tool.id}
@@ -140,7 +140,7 @@ function useCardAgentComposer(target: CardAgentTarget, agent: ContextAgentBoardA
   };
 
   const statusText = closed
-    ? gt("Checks and merges take no messages after they end.")
+    ? gt`Checks and merges take no messages after they end.`
     : outcome === null
       ? null
       : cardAgentSendOutcomeText(outcome, m);
@@ -164,8 +164,8 @@ function useCardAgentComposer(target: CardAgentTarget, agent: ContextAgentBoardA
         multiline
         value={draft}
         onChangeText={setDraft}
-        accessibilityLabel={gt("Message to this agent")}
-        placeholder={gt("Write to this agent")}
+        accessibilityLabel={gt`Message to this agent`}
+        placeholder={gt`Write to this agent`}
         // Sending clears the draft once the message is accepted, so it waits for the answer.
         editable={!closed && !sending}
         className="max-h-32 min-w-0 flex-1"
@@ -173,9 +173,9 @@ function useCardAgentComposer(target: CardAgentTarget, agent: ContextAgentBoardA
       <ControlPill
         icon="arrow.up"
         variant="primary"
-        accessibilityLabel={gt("Send", {
-          $context: "verb, sends a message to a context-agent board agent",
-        })}
+        accessibilityLabel={gt({
+          context: "verb, sends a message to a context-agent board agent",
+        })`Send`}
         disabled={!canSend}
         onPress={() => void send()}
       />
@@ -244,7 +244,7 @@ export function ContextAgentCardAgentSheet({ route }: StaticScreenProps<CardAgen
             <Button
               size="compact"
               tone="text"
-              label={gt("Show older messages")}
+              label={gt`Show older messages`}
               loading={loadingOlder}
               onPress={() => setLimit(Math.min(limit + MESSAGES_PER_PAGE, MOST_MESSAGES))}
             />

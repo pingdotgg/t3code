@@ -28,9 +28,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   {
     id: "cardAgents",
-    label: msg("Card agents", {
-      $context: "thread details item: agents a context-agent Goal runs",
-    }),
+    label: msg({ context: "thread details item: agents a context-agent Goal runs" })`Card agents`,
     defaultVisible: true,
   },
   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
@@ -103,9 +101,7 @@ export const THREAD_DETAILS_BLOCKS = [
   {
     id: "cardAgents",
     group: null,
-    label: msg("Card agents", {
-      $context: "thread details item: agents a context-agent Goal runs",
-    }),
+    label: msg({ context: "thread details item: agents a context-agent Goal runs" })`Card agents`,
   },
   { id: "tasks", group: null, label: msg("Agent tasks") },
   { id: "usage", group: null, label: msg("Usage limits") },
