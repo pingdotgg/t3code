@@ -1591,7 +1591,7 @@ function parseCommandProgramName(
   );
   if (powerShellAssignment.matched) return powerShellAssignment.program;
   const windowsPath = commandSplit.firstCommand.match(
-    /^\s*((?:\.{1,2}|%[A-Za-z_][A-Za-z0-9_]*%|\$env:[A-Za-z_][A-Za-z0-9_]*)\\\S+)/iu,
+    /^\s*((?:\.{1,2}|%[A-Za-z_][A-Za-z0-9_]*%|\$env:[A-Za-z_][A-Za-z0-9_]*)\\\S+|[\w.-]+(?:\\[\w.-]+)+(?![^\s;|&<>]))/iu,
   )?.[1];
   if (windowsPath) return staticProgramName(windowsPath);
   const redirections = new Map<number, boolean>();
