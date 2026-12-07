@@ -370,18 +370,28 @@ it.effect("excludes the No project scratch folder from workspace pull request li
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-test-" });
-    const scratchRoot = path.join(baseDir, "scratch");
+    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-test-" });
+    const realBaseDir = path.join(tmp, "t3-home-real");
+    const linkedBaseDir = path.join(tmp, "t3-home-link");
+    yield* fileSystem.makeDirectory(realBaseDir, { recursive: true });
+    yield* fileSystem.symlink(realBaseDir, linkedBaseDir);
+    // `scratch` does not exist yet at startup, while the shell stores the canonical spelling.
+    const scratchRoot = path.join(realBaseDir, "scratch");
     const scratchRepo = path.join(scratchRoot, "2026-11-08-thread");
-    yield* fileSystem.makeDirectory(scratchRepo, { recursive: true });
 
     const identityOf = (repository: string) =>
       project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
     const listedRepositories: Array<string> = [];
     const service = yield* makeService({
-      baseDir,
+      baseDir: linkedBaseDir,
       projects: [
-        project({ id: "p-app", title: "app", workspaceRoot: "/work/app", repository: "acme/app" }),
+        project({
+          id: "p-app",
+          title: "app",
+          workspaceRoot: "/work/app",
+          repository: "acme/app",
+          host: "github.example.test",
+        }),
         {
           ...project({ id: "p-scratch", title: "No project", workspaceRoot: scratchRoot }),
           trackedFolders: [{ name: "2026-11-08-thread", path: scratchRepo, discovered: true }],
@@ -416,7 +426,7 @@ it.effect("excludes the No project scratch folder from workspace pull request li
     );
     assert.isFalse(yield* service.servesProject("p-scratch" as ProjectId));
 
-    // A linked pull request on a public host from a No project thread still loads via public routing.
+    // No project is on github.com, so this read must use the public-host fallback.
     const detail = yield* service.detail({
       projectId: "p-scratch" as ProjectId,
       host: "github.com",

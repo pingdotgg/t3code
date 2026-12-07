@@ -135,8 +135,13 @@ export const makeIsScratchWorkspaceRoot = Effect.fnUntraced(function* (baseDir: 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = scratchFolderRoot(baseDir, path);
-  const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-  const roots = new Set([root, realRoot].map(normalizeProjectPathForComparison));
+  const [realBaseDir, realRoot] = yield* Effect.all([
+    fileSystem.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir)),
+    fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
+  ]);
+  const roots = new Set(
+    [root, scratchFolderRoot(realBaseDir, path), realRoot].map(normalizeProjectPathForComparison),
+  );
   return (workspaceRoot: string) =>
     roots.has(normalizeProjectPathForComparison(path.resolve(workspaceRoot)));
 });
