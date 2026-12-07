@@ -232,13 +232,6 @@ describe("Antigravity usage limits", () => {
           expect(limits.unavailable).toBeUndefined();
           expect(limits.windows).toEqual([
             {
-              id: "3p-5h",
-              kind: "session",
-              label: "Claude and GPT models · 5-hour",
-              usedPercent: 0,
-              windowDurationMins: 300,
-            },
-            {
               id: "gemini-5h",
               kind: "session",
               label: "Gemini Models · 5-hour",
@@ -246,19 +239,26 @@ describe("Antigravity usage limits", () => {
               resetsAt: "2026-12-08T11:55:08.000Z",
             },
             {
-              id: "3p-weekly",
-              kind: "weekly",
-              label: "Claude and GPT models · Weekly",
-              usedPercent: 90,
-              resetsAt: "2026-12-04T16:32:52.000Z",
-              windowDurationMins: 10080,
-            },
-            {
               id: "gemini-weekly",
               kind: "weekly",
               label: "Gemini Models · Weekly",
               usedPercent: 100,
               resetsAt: "2026-12-08T11:55:08.000Z",
+              windowDurationMins: 10080,
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT models · 5-hour",
+              usedPercent: 0,
+              windowDurationMins: 300,
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude and GPT models · Weekly",
+              usedPercent: 90,
+              resetsAt: "2026-12-04T16:32:52.000Z",
               windowDurationMins: 10080,
             },
           ]);
