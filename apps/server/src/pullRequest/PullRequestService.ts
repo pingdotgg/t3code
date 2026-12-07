@@ -141,6 +141,7 @@ const detailTimeToLive = (state: PullRequestState | undefined) =>
 const CHECKS_CACHE_TTL = Duration.seconds(15);
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
+const EVERY_READ_SCOPE = "all";
 const COMMIT_DIFF_CACHE_TTL = Duration.minutes(10);
 const LIST_STATS_CACHE_TTL = Duration.seconds(60);
 const FILES_VIEWED_CACHE_TTL = Duration.seconds(15);
@@ -3366,6 +3367,7 @@ export const make = Effect.gen(function* () {
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
   let listingsEpoch = 0;
+  let everyRefEpoch = 0;
   const refEpochs = new Map<string, number>();
   let refEpochFloor = 0;
   const repoRefEpochs = new Map<string, number>();
@@ -3412,6 +3414,7 @@ export const make = Effect.gen(function* () {
     const scope = refScope(ref);
     const repoRef = repoRefScope(ref);
     return Math.max(
+      everyRefEpoch,
       mergedEpochs.get(scope) ?? currentProjectOrRepoEpoch(ref),
       refEpochs.get(scope) ?? refEpochFloor,
       repoRef === null ? 0 : (repoRefEpochs.get(repoRef) ?? repoRefEpochFloor),
@@ -3610,6 +3613,7 @@ export const make = Effect.gen(function* () {
       repository: project.repository,
     });
     const payload = yield* readCache.get(key, encodedRead, [
+      EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
       ...(repoRef === null ? [] : [repoRef]),
@@ -4497,7 +4501,9 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* forgetProviderReads();
+    yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
+    everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
     viewersByHost.clear();

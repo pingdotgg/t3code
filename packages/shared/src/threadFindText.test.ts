@@ -171,3 +171,12 @@ it.each([
 ] as const)("splits $role HTML where rendered lines break: $text", ({ role, text, expected }) => {
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
+
+it("searches skill chip labels inside table cells as the chat renders them", () => {
+  const text = "| $design |\n| --- |\n| Use $design |";
+  expect(
+    searchableMessageSegments({ role: "assistant", text, streaming: false }, undefined, [
+      { name: "design", displayName: "Design" },
+    ]),
+  ).toEqual(["Design", "Use Design"]);
+});
