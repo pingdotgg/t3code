@@ -2659,7 +2659,9 @@ function RestingRow(
             ? preview
             : noProvider
               ? m(msg("Enable a provider in Settings"))
-              : (suggestion ?? m(msg("Ask anything..."))),
+              : suggestion !== null
+                ? h.span.attr("dir", "auto").class("block truncate text-start").children(suggestion)
+                : m(msg("Ask anything...")),
         ),
       (props.isRunning || stopWaiting) && !hasContent && model.replacing === null
         ? h.span
@@ -10094,8 +10096,9 @@ export const ComposerNoDeps = ComposerDef.make({
                         h.div
                           .key("placeholder")
                           .attr("aria-hidden", "true")
+                          .attr("dir", "auto")
                           .class(
-                            "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                            "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                           )
                           .children(
                             question !== null
@@ -10110,14 +10113,18 @@ export const ComposerNoDeps = ComposerDef.make({
                                 .attr("tabindex", "-1")
                                 .attr("aria-label", m(msg("Use suggested prompt")))
                                 .class(
-                                  "pointer-events-auto relative ml-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
+                                  "pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground",
                                 )
                                 .on("pointerdown", () => undefined, { preventDefault: "always" })
                                 .on("click", ComposerMessage.AcceptedPromptSuggestion())
                                 .children(
                                   h.span
                                     .class("pointer-coarse:hidden")
-                                    .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                                    .children(
+                                      Kbd(h, { variant: "outline" })
+                                        .attr("dir", "ltr")
+                                        .children("⇥ Tab"),
+                                    ),
                                   h.span
                                     .attr("aria-hidden", "true")
                                     .class(

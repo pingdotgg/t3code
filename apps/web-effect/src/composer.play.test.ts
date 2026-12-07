@@ -1266,6 +1266,36 @@ it.effect("an offered prompt suggestion shows a Tab key that puts it in the prom
   }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
 );
 
+it.effect(
+  "an RTL prompt suggestion follows its own direction, its Tab key stays LTR (#50598)",
+  () =>
+    Effect.gen(function* () {
+      const desktop = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* desktop.expect(Locator.text("הרץ את הבדיקות")).toHaveAttribute("dir", "auto");
+      yield* desktop.expect(Locator.text("⇥ Tab")).toHaveAttribute("dir", "ltr");
+      yield* TestMediaQueries.set("(width < 40rem)", true);
+      const phone = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* phone
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("button", { name: "Expand composer" }),
+            Locator.text("הרץ את הבדיקות"),
+          ),
+        )
+        .toHaveAttribute("dir", "auto");
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
+          Layer.merge(
+            ComposerApiFixtures.makeMemory({ suggestion: "הרץ את הבדיקות" }),
+            TestMediaQueries.layer,
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified (#49818)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
