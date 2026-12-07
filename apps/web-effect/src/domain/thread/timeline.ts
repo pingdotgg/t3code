@@ -63,6 +63,7 @@ import {
   workEntriesViewedImages,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
+  workEntryIsFoldableTrailingActivity,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
@@ -1924,6 +1925,7 @@ function appendSegment(
   foldId: string | null,
   liveRun: boolean,
   folds: AttemptFolds,
+  alone: ReadonlySet<Entry> = new Set(),
 ) {
   let pending: Array<Extract<Entry, { kind: "work" }>> = [];
   const flush = (isLast: boolean) => {
@@ -1959,10 +1961,10 @@ function appendSegment(
     if (entry.kind === "work") {
       // As apps/web: notices, task lists and errors stand alone, and a group stays in one run
       // and one attempt.
-      const alone = standsAlone(entry);
+      const single = standsAlone(entry) || alone.has(entry);
       const first = pending[0];
       if (
-        alone ||
+        single ||
         (first !== undefined &&
           (first.runId !== entry.runId ||
             first.attempt?.id !== entry.attempt?.id ||
@@ -1971,7 +1973,7 @@ function appendSegment(
         flush(false);
       }
       pending.push(entry);
-      if (alone || index === entries.length - 1) flush(index === entries.length - 1);
+      if (single || index === entries.length - 1) flush(index === entries.length - 1);
       return;
     }
     flush(false);
@@ -2997,7 +2999,7 @@ export function projectThreadSnapshot(
     const hiddenEnd = terminal === -1 ? body.length : terminal;
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
     // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
-    if (runId === null || active || interruptedRuns.has(runId) || itemized.has(runId) || !hides) {
+    if (runId === null || active || interruptedRuns.has(runId) || !hides) {
       appendSegment(rows, body, null, active, attemptFolds);
       continue;
     }
@@ -3021,7 +3023,21 @@ export function projectThreadSnapshot(
 
     // A steer after the turn has output splits it: the steer stays visible and the work after
     // it folds under its own "Continued for" row.
-    const kept = new Set([...retained, ...foldRetainedReplies(body)]);
+    // apps/web: a failed turn folds too, its failure kept in view.
+    const kept = new Set([
+      ...retained,
+      ...foldRetainedReplies(body),
+      ...body.filter((entry) => isRunFailure(entry.item)),
+    ]);
+    // Work after the answer that is still running or failed stands alone, outside any group.
+    const alone = new Set(
+      body.filter(
+        (entry, at) =>
+          at > terminal &&
+          entry.kind === "work" &&
+          !workEntryIsFoldableTrailingActivity(entry.presentation),
+      ),
+    );
     type Break = Extract<Entry, { kind: "user" | "notification" }>;
     const parts: Array<{ breaks: Array<Break>; entries: Array<[Entry, number]> }> = [
       { breaks: [], entries: [] },
@@ -3075,7 +3091,7 @@ export function projectThreadSnapshot(
         );
       }
       appendFolded(rows, hidden, foldId, attemptFolds);
-      appendSegment(rows, shown, null, false, attemptFolds);
+      appendSegment(rows, shown, null, false, attemptFolds, alone);
     });
   }
 
@@ -3287,6 +3303,10 @@ function withAssistantMeta(
       : row,
   );
 }
+
+/** apps/web timelineEntryFailedItem: the failure that ended a run, not a nested one. */
+const isRunFailure = (item: OrchestrationV2TurnItem) =>
+  item.type === "error" && item.status === "failed" && item.parentItemId === null;
 
 const isAsyncReply = (item: OrchestrationV2TurnItem) =>
   item.type === "assistant_message" && item.delivery === "async";

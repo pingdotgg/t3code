@@ -516,6 +516,36 @@ it("an async notification after the answer neither ends the turn nor takes its m
   );
 });
 
+it("folds a failed turn's tool calls and keeps its failure in view, as apps/web (#49837)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "failed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Listed the files.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "error-1",
+        type: "error",
+        status: "failed",
+        failure: { class: "provider_error", message: "Stream ended", code: null, retryable: null },
+      }),
+    ],
+  }).rows;
+  const fold = rows.find((row) => row._tag === "TurnFold");
+  assert.isDefined(fold);
+  const group = rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(group?._tag === "WorkGroup" ? group.foldId : null, fold?.id);
+  const failure = rows.find((row) => row._tag === "ProviderError");
+  assert.isTrue(failure !== undefined && !("foldId" in failure && failure.foldId !== null));
+});
+
 it("keeps the real answer in view when a short sign-off and an empty reply follow it (#47146)", () => {
   const answer = `## Summary\n\n${"The clamp helper now bounds every input. ".repeat(8)}`;
   const rows = projectThreadSnapshot({
