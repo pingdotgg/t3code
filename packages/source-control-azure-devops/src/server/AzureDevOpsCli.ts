@@ -24,7 +24,8 @@ import {
 } from "./azureDevOpsPullRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+// Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
+export const AZ_TIMEOUT_MS = 120_000;
 
 const azureDevOpsCommandErrorFields = {
   operation: Schema.Literal("execute"),
@@ -555,7 +556,7 @@ export const make = Effect.gen(function* () {
                 GIT_OBJECT_DIRECTORY: undefined,
                 GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
               },
-              timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
               maxOutputBytes: 64 * 1024,
               allowNonZeroExit: true,
             })
@@ -579,7 +580,7 @@ export const make = Effect.gen(function* () {
           ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           classifyFailure: classifyAzFailure,
           notFoundDetail: "Pull request not found.",
-          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         })
         .pipe(
@@ -610,6 +611,19 @@ export const make = Effect.gen(function* () {
     nameOption: "--repository" | "--name",
     operation: typeof AzureDevOpsRepositoryDecodeOperation.Type,
   ) {
+    const scope = scopeFromRemoteUrl(input.repository.trim());
+    if (scope) {
+      // scopeFromRemoteUrl rejects values starting with `@`, so none of these reads a file.
+      return {
+        args: [
+          `${nameOption}=${scope.repository}`,
+          `--project=${scope.project}`,
+          "--organization",
+          scope.organization,
+        ],
+        stdin: undefined,
+      };
+    }
     const repository = parseRepositorySpecifier(input.repository);
     const name = textOption(nameOption, repository.name);
     if (repository.project === null) return { args: [name.arg], stdin: name.stdin };

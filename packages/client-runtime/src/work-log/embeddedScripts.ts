@@ -7,6 +7,7 @@ import {
   type Word,
   type WordPart,
 } from "unbash";
+import { isPowerShellValueOption } from "./commandLabel.ts";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -34,8 +35,9 @@ interface MappedText {
 interface Interpreter {
   readonly language: string;
   readonly inline: (flag: string) => boolean;
+  readonly optionalInline?: ReadonlySet<string>;
   readonly shortFlags?: RegExp;
-  readonly valueOptions?: ReadonlySet<string>;
+  readonly valueOptions?: Pick<ReadonlySet<string>, "has">;
   readonly scriptFileOptions?: ReadonlySet<string>;
   /** A script file named `-` is read from stdin. */
   readonly stdinScriptFile?: boolean;
@@ -83,6 +85,7 @@ const SQL_SHELL = {
     "--user",
     "--username",
     "-separator",
+    "-newline",
     "-nullvalue",
     "-init",
   ]),
@@ -100,13 +103,29 @@ const INTERPRETERS: Record<string, Interpreter> = {
   fish: {
     language: "fish",
     inline: flagIn("-c", "--command"),
-    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    // Bundles like -lc and -ic; a c after a value option such as -C or -d is that option's value.
     shortFlags: /^-(?!-)[hilnNPv]*/u,
+    valueOptions: new Set([
+      "-C",
+      "--init-command",
+      "-d",
+      "--debug",
+      "-D",
+      "--debug-stack-frames",
+      "-o",
+      "--debug-output",
+      "-p",
+      "--profile",
+      "--profile-startup",
+      "-f",
+      "--features",
+    ]),
     stdin: "without-script-file",
   },
   node: {
     language: "javascript",
-    inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
+    inline: flagIn("-e", "--eval", "-pe"),
+    optionalInline: new Set(["-p", "--print"]),
     valueOptions: new Set([
       "-r",
       "--require",
@@ -118,10 +137,69 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
+      "--dns-result-order",
+      "--heapsnapshot-signal",
+      "--icu-data-dir",
+      "--test-name-pattern",
+      "--test-reporter",
+      "--trace-event-file-pattern",
+      "--v8-pool-size",
+      "--disable-warning",
+      "--unhandled-rejections",
+      "--redirect-warnings",
     ]),
     stdin: "without-script-file",
   },
-  bun: { language: "typescript", inline: flagIn("-e", "--eval", "-p", "--print"), stdin: "never" },
+  bun: {
+    language: "typescript",
+    inline: flagIn("-e", "--eval", "-p", "--print"),
+    // `--inspect` and its variants take their optional URL only as `--inspect=url`.
+    valueOptions: new Set([
+      "-r",
+      "--preload",
+      "--require",
+      "--import",
+      "-c",
+      "--config",
+      "--cwd",
+      "--env-file",
+      "--conditions",
+      "--port",
+      "--install",
+      "--shell",
+      "--title",
+      "--fetch-preconnect",
+      "--max-http-header-size",
+      "--dns-result-order",
+      "--unhandled-rejections",
+      "--console-depth",
+      "--user-agent",
+      "--elide-lines",
+      "--cpu-prof-name",
+      "--cpu-prof-dir",
+      "--cpu-prof-interval",
+      "--heap-prof-name",
+      "--heap-prof-dir",
+      "--cron-title",
+      "--cron-period",
+      "-d",
+      "--define",
+      "-l",
+      "--loader",
+      "--tsconfig-override",
+      "--main-fields",
+      "--extension-order",
+      "--drop",
+      "--feature",
+      "--jsx-factory",
+      "--jsx-fragment",
+      "--jsx-import-source",
+      "--jsx-runtime",
+    ]),
+    stdin: "never",
+  },
   deno: {
     language: "typescript",
     inline: () => false,
@@ -132,10 +210,20 @@ const INTERPRETERS: Record<string, Interpreter> = {
   },
   ruby: {
     language: "ruby",
-    // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
+    // Bundles like -ne and -lane; -i, -I, -r, -C and -E take a value, so an e after them is that value.
     inline: flagIn("-e"),
     shortFlags: /^-(?!-)(?:[acdlnpsSUvwy]|0[0-7]{0,3}|W[0-7]?|K[\x20-\x7e]?)*/u,
-    valueOptions: new Set(["-r", "-I", "-C"]),
+    valueOptions: new Set([
+      "-r",
+      "-I",
+      "-C",
+      "-E",
+      "--encoding",
+      "--external-encoding",
+      "--internal-encoding",
+      "--enable",
+      "--disable",
+    ]),
     stdin: "without-script-file",
     repeatable: true,
   },
@@ -154,11 +242,12 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-e"),
     valueOptions: new Set(["-l", "-s"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   pwsh: {
     language: "powershell",
     inline: flagIn("-c", "-command"),
-    valueOptions: new Set(["-executionpolicy", "-workingdirectory", "-windowstyle"]),
+    valueOptions: { has: isPowerShellValueOption },
     scriptFileOptions: new Set(["-f", "-file", "-encodedcommand"]),
     stdin: "never",
     ignoreCase: true,
@@ -180,7 +269,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
   sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
   duckdb: {
     ...SQL_SHELL,
-    inline: flagIn("-c", "-cmd"),
+    inline: flagIn("-c", "-cmd", "-s"),
     scriptFileOptions: new Set(["-f"]),
     positionalScript: 1,
   },
@@ -204,7 +293,7 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 }
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
-  env: new Set(["-u", "--unset", "-C", "--chdir"]),
+  env: new Set(["-a", "--argv0", "-u", "--unset", "-C", "--chdir"]),
   sudo: new Set([
     "-u",
     "--user",
@@ -358,7 +447,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
           isOption &&
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
-            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[auC]$/u.test(value)) ||
             (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
@@ -476,8 +565,12 @@ function interpreterArgs(
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
       }
-      if (interpreter.inline(name)) {
+      const optionalInline = interpreter.optionalInline?.has(name);
+      if (optionalInline || interpreter.inline(name)) {
         const next = args[index + 1];
+        if (optionalInline && value === undefined && (!next || next.value.startsWith("-"))) {
+          continue;
+        }
         if (value !== undefined) scripts.push({ word: arg, start: flag.length - value.length });
         else if (next) scripts.push(whole(next));
         else return { scripts, scriptFromFile: true };
@@ -490,7 +583,7 @@ function interpreterArgs(
     }
     if (shellInline) return { scripts: [whole(arg)], scriptFromFile: false };
     positionals.push(arg);
-    if (interpreter.stdin === "without-script-file" && !interpreter.subcommand) break;
+    if (interpreter.stdin !== "always" && !interpreter.subcommand) break;
   }
   if (shellInline) return { scripts, scriptFromFile: true };
 
@@ -512,6 +605,8 @@ const LONG_OPTIONS_FIRST = new Set(["bash", "dash", "sh"]);
 /** How many following words a shell option consumes as values. */
 function shellOptionValues(program: string, flag: string): number {
   if (flag.startsWith("--")) {
+    // zsh reads the emulation mode from the word after `--emulate`.
+    if (program === "zsh") return flag === "--emulate" ? 1 : 0;
     return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
   }
   // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).

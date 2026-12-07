@@ -3,6 +3,8 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 export function filePreviewDelimiter(file: { name: string; mimeType?: string }): "," | "\t" | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
   if (mime === "text/csv") return ",";
+  // Windows labels .csv files as Excel sheets when Excel is installed.
+  if (mime === "application/vnd.ms-excel" && /\.csv$/i.test(file.name)) return ",";
   if (mime === "text/tab-separated-values") return "\t";
   if (mime && mime !== "text/plain" && !GENERIC_MIME_TYPES.has(mime)) return null;
   if (/\.csv$/i.test(file.name)) return ",";
@@ -39,6 +41,9 @@ export function parseDelimitedPreview(
   let quoted = false;
   let truncated = false;
   let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  // At the start of a file, skip blank lines so the first nonempty record is the header.
+  // Worker pages pass stripBom: false and can start on an interior blank record.
+  while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
   const endCell = () => {
     if (cell.length > maxCellLength) {
       let end = maxCellLength;
@@ -97,6 +102,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let dataRecords = 0;
   let hasContent = false;
   let quote: "plain" | "quoted" | "closed" = "plain";
+  let quotedRecordStart = false;
   let fieldStart = true;
   let afterCr = false;
   let first = true;
@@ -142,6 +148,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
             continue;
           }
           quote = "plain";
+          // A record's first field is quoted under either delimiter, so what follows its close decides.
+          if (quotedRecordStart) {
+            quotedRecordStart = false;
+            if (char === "," || char === ";") return char;
+          }
         }
         if (char === "\n" || char === "\r") {
           const delimiter = endRecord();
@@ -150,9 +161,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           fieldStart = true;
           continue;
         }
+        const recordStart = !hasContent;
         hasContent = true;
-        if (char === '"' && fieldStart) quote = "quoted";
-        else if (char === ",") commas++;
+        if (char === '"' && fieldStart) {
+          quote = "quoted";
+          quotedRecordStart = recordStart;
+        } else if (char === ",") commas++;
         else if (char === ";") semicolons++;
         fieldStart = char === "," || char === ";";
       }
