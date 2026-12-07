@@ -131,13 +131,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
   const usageHome = path.join(input.profileDirectory, "usage-home");
-  const usageTokenPath = path.join(
-    usageHome,
-    ".gemini",
-    "antigravity-cli",
-    "antigravity-oauth-token",
+  const usageCliDirectory = path.join(usageHome, ".gemini", "antigravity-cli");
+  const tokenFileNames = ["antigravity-oauth-token", "jetski-standalone-oauth-token"] as const;
+  const clearUsageTokens = Effect.forEach(
+    tokenFileNames,
+    (fileName) => fs.remove(path.join(usageCliDirectory, fileName), { force: true }),
+    { discard: true },
   );
 
   const read = Effect.gen(function* () {
@@ -146,8 +147,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
-      yield* fs.remove(usageTokenPath, { force: true });
+    const existingTokenFiles: string[] = [];
+    for (const fileName of tokenFileNames) {
+      if (yield* fs.exists(path.join(acpDirectory, fileName))) {
+        existingTokenFiles.push(fileName);
+      }
+    }
+    if (existingTokenFiles.length === 0) {
+      yield* clearUsageTokens;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -166,9 +173,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
+    yield* fs.makeDirectory(usageCliDirectory, { recursive: true, mode: 0o700 });
+    for (const fileName of tokenFileNames) {
+      const sourcePath = path.join(acpDirectory, fileName);
+      const targetPath = path.join(usageCliDirectory, fileName);
+      if (existingTokenFiles.includes(fileName)) {
+        yield* fs.copyFile(sourcePath, targetPath);
+        yield* fs.chmod(targetPath, 0o600);
+      } else {
+        yield* fs.remove(targetPath, { force: true });
+      }
+    }
     const env = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
       env,
@@ -230,6 +245,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ),
     ),
     // Sign-out removes the copied credential with the instance's own.
-    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+    clear: clearUsageTokens.pipe(Effect.ignore),
   };
 });

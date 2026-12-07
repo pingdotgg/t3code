@@ -21,6 +21,7 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
+  antigravityUsageEnvironment,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
@@ -61,6 +62,7 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -92,11 +94,37 @@ describe("Antigravity process environment", () => {
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
         ELECTRON_RUN_AS_NODE: "1",
       },
+    });
+  });
+
+  it("forces file token storage in the usage environment and strips inherited overrides", () => {
+    const env = antigravityUsageEnvironment(
+      {
+        PATH: "/usr/bin",
+        AGY_ACP_FORCE_FILE_STORAGE: "0",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+        agy_cli_force_file_token_storage: "0",
+        CUSTOM_SETTING: "keep-this",
+      },
+      "/tmp/usage-home",
+      undefined,
+    );
+
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      CUSTOM_SETTING: "keep-this",
+      HOME: "/tmp/usage-home",
+      USERPROFILE: "/tmp/usage-home",
+      SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
   });
 
