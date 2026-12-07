@@ -2,7 +2,14 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";
 
-import * as AcpSchema from "./_generated/schema.gen.ts";
+import type * as AcpSchema from "./_generated/schema.gen.ts";
+
+const AcpErrorCode = Schema.Int;
+const AcpProtocolError = Schema.Struct({
+  code: AcpErrorCode,
+  message: Schema.String,
+  data: Schema.optionalKey(Schema.Json),
+});
 
 const AcpRequestOperation = Schema.Literals([
   "decode-extension-request-payload",
@@ -262,7 +269,7 @@ export class AcpInputStreamEndedError extends Schema.TaggedError<AcpInputStreamE
 }
 
 export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpRequestError", {
-  code: AcpSchema.ErrorCode,
+  code: AcpErrorCode,
   errorMessage: Schema.String,
   data: Schema.optional(Schema.Unknown),
   method: Schema.optionalKey(Schema.String),
@@ -433,11 +440,11 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
     });
   }
 
-  toProtocolError() {
-    return AcpSchema.Error.make({
+  toProtocolError(): AcpSchema.Error {
+    return AcpProtocolError.make({
       code: this.code,
       message: this.errorMessage,
-      ...(this.data !== undefined ? { data: this.data } : {}),
+      ...(this.data !== undefined ? { data: this.data as Schema.Json } : {}),
     });
   }
 }
