@@ -1,3 +1,5 @@
+import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
@@ -13,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as LayersFixtures from "./layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 import { issueListErrors, mergedListAnswer } from "./SourceControlAcrossEnvironments.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
@@ -63,7 +66,10 @@ const shellWith = (projects: ReadonlyArray<{ readonly id: string; readonly key: 
   });
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
 
-const twoMachines = (boxProjects: ReadonlyArray<{ readonly id: string; readonly key: string }>) =>
+const twoMachines = (
+  boxProjects: ReadonlyArray<{ readonly id: string; readonly key: string }>,
+  box: { readonly phase: "connected" | "offline" } = { phase: "connected" },
+) =>
   LayersFixtures.makeTest({
     url: "/",
     environments: [
@@ -72,12 +78,27 @@ const twoMachines = (boxProjects: ReadonlyArray<{ readonly id: string; readonly 
         environmentId: EnvironmentId.make("build-box"),
         label: "Build box",
         primary: false,
-        phase: "connected",
+        phase: box.phase,
+        connectionPhase: box.phase,
+        enabled: true,
         error: null,
         address: "https://build-box.example",
       },
     ],
+    connectionStates: new Map([
+      [
+        EnvironmentId.make("build-box"),
+        { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: box.phase },
+      ],
+    ]),
   }).pipe(
+    // Its server config is kept from an earlier session, so the list still reads it.
+    Layer.provide(
+      Layer.mock(EnvironmentServers.EnvironmentServers, {
+        subscription: {},
+        config: () => Stream.make(ServerConfigFixtures.serverConfig()),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(
         EnvironmentShells.EnvironmentShells,
@@ -169,4 +190,28 @@ it.effect("a live list across machines is merged as apps/web's mergePullRequestL
     );
     assert.deepStrictEqual(merged.nextCursors, { [box]: { "github.com/acme/app": "page-2" } });
   }).pipe(Effect.provide(twoMachines([]))),
+);
+
+it.effect("a project only a disconnected machine holds is read there and its failure shown", () =>
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const box = EnvironmentId.make("build-box");
+    const input = { state: "open", involvement: "all" } as const;
+    // The clone it shares with this machine is read here; its own repository stays with it.
+    assert.deepStrictEqual(yield* api.listEnvironmentIds(input), [memoryEnvironmentId, box]);
+    const listed = yield* api.listPullRequests(input);
+    assert.deepStrictEqual(listed.failed, { environmentId: box, message: null, phase: "offline" });
+    assert.isTrue(listed.entries.length > 0);
+    assert.isTrue(listed.entries.every((entry) => entry.environmentId === memoryEnvironmentId));
+  }).pipe(
+    Effect.provide(
+      twoMachines(
+        [
+          { id: "t3code-box", key: "github.com/pingdotgg/t3code" },
+          { id: "infra", key: "github.com/pingdotgg/infra" },
+        ],
+        { phase: "offline" },
+      ),
+    ),
+  ),
 );

@@ -213,7 +213,20 @@ export type PullRequestListAnswer = Omit<PullRequestListResult, "entries" | "nex
   readonly nextCursors: EnvironmentCursors;
   /** `projectRefKey`s of the projects a host answered for, under the host it resolved them to. */
   readonly refinedProjects?: ReadonlyArray<string>;
+  /** The first machine whose read failed while others answered (apps/web's list error). */
+  readonly failed?: ListReadFailure | undefined;
 };
+
+/**
+ * A machine's failed list read: what it said, or, for one that is not connected, why not
+ * (client-runtime's query failure for its supervisor phase).
+ */
+export const ListReadFailure = Schema.Struct({
+  environmentId: EnvironmentId,
+  message: Schema.NullOr(Schema.String),
+  phase: Schema.NullOr(Schema.Literals(["offline", "blocked", "available"])),
+});
+export type ListReadFailure = typeof ListReadFailure.Type;
 
 /** A project's failed issue read, with its repository when the environment's shell knows it. */
 export type ListedIssueError = IssueListResult["errors"][number] & {

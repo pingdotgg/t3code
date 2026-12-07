@@ -63,6 +63,7 @@ export const makeMemory = (
   sidebarApi: Parameters<
     typeof EnvironmentServicesFixtures.makeMemory
   >[1] = SidebarApiFixtures.layerMemory,
+  connectionStates?: Parameters<typeof EnvironmentsFixtures.makeMemory>[1],
 ) =>
   Layer.mergeAll(
     ThreadApiFixtures.layerMemory,
@@ -110,7 +111,7 @@ export const makeMemory = (
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(
       EnvironmentServicesFixtures.makeMemory(seeds, sidebarApi).pipe(
-        Layer.provideMerge(EnvironmentsFixtures.makeMemory(environments)),
+        Layer.provideMerge(EnvironmentsFixtures.makeMemory(environments, connectionStates)),
       ),
     ),
   );
@@ -123,6 +124,8 @@ export interface AppTestOptions {
   readonly environments?: Parameters<typeof makeMemory>[0];
   readonly seeds?: Parameters<typeof makeMemory>[1];
   readonly sidebarApi?: Parameters<typeof makeMemory>[2];
+  /** Supervisor states for environments that are not connected. */
+  readonly connectionStates?: Parameters<typeof makeMemory>[3];
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
   /** The memory Router's history, for a Play that checks its entries. */
@@ -133,7 +136,12 @@ export interface AppTestOptions {
 const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 
 const appServices = (options: AppTestOptions) =>
-  makeMemory(options.environments, options.seeds, options.sidebarApi).pipe(
+  makeMemory(
+    options.environments,
+    options.seeds,
+    options.sidebarApi,
+    options.connectionStates,
+  ).pipe(
     Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
     Layer.merge(
       Router.memory({

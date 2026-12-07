@@ -6,6 +6,7 @@ import {
   rememberPullRequestHosts,
   resetPullRequestHosts,
 } from "@t3tools/client-runtime/pull-request-list-merge";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -15,8 +16,10 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import { failureReason } from "../lib/failureReason.ts";
 import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
+import { restorePullRequestListAnswers } from "./pullRequestListCache.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 
 export interface Answer<A> {
@@ -52,6 +55,7 @@ export function issueListErrors(
  */
 export function mergedListAnswer(
   answers: ReadonlyArray<Answer<SourceControlApi.PullRequestListAnswer>>,
+  failed?: SourceControlApi.ListReadFailure,
 ): SourceControlApi.PullRequestListAnswer {
   const merged = mergePullRequestLists(
     answers.map(({ environmentId, value }) => [
@@ -74,8 +78,17 @@ export function mergedListAnswer(
     truncated: merged?.truncated ?? false,
     nextCursors,
     refinedProjects: [...(merged?.refinedProjectKeys ?? [])],
+    ...(failed === undefined ? {} : { failed }),
   };
 }
+
+// apps/web's UNREACHABLE_PHASES: a project there is read on another machine when one has it.
+const UNREACHABLE_PHASES: ReadonlySet<string> = new Set([
+  "offline",
+  "reconnecting",
+  "error",
+  "unsupported",
+]);
 
 const make = Effect.gen(function* () {
   const primary = yield* SourceControlApi.SourceControlApi;
@@ -83,6 +96,8 @@ const make = Effect.gen(function* () {
   const services = yield* EnvironmentServices.EnvironmentServices;
   // Hosts without client-runtime's shells (component tests) read every project everywhere.
   const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+  // Hosts without client-runtime's server configs (component tests) read connected machines only.
+  const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);
   /** apps/web's hostReads: which hosts each environment could read, for project assignment. */
   const hostReads = yield* Ref.make<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(new Map());
   // The primary (or its stand-in), then the other environments connected now.
@@ -140,21 +155,64 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Every environment's projects, or null while one of them has not loaded its shell. */
+  /**
+   * apps/web's capable environments for the pull request list: the primary, then every other
+   * machine connected now or whose server config is known (kept from an earlier session), so a
+   * project only a disconnected machine holds is still read there, and fails there.
+   */
+  const pullRequestTargets = Effect.fnUntraced(function* (input: {
+    readonly environmentId?: EnvironmentId | undefined;
+  }) {
+    const root = yield* environments.rootId;
+    const entries = Option.getOrElse(yield* Stream.runHead(environments.entries), () => []);
+    const known = (environmentId: EnvironmentId) =>
+      Option.match(servers, {
+        onNone: () => Effect.succeed(false),
+        onSome: (service) =>
+          Effect.map(Stream.runHead(service.config(environmentId)), (config) =>
+            Option.exists(config, (value) => value !== null),
+          ),
+      });
+    const others = yield* Effect.filter(
+      entries.filter((env) => !env.primary && env.environmentId !== root),
+      (env) => (env.phase === "connected" ? Effect.succeed(true) : known(env.environmentId)),
+    );
+    return {
+      entries,
+      environmentIds: [root, ...others.map((env) => env.environmentId)].filter(
+        (environmentId) =>
+          input.environmentId === undefined || input.environmentId === environmentId,
+      ),
+    };
+  });
+
+  /**
+   * Every environment's projects, or null while one of them has not loaded its shell. As
+   * apps/web's projects and allEnvironmentShellsBootstrapped: a switched-off machine holds none,
+   * and one that stopped trying to connect without a shell counts as holding none.
+   */
   const projectsOf = (
+    entries: ReadonlyArray<Environments.EnvironmentEntry>,
     environmentIds: ReadonlyArray<EnvironmentId>,
   ): Effect.Effect<ReadonlyArray<AssignableProject> | null> =>
     Option.match(shells, {
       onNone: () => Effect.succeed(null),
       onSome: (service) =>
         Effect.map(
-          Effect.forEach(environmentIds, (environmentId) =>
-            Stream.runHead(service.changes(environmentId)).pipe(
+          Effect.forEach(environmentIds, (environmentId) => {
+            const entry = entries.find((env) => env.environmentId === environmentId);
+            if (entry?.enabled === false) return Effect.succeed([]);
+            const settled =
+              entry !== undefined &&
+              entry.phase !== "connected" &&
+              entry.phase !== "connecting" &&
+              !(entry.phase === "backoff" && (entry.attempt ?? 0) <= 2);
+            return Stream.runHead(service.changes(environmentId)).pipe(
               Effect.map((state) =>
                 Option.match(
                   Option.flatMap(state, (value) => value.snapshot),
                   {
-                    onNone: () => null,
+                    onNone: () => (settled ? [] : null),
                     onSome: (snapshot): ReadonlyArray<AssignableProject> =>
                       snapshot.projects.map((project) => ({
                         id: project.id,
@@ -164,8 +222,8 @@ const make = Effect.gen(function* () {
                   },
                 ),
               ),
-            ),
-          ),
+            );
+          }),
           (byEnvironment) =>
             byEnvironment.some((projects) => projects === null)
               ? null
@@ -175,26 +233,38 @@ const make = Effect.gen(function* () {
 
   /**
    * apps/web's environmentQueries: a list across environments reads each project on its one
-   * environment, so a repository checked out on two machines is read once. A list scoped to a
-   * project, or to a server's projects, reads every environment as asked. Loading more continues
-   * only the reads whose environment had more.
+   * environment, so a repository checked out on two machines is read once, preferring a reachable
+   * one. A list scoped to a project, or to a server's projects, reads every environment as asked.
+   * Loading more continues only the reads whose environment had more.
    */
   const listQueries = Effect.fnUntraced(function* (
     input: Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0],
   ) {
-    const environmentIds = yield* listTargets({ environmentId: input.environmentId });
+    const { entries, environmentIds } = yield* pullRequestTargets({
+      environmentId: input.environmentId,
+    });
     const plain = environmentIds.map((environmentId) => ({ environmentId }));
     const projects =
       input.projectId !== undefined || input.projectIds !== undefined
         ? null
-        : yield* projectsOf(environmentIds);
+        : yield* projectsOf(entries, environmentIds);
+    const unreachable = new Set(
+      entries.flatMap((env) =>
+        UNREACHABLE_PHASES.has(env.connectionPhase ?? "") ? [env.environmentId] : [],
+      ),
+    );
     const queries: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }> =
       projects === null
         ? plain
-        : pullRequestProjectQueries(projects, environmentIds, yield* Ref.get(hostReads));
+        : pullRequestProjectQueries(
+            projects,
+            environmentIds,
+            yield* Ref.get(hostReads),
+            unreachable,
+          );
     const cursors = input.cursors;
     return cursors === undefined
       ? queries
@@ -228,49 +298,115 @@ const make = Effect.gen(function* () {
       Effect.map((answers) => answers.filter((answer): answer is Answer<A> => answer !== null)),
     );
 
+  type ListRead =
+    | { readonly _tag: "Answered"; readonly answer: Answer<SourceControlApi.PullRequestListAnswer> }
+    | { readonly _tag: "Failed"; readonly failure: SourceControlApi.ListReadFailure }
+    | { readonly _tag: "Waiting" };
+
+  /**
+   * client-runtime's environment query for a machine that is not connected: the answer it kept
+   * from its last read, else the failure that keeps it away. One still connecting with no failure
+   * yet stays waiting, as apps/web's read does, without holding up the others' rows.
+   */
+  const unconnectedRead = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    input: Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0],
+  ) {
+    const { environmentId: _scope, cursors, ...scope } = input;
+    const [kept] =
+      cursors === undefined ? restorePullRequestListAnswers(scope, [environmentId]) : [];
+    if (kept !== undefined) {
+      const [, result] = kept;
+      const answer: SourceControlApi.PullRequestListAnswer = {
+        ...result,
+        entries: result.entries.map((entry) => ({ ...entry, environmentId })),
+        nextCursors: {},
+        refinedProjects: result.providers.flatMap((provider) =>
+          (provider.projectIds ?? []).map((id) =>
+            SourceControlApi.projectRefKey(environmentId, id),
+          ),
+        ),
+      };
+      return { _tag: "Answered", answer: { environmentId, value: answer } } satisfies ListRead;
+    }
+    const state = yield* Stream.runHead(environments.connectionState(environmentId)).pipe(
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+    );
+    if (state === null) return { _tag: "Waiting" } satisfies ListRead;
+    const failed = (
+      message: string | null,
+      phase: SourceControlApi.ListReadFailure["phase"],
+    ): ListRead => ({ _tag: "Failed", failure: { environmentId, message, phase } });
+    switch (state.phase) {
+      case "connected":
+      case "connecting":
+      case "backoff":
+        return state.lastFailure === null
+          ? ({ _tag: "Waiting" } satisfies ListRead)
+          : failed(failureReason(state.lastFailure), null);
+      case "available":
+      case "offline":
+      case "blocked":
+        return state.lastFailure === null
+          ? failed(null, state.phase)
+          : failed(failureReason(state.lastFailure), null);
+    }
+  });
+
+  /**
+   * apps/web's merged list reads: every machine's rows that answered, and the first failure among
+   * the others. The primary's failure still fails the list, which keeps the rows loaded before.
+   */
   const listPullRequests: SourceControlApi.SourceControlApi["Service"]["listPullRequests"] =
     Effect.fnUntraced(function* (input) {
       const queries = yield* listQueries(input);
-      const answers = yield* fanOutReads(queries, (api, query) =>
-        api.listPullRequests(
-          query.projectIds === undefined ? input : { ...input, projectIds: query.projectIds },
-        ),
+      const primaryId = yield* environments.rootId;
+      const entries = Option.getOrElse(yield* Stream.runHead(environments.entries), () => []);
+      const connected = new Set(
+        entries.flatMap((env) => (env.phase === "connected" ? [env.environmentId] : [])),
       );
-      const observedAt = yield* Clock.currentTimeMillis;
-      yield* Ref.update(hostReads, (reads) =>
-        rememberPullRequestHosts(
-          reads,
-          answers.map(({ environmentId, value }) => [environmentId, value, observedAt] as const),
-        ),
-      );
-      return mergedListAnswer(answers);
-    });
-
-  /** `fanOut` for one read per query: an environment can take several. */
-  const fanOutReads = <Q extends { readonly environmentId: EnvironmentId }, A>(
-    queries: ReadonlyArray<Q>,
-    run: (
-      api: SourceControlApi.SourceControlApi["Service"],
-      query: Q,
-    ) => Effect.Effect<A, SourceControlApi.SourceControlError>,
-  ): Effect.Effect<ReadonlyArray<Answer<A>>, SourceControlApi.SourceControlError> =>
-    Effect.flatMap(environments.rootId, (primaryId) =>
-      Effect.forEach(
+      const reads = yield* Effect.forEach(
         queries,
-        (query): Effect.Effect<Answer<A> | null, SourceControlApi.SourceControlError> => {
+        (query): Effect.Effect<ListRead, SourceControlApi.SourceControlError> => {
+          const sent =
+            query.projectIds === undefined ? input : { ...input, projectIds: query.projectIds };
+          if (query.environmentId !== primaryId && !connected.has(query.environmentId)) {
+            return unconnectedRead(query.environmentId, sent);
+          }
           const attempt = Effect.map(
-            on(query.environmentId, (api) => run(api, query)),
-            (value) => ({ environmentId: query.environmentId, value }),
+            on(query.environmentId, (api) => api.listPullRequests(sent)),
+            (value): ListRead => ({
+              _tag: "Answered",
+              answer: { environmentId: query.environmentId, value },
+            }),
           );
           return query.environmentId === primaryId
             ? attempt
-            : Effect.orElseSucceed(attempt, () => null);
+            : Effect.catch(attempt, (error) =>
+                Effect.succeed<ListRead>({
+                  _tag: "Failed",
+                  failure: {
+                    environmentId: query.environmentId,
+                    message: SourceControlApi.describeSourceControlError(error),
+                    phase: null,
+                  },
+                }),
+              );
         },
         { concurrency: "unbounded" },
-      ),
-    ).pipe(
-      Effect.map((answers) => answers.filter((answer): answer is Answer<A> => answer !== null)),
-    );
+      );
+      const answers = reads.flatMap((read) => (read._tag === "Answered" ? [read.answer] : []));
+      const failed = reads.find((read) => read._tag === "Failed");
+      const observedAt = yield* Clock.currentTimeMillis;
+      yield* Ref.update(hostReads, (hostReadsNow) =>
+        rememberPullRequestHosts(
+          hostReadsNow,
+          answers.map(({ environmentId, value }) => [environmentId, value, observedAt] as const),
+        ),
+      );
+      return mergedListAnswer(answers, failed?._tag === "Failed" ? failed.failure : undefined);
+    });
 
   const listIssues: SourceControlApi.SourceControlApi["Service"]["listIssues"] = Effect.fnUntraced(
     function* (input) {

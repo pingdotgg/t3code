@@ -396,6 +396,7 @@ export interface ListData {
   readonly providers: ReadonlyArray<PullRequestProviderSummary>;
   readonly refinedProjects: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
+  readonly failed: SourceControlApi.ListReadFailure | null;
   readonly truncated: boolean;
 }
 
@@ -406,6 +407,7 @@ export const EMPTY_LIST: ListData = {
   providers: [],
   refinedProjects: [],
   errors: [],
+  failed: null,
   truncated: false,
 };
 
@@ -465,6 +467,7 @@ export function listDataOf(
     providers: first?.providers ?? [],
     refinedProjects: pages.flatMap((page) => page.refinedProjects ?? []),
     errors: pages.flatMap((page) => page.errors),
+    failed: pages.find((page) => page.failed !== undefined)?.failed ?? null,
     truncated: last?.truncated ?? false,
   };
 }

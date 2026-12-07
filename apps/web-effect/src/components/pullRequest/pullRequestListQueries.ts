@@ -58,6 +58,8 @@ const ListPage = Schema.Struct({
   providers: Schema.Array(PullRequestProviderSummary),
   refinedProjects: Schema.optional(Schema.Array(Schema.String)),
   errors: Schema.Array(Schema.String),
+  /** The first machine whose read failed while others answered. */
+  failed: Schema.optional(SourceControlApi.ListReadFailure),
   nextCursors: SourceControlApi.EnvironmentCursors,
   truncated: Schema.Boolean,
 });
@@ -214,6 +216,7 @@ export class ListPullRequests extends Query.InfiniteService<ListPullRequests>()(
             providers: result.providers,
             refinedProjects: result.refinedProjects ?? [],
             errors: result.errors.map((e) => `${e.projectTitle}: ${e.message}`),
+            ...(result.failed === undefined ? {} : { failed: result.failed }),
             nextCursors: result.nextCursors,
             truncated: result.truncated,
           })),

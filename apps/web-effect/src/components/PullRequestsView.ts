@@ -1413,7 +1413,7 @@ export const PullRequestsView = Html.component({
         baselineRows(h.queries.baseline),
       );
       const loading = AsyncResult.isWaiting(listResult) || AsyncResult.isInitial(listResult);
-      const listError = AsyncResult.isFailure(listResult)
+      const queryError = AsyncResult.isFailure(listResult)
         ? Option.match(AsyncResult.error(listResult), {
             onNone: () => null,
             onSome: SourceControlApi.describeSourceControlError,
@@ -1461,6 +1461,17 @@ export const PullRequestsView = Html.component({
       // A list across environments names the one each row came from.
       const environmentLabelOf = (entry: SourceControlApi.ListedPullRequest) =>
         environmentLabels.get(entry.environmentId) ?? primaryLabel;
+      // apps/web's listError: the first machine whose read failed, named by its label.
+      const failedRead = (failed: SourceControlApi.ListReadFailure) =>
+        `${environmentLabels.get(failed.environmentId) || m(msg("Environment"))}: ${
+          failed.message ??
+          (failed.phase === "offline"
+            ? m(msg`Environment ${{ environmentId: failed.environmentId }} is offline.`)
+            : failed.phase === "blocked"
+              ? m(msg`Environment ${{ environmentId: failed.environmentId }} is blocked.`)
+              : m(msg`Environment ${{ environmentId: failed.environmentId }} is not connected.`))
+        }`;
+      const listError = queryError ?? (data.failed === null ? null : failedRead(data.failed));
       const filtered = filterCount > 0 || (search.q ?? "").length > 0;
       const all = m(msg({ context: "pull request filter" })`All`);
       const facets = collectFacets(
@@ -2041,7 +2052,21 @@ export const PullRequestsView = Html.component({
               caption: m(msg("Loading pull requests…")),
             })
           : ordered.length === 0
-            ? emptyState()
+            ? listError !== null
+              ? Empty(h, {
+                  icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
+                  title: m(msg("Could not load pull requests")),
+                  description: listError,
+                  children: [
+                    Button(h, {
+                      size: "sm",
+                      variant: "outline",
+                      disabled: loading,
+                      onPress: PullRequestsMessage.PressedRefresh(),
+                    }).children(LucideIcon(h, RefreshCw, { size: 14 }), m(msg("Retry"))),
+                  ],
+                })
+              : emptyState()
             : [
                 VirtualList.Root(h, {
                   key: "rows",
@@ -2307,9 +2332,6 @@ export const PullRequestsView = Html.component({
                         ),
                       model.notice
                         ? Alert(h, { variant: "success", size: "sm" }).children(model.notice)
-                        : null,
-                      listError !== null && ordered.length === 0
-                        ? Alert(h, { variant: "error", size: "sm" }).children(listError)
                         : null,
                       unconfigured.map((provider) =>
                         Alert(h, { variant: "warning", size: "sm" })
