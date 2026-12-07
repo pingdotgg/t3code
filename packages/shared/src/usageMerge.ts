@@ -18,6 +18,7 @@ export interface EnvironmentUsage {
 export interface ProviderTotals {
   readonly provider: UsageProviderKind;
   readonly costUsd: number;
+  readonly reportedCredits?: number;
   readonly totalTokens: number;
   readonly records: number;
   readonly unpricedRecords: number;
@@ -386,6 +387,7 @@ export function mergeUsage(
     UsageProviderKind,
     {
       costUsd: number;
+      reportedCredits: number | undefined;
       totalTokens: number;
       records: number;
       unpricedRecords: number;
@@ -439,6 +441,7 @@ export function mergeUsage(
       if (providerSessions === 0) continue;
       const provider = providerAccumulator.get(providerKind) ?? {
         costUsd: 0,
+        reportedCredits: undefined,
         totalTokens: 0,
         records: 0,
         unpricedRecords: 0,
@@ -476,12 +479,16 @@ export function mergeUsage(
 
       const provider = providerAccumulator.get(bucket.provider) ?? {
         costUsd: 0,
+        reportedCredits: undefined,
         totalTokens: 0,
         records: 0,
         unpricedRecords: 0,
         sessions: 0,
       };
       provider.costUsd += bucket.costUsd;
+      if (bucket.reportedCredits !== undefined) {
+        provider.reportedCredits = (provider.reportedCredits ?? 0) + bucket.reportedCredits;
+      }
       provider.totalTokens += tokens;
       provider.records += bucket.records;
       provider.unpricedRecords += bucket.unpricedRecords;
@@ -562,6 +569,7 @@ export function mergeUsage(
     .map(([provider, totals]) => ({
       provider,
       costUsd: totals.costUsd,
+      ...(totals.reportedCredits === undefined ? {} : { reportedCredits: totals.reportedCredits }),
       totalTokens: totals.totalTokens,
       records: totals.records,
       unpricedRecords: totals.unpricedRecords,
@@ -569,7 +577,7 @@ export function mergeUsage(
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
       tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,
     }))
-    .sort((a, b) => b.costUsd - a.costUsd);
+    .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
   const models: ModelTotals[] = [...modelAccumulator.entries()]
     .map(([key, totals]) => ({

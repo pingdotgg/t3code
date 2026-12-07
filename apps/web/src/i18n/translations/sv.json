@@ -21890,6 +21890,8 @@
   "4d2f2a8680252882": "Utdata",
   "3871b65032981a52": "Cachebesparingar",
   "33f2515e86d65dce": "Rapporterade WorkBuddy-krediter",
+  "cf2ff8847f78cd79": ["inga kända priser · ", ["tokens"], " token"],
+  "fa9f7f538b97854d": [["share"], " av token · inga kända priser"],
   "d31a081b889a9bd7": "Användningsfördelning",
   "867635f7b1a0258b": "Timme",
   "1a0bf0162853daed": "Dag",

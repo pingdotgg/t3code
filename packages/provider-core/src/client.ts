@@ -46,6 +46,8 @@ export interface ProviderClientDefinition {
   readonly featured?: boolean;
   /** ACP Registry entries for this same agent, left out of Add provider's Registry list. */
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
+  /** Limits the Settings → Providers usage-access toggle when only some configs read usage. */
+  readonly supportsUsageAccess?: (config: unknown) => boolean;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

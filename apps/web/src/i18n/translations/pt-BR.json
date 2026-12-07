@@ -22051,6 +22051,20 @@
   "4d2f2a8680252882": "Saída",
   "3871b65032981a52": "Economia com cache",
   "33f2515e86d65dce": "Créditos registrados do WorkBuddy",
+  "cf2ff8847f78cd79": [
+    "sem taxas conhecidas · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "fa9f7f538b97854d": [["share"], " dos tokens · sem taxas conhecidas"],
   "d31a081b889a9bd7": "Detalhamento do uso",
   "867635f7b1a0258b": "Hora",
   "1a0bf0162853daed": "Dia",

@@ -986,9 +986,11 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const readsUsage =
+    Object.values(PROVIDER_PRESENTATION).some(
+      (presentation) => presentation.driverKind === instance.driver,
+    ) &&
+    (driverOption?.supportsUsageAccess?.(instance.config) ?? true);
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 

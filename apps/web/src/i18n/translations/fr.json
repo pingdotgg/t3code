@@ -22142,6 +22142,20 @@
   "4d2f2a8680252882": "Sortie",
   "3871b65032981a52": "Économies de cache",
   "33f2515e86d65dce": "Crédits WorkBuddy déclarés",
+  "cf2ff8847f78cd79": [
+    "aucun tarif connu · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "fa9f7f538b97854d": [["share"], " des tokens · aucun tarif connu"],
   "d31a081b889a9bd7": "Répartition de l’utilisation",
   "867635f7b1a0258b": "Heure",
   "1a0bf0162853daed": "Jour",

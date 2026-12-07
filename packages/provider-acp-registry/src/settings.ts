@@ -68,3 +68,25 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+const WORKBUDDY_COMMAND_PATTERN =
+  /(?:^|[\\/])(?:codebuddy|codebuddy-code|workbuddy|cbc)(?:\.(?:cmd|bat|exe))?$/i;
+const WORKBUDDY_PACKAGE_PATTERN = /(?:^|\/)@tencent-ai\/codebuddy-code(?:@[^/]+)?$/i;
+
+export function isWorkBuddyAcpConfig(config: unknown): boolean {
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return false;
+  const record = config as Record<string, unknown>;
+  const source = record.source === "local" ? "local" : "registry";
+  if (source === "registry") {
+    return typeof record.agentId === "string" && record.agentId.trim() === "codebuddy-code";
+  }
+  const commandPath = typeof record.commandPath === "string" ? record.commandPath.trim() : "";
+  const commandArgs = Array.isArray(record.commandArgs)
+    ? record.commandArgs.filter((arg): arg is string => typeof arg === "string")
+    : [];
+  if (!commandArgs.includes("--acp")) return false;
+  if (WORKBUDDY_COMMAND_PATTERN.test(commandPath)) return true;
+  return commandArgs.some(
+    (arg) => WORKBUDDY_COMMAND_PATTERN.test(arg) || WORKBUDDY_PACKAGE_PATTERN.test(arg),
+  );
+}

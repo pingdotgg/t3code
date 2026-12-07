@@ -637,7 +637,7 @@ export class UsageAggregator {
         costUsd: bucket.costUsd,
         ...(bucket.reportedCredits === undefined
           ? {}
-          : { reportedCredits: bucket.reportedCredits }),
+          : { reportedCredits: roundUsd(bucket.reportedCredits) }),
         cacheSavingsUsd: bucket.cacheSavingsUsd,
         ...(category === null
           ? {}

@@ -816,23 +816,25 @@ function UsageOverview({
                     awaitingData && "invisible",
                   )}
                 >
-                  {costUnknown ? (
-                    metric === "cost" ? (
-                      formatTokens(totals?.totalTokens ?? 0, locale)
-                    ) : (
-                      <T>Unpriced</T>
-                    )
-                  ) : metric === "cost" ? (
-                    gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                      { n: Math.round(totals?.totalTokens ?? 0) },
-                      {
-                        one: "token",
-                        other: "tokens",
-                      },
-                    )}`
-                  ) : (
-                    gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`
-                  )}
+                  {costUnknown
+                    ? metric === "cost"
+                      ? gt`no known rates · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+                          { n: Math.round(totals?.totalTokens ?? 0) },
+                          {
+                            one: "token",
+                            other: "tokens",
+                          },
+                        )}`
+                      : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · no known rates`
+                    : metric === "cost"
+                      ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+                          { n: Math.round(totals?.totalTokens ?? 0) },
+                          {
+                            one: "token",
+                            other: "tokens",
+                          },
+                        )}`
+                      : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
                 </p>
               </div>
             );

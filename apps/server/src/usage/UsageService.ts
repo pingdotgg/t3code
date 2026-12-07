@@ -1901,13 +1901,20 @@ export const make = Effect.gen(function* () {
 
     // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
     const rateModels = new Set<string>();
-    const addRateModel = (rawModel: string, rateModel: string | undefined) => {
+    const addRateModel = (
+      provider: UsageProviderKind,
+      rawModel: string,
+      rateModel: string | undefined,
+    ) => {
+      // WorkBuddy credits are unpriced unless explicitly overridden, so never refetch list rates for it.
+      if (provider === "workbuddy") return;
       const alias = modelAliases.get(rawModel);
       const model = alias ?? rawModel;
       if (priceOverrides.has(model.trim())) return;
       rateModels.add(alias === undefined ? (rateModel ?? model) : model);
     };
-    for (const files of filesByDir) {
+    for (const [dirIndex, files] of filesByDir.entries()) {
+      const dirProvider = scannedDirs[dirIndex]!.provider;
       for (const file of files) {
         if (
           file.cached !== undefined &&
@@ -1919,17 +1926,19 @@ export const make = Effect.gen(function* () {
             meta.allHaveDedupeKey ||
             (meta.minTimestampMs >= strictWindowMinMs && meta.maxTimestampMs <= strictWindowMaxMs)
           ) {
-            for (const item of meta.models) addRateModel(item.model, item.rateModel);
+            for (const item of meta.models) addRateModel(dirProvider, item.model, item.rateModel);
             continue;
           }
           for (const record of file.records) {
             if (record.dedupeKey !== null || inWindow(record.timestampMs)) {
-              addRateModel(record.model, record.rateModel);
+              addRateModel(record.provider, record.model, record.rateModel);
             }
           }
           continue;
         }
-        for (const record of file.records) addRateModel(record.model, record.rateModel);
+        for (const record of file.records) {
+          addRateModel(record.provider, record.model, record.rateModel);
+        }
       }
     }
     // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield

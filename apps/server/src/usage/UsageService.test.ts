@@ -1681,16 +1681,72 @@ describe("UsageService", () => {
           },
         },
       };
+      const toolCall = {
+        type: "function_call",
+        id: "tool-call-entry",
+        sessionId: "original",
+        timestamp: Date.parse(timestamp),
+        providerData: {
+          model,
+          conversationRequestId: "request-id",
+          messageId: "tool-call-msg",
+          usage: { inputTokens: 30, outputTokens: 10 },
+          rawUsage: {
+            input_tokens: 30,
+            output_tokens: 10,
+            cache_read_input_tokens: 70,
+            cache_creation_input_tokens: 20,
+            credit: 0.75,
+          },
+        },
+      };
+      const subAgentMessage = {
+        type: "function_call",
+        id: "sub-entry",
+        sessionId: "agent-1",
+        timestamp: Date.parse(timestamp),
+        providerData: {
+          model,
+          conversationRequestId: "sub-request-id",
+          messageId: "sub-msg",
+          usage: { inputTokens: 60, outputTokens: 15 },
+          rawUsage: {
+            prompt_tokens: 60,
+            completion_tokens: 15,
+            prompt_cache_hit_tokens: 0,
+            cache_read_input_tokens: 25,
+            completion_tokens_details: { reasoning_tokens: 0 },
+            completion_thinking_tokens: 4,
+            credit: 2,
+          },
+        },
+      };
+      const forwardedSubAgentCredit = {
+        type: "credit-usage",
+        timestamp: Date.parse(timestamp),
+        providerData: {
+          model,
+          conversationRequestId: "request-id",
+          stageId: "team:sub-msg",
+          credit: 2,
+        },
+      };
       const tool = {
         type: "credit-usage",
         timestamp: Date.parse(timestamp),
         providerData: { model, requestId: "request-id", stageId: "tool-id", credit: 0.5 },
       };
       yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(projects, { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(projects, "original", "subagents"), { recursive: true });
         await NodeFSP.writeFile(
           NodePath.join(projects, "original.jsonl"),
-          JSON.stringify(message) + "\n" + JSON.stringify(tool) + "\n",
+          [message, toolCall, forwardedSubAgentCredit, tool]
+            .map((entry) => JSON.stringify(entry))
+            .join("\n") + "\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(projects, "original", "subagents", "agent-1.jsonl"),
+          JSON.stringify(subAgentMessage) + "\n",
         );
         await NodeFSP.writeFile(
           NodePath.join(projects, "fork.jsonl"),
@@ -1730,14 +1786,14 @@ describe("UsageService", () => {
         const bucket = summary.buckets[0]!;
         assert.strictEqual(bucket.provider, "workbuddy");
         assert.deepStrictEqual(bucket.totals, {
-          uncachedInputTokens: 50,
-          cachedInputTokens: 40,
-          cacheCreationTokens: 10,
-          outputTokens: 20,
-          reasoningTokens: 5,
+          uncachedInputTokens: 115,
+          cachedInputTokens: 135,
+          cacheCreationTokens: 30,
+          outputTokens: 45,
+          reasoningTokens: 9,
         });
-        assert.strictEqual(bucket.records, 2);
-        assert.strictEqual(bucket.reportedCredits, 1.75);
+        assert.strictEqual(bucket.records, 4);
+        assert.strictEqual(bucket.reportedCredits, 4.5);
         assert.strictEqual(bucket.costUsd, 0);
         assert.strictEqual(bucket.costSource, "unpriced");
       }).pipe(
@@ -2398,7 +2454,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))

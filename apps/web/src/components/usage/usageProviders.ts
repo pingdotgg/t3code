@@ -65,12 +65,15 @@ export function providersWithUsage(
   totals: readonly {
     readonly provider: UsageProviderKind;
     readonly costUsd: number;
+    readonly reportedCredits?: number;
     readonly totalTokens: number;
   }[],
 ): readonly UsageProviderKind[] {
   const active = new Set(
     totals
-      .filter((entry) => entry.totalTokens > 0 || entry.costUsd > 0)
+      .filter(
+        (entry) => entry.totalTokens > 0 || entry.costUsd > 0 || (entry.reportedCredits ?? 0) > 0,
+      )
       .map((entry) => entry.provider),
   );
   return PROVIDER_ORDER.filter((provider) => active.has(provider));
@@ -85,8 +88,13 @@ export function rankProvidersByMetric(
   }[],
   metric: UsageMetric,
 ): readonly UsageProviderKind[] {
-  const field = metric === "cost" ? "costUsd" : "totalTokens";
-  const value = (provider: UsageProviderKind) =>
-    totals.find((entry) => entry.provider === provider)?.[field] ?? 0;
-  return providers.toSorted((left, right) => value(right) - value(left));
+  const primary = metric === "cost" ? "costUsd" : "totalTokens";
+  const secondary = metric === "cost" ? "totalTokens" : "costUsd";
+  const entryOf = (provider: UsageProviderKind) =>
+    totals.find((entry) => entry.provider === provider);
+  return providers.toSorted(
+    (left, right) =>
+      (entryOf(right)?.[primary] ?? 0) - (entryOf(left)?.[primary] ?? 0) ||
+      (entryOf(right)?.[secondary] ?? 0) - (entryOf(left)?.[secondary] ?? 0),
+  );
 }

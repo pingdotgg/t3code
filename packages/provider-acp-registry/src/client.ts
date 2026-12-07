@@ -1,13 +1,14 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { defineProviderClient } from "@t3tools/provider-core/client";
 
-import { AcpRegistrySettings } from "./settings.ts";
+import { AcpRegistrySettings, isWorkBuddyAcpConfig } from "./settings.ts";
 
 export const acpRegistryClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("acpRegistry"),
   label: "ACP Registry",
   settingsSchema: AcpRegistrySettings,
   hasDefaultInstance: false,
+  supportsUsageAccess: isWorkBuddyAcpConfig,
   icon: {
     viewBox: "0 0 576 220",
     fill: { light: "#000000", dark: "#FFFFFF" },

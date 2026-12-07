@@ -567,7 +567,9 @@ function ProviderSection(props: {
   const colors = useProviderColors();
   const locale = useFormattingLocale();
   const ordered = [...merged.providers].sort((a, b) =>
-    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+    metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
   );
   return (
     <SectionCard title={m(msg("Providers"))}>

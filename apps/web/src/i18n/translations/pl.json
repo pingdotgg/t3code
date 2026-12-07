@@ -23659,6 +23659,22 @@
   "4d2f2a8680252882": "Wyjście",
   "3871b65032981a52": "Oszczędności cache",
   "33f2515e86d65dce": "Zgłoszone kredyty WorkBuddy",
+  "cf2ff8847f78cd79": [
+    "brak znanych stawek · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "few": "tokeny",
+        "many": "tokenów",
+        "one": "token",
+        "other": "tokena"
+      }
+    ]
+  ],
+  "fa9f7f538b97854d": [["share"], " tokenów · brak znanych stawek"],
   "d31a081b889a9bd7": "Podział użycia",
   "867635f7b1a0258b": "Godzina",
   "1a0bf0162853daed": "Dzień",
