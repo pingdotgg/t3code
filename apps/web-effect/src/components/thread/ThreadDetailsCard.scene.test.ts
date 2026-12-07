@@ -406,3 +406,27 @@ it.effect(
         );
     }),
 );
+
+const decodeSubagent = Schema.decodeSync(OrchestrationV2Subagent);
+
+it("cuts an untitled workflow's prompt without splitting a flag or joined emoji, as apps/web", () => {
+  const untitledWorkflow = (prompt: string) =>
+    decodeSubagent({
+      ...remoteTask,
+      remoteChild: undefined,
+      childThreadId: "thread-workflow",
+      prompt,
+      title: null,
+      status: "running",
+      completedAt: null,
+      result: null,
+      workflow: { phases: [], agents: [] },
+    });
+  const labels = [`${"x".repeat(75)}🇺🇸 and more`, `${"x".repeat(72)}👨‍👩‍👧 and more`].map(
+    (prompt) =>
+      deriveThreadRelations(
+        Projection.projection("thread-1", { subagents: [untitledWorkflow(prompt)] }),
+      ).lineage[0]?.workflow?.label,
+  );
+  assert.deepStrictEqual(labels, [`${"x".repeat(75)}...`, `${"x".repeat(72)}...`]);
+});
