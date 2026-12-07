@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
 
@@ -75,8 +75,20 @@ function PdfPreviewSession(props: {
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const [retrying, setRetrying] = useState(false);
+  const closed = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
+  useEffect(
+    () => () => {
+      closed.current = true;
+    },
+    [],
+  );
   const retry = async () => {
+    setRetrying(true);
     const next = await props.refreshUri?.().catch(() => null);
+    if (closed.current) return;
+    setRetrying(false);
     if (next && next !== props.uri) props.onRefreshedUri(next);
     else refresh();
   };
@@ -95,7 +107,7 @@ function PdfPreviewSession(props: {
         : null;
   const localUri = file?.uri ?? null;
 
-  if (error) {
+  if (error && !retrying) {
     return (
       <View className="flex-1 gap-4 bg-card">
         <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice>
@@ -105,7 +117,7 @@ function PdfPreviewSession(props: {
       </View>
     );
   }
-  if (localUri === null)
+  if (localUri === null || retrying)
     return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
 
   return (
