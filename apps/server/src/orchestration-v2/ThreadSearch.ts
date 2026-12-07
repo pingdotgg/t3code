@@ -216,6 +216,14 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+// Code spans render literally, and only paired `**` is bold: a glob or `2 ** 10` keeps its stars.
+const MARKDOWN_MARKS = /(`+)([\s\S]*?)\1|\*\*(?=\S)((?:(?!\*\*)[\s\S])*?\S)\*\*|`+/g;
+const stripMarkdownMarks = (text: string): string =>
+  text.replace(
+    MARKDOWN_MARKS,
+    (_mark, ticks: string | undefined, code: string, bold: string | undefined) =>
+      ticks ? code : bold === undefined ? "" : stripMarkdownMarks(bold),
+  );
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
@@ -277,16 +285,8 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
     }
   }
-  // Emphasis and code marks do not show in a thread either. Code spans render literally, and a
-  // bare `**` beside a slash (a glob) or between spaces (`2 ** 10`) cannot be emphasis.
-  const shown = text
-    .slice(start, rawEnd)
-    .replace(
-      /(`+)([\s\S]*?)\1|`+|(?<![/\\\s])\*\*(?![/\\])|(?<![/\\])\*\*(?![/\\\s])/g,
-      (_mark, ticks: string | undefined, code: string | undefined) => (ticks ? (code ?? "") : ""),
-    )
-    .replace(/\s+/g, " ")
-    .trim();
+  // Emphasis and code marks do not show in a thread either.
+  const shown = stripMarkdownMarks(text.slice(start, rawEnd)).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
