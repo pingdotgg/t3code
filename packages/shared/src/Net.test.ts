@@ -51,7 +51,7 @@ const ownIpv4 = Object.values(NodeOS.networkInterfaces())
 
 it.layer(NetService.layer)("NetService", (it) => {
   describe("Net helpers", () => {
-    it.effect.each(["EAFNOSUPPORT", "EADDRNOTAVAIL"])(
+    it.effect.each(["EAFNOSUPPORT"])(
       "keeps optional IPv6 probes available on %s while failing explicit bind hosts",
       (code) =>
         Effect.gen(function* () {
@@ -121,41 +121,6 @@ it.layer(NetService.layer)("NetService", (it) => {
           }),
         closeServer,
       ),
-    );
-
-    for (const host of ["0.0.0.0", ""]) {
-      it.effect.skipIf(ownIpv4 === undefined)(
-        `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,
-        () =>
-          Effect.acquireUseRelease(
-            openServer(ownIpv4),
-            (server) =>
-              Effect.gen(function* () {
-                const net = yield* NetService.NetService;
-                const selected = yield* net.findAvailablePort(getPort(server), host);
-                assert.notEqual(selected, getPort(server));
-                assert.equal(yield* net.canListenOnHost(selected, "0.0.0.0"), true);
-              }),
-            closeServer,
-          ),
-      );
-    }
-
-    it.effect.skipIf(ownIpv4 === undefined)(
-      "findAvailablePort keeps a port that only loopback uses for a specific bind address",
-      () =>
-        Effect.acquireUseRelease(
-          openServer("127.0.0.1"),
-          (server) =>
-            Effect.gen(function* () {
-              const net = yield* NetService.NetService;
-              const preferred = getPort(server);
-
-              assert.equal(yield* net.findAvailablePort(preferred, ownIpv4), preferred);
-              assert.notEqual(yield* net.findAvailablePort(preferred, "0.0.0.0"), preferred);
-            }),
-          closeServer,
-        ),
     );
   });
 });

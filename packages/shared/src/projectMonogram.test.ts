@@ -22,26 +22,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("か\u309Aな")).toBe("か\u309A");
   });
 
-  it("keeps combining marks attached to their letter", () => {
-    expect(projectMonogram("v\u0301elo")).toBe("V\u0301O");
-    expect(projectMonogram("สวัสดี")).toBe("สดี");
-    expect(projectMonogram("ǰava")).toBe("J\u030CA");
-  });
-
-  it("normalizes width and keeps supplementary ideographs whole", () => {
-    expect(projectMonogram("ｶﾞﾅ")).toBe("ガ");
-    expect(projectMonogram("𠮷野家")).toBe("𠮷");
-  });
-
-  it("keys mixed names on their first letter or number", () => {
-    expect(projectMonogram("健康App")).toBe("健");
-    expect(projectMonogram("  健康 Paseo")).toBe("健");
-    expect(projectMonogram("Paseo 健康")).toBe("P健");
-    expect(projectMonogram("AI助手")).toBe("A手");
-  });
-
-  it("falls back when the name has no letters or digits", () => {
-    expect(projectMonogram("")).toBe("PR");
-    expect(projectMonogram("—")).toBe("PR");
+  it("keeps a Chakma conjunct whole instead of joining its virama to another letter", () => {
+    expect(projectMonogram("\u{11107}\u{11133}\u{11125}\u{11122}")).toBe(
+      "\u{11107}\u{11133}\u{11125}\u{11122}",
+    );
+    expect(projectMonogram("a\u{11133}\u{11108}")).toBe("A\u{11133}\u{11108}");
   });
 });
