@@ -4,7 +4,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { createForkBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/fork-bots";
+import {
+  createForkBotsEnvironmentAtoms,
+  forkLaunchBotThread,
+} from "@t3tools/client-runtime/state/fork-bots";
 import {
   type EnvironmentId,
   type ForkBot,
@@ -20,6 +23,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
+import { useEffect } from "react";
 
 import {
   FORK_MAKE_BOT_PROMPT,
@@ -387,4 +391,40 @@ export function useForkBotMenuHandler() {
     }
     return true;
   };
+}
+
+// Once per app launch: a later visit to the index, after deleting a thread say, starts a draft.
+let launchBot: "pending" | "opening" | "done" = "pending";
+
+/**
+ * A launch onto the index opens the Chief of staff bot's thread once thread shells load. Returns
+ * whether the index should hold its own draft start meanwhile.
+ */
+export function useForkOpenLaunchBot(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  bootstrapped: boolean,
+): boolean {
+  const navigate = useNavigate();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const target =
+    launchBot === "pending" && bootstrapped
+      ? forkLaunchBotThread(threads, primaryEnvironmentId)
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the launch once thread shells load
+  useEffect(() => {
+    if (launchBot !== "pending" || !bootstrapped) return;
+    if (target === null) {
+      launchBot = "done";
+      return;
+    }
+    launchBot = "opening";
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(target.environmentId, target.id)),
+      replace: true,
+    }).finally(() => {
+      launchBot = "done";
+    });
+  }, [bootstrapped, navigate, target]);
+  return launchBot === "opening" || (launchBot === "pending" && (!bootstrapped || target !== null));
 }

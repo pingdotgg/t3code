@@ -38,3 +38,14 @@ export function createForkBotsEnvironmentAtoms<R, E>(
     }),
   };
 }
+
+/** The bot T3 opens to at launch when no thread was asked for. */
+const FORK_LAUNCH_BOT_ID = "chief-of-staff";
+
+/** The launch bot's thread, preferring the primary environment's. */
+export function forkLaunchBotThread<
+  T extends { readonly environmentId: EnvironmentId; readonly botId: string | null },
+>(threads: ReadonlyArray<T>, primaryEnvironmentId: EnvironmentId | null): T | null {
+  const own = threads.filter((thread) => thread.botId === FORK_LAUNCH_BOT_ID);
+  return own.find((thread) => thread.environmentId === primaryEnvironmentId) ?? own[0] ?? null;
+}
