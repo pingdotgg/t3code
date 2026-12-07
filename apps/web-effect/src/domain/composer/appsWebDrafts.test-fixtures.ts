@@ -6,6 +6,7 @@ import {
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 
 export const APPS_WEB_DRAFTS_KEY = "t3code:composer-drafts:v1";
+export const APPS_WEB_STASH_KEY = "t3code:prompt-stash:v2";
 
 export const environmentId = memoryEnvironmentId;
 export const imageDataUrl = "data:image/png;base64,iVBORw==";
@@ -116,6 +117,49 @@ export const appsWebComposerDrafts = {
     logicalProjectDraftThreadKeyByLogicalProjectKey: { [`${environmentId}:project-1`]: "draft-1" },
     stickyModelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.5" } },
     stickyActiveProvider: "codex",
+  },
+};
+
+/** What apps/web's promptStashStore writes (version 2), as its stashEntry builds an entry. */
+export const appsWebPromptStash = {
+  version: 2,
+  state: {
+    entries: [
+      {
+        id: "stash-1",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        prompt: `Stashed ${imageChip}`,
+        attachments: [
+          {
+            id: "img-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+            dataUrl: imageDataUrl,
+          },
+        ],
+        files: [
+          {
+            id: "file-1",
+            name: "notes.md",
+            mimeType: "text/markdown",
+            sizeBytes: 12,
+            attachmentId: "att-file-1",
+            environmentId,
+          },
+        ],
+        droppedImageNames: [],
+        records: [],
+      },
+      {
+        id: "stash-2",
+        createdAt: "2026-12-01T09:00:00.000Z",
+        prompt: "older",
+        attachments: [],
+        droppedImageNames: [],
+      },
+      { id: 3, prompt: "junk" },
+    ],
   },
 };
 

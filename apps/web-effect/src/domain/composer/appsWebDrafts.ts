@@ -23,6 +23,7 @@ import {
   InteractionModeValue,
   ModelChoice,
   RuntimeModeValue,
+  type StashEntry,
   type StoredDraft,
   type StoredDraftFile,
 } from "./composerSchemas.ts";
@@ -342,3 +343,40 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
     stickyModel: modelOf(state.stickyActiveProvider, state.stickyModelSelectionByProvider),
   };
 };
+
+const AppsWebStashEntry = Schema.Struct({
+  id: Schema.String,
+  createdAt: Schema.String,
+  prompt: Schema.String,
+  attachments: Schema.optional(Schema.Unknown),
+  files: Schema.optional(Schema.Unknown),
+});
+const decodeStashEntry = Schema.decodeUnknownOption(AppsWebStashEntry);
+const decodeStash = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ state: Schema.Struct({ entries: Schema.Array(Schema.Unknown) }) }),
+  ),
+);
+
+/**
+ * apps/web's `t3code:prompt-stash:v2` (`{ version, state: { entries } }`); apps/web deletes its
+ * v1 key unread. This app's stash keeps text and attachments only, so the context records an
+ * apps/web entry carries don't come along.
+ */
+export const convertAppsWebPromptStash = (raw: string): ReadonlyArray<StashEntry> =>
+  Option.match(decodeStash(raw), {
+    onNone: () => [],
+    onSome: ({ state }) =>
+      state.entries.flatMap((value) =>
+        Option.match(decodeStashEntry(value), {
+          onNone: () => [],
+          onSome: (entry) => [
+            {
+              id: entry.id,
+              createdAt: entry.createdAt,
+              ...convertPrompt(entry.prompt, entry.attachments, entry.files),
+            },
+          ],
+        }),
+      ),
+  });

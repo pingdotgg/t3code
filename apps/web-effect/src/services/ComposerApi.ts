@@ -115,6 +115,9 @@ import { storedJson, storedString } from "../lib/storage.ts";
 import {
   draftStorageKey,
   importAppsWebComposerDrafts,
+  importAppsWebPromptStash,
+  MAX_STASH_ENTRIES,
+  PROMPT_STASH_STORAGE_KEY,
 } from "../components/composer/appsWebDraftImport.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
@@ -554,10 +557,9 @@ const previousWorktreeOf = (
   return latest?.seed ?? null;
 };
 
-const MAX_STASH_ENTRIES = 100;
 const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 
-const stashStore = storedJson("t3code.effect.prompt-stash.v1", Schema.Array(StashEntry));
+const stashStore = storedJson(PROMPT_STASH_STORAGE_KEY, Schema.Array(StashEntry));
 // One codec for every draft key, so each read and write reuses its compiled parser.
 const DraftJson = Schema.fromJsonString(StoredDraft);
 const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);
@@ -1091,7 +1093,10 @@ const make = Effect.gen(function* () {
     Stream.map(catalogFromConfig),
   );
 
-  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => stashStore.readOr([]));
+  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => {
+    importAppsWebPromptStash();
+    return stashStore.readOr([]);
+  });
   const writeStash = (entries: ReadonlyArray<StashEntry>) =>
     stashStore.set(entries).pipe(Effect.as(entries));
 

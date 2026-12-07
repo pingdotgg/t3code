@@ -33,6 +33,11 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as ComposerApi from "./ComposerApi.ts";
+import {
+  APPS_WEB_STASH_KEY,
+  appsWebPromptStash,
+  memoryStorage,
+} from "../domain/composer/appsWebDrafts.test-fixtures.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
@@ -501,5 +506,36 @@ it.effect("a cloud recording goes to the provider's transcribe route with the ch
     expect(refused.message).toBe(
       "OpenRouter reached a usage limit. Check the account's quota or try again later.",
     );
+  }),
+);
+
+it.effect("the stash lists apps/web's stashed prompts after this app's own, once", () =>
+  Effect.gen(function* () {
+    const own = {
+      id: "own-1",
+      createdAt: "2026-12-02T00:00:00.000Z",
+      text: "mine",
+      attachments: [],
+    };
+    const { storage, values } = memoryStorage({
+      [APPS_WEB_STASH_KEY]: JSON.stringify(appsWebPromptStash),
+      "t3code.effect.prompt-stash.v1": JSON.stringify([own]),
+    });
+    vi.stubGlobal("window", { localStorage: storage });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const { composer } = yield* makeComposer(() => false);
+
+    const listed = yield* composer.listStash;
+    assert.deepStrictEqual(
+      listed.map((entry) => entry.id),
+      ["own-1", "stash-1", "stash-2"],
+    );
+    // A stash entry taken here stays taken.
+    yield* composer.removeStash("stash-1");
+    assert.deepStrictEqual(
+      (yield* composer.listStash).map((entry) => entry.id),
+      ["own-1", "stash-2"],
+    );
+    assert.strictEqual(values.get(APPS_WEB_STASH_KEY), JSON.stringify(appsWebPromptStash));
   }),
 );

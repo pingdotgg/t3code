@@ -5,9 +5,10 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { convertAppsWebComposerDrafts } from "./appsWebDrafts.ts";
+import { convertAppsWebComposerDrafts, convertAppsWebPromptStash } from "./appsWebDrafts.ts";
 import {
   appsWebComposerDrafts,
+  appsWebPromptStash,
   environmentId,
   imageChip,
   imageDataUrl,
@@ -123,4 +124,38 @@ it("reads nothing from storage that isn't apps/web's drafts", () => {
       stickyModel: null,
     });
   }
+});
+
+it("carries apps/web's stashed prompts over with their images and uploads", () => {
+  const entries = convertAppsWebPromptStash(JSON.stringify(appsWebPromptStash));
+  assert.deepStrictEqual(entries, [
+    {
+      id: "stash-1",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      // An upload without a chip shows as a tile in both apps.
+      text: `Stashed ${imageChip}`,
+      attachments: [
+        {
+          type: "file",
+          id: "att-file-1",
+          name: "notes.md",
+          mimeType: "text/markdown",
+          sizeBytes: 12,
+          environmentId,
+        },
+      ],
+      files: [
+        {
+          id: "img-1",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+          replaces: [toKindScopedComposerContextId("image", "img-1")],
+          dataUrl: imageDataUrl,
+        },
+      ],
+    },
+    { id: "stash-2", createdAt: "2026-12-01T09:00:00.000Z", text: "older", attachments: [] },
+  ]);
+  assert.deepStrictEqual(convertAppsWebPromptStash("{"), []);
 });
