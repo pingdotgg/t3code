@@ -2795,8 +2795,9 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     ];
     return { events, user, assistant };
   };
-  const first = conversation("first", 1, RunId.make("run:first"));
-  const second = conversation("second", 10);
+  const firstParentRunId = RunId.make("run:parent");
+  const first = conversation("first", 1, firstParentRunId);
+  const second = conversation("second", 10, RunId.make("run:other-parent"));
   for (const event of [...first.events, ...second.events]) yield* store.apply(event as never);
 
   const { statements, tracer } = traceSqlStatements();
@@ -2819,7 +2820,7 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     },
     { filter: { messageRunIds: [RunId.make("run:first")] }, loaded: [first.user, first.assistant] },
     {
-      filter: { messageDelegatedCompletionParentRunIds: [RunId.make("run:first")] },
+      filter: { messageDelegatedCompletionParentRunIds: [firstParentRunId] },
       loaded: [first.user],
       checksOrdinalIndex: false,
     },

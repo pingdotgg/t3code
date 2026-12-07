@@ -5407,7 +5407,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : window === undefined
               ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_messages
-                ${filter?.messageRunIds === undefined ? recentRunIndex("messages_run_idx") : sql`INDEXED BY orchestration_v2_projection_messages_run_idx`}
+                ${
+                  filter?.messageRunIds !== undefined
+                    ? sql`INDEXED BY orchestration_v2_projection_messages_run_idx`
+                    : recentRunIds !== null
+                      ? recentRunIndex("messages_run_idx")
+                      : filter?.messageDelegatedCompletionParentRunIds !== undefined &&
+                          filter?.messageIds === undefined
+                        ? sql`INDEXED BY orchestration_v2_projection_messages_delegated_completion_parent_run_idx`
+                        : sql``
+                }
                 WHERE ${recentRunIds === null ? threadColumn(filter?.messageIds) : sql.literal("thread_id")} = ${threadId}
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
@@ -5415,7 +5424,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
-                  ${filter?.messageDelegatedCompletionParentRunIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.delegatedCompletion.parentRunId') IN (SELECT value FROM json_each(${encodeIdList(filter.messageDelegatedCompletionParentRunIds)}))`}
+                  ${filter?.messageDelegatedCompletionParentRunIds === undefined ? sql`` : sql`AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.delegatedCompletion.parentRunId') END IN (SELECT value FROM json_each(${encodeIdList(filter.messageDelegatedCompletionParentRunIds)}))`}
                 ${
                   filter?.recentMessageLimit === undefined
                     ? sql`ORDER BY created_at ASC, message_id ASC`
