@@ -1820,7 +1820,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const swipeAccessibilityHint = !canSwipe
     ? gt`Opens the thread`
     : primaryAction === null
-      ? gt`Opens the thread. Swipe left for snooze options.`
+      ? gt`Opens the thread. Touch and hold for snooze options.`
       : secondaryAction === null
         ? primaryAction.swipeHint
         : primaryAction.swipeSnoozeHint;
