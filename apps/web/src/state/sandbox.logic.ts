@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
+import type { DraftSandboxTarget } from "../composerDraftStore";
 import { normalizeRepoIdentifier } from "../components/BranchToolbarSandboxSelector.logic";
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
@@ -319,4 +320,46 @@ export function resolvePreferredNewThreadProjectRef(input: {
   }
 
   return input.projectRef;
+}
+
+/**
+ * Formats an environment or sandbox label for compact UI badges by removing any leading
+ * `"sbx "` catalog prefix and returning `null` when blank.
+ */
+export function formatSandboxDisplayLabel(label: string | null | undefined): string | null {
+  const trimmed = label?.trim();
+  if (!trimmed) return null;
+  const stripped = trimmed.replace(/^sbx\s+/i, "").trim();
+  return stripped.length > 0 ? stripped : trimmed;
+}
+
+/**
+ * Determines whether a sidebar draft should display a sandbox indicator badge and which label
+ * to show for it (sandbox target name/profile, existing sandbox name, or connected environment).
+ */
+export function resolveDraftSandboxIndicator(input: {
+  readonly sandboxTarget?: DraftSandboxTarget | undefined;
+  readonly isSandboxEnvironment: boolean;
+  readonly environmentLabel: string | null;
+}): { readonly isSandbox: boolean; readonly label: string | null } {
+  const { sandboxTarget, isSandboxEnvironment, environmentLabel } = input;
+  if (sandboxTarget?.mode === "new") {
+    return {
+      isSandbox: true,
+      label: sandboxTarget.sandboxName?.trim() || sandboxTarget.profile?.trim() || null,
+    };
+  }
+  if (sandboxTarget?.mode === "existing") {
+    return {
+      isSandbox: true,
+      label: formatSandboxDisplayLabel(sandboxTarget.sandboxName),
+    };
+  }
+  if (isSandboxEnvironment) {
+    return {
+      isSandbox: true,
+      label: formatSandboxDisplayLabel(environmentLabel),
+    };
+  }
+  return { isSandbox: false, label: null };
 }

@@ -215,23 +215,42 @@ export function isSandboxEnvironmentId(
   return readSandboxEnvironmentIds(localEnvironmentIdOverride).has(environmentId);
 }
 
+function setsEqual<T>(left: ReadonlySet<T>, right: ReadonlySet<T>): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const item of left) {
+    if (!right.has(item)) return false;
+  }
+  return true;
+}
+
+const sandboxEnvironmentIdsAtomFamily = Atom.family(
+  (localEnvironmentIdOverride: EnvironmentId | null | undefined) =>
+    Atom.make((get) => {
+      const catalogEntries = get(environmentCatalog.catalogValueAtom).entries;
+      const persistedSandboxIds = get(persistedSandboxIdsAtom);
+      const atomLocalEnvId =
+        localEnvironmentIdOverride === undefined ? get(localEnvironmentIdAtom) : null;
+      const localEnvironmentId =
+        localEnvironmentIdOverride !== undefined
+          ? localEnvironmentIdOverride
+          : typeof atomLocalEnvId === "string"
+            ? (atomLocalEnvId as EnvironmentId)
+            : null;
+      const next: ReadonlySet<EnvironmentId> = collectSandboxEnvironmentIds({
+        catalogEntries,
+        persistedSandboxIds,
+        localEnvironmentId,
+      });
+      const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+      return previous !== null && setsEqual(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`web-sandbox-env-ids:${String(localEnvironmentIdOverride ?? "")}`)),
+);
+
 export function useSandboxEnvironmentIds(
   localEnvironmentIdOverride?: EnvironmentId | null,
 ): ReadonlySet<EnvironmentId> {
-  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const persistedSandboxIds = useAtomValue(persistedSandboxIdsAtom);
-  const atomLocalEnvId = useAtomValue(localEnvironmentIdAtom);
-  const localEnvironmentId =
-    localEnvironmentIdOverride !== undefined
-      ? localEnvironmentIdOverride
-      : typeof atomLocalEnvId === "string"
-        ? (atomLocalEnvId as EnvironmentId)
-        : null;
-  return collectSandboxEnvironmentIds({
-    catalogEntries,
-    persistedSandboxIds,
-    localEnvironmentId,
-  });
+  return useAtomValue(sandboxEnvironmentIdsAtomFamily(localEnvironmentIdOverride));
 }
 
 export function readLastUsedNonSandboxEnvironmentId(): EnvironmentId | null {

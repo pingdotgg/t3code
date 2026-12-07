@@ -20,9 +20,11 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { FolderGit2Icon, TerminalIcon } from "lucide-react";
+import { BoxIcon, FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { useSandboxEnvironmentIds } from "../state/sandbox";
+import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -1208,15 +1210,22 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   });
   const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
+  const isSandboxThread = sandboxEnvironmentIds.has(thread.environmentId);
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
-  const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
-    : null;
+  const sandboxName = isSandboxThread ? formatSandboxDisplayLabel(remoteEnvLabel) : null;
+  const threadEnvironmentLabel = isSandboxThread
+    ? sandboxName
+      ? gt`Sandbox · ${{ sandbox: sandboxName }}`
+      : gt`Sandbox`
+    : isRemoteThread
+      ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
+      : null;
   const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
 
-  if (!terminalStatus && !isRemoteThread) {
+  if (!terminalStatus && !isRemoteThread && !isSandboxThread) {
     return null;
   }
 
@@ -1239,7 +1248,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           />
         </SharedTooltipTrigger>
       ) : null}
-      {isRemoteThread ? (
+      {isSandboxThread || isRemoteThread ? (
         <SharedTooltipTrigger
           render={
             <span
@@ -1249,10 +1258,14 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           }
           label={threadEnvironmentLabel}
         >
-          <EnvironmentMachineIcon
-            kind={remoteMachine}
-            className="size-3 text-muted-foreground/60"
-          />
+          {isSandboxThread ? (
+            <BoxIcon className="size-3 text-primary" />
+          ) : (
+            <EnvironmentMachineIcon
+              kind={remoteMachine}
+              className="size-3 text-muted-foreground/60"
+            />
+          )}
         </SharedTooltipTrigger>
       ) : null}
     </span>

@@ -43,6 +43,7 @@ import {
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
   BotIcon,
+  BoxIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -97,6 +98,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { formatSandboxDisplayLabel } from "../../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
@@ -217,6 +219,9 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
+export const SANDBOX_BADGE_CLASS_NAME =
+  "inline-flex h-4 items-center gap-1 rounded-sm border border-primary/25 bg-primary/[0.08] px-1.25 font-medium text-2xs leading-none text-primary dark:bg-primary/[0.14]";
+
 function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
@@ -312,6 +317,7 @@ function SidebarThreadTooltip({
   projectDisplayName,
   environmentLabel,
   environmentMachine,
+  isSandbox = false,
   providerEntry,
   providerEntryByInstanceId,
   showInstanceBadge,
@@ -327,6 +333,7 @@ function SidebarThreadTooltip({
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
+  isSandbox?: boolean | undefined;
   providerEntry: SidebarProviderEntry | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   showInstanceBadge: boolean;
@@ -375,7 +382,19 @@ function SidebarThreadTooltip({
             <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
           </div>
         ) : null}
-        {environmentLabel ? (
+        {isSandbox ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <BoxIcon className="size-3 shrink-0 stroke-primary" />
+            <div className="min-w-0 truncate text-foreground/85">
+              {(() => {
+                const sandboxDisplayLabel = formatSandboxDisplayLabel(environmentLabel);
+                return sandboxDisplayLabel
+                  ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
+                  : gt`Sandbox`;
+              })()}
+            </div>
+          </div>
+        ) : environmentLabel ? (
           <div className="flex min-w-0 items-center gap-2">
             <EnvironmentMachineIcon
               kind={environmentMachine}
@@ -693,6 +712,7 @@ type SidebarThreadRowProps = {
   jumpLabel: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
+  isSandbox?: boolean | undefined;
   project: EnvironmentProject | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
@@ -1007,6 +1027,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : thread.modelSelection.model;
 
+  const isSandbox = props.isSandbox === true;
+  const sandboxDisplayLabel = isSandbox ? formatSandboxDisplayLabel(props.environmentLabel) : null;
+  const environmentDisplayLabel = isSandbox
+    ? (sandboxDisplayLabel ?? gt`Sandbox`)
+    : props.environmentLabel;
+  const environmentTooltipLabel = isSandbox
+    ? sandboxDisplayLabel
+      ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }}`
+      : gt`Sandbox`
+    : props.environmentLabel;
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1016,6 +1046,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       projectDisplayName={props.projectDisplayName}
       environmentLabel={props.environmentLabel}
       environmentMachine={props.environmentMachine}
+      isSandbox={isSandbox}
       providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
       showInstanceBadge={showInstanceBadge}
@@ -1418,7 +1449,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
 
-  const environmentIcon = (
+  const environmentIcon = isSandbox ? (
+    <BoxIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+  ) : (
     <EnvironmentMachineIcon
       aria-hidden
       kind={props.environmentMachine}
@@ -1435,21 +1468,36 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : null;
   const compactEnvironment =
-    props.environmentLabel === null ? null : (
+    environmentTooltipLabel === null ? null : (
       <SharedTooltipTrigger
         render={
           <span
             role="img"
-            aria-label={props.environmentLabel}
+            aria-label={environmentTooltipLabel}
             className="inline-flex shrink-0 items-center"
           />
         }
         side="top"
-        label={props.environmentLabel}
+        label={environmentTooltipLabel}
       >
         {environmentIcon}
       </SharedTooltipTrigger>
     );
+  const compactSandboxBadge = isSandbox ? (
+    <SharedTooltipTrigger
+      render={
+        <span
+          data-testid="sidebar-sandbox-badge"
+          className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+        />
+      }
+      side="top"
+      label={environmentTooltipLabel}
+    >
+      <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+      <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
+    </SharedTooltipTrigger>
+  ) : null;
   // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
   const compactBranch = checkoutThread.worktreePath?.trim() ? (
     <ThreadWorktreeIndicator thread={checkoutThread} />
@@ -1574,10 +1622,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         ) : null;
       case "environment":
-        if (props.environmentLabel === null) return null;
-        return token.form === "compact" ? (
-          compactEnvironment
-        ) : (
+        if (!isSandbox && props.environmentLabel === null) return null;
+        if (token.form === "compact") return compactEnvironment;
+        if (isSandbox) {
+          return (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  data-testid="sidebar-sandbox-badge"
+                  className={cn(
+                    SANDBOX_BADGE_CLASS_NAME,
+                    sidebarRowItemFlexClassName(token, titleStretches),
+                  )}
+                />
+              }
+              side="top"
+              label={environmentTooltipLabel}
+            >
+              <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+              <span className="min-w-0 truncate">{environmentDisplayLabel}</span>
+            </SharedTooltipTrigger>
+          );
+        }
+        return (
           <span
             className={cn(
               "flex items-center gap-1.5 text-secondary-label text-xs",
@@ -1736,6 +1803,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const environmentTokenForm =
+    (["top", "middle", "bottom"] as const)
+      .flatMap((line) => props.layout[line])
+      .find((token) => token.id === "environment")?.form ?? "wide";
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1807,6 +1878,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {multiline ? titleLineItems : null}
             {pinIndicator}
             {hostPressureIcon}
+            {multiline || !isSandbox || !shows("environment")
+              ? null
+              : environmentTokenForm === "compact"
+                ? compactEnvironment
+                : compactSandboxBadge}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
@@ -2187,6 +2263,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
+  isSandbox?: boolean | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
   scrollIntoView: boolean;
@@ -2206,8 +2283,19 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
   const messages = useMessages();
+  const gt = useGT();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const searchIsSandbox = props.isSandbox === true;
+  const searchSandboxDisplayLabel = searchIsSandbox
+    ? (formatSandboxDisplayLabel(props.environmentLabel) ?? gt`Sandbox`)
+    : null;
+  const searchSandboxTooltipLabel = searchIsSandbox
+    ? (() => {
+        const displayName = formatSandboxDisplayLabel(props.environmentLabel);
+        return displayName ? gt`Sandbox · ${{ sandbox: displayName }}` : gt`Sandbox`;
+      })()
+    : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
@@ -2294,6 +2382,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             projectDisplayName={props.projectDisplayName}
             environmentLabel={props.environmentLabel}
             environmentMachine={props.environmentMachine}
+            isSandbox={props.isSandbox}
             providerEntry={providerEntry}
             providerEntryByInstanceId={props.providerEntryByInstanceId}
             showInstanceBadge={showInstanceBadge}
@@ -2376,6 +2465,21 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            {searchIsSandbox && searchSandboxDisplayLabel ? (
+              <SharedTooltipTrigger
+                render={
+                  <span
+                    data-testid="sidebar-sandbox-badge"
+                    className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+                  />
+                }
+                side="top"
+                label={searchSandboxTooltipLabel}
+              >
+                <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+                <span className="min-w-0 truncate">{searchSandboxDisplayLabel}</span>
+              </SharedTooltipTrigger>
+            ) : null}
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}

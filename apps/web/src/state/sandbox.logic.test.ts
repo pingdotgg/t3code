@@ -16,8 +16,10 @@ import {
   extractSandboxNameFromCatalogEntry,
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
+  formatSandboxDisplayLabel,
   isSandboxCatalogEntry,
   parseSandboxImageCommandsText,
+  resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
   validateSandboxImageCommands,
 } from "./sandbox.logic";
@@ -409,5 +411,63 @@ describe("sandbox image commands parsing and validation", () => {
       lineIndex: 0,
       line: "run apt-get update",
     });
+  });
+
+  it("formats sandbox labels by stripping leading sbx prefix and ignoring blanks", () => {
+    expect(formatSandboxDisplayLabel("sbx demo")).toBe("demo");
+    expect(formatSandboxDisplayLabel("SBX my-box")).toBe("my-box");
+    expect(formatSandboxDisplayLabel("demo")).toBe("demo");
+    expect(formatSandboxDisplayLabel("   ")).toBeNull();
+    expect(formatSandboxDisplayLabel(null)).toBeNull();
+  });
+
+  it("resolves sidebar draft sandbox indicators for new, existing, connected, and local drafts", () => {
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "new", sandboxName: "custom-box", profile: "dev" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+      }),
+    ).toEqual({ isSandbox: true, label: "custom-box" });
+
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "new", profile: "t3-cloud" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+      }),
+    ).toEqual({ isSandbox: true, label: "t3-cloud" });
+
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "new" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+      }),
+    ).toEqual({ isSandbox: true, label: null });
+
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "existing", sandboxName: "sbx awake-box" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+      }),
+    ).toEqual({ isSandbox: true, label: "awake-box" });
+
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "local" },
+        isSandboxEnvironment: true,
+        environmentLabel: "sbx runner-1",
+      }),
+    ).toEqual({ isSandbox: true, label: "runner-1" });
+
+    expect(
+      resolveDraftSandboxIndicator({
+        sandboxTarget: { mode: "local" },
+        isSandboxEnvironment: false,
+        environmentLabel: "MacBook",
+      }),
+    ).toEqual({ isSandbox: false, label: null });
   });
 });

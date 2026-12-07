@@ -165,6 +165,7 @@ import {
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { useSandboxEnvironmentIds } from "../state/sandbox";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -830,6 +831,7 @@ function useSidebarLookups() {
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironmentId);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -877,6 +879,7 @@ function useSidebarLookups() {
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    sandboxEnvironmentIds,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -951,6 +954,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    sandboxEnvironmentIds,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -3532,6 +3536,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         environmentMachine={
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
+                        isSandbox={sandboxEnvironmentIds.has(thread.environmentId)}
                         providerEntryByInstanceId={
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
@@ -3728,6 +3733,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           environmentMachine={
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
+                          isSandbox={sandboxEnvironmentIds.has(thread.environmentId)}
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
@@ -3775,6 +3781,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         projectByKey={projectByKey}
                         projectIconFallbacksByKey={projectIconFallbacksByKey}
                         projectDisplayNameByKey={projectDisplayNameByKey}
+                        sandboxEnvironmentIds={sandboxEnvironmentIds}
+                        environmentLabelById={environmentLabelById}
                         routeDraftId={routeDraftIdForRows}
                         layout={rowLayout}
                         onNavigateToDraft={navigateToDraft}

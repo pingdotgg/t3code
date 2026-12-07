@@ -5,7 +5,7 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { BoxIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
   useState,
@@ -22,6 +22,7 @@ import { markdownProseDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { resolveDraftSandboxIndicator } from "../../state/sandbox.logic";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -34,6 +35,7 @@ import {
   draftSurfaceClassName,
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
+  SANDBOX_BADGE_CLASS_NAME,
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -129,6 +131,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
+  sandboxIndicator?: { readonly isSandbox: boolean; readonly label: string | null } | undefined;
   isActive: boolean;
   jumpLabel: string | null;
   cardHeight: string;
@@ -242,6 +245,27 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
               {props.projectDisplayName}
             </span>
+            {props.sandboxIndicator?.isSandbox ? (
+              <SharedTooltipTrigger
+                render={
+                  <span
+                    data-testid="sidebar-sandbox-badge"
+                    className={cn(SANDBOX_BADGE_CLASS_NAME, "max-w-24 shrink-0")}
+                  />
+                }
+                side="top"
+                label={
+                  props.sandboxIndicator.label
+                    ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
+                    : gt`Sandbox`
+                }
+              >
+                <BoxIcon aria-hidden className="size-2.5 shrink-0" />
+                <span className="min-w-0 truncate">
+                  {props.sandboxIndicator.label ?? gt`Sandbox`}
+                </span>
+              </SharedTooltipTrigger>
+            ) : null}
             <span
               className={cn(
                 "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end",
@@ -342,6 +366,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
   projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
+  sandboxEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+  environmentLabelById?: ReadonlyMap<EnvironmentId, string> | undefined;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
   onNavigateToDraft: (draftId: DraftId) => void;
@@ -375,6 +401,12 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     <>
       {drafts.map(({ composer, draftId, session }) => {
         const projectKey = `${session.environmentId}:${session.projectId}`;
+        const environmentLabel = props.environmentLabelById?.get(session.environmentId) ?? null;
+        const sandboxIndicator = resolveDraftSandboxIndicator({
+          sandboxTarget: session.sandboxTarget,
+          isSandboxEnvironment: props.sandboxEnvironmentIds?.has(session.environmentId) ?? false,
+          environmentLabel,
+        });
         return (
           <SidebarDraftRow
             key={draftId}
@@ -386,6 +418,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
             }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            sandboxIndicator={sandboxIndicator}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}
