@@ -238,12 +238,15 @@ function LinkedViewWebView(props: {
         onLoadEnd={() => {
           setLoadProgress(0);
         }}
-        onError={(event) => {
-          props.onLoadError(event.nativeEvent.description || gt`The view could not be loaded.`);
+        onError={() => {
+          props.onLoadError(gt`The view could not be loaded.`);
         }}
         onHttpError={(event) => {
+          // T3's proxy answers 502 when the view's service cannot be reached.
           props.onLoadError(
-            gt`The server returned status ${{ status: event.nativeEvent.statusCode }}.`,
+            event.nativeEvent.statusCode === 502
+              ? gt`The service behind this view is not answering.`
+              : gt`The view could not be loaded.`,
           );
         }}
         onContentProcessDidTerminate={() => props.onLoadError(gt`The view stopped unexpectedly.`)}
