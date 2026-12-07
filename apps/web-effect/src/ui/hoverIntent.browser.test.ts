@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { vi } from "vite-plus/test";
 import { commands, page } from "vite-plus/test/browser";
 
 import * as PreviewCard from "./PreviewCard.ts";
@@ -47,15 +48,22 @@ const openPopupWith = (text: string) =>
   );
 
 /**
- * Moves the pointer from `from` along a straight path to `to` in a few quick moves: apps/web's
- * polygon closes for a pointer moving slowly, so a loaded machine mustn't stretch the trip.
+ * Moves the pointer from `from` along a straight path to `to`. The polygon closes on a pointer that
+ * rests 40ms or moves slowly, so time stands still during the trip, as apps/web's tests freeze it:
+ * a loaded machine spacing the moves out mustn't read as a slow hand. Effect schedules its work
+ * with `scheduler.postTask`, which keeps running.
  */
 const travel = async (
   from: { readonly x: number; readonly y: number },
   to: { readonly x: number; readonly y: number },
 ) => {
   await commands.movePointer(from.x, from.y, 1);
-  await commands.movePointer(to.x, to.y, 6);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    await commands.movePointer(to.x, to.y, 12);
+  } finally {
+    vi.useRealTimers();
+  }
 };
 
 const RowsMessage = UiSchema.TaggedEnum({ PressedLink: {} });
