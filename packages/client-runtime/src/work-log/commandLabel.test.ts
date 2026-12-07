@@ -15,6 +15,10 @@ describe("commandProgramName", () => {
     ['powershell -NoP -exec bypass -c "git status"', "git"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    // cmd strips the outer pair of doubled quotes, leaving the spaced path quoted
+    ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
+    // one quoted pair cannot be told from an inline script: the first word is the program
+    ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
@@ -73,12 +77,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each([["timeout 10s python3 script.py", "python3"]])(
-    "unwraps process-launch wrappers: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
+  it.each([
+    ["timeout 10s python3 script.py", "python3"],
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
+    ["script -q -a /dev/null git status", "git"],
+  ])("unwraps process-launch wrappers: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it.each(["command -v git"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",

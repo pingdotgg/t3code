@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentCredentials } from "../persistence/schema.ts";
@@ -140,4 +141,46 @@ describe("EnvironmentCredentials", () => {
       );
     },
   );
+
+  it.effect("looks up a rejected credential once but checks a valid one on every request", () => {
+    const lookups: Array<string> = [];
+    let validRow = true;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => {
+              lookups.push(validRow ? "valid" : "rejected");
+              return Effect.succeed(
+                validRow
+                  ? [{ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key" }]
+                  : [],
+              );
+            },
+          }),
+        }),
+      }),
+    } as unknown as RelayDb.RelayDb["Service"];
+
+    return Effect.gen(function* () {
+      EnvironmentCredentials.__resetRejectedCredentialCacheForTest();
+      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
+      yield* credentials.authenticate("t3env_valid");
+      yield* credentials.authenticate("t3env_valid");
+      validRow = false;
+      expect(Option.isNone(yield* credentials.authenticate("t3env_revoked"))).toBe(true);
+      validRow = true;
+      expect(Option.isNone(yield* credentials.authenticate("t3env_revoked"))).toBe(true);
+
+      expect(lookups).toEqual(["valid", "valid", "rejected"]);
+    }).pipe(
+      Effect.provide(
+        EnvironmentCredentials.layer.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+        ),
+      ),
+    );
+  });
 });

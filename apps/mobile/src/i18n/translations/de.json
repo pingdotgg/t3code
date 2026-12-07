@@ -13739,7 +13739,6 @@
   ],
   "172bd168010e1783": "Kein Sprachmodell passt.",
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
-  "172840d0f1bef435": "Thread-Einstellungen schließen",
   "5963543c7c6a2c47": "Haptik",
   "b5db608b982cf547": "Haptik beim Streaming",
   "83b0225b2d79b155": "Vibrieren, während Antworten gestreamt werden.",
@@ -13941,5 +13940,10 @@
   "56ef974c72b05473": "Foto aufnehmen",
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
-  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen."
+  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
+  "de533f3b7a625f7b": "Modell nicht verfügbar",
+  "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
+  "92482884b20a2264": "Thread-Einstellungen abbrechen",
+  "6981a79a41fb2188": "Speichern",
+  "58ca2fa0558f5710": "Fertig"
 }

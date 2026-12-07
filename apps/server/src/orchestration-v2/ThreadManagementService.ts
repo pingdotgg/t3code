@@ -1185,13 +1185,14 @@ const make = Effect.gen(function* () {
               messageRoles: ["user"],
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
+      const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const dropped = new Set<RunId>();
       for (const run of laterRuns) {
         if (run.restartContinuationOfRunId !== undefined) {
           if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
           continue;
         }
-        const own = laterMessages.filter((message) => message.runId === run.id);
+        const own = messagesByRun.get(run.id) ?? [];
         const wakes = own.flatMap((message) =>
           message.delegatedCompletion === undefined
             ? []
