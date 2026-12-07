@@ -1,4 +1,8 @@
-import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
+import {
+  mcpServerVariableRecord,
+  trimUnescapedCliArgEdges,
+  type ResolvedMcpServer,
+} from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,6 +13,7 @@ import {
   PI_T3_MCP_EXTENSION_SOURCE,
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_MCP_SERVERS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -167,6 +172,80 @@ function bearerTokenFromAuthorizationHeader(header: string): string {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
 }
 
+/**
+ * Pi resolves `!cmd`, `$VAR`, and `${VAR}` inside MCP `env`, `headers`, and `oauth.clientSecret`
+ * values. T3 has already materialized these values, so escape `$` and a leading `!` as literals.
+ */
+function escapePiConfigValue(value: string): string {
+  const escaped = value.replaceAll("$", () => "$$");
+  return escaped.startsWith("!") ? `$${escaped}` : escaped;
+}
+
+function escapePiConfigRecord(record: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, escapePiConfigValue(value)]),
+  );
+}
+
+interface PiRegisteredMcpServer {
+  readonly name: string;
+  readonly config:
+    | {
+        readonly type: "stdio";
+        readonly command: string;
+        readonly args: ReadonlyArray<string>;
+        readonly env?: Readonly<Record<string, string>>;
+      }
+    | {
+        readonly type: "http";
+        readonly url: string;
+        readonly headers?: Readonly<Record<string, string>>;
+        readonly oauth?: {
+          readonly clientId: string;
+          readonly clientSecret?: string;
+        };
+      };
+}
+
+function piUserMcpServers(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): ReadonlyArray<PiRegisteredMcpServer> {
+  return servers.map((server) => {
+    if (server.transport.type === "stdio") {
+      const env = escapePiConfigRecord(mcpServerVariableRecord(server.transport.env));
+      return {
+        name: server.name,
+        config: {
+          type: "stdio" as const,
+          command: server.transport.command,
+          args: [...server.transport.args],
+          ...(Object.keys(env).length === 0 ? {} : { env }),
+        },
+      };
+    }
+    const headers = escapePiConfigRecord(mcpServerVariableRecord(server.transport.headers));
+    const { oauth } = server.transport;
+    return {
+      name: server.name,
+      config: {
+        type: "http" as const,
+        url: server.transport.url,
+        ...(Object.keys(headers).length === 0 ? {} : { headers }),
+        ...(oauth === undefined
+          ? {}
+          : {
+              oauth: {
+                clientId: oauth.clientId,
+                ...(oauth.clientSecret?.value
+                  ? { clientSecret: escapePiConfigValue(oauth.clientSecret.value) }
+                  : {}),
+              },
+            }),
+      },
+    };
+  });
+}
+
 function normalizedPiPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
@@ -301,6 +380,16 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[T3_PI_MCP_SERVERS_ENV];
+
+  const userMcpServers =
+    hasT3Mcp &&
+    input.disableTools !== true &&
+    !args.includes("--no-mcp") &&
+    input.mcpSession?.tools !== undefined &&
+    input.mcpSession.tools.servers.length > 0
+      ? piUserMcpServers(input.mcpSession.tools.servers)
+      : undefined;
 
   return {
     args,
@@ -322,6 +411,9 @@ export function buildPiRpcLaunch(input: {
               input.mcpSession.authorizationHeader,
             ),
           }
+        : {}),
+      ...(userMcpServers !== undefined
+        ? { [T3_PI_MCP_SERVERS_ENV]: JSON.stringify(userMcpServers) }
         : {}),
     },
   };

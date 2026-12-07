@@ -63,9 +63,12 @@ export async function loadMcpBridge(
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
     readonly inputSchema?: Record<string, unknown>;
+    readonly mcpServersEnv?: string;
+    readonly onRegisterMcpServer?: (name: string, config: Record<string, unknown>) => void;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
+  const handlerLists = new Map<string, Array<AgentStartHook>>();
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
@@ -100,15 +103,15 @@ export async function loadMcpBridge(
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-    process: {
-      env: {
-        T3_MCP_URL: "http://fixture.invalid/mcp",
-        T3_MCP_BEARER_TOKEN: "fixture-token",
-        T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
-        T3_PI_RUNTIME_MODE: options.runtimeMode,
-      },
-    },
+  const env: Record<string, string | undefined> = {
+    T3_MCP_URL: "http://fixture.invalid/mcp",
+    T3_MCP_BEARER_TOKEN: "fixture-token",
+    T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
+    T3_PI_RUNTIME_MODE: options.runtimeMode,
+    ...(options.mcpServersEnv === undefined ? {} : { T3_PI_MCP_SERVERS: options.mcpServersEnv }),
+  };
+  const context = NodeVM.createContext({
+    process: { env, argv: [] },
     AbortSignal,
     NodeCrypto,
     NodePath,
@@ -140,7 +143,26 @@ export async function loadMcpBridge(
       });
     },
     pi: {
-      on: (name: string, handler: AgentStartHook) => handlers.set(name, handler),
+      on: (name: string, handler: AgentStartHook) => {
+        const list = handlerLists.get(name) ?? [];
+        list.push(handler);
+        handlerLists.set(name, list);
+        // Real Pi invokes every handler registered for an event in order.
+        handlers.set(
+          name,
+          list.length === 1
+            ? handler
+            : async (event, ctx) => {
+                const normalizedCtx = { isProjectTrusted: () => true, ...ctx };
+                let result: { systemPrompt: string } | undefined;
+                for (const current of list) {
+                  const next = await current(event, normalizedCtx);
+                  if (next !== undefined) result = next;
+                }
+                return result;
+              },
+        );
+      },
       registerCommand: () => {},
       registerTool: (tool: RegisteredTool) => {
         if (options.allowsTool && !options.allowsTool(tool.name)) return;
@@ -171,13 +193,16 @@ export async function loadMcpBridge(
       ],
       ...(options.modern
         ? {
-            registerMcpServer: (name: string, config: Record<string, unknown>) =>
-              servers.push({ name, config }),
+            registerMcpServer: (name: string, config: Record<string, unknown>) => {
+              options.onRegisterMcpServer?.(name, config);
+              servers.push({ name, config });
+            },
             unregisterMcpServer: () => servers.splice(0),
           }
         : {}),
     },
   });
+  await NodeVM.runInContext(`${source}\nt3McpExtension(pi)`, context);
   const exposureOf = (name: string) =>
     tools.find((tool) => tool.name === name)?.exposure ?? "direct";
   // Pi resolves model tool calls against the active, non-hidden tools only.
@@ -227,6 +252,13 @@ export async function loadMcpBridge(
     requests,
     servers,
     transports,
+    env,
+    reload: async () => {
+      servers.splice(0);
+      handlers.clear();
+      handlerLists.clear();
+      await NodeVM.runInContext("t3McpExtension(pi)", context);
+    },
     getActiveTools: () => activeTools,
     restoreActiveTools: (names: string[]) => {
       activeTools = names;

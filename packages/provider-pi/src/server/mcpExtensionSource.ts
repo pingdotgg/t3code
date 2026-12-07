@@ -8,6 +8,7 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const T3_PI_MCP_SERVERS_ENV = "T3_PI_MCP_SERVERS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
@@ -26,6 +27,8 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const MCP_SERVERS_ENV = ${JSON.stringify(T3_PI_MCP_SERVERS_ENV)};
+const MCP_SERVERS_CACHE_KEY = Symbol.for("t3-code.pi.mcpServers");
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
@@ -51,9 +54,36 @@ type McpTool = {
   readonly outputSchema?: Record<string, unknown>;
 };
 
+type UserMcpServerEntry = {
+  readonly name: string;
+  readonly config: Record<string, unknown>;
+};
+
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
+}
+
+// Consume once from process.env so bash/stdio child processes never inherit
+// materialized MCP secrets, and cache on globalThis so Pi session reloads keep them.
+function readUserMcpServers(warnings: string[]): ReadonlyArray<UserMcpServerEntry> {
+  const cache = globalThis as Record<symbol, unknown>;
+  const raw = process.env[MCP_SERVERS_ENV];
+  if (raw !== undefined) {
+    delete process.env[MCP_SERVERS_ENV];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const entries = Array.isArray(parsed) ? (parsed as ReadonlyArray<UserMcpServerEntry>) : [];
+      cache[MCP_SERVERS_CACHE_KEY] = entries;
+      return entries;
+    } catch {
+      cache[MCP_SERVERS_CACHE_KEY] = [];
+      warnings.push("Could not read T3 Code MCP servers configuration.");
+      return [];
+    }
+  }
+  const cached = cache[MCP_SERVERS_CACHE_KEY];
+  return Array.isArray(cached) ? (cached as ReadonlyArray<UserMcpServerEntry>) : [];
 }
 
 function runtimeMode(): RuntimeMode {
@@ -318,11 +348,42 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const userMcpWarnings: string[] = [];
+  const userMcpServers = readUserMcpServers(userMcpWarnings);
+  const registerMcpServer = (
+    pi as { registerMcpServer?: (name: string, config: Record<string, unknown>) => void }
+  ).registerMcpServer;
+  if (userMcpServers.length > 0) {
+    if (typeof registerMcpServer === "function") {
+      for (const server of userMcpServers) {
+        try {
+          registerMcpServer.call(pi, server.name, server.config);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          userMcpWarnings.push(\`Could not register T3 Code MCP server "\${server.name}": \${message}\`);
+        }
+      }
+    } else {
+      userMcpWarnings.push(
+        \`Pi does not support extension-registered MCP servers (requires Pi 0.99+); skipped T3 Code MCP servers: \${userMcpServers.map((server) => server.name).join(", ")}.\`,
+      );
+    }
+  }
+  let userMcpWarningsShown = false;
+  const flushUserMcpWarnings = (ctx: { ui: { notify: (message: string, level: "warning") => void } }) => {
+    if (userMcpWarningsShown || userMcpWarnings.length === 0) return;
+    userMcpWarningsShown = true;
+    for (const warning of userMcpWarnings) {
+      ctx.ui.notify(warning, "warning");
+    }
+  };
+
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
   pi.on("before_agent_start", (_event, ctx) => {
+    flushUserMcpWarnings(ctx);
     if (projectTrustChecked) return;
     projectTrustChecked = true;
     if (ctx.isProjectTrusted() || process.argv.some((arg) => arg === "--no-approve" || arg === "-na")) return;
