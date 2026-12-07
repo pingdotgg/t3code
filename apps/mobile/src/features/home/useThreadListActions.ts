@@ -486,8 +486,10 @@ export function useThreadListActions(): {
       claim = ThreadUndo.begin("settle", key);
     });
     if (claim) {
-      if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
-      else claim.finish();
+      // Another client may have settled it first; undoing this no-op would reopen it.
+      if (succeeded && thread.settledOverride !== "settled") {
+        offerUndo(thread, "Settled", claim, plan, sequence);
+      } else claim.finish();
     }
     return succeeded;
   };
