@@ -519,7 +519,14 @@ function ThreadSettingsSessionProvider(
     () => new Set(),
   );
   const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  // A staged prompt rewrites the draft text it was made from; if that text changes while the
+  // sheet is open (outbox recovery appends a message), the rewrite is dropped, not saved over it.
+  const [stagedPrompt, setStagedPrompt] = useState<{
+    readonly source: string;
+    readonly prompt: string;
+  } | null>(null);
+  const pendingPrompt =
+    stagedPrompt !== null && stagedPrompt.source === props.prompt ? stagedPrompt.prompt : null;
   const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
 
   const isApplied = (option: ModelOption) =>
@@ -611,7 +618,7 @@ function ThreadSettingsSessionProvider(
       if (!change) return;
       if (change.prompt !== displayedPrompt) {
         if (pendingModel) {
-          setPendingPrompt(change.prompt);
+          setStagedPrompt({ source: props.prompt, prompt: change.prompt });
         } else {
           props.onPromptChange(change.prompt);
         }
@@ -646,7 +653,7 @@ function ThreadSettingsSessionProvider(
   const pressModel = (option: ModelOption) => {
     void Haptics.selectionAsync();
     if (isApplied(option) || option.key !== pendingModel?.key) {
-      setPendingPrompt(null);
+      setStagedPrompt(null);
     }
     setPendingModel((current) =>
       pendingModelAfterPress({
