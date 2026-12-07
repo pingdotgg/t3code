@@ -45,6 +45,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.log10
 import kotlin.math.sqrt
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 class HybridT3Voice : HybridT3VoiceSpec() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -280,6 +281,51 @@ class HybridT3Voice : HybridT3VoiceSpec() {
       SpeechRecognizer.isOnDeviceRecognitionAvailable(AndroidHost.context)
     }.getOrDefault(false)
   }
+
+  override fun hasOnDeviceSpeech(): Promise<Boolean> = Promise.async {
+    if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      return@async false
+    }
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+    }
+    // A speech service that fails to bind answers neither callback, so the probe has a deadline.
+    withTimeoutOrNull(HAS_SPEECH_TIMEOUT_MS) { probeOnDeviceSpeech(intent) } ?: false
+  }
+
+  private suspend fun probeOnDeviceSpeech(intent: Intent): Boolean =
+    suspendCancellableCoroutine { cont ->
+      mainHandler.post {
+        val recognizer = runCatching {
+          SpeechRecognizer.createOnDeviceSpeechRecognizer(AndroidHost.context)
+        }.getOrNull()
+        if (recognizer == null) {
+          if (cont.isActive) cont.resume(false)
+          return@post
+        }
+        cont.invokeOnCancellation { mainHandler.post { runCatching { recognizer.destroy() } } }
+
+        fun finish(result: Boolean) {
+          mainHandler.post { runCatching { recognizer.destroy() } }
+          if (cont.isActive) cont.resume(result)
+        }
+
+        recognizer.checkRecognitionSupport(
+          intent,
+          speechExecutor,
+          object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) =
+              finish(
+                support.installedOnDeviceLanguages.isNotEmpty() ||
+                  support.supportedOnDeviceLanguages.isNotEmpty(),
+              )
+
+            override fun onError(error: Int) = finish(false)
+          },
+        )
+      }
+    }
 
   override fun preferredLocales(): Array<String> {
     val locales = LocaleList.getDefault()
@@ -562,6 +608,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
 
   companion object : HybridT3VoiceSpec.Companion {
     private const val SAMPLE_RATE = 16_000
+    private const val HAS_SPEECH_TIMEOUT_MS = 3_000L
     private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
     private const val MAX_PCM_BYTES = BYTES_PER_SECOND * 301
     private val permissionSeq = AtomicInteger(0)
