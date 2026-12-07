@@ -21468,5 +21468,12 @@
   "15cf1e5f6faf65ee": "没有匹配的声音。",
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
-  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
+  "fab1525157798e4b": "选择一个项目以列出其分支。",
+  "9fc7f47e2d68bfce": ["使用 \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "新工作树的起始分支，例如 dev。你仍然可以为每个会话选择其他分支。",
+  "a8600141a2776c96": "将基础分支重置为默认值",
+  "2bae5a59e6d161e4": "新工作树的基础分支",
+  "99e5e97c81930587": "仓库默认值",
+  "b4ab86aec52c280f": "新建 工作树 起始 默认 分支 dev main 基础 引用"
 }

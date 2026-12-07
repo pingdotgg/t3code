@@ -13682,5 +13682,9 @@
   "56ef974c72b05473": "Take Photo",
   "b3e9819921187846": "Could not open the camera.",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
-  "3b4425712658dc07": "Allow T3 Code to add photos in Settings."
+  "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
+  "99e5e97c81930587": "Repository default",
+  "fab1525157798e4b": "Choose a project to list its branches.",
+  "9a5724aa1814d755": "The branch, tag, or commit new worktrees start from, such as dev. Leave empty to use the repository’s default branch.",
+  "2bae5a59e6d161e4": "Base branch for new worktrees"
 }

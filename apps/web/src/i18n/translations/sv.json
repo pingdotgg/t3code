@@ -22875,5 +22875,12 @@
   "15cf1e5f6faf65ee": "Ingen röst matchar.",
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
-  "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
+  "fab1525157798e4b": "Välj ett projekt för att visa dess grenar.",
+  "9fc7f47e2d68bfce": ["Använd \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "Grenen som nya worktrees utgår från, till exempel dev. Du kan fortfarande välja en annan gren för varje tråd.",
+  "a8600141a2776c96": "Återställ basgrenen till standard",
+  "2bae5a59e6d161e4": "Basgren för nya worktrees",
+  "99e5e97c81930587": "Kodförrådets standard",
+  "b4ab86aec52c280f": "nya worktrees starta standardgren dev main bas referens"
 }

@@ -22740,5 +22740,12 @@
   "15cf1e5f6faf65ee": "No voice matches.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
-  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"
+  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
+  "fab1525157798e4b": "Choose a project to list its branches.",
+  "9fc7f47e2d68bfce": ["Use \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "The branch new worktrees start from, such as dev. You can still pick another branch for each thread.",
+  "a8600141a2776c96": "Reset base branch to default",
+  "2bae5a59e6d161e4": "Base branch for new worktrees",
+  "99e5e97c81930587": "Repository default",
+  "b4ab86aec52c280f": "new worktrees start from default branch dev main base ref"
 }

@@ -14984,5 +14984,9 @@
   "56ef974c72b05473": "Zrób zdjęcie",
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
-  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach."
+  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
+  "99e5e97c81930587": "Domyślna gałąź repozytorium",
+  "fab1525157798e4b": "Wybierz projekt, aby wyświetlić jego gałęzie.",
+  "9a5724aa1814d755": "Gałąź, tag lub commit, od którego zaczynają się nowe worktree, np. dev. Zostaw puste, aby użyć domyślnej gałęzi repozytorium.",
+  "2bae5a59e6d161e4": "Gałąź bazowa dla nowych worktree"
 }

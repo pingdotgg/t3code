@@ -24667,5 +24667,12 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
-  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
+  "fab1525157798e4b": "Wybierz projekt, aby wyświetlić jego gałęzie.",
+  "9fc7f47e2d68bfce": ["Użyj \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "Gałąź, od której zaczynają się nowe worktree, np. dev. Dla każdego wątku nadal możesz wybrać inną gałąź.",
+  "a8600141a2776c96": "Zresetuj gałąź bazową do domyślnej",
+  "2bae5a59e6d161e4": "Gałąź bazowa dla nowych worktree",
+  "99e5e97c81930587": "Domyślna gałąź repozytorium",
+  "b4ab86aec52c280f": "nowe worktree start od domyślna gałąź dev main bazowa ref"
 }

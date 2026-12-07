@@ -23026,5 +23026,12 @@
   "15cf1e5f6faf65ee": "Ninguna voz coincide.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
-  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
+  "fab1525157798e4b": "Elige un proyecto para ver sus ramas.",
+  "9fc7f47e2d68bfce": ["Usar \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "La rama desde la que parten los nuevos worktrees, como dev. Puedes elegir otra rama para cada hilo.",
+  "a8600141a2776c96": "Restablecer la rama base predeterminada",
+  "2bae5a59e6d161e4": "Rama base para nuevos worktrees",
+  "99e5e97c81930587": "Predeterminada del repositorio",
+  "b4ab86aec52c280f": "nuevos worktrees iniciar rama predeterminada dev main base referencia"
 }

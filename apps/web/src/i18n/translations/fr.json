@@ -23137,5 +23137,12 @@
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
-  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "fab1525157798e4b": "Choisissez un projet pour afficher ses branches.",
+  "9fc7f47e2d68bfce": ["Utiliser \"", ["ref"], "\""],
+  "ace9b9fb720440d9": "La branche de départ des nouveaux worktrees, par exemple dev. Vous pouvez toujours choisir une autre branche pour chaque fil.",
+  "a8600141a2776c96": "Réinitialiser la branche de base par défaut",
+  "2bae5a59e6d161e4": "Branche de base des nouveaux worktrees",
+  "99e5e97c81930587": "Valeur par défaut du dépôt",
+  "b4ab86aec52c280f": "nouveaux worktrees démarrer branche par défaut dev main base référence"
 }

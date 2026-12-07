@@ -13885,5 +13885,9 @@
   "56ef974c72b05473": "Tirar foto",
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
-  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes."
+  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
+  "99e5e97c81930587": "Padrão do repositório",
+  "fab1525157798e4b": "Escolha um projeto para listar suas branches.",
+  "9a5724aa1814d755": "A branch, tag ou commit de origem dos novos worktrees, como dev. Deixe vazio para usar a branch padrão do repositório.",
+  "2bae5a59e6d161e4": "Branch base para novos worktrees"
 }

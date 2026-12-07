@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   fillNewTaskWorkspaceBranch,
   filterNewTaskBranches,
+  resolveWorktreeSwitchBranch,
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskWorkspaceSelection,
 } from "./new-task-context-presentation";
@@ -38,6 +39,7 @@ describe("fillNewTaskWorkspaceBranch", () => {
     branches,
     projectCwd: "/repo",
     worktreeDefaultSettled: true,
+    worktreeBaseBranch: "",
   };
 
   it("bases a new worktree on the default branch, even when only the remote has it", () => {
@@ -47,6 +49,32 @@ describe("fillNewTaskWorkspaceBranch", () => {
         selection: { mode: "worktree", branch: null, worktreePath: null },
       }),
     ).toEqual({ mode: "worktree", branch: "origin/main", worktreePath: null });
+  });
+
+  it("bases a new worktree on the configured branch, even when refs have not listed it", () => {
+    expect(
+      fillNewTaskWorkspaceBranch({
+        ...base,
+        branches: [],
+        worktreeBaseBranch: "dev",
+        selection: { mode: "worktree", branch: null, worktreePath: null },
+      }),
+    ).toEqual({ mode: "worktree", branch: "dev", worktreePath: null });
+  });
+
+  it("keeps a configured base out of local selections", () => {
+    expect(
+      fillNewTaskWorkspaceBranch({
+        ...base,
+        worktreeBaseBranch: "dev",
+        selection: {
+          mode: "local",
+          branch: null,
+          worktreePath: null,
+          followsCurrentCheckout: true,
+        },
+      }),
+    ).toMatchObject({ branch: "feature" });
   });
 
   it("follows the current checkout only for a local selection the user just chose", () => {
@@ -68,6 +96,29 @@ describe("fillNewTaskWorkspaceBranch", () => {
   it("keeps an explicit branch", () => {
     const selection = { mode: "worktree", branch: "release", worktreePath: null } as const;
     expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toBe(selection);
+    expect(fillNewTaskWorkspaceBranch({ ...base, worktreeBaseBranch: "dev", selection })).toBe(
+      selection,
+    );
+  });
+});
+
+describe("resolveWorktreeSwitchBranch", () => {
+  it("starts a new worktree from the configured base, not the checkout's branch", () => {
+    expect(
+      resolveWorktreeSwitchBranch({ selectedBranch: "release", worktreeBaseBranch: "dev" }),
+    ).toBeNull();
+  });
+
+  it("leaves the branch to fill while settings are still loading", () => {
+    expect(
+      resolveWorktreeSwitchBranch({ selectedBranch: "release", worktreeBaseBranch: null }),
+    ).toBeNull();
+  });
+
+  it("keeps today's behavior without a configured base", () => {
+    expect(resolveWorktreeSwitchBranch({ selectedBranch: "release", worktreeBaseBranch: "" })).toBe(
+      "release",
+    );
   });
 });
 

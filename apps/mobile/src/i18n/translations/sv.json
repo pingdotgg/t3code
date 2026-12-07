@@ -13747,5 +13747,9 @@
   "56ef974c72b05473": "Ta foto",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
-  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar."
+  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
+  "99e5e97c81930587": "Kodförrådets standard",
+  "fab1525157798e4b": "Välj ett projekt för att visa dess grenar.",
+  "9a5724aa1814d755": "Grenen, taggen eller committen som nya worktrees utgår från, till exempel dev. Lämna tomt för att använda kodförrådets standardgren.",
+  "2bae5a59e6d161e4": "Basgren för nya worktrees"
 }
