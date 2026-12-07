@@ -54,7 +54,7 @@ const readBoundedBytes = Effect.fn("AntigravityClientFiles.readBoundedBytes")(fu
 ) {
   const chunks: Array<Uint8Array> = [];
   let total = 0;
-  let chunkSize = expectedSize + 1;
+  let chunkSize = Math.min(expectedSize + 1, READ_CHUNK_MAX_BYTES);
   while (total <= maxBytes) {
     const chunk = yield* file.readAlloc(Math.min(chunkSize, maxBytes + 1 - total));
     if (Option.isNone(chunk)) break;
