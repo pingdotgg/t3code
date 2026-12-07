@@ -47,6 +47,7 @@ export function useReviewSections(input: {
   readonly threadId?: ThreadId;
   /** The folder whose branch and uncommitted changes are listed. */
   readonly cwd: string | null;
+  readonly repositoryKey?: string;
   readonly reviewCache: ReviewCacheForThread;
 }) {
   const { environmentId, reviewCache, threadId, cwd: selectedThreadCwd } = input;
@@ -133,6 +134,7 @@ export function useReviewSections(input: {
       "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
     },
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
+    ...(input.repositoryKey === undefined ? {} : { repositoryKey: input.repositoryKey }),
     resolve: messages,
   });
   const selectedSectionId = resolveReviewSelectedSectionId(

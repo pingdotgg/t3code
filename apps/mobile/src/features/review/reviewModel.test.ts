@@ -286,6 +286,23 @@ describe("buildReviewSectionItems", () => {
       ["git:branch-range", false, false],
     ]);
   });
+
+  it("keeps a tracked repository's git sections apart from the thread's, opening on Changes", () => {
+    const sections = buildReviewSectionItems({
+      checkpoints: [],
+      gitSections: [],
+      turnDiffById: {},
+      gitSectionStates: { "working-tree": "loading", "branch-range": "loading" },
+      repositoryKey: "/work/repo-b",
+    });
+    expect(sections.map((section) => section.id)).toEqual([
+      "git:working-tree:/work/repo-b",
+      "git:branch-range:/work/repo-b",
+    ]);
+    expect(resolveReviewSelectedSectionId(sections, "git:working-tree")).toBe(
+      "git:branch-range:/work/repo-b",
+    );
+  });
 });
 
 describe("applyReviewDiffMetadata", () => {

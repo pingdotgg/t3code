@@ -445,6 +445,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     cwd: reviewCwd,
+    ...(repository === undefined ? {} : { repositoryKey: repository.key }),
     reviewCache,
   });
   useReviewDiffPrewarming({
