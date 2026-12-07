@@ -914,6 +914,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
+    const latestModelRead = new Map<string, symbol>();
     const compactionBuffers = new Map<string, number | undefined>();
     const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
@@ -3481,6 +3482,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* read;
     });
 
+    const readModels = Effect.fn("OpenCode2Adapter.readModels")(function* (directory: string) {
+      const read = Symbol();
+      latestModelRead.set(directory, read);
+      const windows = contextWindows.get(directory) ?? new Map<string, number>();
+      contextWindows.set(directory, windows);
+      const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
+      modelVariants.set(directory, variants);
+      const location = { directory };
+      const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
+      yield* client.model.list({ location }).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.tap((models) =>
+          Effect.sync(() => {
+            if (latestModelRead.get(directory) !== read) return;
+            windows.clear();
+            variants.clear();
+            for (const model of models.data) {
+              const slug = `${model.providerID}/${model.id}`;
+              const { input, context } = model.limit;
+              const window =
+                capsInputWindow && input && context ? Math.min(input, context) : input || context;
+              windows.set(slug, window);
+              variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
+            }
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
+    });
+    const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
+      const directory = directoryOf(cwd);
+      if (contextWindows.has(directory)) {
+        return Effect.void;
+      }
+      return Effect.all([readModels(directory), readCompaction(directory)], {
+        concurrency: 2,
+        discard: true,
+      });
+    };
+
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "config.updated") {
         const directories = event.location
@@ -3934,6 +3975,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
+        yield* readDirectoryLimitsOnce(turn.input.runtimePolicy.cwd);
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state);
         if (ended?.outcome === "missing") {
@@ -4044,6 +4086,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      latestModelRead.clear();
       contextWindows.clear();
       modelVariants.clear();
       compactionReads.clear();
@@ -4211,40 +4254,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
-    const readModels = Effect.fn("OpenCode2Adapter.readModels")(function* (directory: string) {
-      const windows = contextWindows.get(directory) ?? new Map<string, number>();
-      contextWindows.set(directory, windows);
-      const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
-      modelVariants.set(directory, variants);
-      const location = { directory };
-      const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
-      yield* client.model.list({ location }).pipe(
-        Effect.timeout(INVENTORY_TIMEOUT),
-        Effect.tap((models) =>
-          Effect.sync(() => {
-            for (const model of models.data) {
-              const slug = `${model.providerID}/${model.id}`;
-              const { input, context } = model.limit;
-              const window =
-                capsInputWindow && input && context ? Math.min(input, context) : input || context;
-              windows.set(slug, window);
-              variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
-            }
-          }),
-        ),
-        Effect.ignore({ log: true }),
-      );
-    });
-    const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
-      const directory = directoryOf(cwd);
-      if (contextWindows.has(directory)) {
-        return Effect.void;
-      }
-      return Effect.all([readModels(directory), readCompaction(directory)], {
-        concurrency: 2,
-        discard: true,
-      });
-    };
     yield* readDirectoryLimitsOnce(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
