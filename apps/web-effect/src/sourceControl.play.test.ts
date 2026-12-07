@@ -270,6 +270,22 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("Cmd/Ctrl+Alt+Enter in an issue's comment box does not post", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+    const box = HtmlLocator.label("Add a comment");
+    yield* play.type(box, "On it");
+    yield* play.keydown(box, "Enter", { ctrl: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.keydown(box, "Enter", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(Locator.text("Comment posted")).toBeAbsent();
+    yield* play.keydown(box, "Enter", { ctrl: true });
+    yield* play.expect(Locator.text("Comment posted")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 // Both memory hosts hold the same project id, with the same pull request and issue.
 const buildBox = EnvironmentId.make("build-box");
 const twoEnvironments = LayersFixtures.makeMemory([
