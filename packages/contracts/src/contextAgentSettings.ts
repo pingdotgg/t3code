@@ -480,6 +480,19 @@ export const ContextAgentImportSettings = Schema.Struct({
 });
 export type ContextAgentImportSettings = typeof ContextAgentImportSettings.Type;
 
+/**
+ * Kagi's web search and page reading, which the app's models call when they need them, in every
+ * project. The key itself is never read back.
+ */
+export const ContextAgentKagiSettings = Schema.TaggedUnion({
+  NoKey: {},
+  /** Kagi runs only while it is on. */
+  KeyRegistered: { enabled: Schema.Boolean },
+  /** The app could not read this computer's keychain, so whether a key is there is not known. */
+  KeychainUnavailable: {},
+});
+export type ContextAgentKagiSettings = typeof ContextAgentKagiSettings.Type;
+
 /** The app's own settings, which apply to every project and client; each key is read on its own. */
 export const ContextAgentAppSettings = Schema.Struct({
   goals: ContextAgentGoalSettings,
@@ -489,6 +502,7 @@ export const ContextAgentAppSettings = Schema.Struct({
   modelDownloads: Schema.Array(ContextAgentModelDownload),
   interpretation: ContextAgentInterpretationSettings,
   imports: ContextAgentImportSettings,
+  kagi: ContextAgentKagiSettings,
 });
 export type ContextAgentAppSettings = typeof ContextAgentAppSettings.Type;
 
@@ -534,6 +548,15 @@ export const ContextAgentAppSettingsCommand = Schema.TaggedUnion({
   SetImportWatch: { enabled: Schema.Boolean },
   RestartImportWatch: {},
   SetImportInterpret: { interpret: Schema.Boolean },
+  /**
+   * Stores the key in the app's keychain, leaving Kagi off. A key goes only to an app on the same
+   * machine as T3's server.
+   */
+  RegisterKagiKey: { key: Schema.String },
+  /** Deletes the key and turns Kagi off. */
+  RemoveKagiKey: {},
+  /** Turning it on needs a registered key. */
+  SetKagiEnabled: { enabled: Schema.Boolean },
 });
 export type ContextAgentAppSettingsCommand = typeof ContextAgentAppSettingsCommand.Type;
 

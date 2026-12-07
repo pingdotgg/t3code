@@ -6,10 +6,12 @@
  */
 import { ContextAgentAppSettingsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { engineRefusalCode } from "../engineRefusals.ts";
 import { normalizeAppUrl } from "../status.ts";
 import {
   acceptEngineAnswer,
@@ -26,6 +28,9 @@ const failures: EngineFailures<ContextAgentAppSettingsError> = {
   refused: (message) => settingsError("refused", message),
 };
 
+const getRequest = (appUrl: string, path: string) =>
+  HttpClientRequest.get(`${normalizeAppUrl(appUrl)}${path}`);
+
 /** The app's answer to a GET of `path`, read with `schema`. */
 export const getAppSetting = <S extends Schema.Top & { readonly DecodingServices: never }>(
   httpClient: HttpClient.HttpClient,
@@ -33,11 +38,28 @@ export const getAppSetting = <S extends Schema.Top & { readonly DecodingServices
   schema: S,
   path: string,
 ): Effect.Effect<S["Type"], ContextAgentAppSettingsError> =>
-  sendToEngine(
-    httpClient,
-    HttpClientRequest.get(`${normalizeAppUrl(appUrl)}${path}`),
-    failures,
-  ).pipe(Effect.flatMap(readEngineAnswer(schema, failures)));
+  sendToEngine(httpClient, getRequest(appUrl, path), failures).pipe(
+    Effect.flatMap(readEngineAnswer(schema, failures)),
+  );
+
+/**
+ * Like `getAppSetting`, but the app's refusal naming `code` is none: for a part whose refusal is
+ * a state to show, not a failure of the whole settings.
+ */
+export const getAppSettingUnless = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  schema: S,
+  path: string,
+  code: string,
+): Effect.Effect<Option.Option<S["Type"]>, ContextAgentAppSettingsError> =>
+  sendToEngine(httpClient, getRequest(appUrl, path), failures).pipe(
+    Effect.flatMap((answer) =>
+      answer.status !== 200 && Option.contains(engineRefusalCode(answer.body), code)
+        ? Effect.succeedNone
+        : Effect.asSome(readEngineAnswer(schema, failures)(answer)),
+    ),
+  );
 
 /**
  * POSTs `body`, or nothing for a command that takes none, to `path`; the change reaches clients
