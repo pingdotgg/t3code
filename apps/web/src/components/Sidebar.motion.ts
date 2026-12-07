@@ -21,11 +21,24 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const running = new Map<HTMLElement, { animation: Animation; offset: number }>();
   const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
   const exiting = new Map<HTMLElement, Animation>();
-  let released: Map<HTMLElement, number> | null = null;
+  let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  const originalPaddingBottom = parent.style.paddingBottom;
+  let releasePadding = 0;
   let scrollTop = scroller?.scrollTop ?? 0;
+  const setReleasePadding = (padding: number) => {
+    releasePadding = padding;
+    parent.style.paddingBottom = padding > 0 ? `${padding}px` : originalPaddingBottom;
+  };
+  const trimReleasePadding = () => {
+    if (!scroller || releasePadding === 0) return;
+    const spare = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    if (spare > 0) setReleasePadding(Math.max(0, releasePadding - spare));
+  };
   const trackScroll = () => {
-    scrollTop = scroller?.scrollTop ?? 0;
+    const nextTop = scroller?.scrollTop ?? 0;
+    if (nextTop < scrollTop) trimReleasePadding();
+    scrollTop = nextTop;
   };
   scroller?.addEventListener("scroll", trackScroll, { passive: true });
 
@@ -132,6 +145,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         suspend();
         return;
       }
+      if (released !== null && scroller !== null) {
+        // Removing drag-only overflow can clamp the viewport. Keep only the space the release
+        // position needs; scrolling back up removes it without moving any visible row.
+        const missing = released.scrollTop - (scroller.scrollHeight - scroller.clientHeight);
+        if (missing > 0) setReleasePadding(releasePadding + missing);
+        scroller.scrollTop = released.scrollTop;
+      } else trimReleasePadding();
       const next = new Map(
         Array.from(parent.children)
           .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
@@ -240,7 +260,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       if (released !== null) {
         if (!reducedMotion?.matches) {
           for (const [node, position] of next) {
-            const top = released.get(node);
+            const top = released.tops.get(node);
             if (top !== undefined) move(node, top - position.top);
           }
         }
@@ -249,19 +269,26 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },
-    release() {
+    release(labelHeight: number) {
       suspend();
-      const origin = parent.getBoundingClientRect().top;
-      released = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [node, node.getBoundingClientRect().top - origin]),
-      );
+      const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
+      const origin = parent.getBoundingClientRect().top + offset;
+      released = {
+        tops: new Map(
+          Array.from(parent.children)
+            .filter(
+              (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
+            )
+            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+        ),
+        scrollTop: (scroller?.scrollTop ?? 0) - offset,
+      };
     },
     suspend,
     dispose() {
       suspend();
       scroller?.removeEventListener("scroll", trackScroll);
+      parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;
     },
   };

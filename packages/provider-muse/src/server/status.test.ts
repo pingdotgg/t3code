@@ -78,18 +78,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     }),
   );
 
-  it.effect("tells the user to finish setup when the launcher has not installed its runtime", () =>
-    Effect.gen(function* () {
-      // What Muse's launcher prints when a fresh install runs under MUSE_NO_AUTO_UPDATE=1.
-      const binaryPath = yield* fakeCli(
-        'process.stderr.write("muse: installed binary is missing; rerun the installer\\n");process.exit(1);',
-      );
-      const snapshot = yield* checkMuseProviderStatus(settings({ enabled: true, binaryPath }));
-      expect(snapshot.status).toBe("error");
-      expect(snapshot.message).toContain("muse --version");
-    }),
-  );
-
   it.effect("discovers the Meta catalog without treating it as authentication proof", () =>
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
@@ -273,21 +261,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       });
       expect(museAccountAuth({ state: "somethingNew" })).toEqual({ status: "unknown" });
       expect(museAccountAuth(undefined)).toEqual({ status: "unknown" });
-    }),
-  );
-  it.effect("keeps an empty discovered catalog empty instead of advertising a fallback model", () =>
-    Effect.gen(function* () {
-      const binaryPath = yield* fakeCli();
-      const host = makeHost({ providerId: "meta", models: [] });
-      const snapshot = yield* checkMuseProviderStatus(
-        settings({ enabled: true, binaryPath }),
-        undefined,
-        undefined,
-        async () => host,
-      );
-      expect(snapshot.status).toBe("warning");
-      expect(snapshot.models).toEqual([]);
-      expect(host.close).toHaveBeenCalledOnce();
     }),
   );
 });

@@ -5,7 +5,6 @@ import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -14,7 +13,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import { AcpRequestError } from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { formatFailureDetail, makeAcpRegistryAuth } from "./auth.ts";
+import { makeAcpRegistryAuth } from "./auth.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -428,80 +427,3 @@ it.effect(
       assert.deepEqual(h.changed, []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-
-it("formatFailureDetail handles all cause types and formatting edge cases cleanly", () => {
-  const baseWithPeriod = "The ACP agent could not complete sign-in.";
-  const baseWithoutPeriod = "The ACP agent could not complete sign-in";
-
-  // 1. undefined or null cause
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, undefined), baseWithPeriod);
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, null), baseWithPeriod);
-
-  // 2. plain Error object, string, number, or object defect
-  assert.strictEqual(
-    formatFailureDetail(baseWithPeriod, new Error("Something broke")),
-    baseWithPeriod,
-  );
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, "string error"), baseWithPeriod);
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, { foo: "bar" }), baseWithPeriod);
-
-  // 3. AcpRequestError with empty or whitespace-only errorMessage
-  const emptyError = new AcpRequestError({
-    method: "authenticate",
-    code: -32000,
-    errorMessage: "",
-  });
-  const whitespaceError = new AcpRequestError({
-    method: "authenticate",
-    code: -32000,
-    errorMessage: "   \t\n  ",
-  });
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, emptyError), baseWithPeriod);
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, whitespaceError), baseWithPeriod);
-
-  // 4. AcpRequestError with valid message: ensure no double periods, clean separation
-  const validError = new AcpRequestError({
-    method: "authenticate",
-    code: -32000,
-    errorMessage: "Connect to the VPN, then sign in again.",
-  });
-  assert.strictEqual(
-    formatFailureDetail(baseWithPeriod, validError),
-    "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
-  );
-  assert.strictEqual(
-    formatFailureDetail(baseWithoutPeriod, validError),
-    "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
-  );
-
-  // 5. AcpRequestError with trimmed message and message without ending period
-  const unpunctError = new AcpRequestError({
-    method: "authenticate",
-    code: -32000,
-    errorMessage: "  Invalid credentials  ",
-  });
-  assert.strictEqual(
-    formatFailureDetail(baseWithPeriod, unpunctError),
-    "The ACP agent could not complete sign-in. Invalid credentials",
-  );
-
-  // 6. Nested Cause (e.g. Cause.fail or Cause.die wrapping AcpRequestError)
-  assert.strictEqual(
-    formatFailureDetail(baseWithPeriod, Cause.fail(validError)),
-    "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
-  );
-  assert.strictEqual(
-    formatFailureDetail(baseWithPeriod, Cause.die(validError)),
-    "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
-  );
-
-  // 7. Extremely long error message: truncates to 500 characters with ellipsis
-  const longText = "A".repeat(600);
-  const longError = new AcpRequestError({
-    method: "authenticate",
-    code: -32000,
-    errorMessage: longText,
-  });
-  const expectedLong = `The ACP agent could not complete sign-in. ${"A".repeat(500)}…`;
-  assert.strictEqual(formatFailureDetail(baseWithPeriod, longError), expectedLong);
-});

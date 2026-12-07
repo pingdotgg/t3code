@@ -12,6 +12,7 @@ import { T, useGT } from "gt-react";
 import { Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -32,7 +33,7 @@ import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
 } from "../../threadRoutes";
-import { useOpenThreadFamily } from "../ThreadRouteView";
+import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatView from "../ChatView";
 import { Button } from "../ui/button";
@@ -86,6 +87,11 @@ export default function SideThreadPane(props: {
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
   });
+  const loadFailure = useThreadLoadFailure(
+    shell === null ? threadRef : null,
+    renderState,
+    unlistedDetail.error,
+  );
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? null;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
@@ -114,8 +120,8 @@ export default function SideThreadPane(props: {
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
-            gt('Delete side chat "{title}"?', { title: shell.title }),
-            gt("This permanently clears its conversation history."),
+            gt`Delete side chat "${{ title: shell.title }}"?`,
+            gt`This permanently clears its conversation history.`,
           ].join("\n"),
           { variant: "destructive" },
         ),
@@ -132,11 +138,12 @@ export default function SideThreadPane(props: {
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+      useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not delete the side chat"),
+        title: gt`Could not delete the side chat`,
         ...(error instanceof Error ? { description: error.message } : {}),
       });
     }
@@ -145,8 +152,8 @@ export default function SideThreadPane(props: {
   const title =
     thread === null
       ? isSideChat
-        ? gt("Side chat")
-        : gt("Subagent")
+        ? gt`Side chat`
+        : gt`Subagent`
       : isSideChat
         ? thread.title
         : formatSubagentDisplayTitle(thread.title);
@@ -173,15 +180,15 @@ export default function SideThreadPane(props: {
             }
             label={
               canAddToChat
-                ? gt("Adds this side chat to the main thread's next message.")
-                : gt("Available after the first message.")
+                ? gt`Adds this side chat to the main thread's next message.`
+                : gt`Available after the first message.`
             }
             side="bottom"
           />
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Delete side chat")}
+            aria-label={gt`Delete side chat`}
             disabled={!canOperate || shell === null || deleting}
             onClick={() => void deleteSideChat()}
           >
@@ -190,7 +197,7 @@ export default function SideThreadPane(props: {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Close side chat")}
+            aria-label={gt`Close side chat`}
             onClick={props.onClose}
           >
             <XIcon />
@@ -205,7 +212,11 @@ export default function SideThreadPane(props: {
             <T>This thread is no longer available.</T>
           )}
         </p>
-      ) : renderState === "loading" && thread === null ? null : (
+      ) : loadFailure !== null && thread === null ? (
+        <p className="p-3 text-xs text-muted-foreground">
+          <T>Could not load this thread</T>
+        </p>
+      ) : (renderState === "loading" || renderState === "failed") && thread === null ? null : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView

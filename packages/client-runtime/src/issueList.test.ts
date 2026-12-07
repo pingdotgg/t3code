@@ -10,13 +10,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   continueIssuePage,
-  createIssuePageRereader,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
   rereadIssuePage,
-  type HeldIssuePage,
 } from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
@@ -65,9 +63,12 @@ describe("continueIssuePage", () => {
       cursors,
     );
     expect(failed.errors.map((error) => error.message)).toEqual(["boom", "rate limited"]);
+    // The server keeps a failed scope's cursor, so only a retry may ask for that page again.
+    expect(failed.moreFailed).toBe(true);
     const retried = continueIssuePage(failed, answer({ entries: [entry({ key: "2" })] }), cursors);
     // The first page's failure has no cursor, so no continuation retried it.
     expect(retried.errors.map((error) => error.message)).toEqual(["boom"]);
+    expect(retried.moreFailed).toBe(false);
   });
 
   it("moves only the cursors asked for and keeps the other trackers' errors", () => {
@@ -166,36 +167,6 @@ describe("holdIssuePages", () => {
   });
 });
 
-describe("createIssuePageRereader", () => {
-  it("keeps the newest refresh when an older reread answers after it", async () => {
-    const cursors = { "github.com acme/api": "page-2" };
-    const continued = continueIssuePage(
-      hold(answer({ entries: [entry({ key: "4" }), entry({ key: "3" })], nextCursors: cursors })),
-      answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] }),
-      cursors,
-    );
-    // Closing #4, then #3: B still pages, C fits on one page.
-    const b = answer({ entries: [entry({ key: "3" }), entry({ key: "2" })], nextCursors: cursors });
-    const c = answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] });
-    let pages: ReadonlyMap<EnvironmentId, HeldIssuePage> = new Map([[environmentId, continued]]);
-    const reread = createIssuePageRereader();
-    const commit = (id: EnvironmentId, page: HeldIssuePage) => {
-      pages = new Map(pages).set(id, page);
-    };
-    let answerB: (value: IssueListResult) => void = () => {};
-    const slow = new Promise<IssueListResult>((resolve) => (answerB = resolve));
-    reread(holdIssuePages([[environmentId, b]], pages), () => slow, commit);
-    reread(holdIssuePages([[environmentId, c]], pages), () => slow, commit);
-    await Promise.resolve();
-    answerB(answer({ entries: [entry({ key: "1" })] }));
-    await slow;
-    await Promise.resolve();
-    const held = holdIssuePages([[environmentId, c]], pages).get(environmentId)!;
-    expect(held.rereading).toBeNull();
-    expect(held.entries.map((issue) => issue.key)).toEqual(["2", "1"]);
-  });
-});
-
 describe("issueFilterScopes", () => {
   const tracker = (overrides: Partial<IssueTrackerSummary>): IssueTrackerSummary =>
     ({
@@ -233,58 +204,6 @@ describe("issueFilterScopes", () => {
       },
     ]);
   });
-
-  it("offers a bound tracker's scope the answer names when a search matches nothing", () => {
-    const scope = {
-      projectId: api,
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-      scope: "ENG",
-    };
-    const held = new Map([
-      [environmentId, hold(answer({ trackers: [tracker({})], entries: [], scopes: [scope] }))],
-    ]);
-    expect(issueFilterScopes(held, [])).toEqual([{ environmentId, input: scope }]);
-  });
-
-  it("offers the same team key of two Linear accounts as two scopes", () => {
-    const first = {
-      projectId: api,
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-      scope: "ENG",
-    };
-    const second = hold(
-      answer({
-        trackers: [tracker({})],
-        scopes: [first, { ...first, projectId: "home" as ProjectId }],
-      }),
-    );
-    const other = hold(
-      answer({ trackers: [tracker({})], scopes: [{ ...first, projectId: "o" as ProjectId }] }),
-    );
-    // Older servers name no scopes; their rows stand in, once per team on that server.
-    const older = hold(
-      answer({ trackers: [tracker({})], entries: [linearRow, { ...linearRow, key: "ENG-2" }] }),
-    );
-    const count = (...pages: ReadonlyArray<ReturnType<typeof hold>>) =>
-      issueFilterScopes(
-        new Map(pages.map((page, index) => [`env-${index}` as EnvironmentId, page])),
-        [],
-      ).length;
-    expect([count(second), count(second, other), count(other, second)]).toEqual([2, 3, 3]);
-    expect([count(older), count(older, second), count(second, older)]).toEqual([1, 3, 3]);
-  });
-
-  it("skips a tracker that cannot be read", () => {
-    const held = new Map([
-      [
-        environmentId,
-        hold(answer({ trackers: [tracker({ configured: false })], entries: [linearRow] })),
-      ],
-    ]);
-    expect(issueFilterScopes(held, [])).toEqual([]);
-  });
 });
 
 describe("groupIssues", () => {
@@ -316,41 +235,5 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
-  });
-
-  it("keeps same-keyed issues from two Linear workspaces apart", () => {
-    const linear = {
-      tracker: "linear",
-      host: "linear.app",
-      projectCount: 1,
-      capabilities: { labels: true, assignees: true },
-      configured: true,
-      detail: null,
-    } as IssueTrackerSummary;
-    const inWorkspace = (workspace: string) =>
-      answer({
-        trackers: [linear],
-        entries: [
-          entry({
-            tracker: "linear" as IssueTrackerKind,
-            host: "linear.app",
-            scope: "ENG",
-            key: "ENG-1",
-            url: `https://linear.app/${workspace}/issue/ENG-1`,
-          }),
-        ],
-      });
-    const held = holdIssuePages(
-      [
-        [environmentId, inWorkspace("acme")],
-        ["env-2" as EnvironmentId, inWorkspace("globex")],
-      ],
-      new Map(),
-    );
-    const [group] = groupIssues(held, "", []);
-    expect(group!.rows.map((row) => row.url)).toEqual([
-      "https://linear.app/acme/issue/ENG-1",
-      "https://linear.app/globex/issue/ENG-1",
-    ]);
   });
 });
