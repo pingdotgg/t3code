@@ -93,8 +93,9 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Presents `content` (its rendered React root) as a page sheet. An empty title drops the bar,
-   * an empty placeholder the search field. `onConfirm` adds a checkmark that calls it and closes
-   * the sheet; close then cancels. A sheet over another stacks on iOS, replaces it on Android.
+   * an empty placeholder the search field. `onConfirm` puts a checkmark in the bar (so it needs a
+   * title) that calls it and closes the sheet; close then cancels. A sheet over another stacks on
+   * iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,

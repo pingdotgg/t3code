@@ -646,8 +646,10 @@ function ModelPickerContent() {
   const appliedSelection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const applied = draftTarget ? draftCurrent : threadPicks.current;
   const pendingSelection = useAtomValue(pendingAtom);
-  const pending =
+  const picked =
     pendingSelection === null ? null : findModelOption(config, options, pendingSelection);
+  // A pick another client has since applied is no longer pending: its options apply at once.
+  const pending = picked && picked.key !== applied?.key ? picked : null;
   // The sheet shows the picked model and its options until they are applied or discarded.
   const selection = pending ? pendingSelection : appliedSelection;
   const current = pending ?? applied;
@@ -701,10 +703,14 @@ function ModelPickerContent() {
     : filtered;
 
   const descriptors = optionDescriptors(current, selection);
+  // Runtime applies at once, to the applied model, so a pick narrows the choices rather than
+  // offering a mode the applied model lacks.
+  const supportsRuntimeMode = (option: ModelOption | null, mode: RuntimeMode) =>
+    option?.supportedRuntimeModes === undefined || option.supportedRuntimeModes.includes(mode);
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
-      (current?.supportedRuntimeModes === undefined ||
-        current.supportedRuntimeModes.includes(choice.mode)) &&
+      supportsRuntimeMode(current, choice.mode) &&
+      supportsRuntimeMode(applied, choice.mode) &&
       (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
         choice.mode === runtimeMode),
   );
