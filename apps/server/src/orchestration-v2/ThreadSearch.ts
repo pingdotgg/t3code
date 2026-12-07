@@ -140,9 +140,9 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
   const chars = Array.from(token);
   const forms = (char: string, index: number) => {
     // messageMatcher folds ς into σ. ς only ends a word, and a short word must start
-    // one, so only a last letter after the first can be ς; elsewhere it matches mid-word.
+    // one, so only a last letter after the first gains ς; elsewhere it matches mid-word.
     if (char === "σ" || char === "ς") {
-      return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : ["σ", "Σ"];
+      return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : [char, "Σ"];
     }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     return [char, char.toUpperCase(), plain, plain.toUpperCase()];
