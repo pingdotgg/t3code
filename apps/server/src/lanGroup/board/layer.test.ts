@@ -21,6 +21,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -31,6 +32,7 @@ import {
 } from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { layerBoard } from "./layer.ts";
+import { ensureLanGroupBoardSchema } from "./schema.ts";
 
 const OWNER = LanGroupMemberId.make("member-zhangsan");
 const LISI = LanGroupMemberId.make("member-lisi");
@@ -1025,6 +1027,63 @@ it.layer(layer)("LanGroupBoard", (it) => {
     }),
   );
 
+  it.effect("makes the one who changes a task the one who asks for its next round", () =>
+    Effect.gen(function* () {
+      const { board, groupId } = yield* confirmedPlan("edit-requester");
+      // 小王's own to-do; the owner turns it into a job for 小王's AI.
+      const own = yield* board.createTask(groupId, {
+        title: "Tidy the export folder",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member", memberId: XIAOWANG },
+        requestedBy: XIAOWANG,
+        sourceMessageId: null,
+      });
+      assert.isNull(yield* board.roundRequester(groupId, own.id));
+      const toAi = yield* board.changeTask(
+        caller(groupId, OWNER),
+        own.id,
+        {
+          kind: "update",
+          fields: {
+            title: "Rewrite the exporter",
+            assignee: { type: "member-ai", memberId: XIAOWANG },
+          },
+        },
+        { offered: false, accepted: false },
+      );
+      // The task stays 小王's, but 小王's AI is asked by the owner, under 小王's rules for him.
+      assert.strictEqual(toAi.requestedBy, XIAOWANG);
+      assert.strictEqual(yield* board.roundRequester(groupId, own.id), OWNER);
+    }),
+  );
+
+  it.effect("lets the work a deleted review checked be done without it", () =>
+    Effect.gen(function* () {
+      const { board, groupId, idOf } = yield* confirmedPlan("delete-review", [
+        work("fields", { type: "member", memberId: XIAOWANG }),
+        work("tests", { type: "member-ai", memberId: LISI }),
+        { ...review("check", ["tests"]), waitsOn: ["tests", "fields"] },
+      ]);
+      const tests = yield* board.applyProgress(
+        groupId,
+        idOf("tests"),
+        progress(0, "awaiting-review"),
+      );
+      assert.strictEqual(tests.column, "review");
+      // The review still waits on 小王's fields, so it has not started and can go.
+      yield* board.changeTask(
+        caller(groupId, OWNER),
+        idOf("check"),
+        { kind: "delete" },
+        { offered: false, accepted: false },
+      );
+      const after = yield* board.getTask(groupId, idOf("tests"));
+      assert.strictEqual(after.column, "done");
+      assert.isNotNull(after.completedAt);
+    }),
+  );
+
   it.effect("keeps a review with a person when it is edited", () =>
     Effect.gen(function* () {
       const { board, groupId, idOf } = yield* confirmedPlan("edit-review");
@@ -1284,3 +1343,49 @@ it.layer(layer)("LanGroupBoard", (it) => {
     }),
   );
 });
+
+it.effect("marks later rounds of a round-1 board as sent back when it adds round kinds", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // The board as round 1 left it, with a task a review sent back once.
+    yield* sql`
+      CREATE TABLE lan_group_tasks (
+        task_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, requirement TEXT, draft_id TEXT,
+        title TEXT NOT NULL, details TEXT NOT NULL DEFAULT '',
+        acceptance_criteria TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL,
+        assignee TEXT NOT NULL, waits_on TEXT NOT NULL DEFAULT '[]',
+        reviews TEXT NOT NULL DEFAULT '[]', column_key TEXT NOT NULL,
+        requested_by TEXT NOT NULL, round_no INTEGER NOT NULL DEFAULT 0, return_reason TEXT,
+        progress TEXT, source_message_id TEXT, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL, completed_at TEXT
+      )
+    `;
+    for (const [taskId, round] of [
+      ["task-first", 0],
+      ["task-returned", 1],
+    ] as const) {
+      yield* sql`
+        INSERT INTO lan_group_tasks
+          (task_id, group_id, title, kind, assignee, column_key, requested_by, round_no,
+            created_at, updated_at)
+        VALUES (${taskId}, 'group-old', 'Old task', 'work', '{"type":"group-ai"}', 'todo',
+          ${OWNER}, ${round}, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')
+      `;
+    }
+    const kinds = sql<{ task_id: string; round_kind: string }>`
+      SELECT task_id, round_kind FROM lan_group_tasks ORDER BY task_id
+    `.pipe(Effect.map((rows) => rows.map((row) => [row.task_id, row.round_kind])));
+    yield* ensureLanGroupBoardSchema;
+    assert.deepStrictEqual(yield* kinds, [
+      ["task-first", "first"],
+      ["task-returned", "returned"],
+    ]);
+    // Once the board has round kinds, starting again leaves them as they are.
+    yield* sql`UPDATE lan_group_tasks SET round_kind = 'retry' WHERE task_id = 'task-returned'`;
+    yield* ensureLanGroupBoardSchema;
+    assert.deepStrictEqual(yield* kinds, [
+      ["task-first", "first"],
+      ["task-returned", "retry"],
+    ]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

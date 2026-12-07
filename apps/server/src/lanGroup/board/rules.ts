@@ -130,7 +130,9 @@ export function waitsFor(
   for (const id of after) {
     const task = tasks.find((entry) => entry.id === id);
     if (task === undefined || isArchived(task)) return null;
-    const review = tasks.find((entry) => entry.kind === "review" && entry.reviews.includes(id));
+    const review = tasks.find(
+      (entry) => entry.kind === "review" && !isArchived(entry) && entry.reviews.includes(id),
+    );
     waits.add(review?.id ?? id);
   }
   return [...waits];
@@ -189,7 +191,7 @@ function reviewColumn(
   review: LanGroupTask,
   byId: ReadonlyMap<string, LanGroupTask>,
 ): BoardColumn | null {
-  if (review.kind !== "review" || review.column === "done") return null;
+  if (review.kind !== "review" || review.column === "done" || isArchived(review)) return null;
   const next: BoardColumn = waitsMet(review, byId) ? "review" : "todo";
   return next === review.column ? null : next;
 }
@@ -221,9 +223,11 @@ export function settleReviews(
   return [...changed.values()];
 }
 
-/** Whether a review task lists this task among the work it checks. */
+/** Whether a review task still on the board lists this task among the work it checks. */
 export const isUnderReview = (taskId: LanGroupTaskId, tasks: ReadonlyArray<LanGroupTask>) =>
-  tasks.some((task) => task.kind === "review" && task.reviews.includes(taskId));
+  tasks.some(
+    (task) => task.kind === "review" && !isArchived(task) && task.reviews.includes(taskId),
+  );
 
 /**
  * The column an AI's report moves its task to. Waiting for the AI's owner to agree stays in

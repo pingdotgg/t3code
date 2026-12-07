@@ -745,7 +745,13 @@ const make = Effect.gen(function* () {
               `${titles} ${waiting.length === 1 ? "waits" : "wait"} on this task, so it cannot be deleted.`,
             );
           }
-          return { tasks: [{ ...task, archivedAt: now, updatedAt: now }] };
+          // Work that only waited for this review to pass needs no review any more.
+          const released = tasks.flatMap((other): Array<LanGroupTask> =>
+            task.kind === "review" && task.reviews.includes(other.id) && other.column === "review"
+              ? [{ ...other, column: "done", completedAt: now, updatedAt: now }]
+              : [],
+          );
+          return { tasks: [{ ...task, archivedAt: now, updatedAt: now }, ...released] };
         }
         const assignee = fields.assignee ?? task.assignee;
         const reassigned = aiKey(assignee) !== aiKey(task.assignee);
@@ -776,6 +782,9 @@ const make = Effect.gen(function* () {
         ) {
           return { tasks: [task] };
         }
+        // Whoever changed what it asks for asks for it now: the AI's rules judge them, not the
+        // person who first asked for something else.
+        yield* setRoundRequester(task.id, caller.memberId);
         // An offer nobody took yet goes out again as the next round, with what the task says now:
         // the machine that got it keeps each job as first offered.
         const reoffer = job.offered && state === "not-started";

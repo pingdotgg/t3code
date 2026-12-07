@@ -53,6 +53,10 @@ export const ensureLanGroupBoardSchema = Effect.gen(function* () {
       yield* sql.unsafe(`ALTER TABLE lan_group_tasks ADD COLUMN ${name} ${definition}`);
     }
   }
+  // Before round kinds, every later round was a review sending the work back.
+  if (!columns.has("round_kind")) {
+    yield* sql`UPDATE lan_group_tasks SET round_kind = 'returned' WHERE round_no > 0`;
+  }
   // Failed rounds used to stay in progress; they wait in to-do for a retry now.
   yield* sql`
     UPDATE lan_group_tasks SET column_key = 'todo'

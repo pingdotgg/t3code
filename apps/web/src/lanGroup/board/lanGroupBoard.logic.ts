@@ -169,9 +169,7 @@ export function nextStep(task: LanGroupTask, byId: TaskById, ownerId: LanGroupMe
   if (stage === "failed") return { kind: "failed" };
   if (stage === "declined") return { kind: "declined" };
   if (task.column === "review") {
-    const review = [...byId.values()].find(
-      (entry) => entry.kind === "review" && entry.reviews.includes(task.id),
-    );
+    const review = reviewOf(task, byId);
     return { kind: "review", reviewer: review === undefined ? null : assigneeMemberId(review) };
   }
   const waiting = pendingWaitTitles(task, byId);
@@ -182,10 +180,11 @@ export function nextStep(task: LanGroupTask, byId: TaskById, ownerId: LanGroupMe
   return { kind: "ai" };
 }
 
-/** The review task that checks this work, if one does. */
+/** The review task still on the board that checks this work, if one does. */
 export const reviewOf = (task: LanGroupTask, byId: TaskById): LanGroupTask | null =>
-  [...byId.values()].find((entry) => entry.kind === "review" && entry.reviews.includes(task.id)) ??
-  null;
+  [...byId.values()].find(
+    (entry) => entry.kind === "review" && !isRemoved(entry) && entry.reviews.includes(task.id),
+  ) ?? null;
 
 /** Whether the task's AI runs on my machine: my own AI, or the group AI when I own the group. */
 export const isMyAi = (task: LanGroupTask, me: LanGroupMemberId, ownerId: LanGroupMemberId) =>
