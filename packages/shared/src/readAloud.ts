@@ -226,10 +226,17 @@ function fileParts(path: string, file: SpokenFile) {
   const parts: ReadAloudTextRange[] = [];
   // The name is the last segment, so a folder spelled like it is passed over.
   let from = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
-  for (const part of [file.name, ...file.lines]) {
-    const start = path.indexOf(part, from);
+  for (const [index, part] of [file.name, ...file.lines].entries()) {
+    let start = path.indexOf(part, from);
+    let length = part.length;
+    // A link's destination spells a name with spaces or accents percent-encoded.
+    if (start === -1 && index === 0) {
+      const encoded = encodeURI(part);
+      start = path.indexOf(encoded, from);
+      length = encoded.length;
+    }
     if (start === -1) return null;
-    from = start + part.length;
+    from = start + length;
     parts.push({ start, end: from });
   }
   return parts;
