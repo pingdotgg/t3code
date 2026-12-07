@@ -114,7 +114,7 @@ export function ThreadMovedDivider(props: {
         fontWeight="medium"
         color={theme.muted}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
       >
         {entry.entry.target.label}
       </Text>
@@ -318,7 +318,7 @@ function HandoffEndpoint(props: {
         fontSize={12}
         color={theme.muted}
         numberOfLines={1}
-        iosRenderer="core-text"
+        iosRenderer="label"
         layout={{ flexShrink: 1 }}
       >
         {label}
