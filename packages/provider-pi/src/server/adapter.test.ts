@@ -55,6 +55,7 @@ import {
   PI_PROVIDER,
   type PiAdapterV2Options,
 } from "./adapter.ts";
+import { piModelErrorFailure } from "./account.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
@@ -4924,7 +4925,7 @@ describe("PiAdapterV2", () => {
     {
       name: "a ChatGPT plan limit whose reset rounds to ~0 min",
       errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~0 min.",
-      resetsInMinutes: null,
+      resetsInMinutes: 0,
     },
   ])("fails the turn as a usage limit on $name", ({ errorMessage, resetsInMinutes }) =>
     Effect.gen(function* () {
@@ -4960,6 +4961,15 @@ describe("PiAdapterV2", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+
+  // Gemini's per-minute quota refills within seconds, so Pi's retry is the answer, not a seat move.
+  it("keeps a per-minute quota a provider error", () => {
+    const failure = piModelErrorFailure(
+      "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, model: gemini-2.5-flash\nPlease retry in 41.2s.",
+      DateTime.makeUnsafe("2026-11-09T12:00:00.000Z"),
+    );
+    assert.strictEqual(failure.class, "provider_error");
+  });
 
   it.effect("fails the turn as a usage limit when Pi's retry ends on the limit", () =>
     Effect.gen(function* () {
