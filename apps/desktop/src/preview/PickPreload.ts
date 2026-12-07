@@ -1094,15 +1094,24 @@ function startAnnotation(
     updateStatus();
   };
 
+  // Inline shorthands read back as "" when longhands are partial or mixed-priority, so
+  // snapshot the longhands they expand to.
+  const longhandsOf = (property: string, value: string): string[] => {
+    const scratch = document.createElement("div").style;
+    scratch.setProperty(property, value);
+    return scratch.length > 0 ? Array.from(scratch) : [property];
+  };
+
   const setStyleForSelected = (property: string, value: string): void => {
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
-      if (!target.baselineStyles.has(property)) {
-        const { style } = target.element;
-        target.baselineStyles.set(property, {
-          value: style.getPropertyValue(property),
-          priority: style.getPropertyPriority(property),
+      const { style } = target.element;
+      for (const longhand of longhandsOf(property, value)) {
+        if (target.baselineStyles.has(longhand)) continue;
+        target.baselineStyles.set(longhand, {
+          value: style.getPropertyValue(longhand),
+          priority: style.getPropertyPriority(longhand),
         });
       }
       const key = `${target.id}:${property}`;
