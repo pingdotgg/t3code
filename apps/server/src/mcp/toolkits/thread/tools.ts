@@ -85,7 +85,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage queued messages; omit threadId for this thread. list: paged send order (cursor/limit). read: up to 16,000 chars. edit replaces text, keeps attachments. cancel removes. reorder before beforeRunId, or null for end. promote_to_steer sends now to active targetRunId. Writes require the run still queued.",
+    "Manage queued messages; omit threadId for this thread. list: send order (cursor/limit). read: up to 16,000 chars. edit replaces text, keeps attachments. cancel. reorder before beforeRunId (null: end). promote_to_steer steers active targetRunId now. Writes require a queued run.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -98,7 +98,7 @@ const QueueTool = Tool.make("t3_queue", {
     threadId: Schema.optional(ThreadId),
     queuedRunId: Schema.optional(RunId),
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
-    beforeRunId: Schema.optional(Schema.NullOr(RunId)),
+    beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
