@@ -76,6 +76,38 @@ describe("markdownParts", () => {
     ]);
   });
 
+  it("retains table image references across outside-image splits", () => {
+    for (const reference of ["![Plot][p]", "![p][]", "![p]"]) {
+      const source = `- Results\n  Plot\n  | --- |\n  ${reference}\n  Following row\n\n![Outside](./outside.png)\n\n[p]: <./plot.png> \"Plot title\"`;
+      const parts = markdownParts(source);
+      expect(parts.filter((part) => part.kind === "image")).toEqual([
+        { kind: "image", line: 6, image: { alt: "Outside", url: "./outside.png" } },
+      ]);
+      const table = parts[0];
+      if (table?.kind !== "markdown") throw new Error("Expected table fragment");
+      expect(table.line).toBe(0);
+      expect(extractInlineMarkdownImageUrls(table.text)).toEqual(["./plot.png"]);
+      expect(
+        rewriteInlineMarkdownImageUrls(
+          table.text,
+          new Map([["./plot.png", "https://signed.example/plot"]]),
+        ),
+      ).toContain("(<https://signed.example/plot>)");
+      expect(markdownForNativeRendering(table.text)).toContain(reference + "\n  Following row");
+    }
+  });
+
+  it("preserves first-definition precedence for a table image after a split", () => {
+    const source =
+      "[p]: ./first.png\n\n![Outside](./outside.png)\n\n- Results\n  Plot\n  | --- |\n  ![Plot][p]\n  Following row\n\n[p]: ./second.png";
+    const table = markdownParts(source).find(
+      (part) => part.kind === "markdown" && part.text.includes("- Results"),
+    );
+    if (table?.kind !== "markdown") throw new Error("Expected table fragment");
+    expect(table.line).toBe(3);
+    expect(extractInlineMarkdownImageUrls(table.text)).toEqual(["./first.png"]);
+  });
+
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
     const markdown = [
       "**Duo Landscape Timeline — Before vs After**",

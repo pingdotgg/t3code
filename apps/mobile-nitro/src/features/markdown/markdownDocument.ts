@@ -1,4 +1,5 @@
 import {
+  markdownReferenceDefinitions,
   markdownTableLineRanges,
   markdownWithTableBreaks,
 } from "@t3tools/shared/markdownNativeDocument";
@@ -617,10 +618,24 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   let lines: string[] = [];
   let start = 0;
   let fence: string | null = null;
+  let retainedTableImages = false;
+  let referenceDefinitions: string[] | undefined;
   const flush = () => {
     const text = lines.join("\n");
-    if (text.trim().length > 0) parts.push({ kind: "markdown", line: start, text });
+    if (text.trim().length > 0) {
+      const references =
+        retainedTableImages && definitions.size > 0
+          ? (referenceDefinitions ??= markdownReferenceDefinitions(markdown))
+          : [];
+      // Whole-document definitions lead so first-definition precedence survives a split.
+      parts.push({
+        kind: "markdown",
+        line: start,
+        text: references.length > 0 ? `${references.join("\n")}\n\n${text}` : text,
+      });
+    }
     lines = [];
+    retainedTableImages = false;
   };
   for (const [index, line] of rawLines.entries()) {
     if (lines.length === 0) start = index;
@@ -636,6 +651,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
       while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < tableLine)
         tableIndex += 1;
       if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= tableLine) {
+        retainedTableImages ||= line.includes("![");
         lines.push(line);
         continue;
       }
