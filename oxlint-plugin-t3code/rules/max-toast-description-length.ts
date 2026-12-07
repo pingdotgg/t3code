@@ -80,7 +80,7 @@ const toastOptions = (node: ESTree.CallExpression) => {
   return undefined;
 };
 
-const isDescriptionKey = (property: ESTree.ObjectProperty) =>
+const isDescriptionKey = (property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty) =>
   !property.computed &&
   ((property.key.type === "Identifier" && property.key.name === "description") ||
     (property.key.type === "Literal" && property.key.value === "description"));
