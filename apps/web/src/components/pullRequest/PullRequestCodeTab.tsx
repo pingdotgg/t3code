@@ -138,6 +138,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   InlineReviewThreads,
   PendingReviewCommentCard,
@@ -1147,12 +1148,7 @@ function PullRequestCodeTab({
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) {
-      if (explainInvalidSelection) {
-        toastManager.add({
-          type: "info",
-          title: m(msg("Comments must be anchored to a line within the diff.")),
-        });
-      }
+      if (explainInvalidSelection) explainUnanchoredReviewSelection();
       return;
     }
     setDraft({
@@ -1275,6 +1271,7 @@ function PullRequestCodeTab({
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
     enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
     onGutterUtilityClick: beginComment,
+    // A gutter click also ends a selection, so only the selection explains a missing anchor.
     onLineSelectionEnd: (
       range: SelectedLineRange | null,
       context: { item: CodeViewItem<ReviewAnnotationGroup> },
