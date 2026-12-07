@@ -19,6 +19,9 @@ import {
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
 const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();
+// A diff held by background work keeps its turn's revision across thread switches and
+// remounts, so a panel chosen during that turn still wins when the work ends.
+const heldTurnDiffRevisions = new Map<string, { turnId: RunId; revision: number }>();
 
 /**
  * Opens the right panel on its own when there is something new to look at: a
@@ -179,13 +182,19 @@ export function useProactivePanels(input: {
       runningTurnId:
         diffAction === "defer" || shouldDeferLink ? previousRunningTurnId : activeRunningTurnId,
     };
-    if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+    if (newlyCompletedTurnId === null) return;
+    const heldDiff = heldTurnDiffRevisions.get(threadKey);
+    const diffRevision =
+      heldDiff?.turnId === newlyCompletedTurnId ? heldDiff.revision : userActionRevision;
+    if (diffAction === "defer" && awaitingBackgroundWork) {
+      heldTurnDiffRevisions.set(threadKey, {
+        turnId: newlyCompletedTurnId,
+        revision: diffRevision,
+      });
+    }
+    if (diffAction !== "open") return;
     if (
-      !panels.openProactive(
-        threadRef,
-        { kind: "diff", turnId: newlyCompletedTurnId },
-        userActionRevision,
-      )
+      !panels.openProactive(threadRef, { kind: "diff", turnId: newlyCompletedTurnId }, diffRevision)
     ) {
       return;
     }
