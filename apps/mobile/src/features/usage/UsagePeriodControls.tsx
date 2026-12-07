@@ -44,15 +44,20 @@ export function UsagePeriodControls(props: {
         size="compact"
       />
       <View className="flex-row flex-wrap items-center gap-2">
-        {(props.report || props.period === "year") && (
-          <Action
-            label={gt`Last year`}
-            press={() => {
-              setOpen(false);
-              props.selectPreset("year");
-            }}
-          />
-        )}
+        <Action
+          label={gt`Last year`}
+          press={() => {
+            setOpen(false);
+            props.selectPreset("year");
+          }}
+        />
+        <Action
+          label={gt`All time`}
+          press={() => {
+            setOpen(false);
+            props.selectPreset("all");
+          }}
+        />
         <Action label={gt`Custom`} press={() => setOpen(!open)} />
         <Text className="text-xs text-foreground-muted">{label}</Text>
       </View>

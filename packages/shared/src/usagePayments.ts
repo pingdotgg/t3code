@@ -35,15 +35,35 @@ export function usagePeriod(preset: "7" | "30" | "90" | "year", now = new Date()
   return { ...window, sinceDay: UsageDay.make(after.toISOString().slice(0, 10)) };
 }
 
-export type UsagePeriodSelection = number | "year" | "custom";
+export type UsagePeriodSelection = number | "year" | "all" | "custom";
+
+// The archive's first capture also reads from here.
+const USAGE_EPOCH_DAY = UsageDay.make("1970-01-01");
 
 export function usagePresetWindow(
   preset: Exclude<UsagePeriodSelection, "custom">,
   now = new Date(),
 ) {
+  if (preset === "all") return { ...makeWindow(1, now), sinceDay: USAGE_EPOCH_DAY };
   return preset === "year"
     ? usagePeriod(preset, now)
     : makeWindow(preset, now, preset === 1 ? "hour" : "day");
+}
+
+/** Shows a window read from the epoch from the earliest of `firstDays` instead. */
+export function usageShownWindow<W extends UsageSummaryInput>(
+  window: W,
+  ...firstDays: readonly (string | undefined)[]
+): W {
+  if (window.sinceDay !== USAGE_EPOCH_DAY) return window;
+  const first = firstDays
+    .filter((day): day is string => day !== undefined && day > USAGE_EPOCH_DAY)
+    .sort()[0];
+  return {
+    ...window,
+    sinceDay:
+      first !== undefined && first < window.untilDay ? UsageDay.make(first) : window.untilDay,
+  };
 }
 
 export function usageDateRange(

@@ -12,6 +12,7 @@ import {
   usageDateRange,
   usagePeriod,
   usagePresetWindow,
+  usageShownWindow,
 } from "./usagePayments.ts";
 
 it("uses a full calendar day for a one-day selection and a rolling interval for 24 hours", () => {
@@ -31,6 +32,13 @@ it("uses a full calendar day for a one-day selection and a rolling interval for 
     sinceTime: "2024-03-10T12:34:00.000Z",
     untilTime: "2024-03-11T12:34:00.000Z",
   });
+});
+it("shows an all-time window from the earliest day with usage", () => {
+  const all = usagePresetWindow("all", new Date("2024-03-11T12:34:59.000Z"));
+  expect(usageShownWindow(all, undefined, "2023-05-02", "2022-01-09").sinceDay).toBe("2022-01-09");
+  expect(usageShownWindow(all, all.sinceDay).sinceDay).toBe(all.untilDay);
+  const week = usagePresetWindow(7);
+  expect(usageShownWindow(week, "2020-01-01")).toBe(week);
 });
 const day = UsageDay.make("2026-11-21"),
   provider = "codex",

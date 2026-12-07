@@ -47,7 +47,7 @@ export function UsagePeriodControls(props: {
           className="flex-wrap"
           value={selected}
           onValueChange={([value]) => {
-            if (value === "year") props.selectPreset(value);
+            if (value === "year" || value === "all") props.selectPreset(value);
             else if (value) props.selectPreset(Number(value));
           }}
         >
@@ -60,9 +60,8 @@ export function UsagePeriodControls(props: {
               {m(option.label)}
             </Toggle>
           ))}
-          {(props.report || props.period === "year") && (
-            <Toggle value="year">{gt`Last year`}</Toggle>
-          )}
+          <Toggle value="year">{gt`Last year`}</Toggle>
+          <Toggle value="all">{gt`All time`}</Toggle>
         </ToggleGroup>
         <Button
           size="sm"

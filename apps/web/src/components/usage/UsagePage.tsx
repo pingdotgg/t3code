@@ -1,6 +1,7 @@
 import {
   usageDateRange,
   usagePresetWindow,
+  usageShownWindow,
   type UsagePeriodSelection,
 } from "@t3tools/shared/usagePayments";
 import { UsageReport } from "./UsageReport";
@@ -190,7 +191,10 @@ export function UsagePage() {
   }>(() => {
     const range = usageDateRange(preferences.dateRange?.sinceDay, preferences.dateRange?.untilDay);
     if (preferences.period === "custom" && range) return { period: "custom", window: range };
-    const period = preferences.period === "year" ? "year" : preferences.windowDays;
+    const period =
+      preferences.period === "year" || preferences.period === "all"
+        ? preferences.period
+        : preferences.windowDays;
     return { period, window: usagePresetWindow(period) };
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -222,9 +226,7 @@ export function UsagePage() {
   const range = windowSelection.window;
   const archived = !showingLimits && (view === "report" || metric === "subscription");
   const window = archived ? { ...range, savedHistory: true } : range;
-  const firstDay = useAtomValue(
-    usageHistoryStart(view === "report" && !showingLimits, selectedEnvironmentIds),
-  );
+  const firstDay = useAtomValue(usageHistoryStart(archived, selectedEnvironmentIds));
   const {
     merged: answeredUsage,
     environments,
@@ -234,7 +236,9 @@ export function UsagePage() {
     refresh,
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
-  const shownWindow = shown?.window ?? window;
+  const trimWindow = <W extends UsageSummaryInput>(next: W) =>
+    usageShownWindow(next, firstDay, merged.daily[0]?.day);
+  const shownWindow = trimWindow(shown?.window ?? window);
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
@@ -266,9 +270,9 @@ export function UsagePage() {
   };
   const selectPreset = (period: Exclude<UsagePeriodSelection, "custom">) => {
     updatePreferences(
-      period === "year"
-        ? { period, dateRange: undefined }
-        : { windowDays: period, period: undefined, dateRange: undefined },
+      typeof period === "number"
+        ? { windowDays: period, period: undefined, dateRange: undefined }
+        : { period, dateRange: undefined },
     );
     setWindowSelection({ period, window: usagePresetWindow(period) });
   };
@@ -517,7 +521,7 @@ export function UsagePage() {
                 </div>
                 <UsagePeriodControls
                   period={windowSelection.period}
-                  window={range}
+                  window={trimWindow(range)}
                   windowLabel={windowLabel}
                   report={view === "report"}
                   firstDay={firstDay}
@@ -533,7 +537,7 @@ export function UsagePage() {
               <UsageReport
                 key={view}
                 report={view === "report"}
-                window={window}
+                window={trimWindow(window)}
                 environments={environments}
                 selection={selectedEnvironmentIds}
                 hidden={hiddenProviders}
