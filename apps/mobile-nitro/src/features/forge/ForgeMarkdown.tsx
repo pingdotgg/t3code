@@ -29,7 +29,12 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
-import { forgeMediaSource, forgeMediaUri, type ForgeMediaLocation } from "./forgeMediaSource.ts";
+import {
+  forgeGalleryIndex,
+  forgeMediaSource,
+  forgeMediaUri,
+  type ForgeMediaLocation,
+} from "./forgeMediaSource.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
@@ -99,7 +104,7 @@ function ForgeInlineImage(props: {
   readonly alt: string;
   readonly location: ForgeMediaLocation | null;
   readonly gallery: ReadonlyArray<ImageGalleryItem>;
-  readonly galleryIndex: number;
+  readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -109,12 +114,12 @@ function ForgeInlineImage(props: {
   const size = displaySize(maxWidth, media.dimensions);
 
   const open = () => {
-    if (props.location !== null && props.gallery.length > 1) {
+    if (props.location !== null && props.galleryIndex !== undefined) {
       navigation.push("ImagePreview", {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         items: props.gallery,
-        initialIndex: Math.max(0, props.galleryIndex),
+        initialIndex: props.galleryIndex,
       });
       return;
     }
@@ -179,7 +184,7 @@ function ForgeMediaAttachment(props: {
   readonly caption?: string;
   readonly location: ForgeMediaLocation | null;
   readonly gallery: ReadonlyArray<ImageGalleryItem>;
-  readonly galleryIndex: number;
+  readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -298,7 +303,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         alt={image.alt}
         location={location}
         gallery={gallery.items}
-        galleryIndex={gallery.indexByUrl.get(image.url) ?? 0}
+        galleryIndex={forgeGalleryIndex(gallery, image.url)}
       />
     ),
     [location, gallery],
@@ -326,7 +331,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
             {...(segment.label === undefined ? {} : { caption: segment.label })}
             location={location}
             gallery={gallery.items}
-            galleryIndex={gallery.indexByUrl.get(segment.url) ?? 0}
+            galleryIndex={forgeGalleryIndex(gallery, segment.url)}
           />
         );
       }
