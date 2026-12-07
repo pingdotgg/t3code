@@ -1239,6 +1239,10 @@ const make = Effect.gen(function* () {
       if (!current.settled || !untilDelegatedWorkSettled) {
         return { ...current, resultRun: undefined };
       }
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      if (input.runId !== undefined && current.run.startedAt === null) {
+        return { ...current, resultRun: current.run };
+      }
       const resultRun = yield* delegatedWorkResult;
       return { ...current, settled: resultRun !== undefined, resultRun };
     });
