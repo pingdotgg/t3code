@@ -5,7 +5,6 @@ import {
 } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,7 +12,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
@@ -25,8 +23,8 @@ import {
   type FxModelChoice,
   fxModelSlug,
 } from "./acpSupport.ts";
+import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./cli.ts";
 import {
-  AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
   isCommandMissingCause,
   nonEmptyTrimmed,
@@ -36,7 +34,6 @@ import {
   type ServerProviderDraft,
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
-  spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
 const fxPresentation = (fullAccess: boolean) => ({
@@ -65,6 +62,7 @@ interface FxBackendProbe {
   readonly signedIn: boolean | undefined;
   readonly signInHint: string;
   readonly models: ReadonlyArray<string> | undefined;
+  readonly team: string | undefined;
 }
 
 /**
@@ -116,23 +114,28 @@ const snapshot = (
   settings: FxSettings,
   checkedAt: string,
   probe: ProviderProbeResult,
-  defaultModel?: string,
-  backends: ReadonlyArray<FxBackendProbe> = [],
-  fullAccess = false,
-): ServerProviderDraft => ({
-  ...buildServerProvider({
-    driver: FX_DRIVER_KIND,
-    presentation: fxPresentation(fullAccess),
-    enabled: settings.enabled,
-    checkedAt,
-    models: fxModels(settings, defaultModel, backends),
-    probe,
-  }),
-  ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
-  // Every `fx acp` session is saved under `~/.fx` and ACP has no session
-  // delete, so a throwaway text-generation session would stay on disk.
-  supportsTextGeneration: false,
-});
+  details?: {
+    readonly defaultModel?: string | undefined;
+    readonly backends?: ReadonlyArray<FxBackendProbe> | undefined;
+    readonly fullAccess?: boolean | undefined;
+  },
+): ServerProviderDraft => {
+  const backends = details?.backends ?? [];
+  return {
+    ...buildServerProvider({
+      driver: FX_DRIVER_KIND,
+      presentation: fxPresentation(details?.fullAccess ?? false),
+      enabled: settings.enabled,
+      checkedAt,
+      models: fxModels(settings, details?.defaultModel, backends),
+      probe,
+    }),
+    ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
+    // Every `fx acp` session is saved under `~/.fx` and ACP has no session
+    // delete, so a throwaway text-generation session would stay on disk.
+    supportsTextGeneration: false,
+  };
+};
 
 export const buildInitialFxProviderSnapshot = (
   settings: FxSettings,
@@ -149,38 +152,6 @@ export const buildInitialFxProviderSnapshot = (
     }),
   );
 
-const runFxCli = Effect.fn("runFxCli")(function* (
-  settings: FxSettings,
-  args: ReadonlyArray<string>,
-  environment: NodeJS.ProcessEnv,
-  cwd?: string,
-) {
-  const command = settings.binaryPath || "fx";
-  const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
-  return yield* spawnAndCollect(
-    command,
-    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-      env: environment,
-      shell: spawnCommand.shell,
-      ...(cwd === undefined ? {} : { cwd }),
-    }),
-  );
-});
-
-/** Stdout of a successful run, or none. Never opens an ACP session, which fx would save. */
-const readFxCli = (
-  settings: FxSettings,
-  args: ReadonlyArray<string>,
-  environment: NodeJS.ProcessEnv,
-  cwd?: string,
-) =>
-  runFxCli(settings, args, environment, cwd).pipe(
-    Effect.timeoutOption(resolveProviderProbeTimeoutMs("fx", AUTH_PROBE_TIMEOUT_MS, environment)),
-    Effect.map(Option.filter((output) => output.code === 0)),
-    Effect.map(Option.map((output) => output.stdout)),
-    Effect.orElseSucceed(() => Option.none<string>()),
-  );
-
 /**
  * `fx status --json`: `auth` names the login method, `missing` when signed
  * out. `model_source` names a backend other than the gateway, by its label
@@ -193,6 +164,7 @@ const FxStatus = Schema.fromJsonString(
     auth_help: Schema.optional(Schema.String),
     model: Schema.optional(Schema.String),
     model_source: Schema.optional(Schema.String),
+    team: Schema.optional(Schema.NullOr(Schema.String)),
     modes: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))),
   }),
 );
@@ -255,12 +227,11 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   environment: NodeJS.ProcessEnv,
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
-  const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const env = fxBackendEnv(environment, backend.id);
   const status = Option.getOrUndefined(
     Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
   );
-  const auth = fxAuth(status?.auth).status;
-  const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
+  const { signedIn, team } = normalizeFxBackendStatus(backend.id, status?.auth, status?.team);
   const models =
     signedIn === false
       ? undefined
@@ -276,6 +247,7 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
         : `Signed out. Run \`${backend.login}\` on this machine.`,
     models,
+    team,
   } satisfies FxBackendProbe;
 });
 
@@ -355,10 +327,16 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     listed.length === 0 || listed.some((backend) => backend.models === undefined);
   const signedIn = backends.find((backend) => backend.signedIn === true);
   const statusAuth = fxAuth(status?.auth);
-  const auth: ServerProviderAuth =
+  const gatewayBackend = backends.find((backend) => backend.id === "gateway");
+  const gatewayTeam = gatewayBackend?.team;
+  const baseAuth: ServerProviderAuth =
     statusAuth.status !== "authenticated" && signedIn !== undefined
       ? { status: "authenticated", label: signedIn.name }
       : statusAuth;
+  const auth: ServerProviderAuth =
+    gatewayTeam === undefined || baseAuth.status === "unauthenticated"
+      ? baseAuth
+      : { ...baseAuth, workspaceId: gatewayTeam };
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
@@ -383,9 +361,11 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     settings,
     checkedAt,
     { installed: true, version, auth, ...probe },
-    defaultModel,
-    backends,
-    status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+    {
+      defaultModel,
+      backends,
+      fullAccess: status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+    },
   );
 });
 
