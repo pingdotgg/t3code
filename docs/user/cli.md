@@ -40,6 +40,7 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 | `t3 auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue/access`, `connect-device list/approve/revoke`).                         |
 | `t3 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
 | `t3 policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                             |
+| `t3 providers`   | Each provider instance's signed-in account and usage limits from the running server (`--json`; `--watch` prints one JSON line per change and exits non-zero once the server is gone). |
 
 ## Diagnostics and maintenance
 
