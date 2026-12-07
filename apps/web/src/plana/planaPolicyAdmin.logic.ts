@@ -131,10 +131,7 @@ export interface PolicyAdminDraft {
   readonly connectAllowed: boolean;
   readonly webhookTasksAllowed: boolean;
   readonly clientSettings: Readonly<Record<string, ManagedPolicySetting>>;
-  /**
-   * The policy's server `settings`. Without `defaultTheme` the theme is left to users;
-   * `{ value: "", locked: true }` locks the stock theme.
-   */
+  /** The policy's server `settings`. */
   readonly settings: Readonly<Record<string, ManagedPolicySetting>>;
 }
 
@@ -154,7 +151,7 @@ export function createInitialPolicyDraft(
     webhookTasksAllowed: activePolicy?.limits?.webhookTasks !== false,
     clientSettings: { ...activePolicy?.clientSettings },
     settings:
-      activePolicy === undefined ? { defaultTheme: { value: PLANA_THEME.id, locked: true } } : {},
+      activePolicy === undefined ? { defaultTheme: { value: PLANA_THEME.id, locked: false } } : {},
   };
 }
 

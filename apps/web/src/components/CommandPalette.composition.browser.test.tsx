@@ -60,7 +60,6 @@ vi.mock("@effect/atom-react", async (original) => ({
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
 vi.mock("../hooks/useTheme", () => ({
-  useAppearanceLocked: () => false,
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));

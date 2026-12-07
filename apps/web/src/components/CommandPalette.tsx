@@ -285,8 +285,7 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { lockedDefaultThemeAtom, primaryServerKeybindingsAtom } from "../state/server";
-import { useAppearanceLocked } from "../hooks/useTheme";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
@@ -588,8 +587,6 @@ function OpenCommandPaletteDialog(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
-  const lockedTheme = useAtomValue(lockedDefaultThemeAtom);
-  const appearanceLocked = useAppearanceLocked();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1855,11 +1852,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (lockedTheme === null) actionItems.push(changeThemeItem);
-  if (!appearanceLocked) actionItems.push(changeAppearanceItem);
+  actionItems.push(changeThemeItem);
+  actionItems.push(changeAppearanceItem);
 
-  // Saving from the editor applies the theme, which a lock refuses.
-  if (lockedTheme === null) actionItems.push({ ...themeEditorItem, surface: "dev" });
+  actionItems.push({ ...themeEditorItem, surface: "dev" });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

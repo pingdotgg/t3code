@@ -36,11 +36,7 @@ import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
-import {
-  lockedDefaultThemeAtom,
-  lockedThemeEnvironmentThemesAtom,
-  themeServerEnvironmentThemesAtom,
-} from "./state/server";
+import { themeServerEnvironmentThemesAtom } from "./state/server";
 
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
@@ -423,14 +419,6 @@ export function storePublishedEnvironmentThemes(definitions: ReadonlyArray<Theme
 function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
   return appAtomRegistry.get(environmentThemeDefinitionsAtom);
 }
-
-/** The locked theme as its policy's environment publishes it; null for built-in or unpublished ids. */
-export const lockedThemeDefinitionAtom = Atom.make((get): ThemeDefinition | null => {
-  const themeId = get(lockedDefaultThemeAtom);
-  if (!themeId) return null;
-  const published = get(lockedThemeEnvironmentThemesAtom).filter((theme) => theme.id === themeId);
-  return publishedThemeDefinitions(published)[0] ?? null;
-}).pipe(Atom.keepAlive, Atom.withLabel("web-locked-theme-definition"));
 
 export function isReservedThemeId(themeId: string): boolean {
   return RESERVED_THEME_IDS.has(themeId);
@@ -1344,11 +1332,8 @@ const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
-  const locked = appAtomRegistry.get(lockedThemeDefinitionAtom);
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
-    // A same-id theme in the browser library must not stand in for the policy's palette.
-    (locked?.id === themeId ? locked : undefined) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
     getEnvironmentThemes().find((definition) => definition.id === themeId) ??
     null
@@ -1361,19 +1346,6 @@ export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
     true
   );
-}
-
-/**
- * Whether a locked theme also fixes the light/dark mode: only one with a single appearance does.
- * The stock theme (`""`) and two-appearance themes keep the user's mode.
- */
-export function lockedThemeFixesAppearance(
-  lockedTheme: string | null,
-  lockedDefinition: ThemeDefinition | null,
-): boolean {
-  if (!lockedTheme) return false;
-  const definition = lockedDefinition ?? getThemeDefinition(lockedTheme);
-  return definition !== null && singleAppearanceOf(definition) !== null;
 }
 
 /** Every selection path must check single-appearance themes to keep mix and appearance tiles in sync. */
@@ -1856,8 +1828,7 @@ export function applyThemeColorPreview(
   syntax: ThemeDefinition["syntax"],
   css?: string,
 ): void {
-  if (typeof document === "undefined" || appAtomRegistry.get(lockedDefaultThemeAtom) !== null)
-    return;
+  if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (!root?.style) return;
 

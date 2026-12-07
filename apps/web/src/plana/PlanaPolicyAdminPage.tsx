@@ -10,7 +10,6 @@ import {
   type UiShell,
   type UiSurface,
 } from "@t3tools/contracts";
-import { BUILT_IN_THEMES, PLANA_THEME } from "@t3tools/shared/themePalettes";
 import {
   CheckIcon,
   CopyIcon,
@@ -58,9 +57,6 @@ import {
 } from "./planaPolicyAdmin.logic";
 
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
-// Theme ids cannot contain "_", so this never collides with one.
-const NO_THEME = "__none";
-const POLICY_THEMES = [PLANA_THEME, ...BUILT_IN_THEMES];
 
 function ManagedSettingRowView(props: {
   readonly row: ManagedSettingRow;
@@ -177,8 +173,6 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
     createInitialPolicyDraft(activePolicy),
   );
-  const themeRule = draft.settings.defaultTheme;
-  const themeValue = themeRule === undefined ? NO_THEME : String(themeRule.value);
   const [userOverrides, setUserOverrides] = useState<ClientSettingsPatch>({});
   const [secrets, setSecrets] = useState<ReadonlyArray<RemoteSecretMeta>>([]);
   const [auditEntries, setAuditEntries] = useState<ReadonlyArray<RemoteAuditRow>>([]);
@@ -646,51 +640,6 @@ export function PlanaPolicyAdminPage(): ReactNode {
                           </div>
                         );
                       })}
-                    </div>
-                  </section>
-                ) : null}
-
-                {scope === "org" ? (
-                  <section className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-sm font-medium text-foreground">Theme</h2>
-                      <p className="text-xs text-muted-foreground">
-                        Locks every web and desktop client to this theme.
-                      </p>
-                    </div>
-                    <div className="w-44 shrink-0">
-                      <Select
-                        onValueChange={(value) =>
-                          setDraft((prev) => {
-                            const { defaultTheme: _old, ...rest } = prev.settings;
-                            return {
-                              ...prev,
-                              settings:
-                                value === NO_THEME || value === null
-                                  ? rest
-                                  : { ...rest, defaultTheme: { value, locked: true } },
-                            };
-                          })
-                        }
-                        value={themeValue}
-                      >
-                        <SelectTrigger aria-label="Organization theme">
-                          <span>
-                            {themeRule === undefined
-                              ? "None"
-                              : (POLICY_THEMES.find((theme) => theme.id === themeValue)?.label ??
-                                (themeValue || "Stock theme"))}
-                          </span>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          <SelectItem value={NO_THEME}>None</SelectItem>
-                          {POLICY_THEMES.map((theme) => (
-                            <SelectItem key={theme.id} value={theme.id}>
-                              {theme.label}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
                     </div>
                   </section>
                 ) : null}

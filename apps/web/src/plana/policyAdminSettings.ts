@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Plana organization admin console */
 import type { ClientSettingsSchema, ServerSettings } from "@t3tools/contracts";
+import { BUILT_IN_THEMES, PLANA_THEME } from "@t3tools/shared/themePalettes";
 
 /** A setting the admin page offers. Select options default to the schema's string literals. */
 export interface AdminSettingRow {
@@ -133,8 +134,13 @@ export const SERVER_SETTING_ADMIN = {
     label: "Background activity",
     description: "How often the server refreshes git and provider state.",
   },
-  // The Theme control above the rows manages this one.
-  defaultTheme: null,
+  defaultTheme: {
+    label: "Default theme",
+    description: "Theme every client starts with. Users can still pick their own.",
+    options: Object.fromEntries(
+      [PLANA_THEME, ...BUILT_IN_THEMES].map((theme) => [theme.id, theme.label]),
+    ),
+  },
   defaultThemeSetAt: null,
   defaultAppearance: null,
   defaultAppearanceSetAt: null,

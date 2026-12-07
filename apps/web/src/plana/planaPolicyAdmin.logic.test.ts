@@ -28,7 +28,7 @@ describe("planaPolicyAdmin.logic", () => {
     expect(doc.ui?.shell).toBe("plana");
     expect(doc.limits).toEqual({ maxRuntimeMode: "auto-accept-edits", telemetry: false });
     expect(doc.clientSettings).toEqual(draft.clientSettings);
-    expect(doc.settings).toEqual({ defaultTheme: { value: "plana", locked: true } });
+    expect(doc.settings).toEqual({ defaultTheme: { value: "plana", locked: false } });
   });
 
   it("computes effective preview origins across Plana defaults, org rules, and user overrides", () => {

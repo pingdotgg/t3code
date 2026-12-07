@@ -32,12 +32,11 @@ import {
   createShortcutKeybindingsAtom,
   globalEnvironmentIdAtom,
   latestProviderCheckedAt,
-  lockedDefaultThemeAtom,
-  lockedThemeEnvironmentThemesAtom,
   primaryRelayTracingAllowedAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
-  themeLockedByAtom,
+  themeServerEnvironmentThemesAtom,
+  themeServerSettingsAtom,
 } from "./server";
 import { environmentSession } from "./session";
 
@@ -353,25 +352,23 @@ it("clears relay tracing permission when the primary session ends", () => {
   expect(answers).toEqual([true, null, false]);
 });
 
-// The hosted app registers no primary, so the lock follows the environment app-wide UI follows.
-it("locks the theme from the global environment when there is no local one", () => {
+// The hosted app has no local environment, so the company's default theme comes from the global one.
+it("takes theme settings from the global environment when there is no local one", () => {
   const published = [{ id: "brand", name: "Brand", appearance: "dark" as const }];
-  const locking = {
+  const hosted = {
     ...config([]),
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultTheme: "brand" },
-    managedPolicy: { organization: "Example Corp", lockedSettings: ["defaultTheme"] },
     environmentThemes: published,
   } as unknown as ServerConfig;
   const registry = AtomRegistry.make({
     initialValues: [
       [globalEnvironmentIdAtom, A],
-      [serverEnvironment.configValueAtom(A), locking],
+      [serverEnvironment.configValueAtom(A), hosted],
     ],
   });
   registries.push(registry);
-  expect(registry.get(themeLockedByAtom)).toBe("Example Corp");
-  expect(registry.get(lockedDefaultThemeAtom)).toBe("brand");
-  expect(registry.get(lockedThemeEnvironmentThemesAtom)).toBe(published);
+  expect(registry.get(themeServerSettingsAtom).defaultTheme).toBe("brand");
+  expect(registry.get(themeServerEnvironmentThemesAtom)).toBe(published);
 });
 
 describe("web server config subscription options", () => {

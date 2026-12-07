@@ -1,10 +1,8 @@
 import { msg } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useSyncExternalStore } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
 import { m } from "../../i18n/messages";
-import { themeLockedByAtom } from "../../state/server";
 import {
   getThemeDefinition,
   subscribeToCustomThemes,
@@ -32,8 +30,6 @@ export function ThemeEditorHost() {
   const { theme, setTheme, themeHalves, refreshTheme } = useTheme();
   const editingTheme = useThemeDefinition(session?.editingThemeId);
   const seedTheme = useThemeDefinition(session?.seedThemeId);
-  // A lock that lands mid-edit would make Save fail; the session returns when the lock goes.
-  const themeLocked = useAtomValue(themeLockedByAtom) !== null;
 
   const handleSaved = (
     savedTheme: ThemeDefinition,
@@ -75,7 +71,7 @@ export function ThemeEditorHost() {
     return true;
   };
 
-  if (!session || themeLocked) return null;
+  if (!session) return null;
 
   return (
     <Suspense fallback={null}>
