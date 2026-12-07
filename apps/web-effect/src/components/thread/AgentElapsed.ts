@@ -37,6 +37,21 @@ function formatElapsedSeconds(totalSeconds: number, m: M): string {
   );
 }
 
+/** apps/web AgentElapsed formatCompactElapsedSeconds: `1,5h` in a language whose decimal is `,`. */
+export function formatCompactElapsedSeconds(totalSeconds: number, m: M, locale: string): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  if (seconds < 60) return m(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return m(msg({ context: "elapsed time, minutes" })`${{ minutes }}m`);
+  if (minutes >= 600) {
+    return m(msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`);
+  }
+  const hours = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(
+    Math.floor(minutes / 6) / 10,
+  );
+  return m(msg({ context: "elapsed time, hours" })`${{ hours }}h`);
+}
+
 /**
  * apps/web AgentElapsed: how long an agent has run, ticking while it works. Its own component,
  * so the tick repaints only this label.
@@ -47,6 +62,8 @@ export const AgentElapsed = Html.component({
     status: OrchestrationV2TurnItemStatus,
     startedAt: Schema.NullOr(Schema.String),
     completedAt: Schema.NullOr(Schema.String),
+    /** apps/web's `compact`: one unit, as relationship rows show it. */
+    compact: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ now: Schema.Number }),
   message: AgentElapsedMessage,
@@ -71,8 +88,13 @@ export const AgentElapsed = Html.component({
     if (elapsed === null || (isOrchestrationV2WorkActive(h.props.status) && model.now === 0)) {
       return h.span.class("tabular-nums");
     }
+    const { locale } = h.reads.i18n;
     return h.span
       .class("tabular-nums")
-      .children(formatElapsedSeconds(elapsed / 1000, messagesFor(h.reads.i18n.locale)));
+      .children(
+        h.props.compact === true
+          ? formatCompactElapsedSeconds(elapsed / 1000, messagesFor(locale), locale)
+          : formatElapsedSeconds(elapsed / 1000, messagesFor(locale)),
+      );
   },
 });

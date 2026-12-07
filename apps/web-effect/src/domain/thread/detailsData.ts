@@ -35,7 +35,9 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   CheckpointScopeId,
+  isOrchestrationV2WorkActive,
   NodeId,
+  OrchestrationV2TurnItemStatus,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -46,6 +48,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { pipe } from "effect/Function";
 import * as Schema from "effect/Schema";
 
@@ -54,11 +57,20 @@ import * as Schema from "effect/Schema";
 
 export const LineageGroup = Schema.Literals(["related", "active", "previous", "sideChats"]);
 
+/** What AgentElapsed reads: how long an agent ran, or has run so far. */
+export const AgentTiming = Schema.Struct({
+  status: OrchestrationV2TurnItemStatus,
+  startedAt: Schema.NullOr(Schema.String),
+  completedAt: Schema.NullOr(Schema.String),
+});
+export type AgentTiming = typeof AgentTiming.Type;
+
 const WorkflowMember = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   status: Schema.String,
   childThreadId: Schema.NullOr(ThreadId),
+  timing: AgentTiming,
 });
 export type WorkflowMember = typeof WorkflowMember.Type;
 
@@ -68,6 +80,8 @@ export const WorkflowPhase = Schema.Struct({
   state: Schema.Literals(["pending", "running", "done"]),
   settledCount: Schema.Number,
   members: Schema.Array(WorkflowMember),
+  /** apps/web ThreadLineageWorkflowRow `phaseElapsed`. */
+  timing: AgentTiming,
 });
 export type WorkflowPhase = typeof WorkflowPhase.Type;
 
@@ -92,6 +106,8 @@ export const LineageRow = Schema.Struct({
   group: LineageGroup,
   stop: Schema.NullOr(SubagentStop),
   workflow: Schema.NullOr(LineageWorkflow),
+  /** A subagent row's agent, whose compact elapsed time shows in place of its status. */
+  agent: Schema.NullOr(AgentTiming),
 });
 export type LineageRow = typeof LineageRow.Type;
 
@@ -121,12 +137,68 @@ function stopOf(agent: OrchestrationV2Subagent | undefined) {
   return stoppable ? { threadId: agent.threadId, subagentId: agent.id } : null;
 }
 
+const timingOf = (
+  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">,
+): AgentTiming => ({
+  status: agent.status,
+  startedAt: agent.startedAt,
+  completedAt: agent.completedAt,
+});
+
 const workflowMember = (member: RuntimeSubagent): WorkflowMember => ({
   id: member.id,
   title: member.title,
   status: member.status,
   childThreadId: member.childThreadId === null ? null : ThreadId.make(member.childThreadId),
+  timing: timingOf(member),
 });
+
+/** apps/web ThreadLineageWorkflowRow `phaseElapsed`: from its first start to its last finish. */
+function phaseTiming(members: ReadonlyArray<RuntimeSubagent>, running: boolean): AgentTiming {
+  const instants = (key: "startedAt" | "completedAt") =>
+    members
+      .map((member) => member[key])
+      .filter((value) => value !== null)
+      .sort();
+  const startedAt = instants("startedAt")[0] ?? null;
+  const completedAt = running ? null : (instants("completedAt").at(-1) ?? null);
+  return {
+    status: running ? "running" : "completed",
+    startedAt: running || completedAt !== null ? startedAt : null,
+    completedAt,
+  };
+}
+
+const isTurnItemStatus = Schema.is(OrchestrationV2TurnItemStatus);
+
+/**
+ * apps/web ThreadRelationshipsControl `currentSubagent`: a finished agent whose thread runs again
+ * times that run, from the child thread's shell.
+ */
+function currentTiming(agent: RuntimeSubagent, child: OrchestrationV2ThreadShell | undefined) {
+  const timing = timingOf(agent);
+  if (child === undefined || isOrchestrationV2WorkActive(agent.status)) return timing;
+  const liveStatus = child.activityRunStatus ?? (child.status === "queued" ? "queued" : null);
+  const newerRun =
+    child.latestRunRequestedAt &&
+    DateTime.toEpochMillis(child.latestRunRequestedAt) >
+      Date.parse(agent.completedAt ?? agent.startedAt ?? agent.updatedAt);
+  if (!liveStatus && !newerRun) return timing;
+  const status = liveStatus ?? child.status;
+  const startedAt = liveStatus ? child.activityRunStartedAt : child.latestRunStartedAt;
+  const completedAt = liveStatus ? null : child.latestRunCompletedAt;
+  const mapped =
+    status === "preparing" || status === "starting" || status === "queued"
+      ? "pending"
+      : status === "rolled_back"
+        ? "interrupted"
+        : status;
+  return {
+    status: isTurnItemStatus(mapped) ? mapped : timing.status,
+    startedAt: startedAt ? DateTime.formatIso(startedAt) : null,
+    completedAt: completedAt ? DateTime.formatIso(completedAt) : null,
+  };
+}
 
 /** apps/web ThreadRelationshipsControl `isFinishedAgentStatus`. */
 const isFinishedAgentStatus = (status: string | null) =>
@@ -202,6 +274,8 @@ export function deriveThreadRelations(
       row.edge.kind === "subagent" && !isParent ? subagentsByChild.get(row.threadId) : undefined;
     const group = agent === undefined ? undefined : workflowGroups.get(agent.id);
     const status = group?.workflow.status ?? threadRelationshipRowStatus(graph, row);
+    const runtime = agent === undefined ? undefined : projectedSubagentsToRuntime([agent])[0];
+    const child = threads.find((thread) => thread.id === row.threadId);
     const title = subagentTitles.get(row.threadId) ?? shellTitles.get(row.threadId) ?? null;
     return {
       threadId: row.threadId,
@@ -223,6 +297,12 @@ export function deriveThreadRelations(
               ? "previous"
               : "active",
       stop: group === undefined ? stopOf(agent) : null,
+      agent:
+        runtime === undefined
+          ? null
+          : group === undefined
+            ? currentTiming(runtime, child)
+            : timingOf(runtime),
       workflow:
         group === undefined || agent === undefined
           ? null
@@ -242,6 +322,7 @@ export function deriveThreadRelations(
                   state: phase.state,
                   settledCount: phase.settledCount,
                   members: phase.members.map(workflowMember),
+                  timing: phaseTiming(phase.members, phase.state === "running"),
                 })),
               unphased: group.unphasedMembers.map(workflowMember),
             },

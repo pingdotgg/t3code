@@ -130,6 +130,8 @@ import {
   resolveBranchSelectionTarget,
   resolveConfirmedSelectedRef,
 } from "./details/branchCheckout.ts";
+import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { AgentElapsed } from "./AgentElapsed.ts";
 import { RepositoriesSection } from "./details/RepositoriesSection.ts";
 import { ServersSection } from "./details/ServersSection.ts";
 import { TasksSection } from "./details/TasksSection.ts";
@@ -2421,6 +2423,10 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
         statusGlyph(h, Bot, member.status),
         h.span.class("min-w-0 flex-1 truncate").children(member.title),
         h.span.class("sr-only").children(member.status),
+        member.timing.startedAt !== null &&
+          h.span
+            .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
+            .children(AgentElapsed(h, { key: "elapsed", props: member.timing })),
       ),
   );
 }
@@ -2441,6 +2447,14 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
   const workflow = row.workflow;
   const busy = model.lineageBusy;
   const label = statusLabel(row.status, m);
+  const stops = workflow !== null ? workflow.stop !== null : row.stop !== null;
+  // apps/web shows a subagent's compact elapsed time in place of its status.
+  const elapsed =
+    row.agent !== null &&
+    !failed &&
+    (deriveSubagentElapsedMs(row.agent, 0) !== null || workflow?.stop != null)
+      ? row.agent
+      : null;
   // apps/web useSideThreadTrigger: a child agent or side chat opens beside the thread; a modified
   // or middle click opens it in its place.
   const opensBeside = sideChat || row.kind === "subagent";
@@ -2473,14 +2487,20 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
           "class",
           "size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
         ),
-      !isMergeTarget &&
-        h.span
-          .class(
-            workflow !== null
-              ? "sr-only"
-              : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${row.stop !== null ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
-          )
-          .children(label),
+      elapsed !== null
+        ? h.span
+            .class(
+              `shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${workflow?.stop != null ? "min-w-6 text-end" : ""} ${stops ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
+            )
+            .children(AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } }))
+        : !isMergeTarget &&
+            h.span
+              .class(
+                workflow !== null
+                  ? "sr-only"
+                  : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${stops ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
+              )
+              .children(label),
     );
   if (workflow !== null) {
     const open = model.workflowOpen[row.threadId] ?? false;
@@ -2551,6 +2571,10 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
                           msg`${plural({ count: phase.members.length }, { one: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`, other: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents` })}`,
                         ),
                       ),
+                    deriveSubagentElapsedMs(phase.timing, 0) !== null &&
+                      h.span
+                        .class("shrink-0 text-2xs font-normal tabular-nums")
+                        .children(AgentElapsed(h, { key: "elapsed", props: phase.timing })),
                   ),
                 phaseOpen &&
                   h.ul
