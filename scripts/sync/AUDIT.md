@@ -4,8 +4,10 @@
 
 The audit covers the fork from `276d1ee5fa` through `main` at `fcbcec3d6b`. It classifies commits by their primary change and uses `27c43b6bcb` as the regenerated codemod commit. The builder maps pre-rename paths to L3 names, then assigns each remaining path in `partition.tsv` to the highest-numbered stack category among its non-merge touches. Paths touched only by merge resolution go to stack commit 1. The proof below returns an empty diff for `l3/stack` at `2d9cb09e50`.
 
+The stack has since grown to 10 commits with `5c7015c070` (sync tooling) and `8eed5bf122` (this audit); later tooling fixes are folded on top.
+
 ```sh
-git diff --no-renames --stat 2d9cb09e50 main -- . ':!pnpm-lock.yaml' ':(exclude,glob)apps/*/src/i18n/translations/*.json'
+git diff --no-renames --stat 2d9cb09e50 main -- . ':!pnpm-lock.yaml' ':(top,exclude,glob)apps/*/src/i18n/translations/*.json'
 ```
 
 ## Commit classification
@@ -228,7 +230,7 @@ On `main` at `fcbcec3d6b`, `node scripts/rebrand/l3-codemod.ts --check` reports 
 | Files | Regeneration |
 | --- | --- |
 | `pnpm-lock.yaml` | Run `pnpm install --no-frozen-lockfile` against the assembled workspace manifests. |
-| `apps/{web,mobile,desktop}/src/i18n/translations/*.json` | `scripts/sync/i18n-derive.ts` runs `vp run i18n:generate` in each app to generate the GT catalogs from the assembled sources. Rekey translations from the codemod commit by matching renamed English text to the new hash keys. Fill missing or English-seeded translations from `main` where it has a translation for the generated key. |
+| `apps/{web,mobile,desktop}/src/i18n/translations/*.json` | `scripts/sync/i18n-derive.ts` runs `vp run i18n:generate` in each app to generate the GT catalogs from the assembled sources. Rekey translations from the codemod commit by matching renamed English text to the new hash keys. Merge each key three ways against the previous codemod commit as the base, so a translation changed only on `main` survives; when both sides changed, `main` wins and the report lists the key. |
 
 The stack leaves these files at the codemod commit's versions. The proof excludes the lockfile and all 33 catalogs because dependency resolution and generated hash keys follow the assembled upstream tree. Their regeneration follows stack application.
 

@@ -6,24 +6,27 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: sync-upstream
   cancel-in-progress: false
 
 jobs:
-  sync:
+  # Runs the assembled upstream code (install scripts, tests, build), so it holds no write token or secret.
+  assemble:
     if: github.repository == 'luinbytes/l3code'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    env:
-      # Pushes made with the default token do not trigger CI on the PR; a luinbytes token does.
-      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ steps.refs.outputs.branch }}
+      main_sha: ${{ steps.refs.outputs.main_sha }}
     steps:
       - name: Checkout main with full history
-        # Fetch the public repo without the action's submodule credential cleanup, as ci.yml does.
+        id: refs
+        # Anonymous fetch of the public repo: no credential is persisted for later steps.
         run: |
           git init --quiet
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
@@ -36,6 +39,15 @@ jobs:
           git checkout --quiet --detach origin/main
           git config user.name luinbytes
           git config user.email 42706009+luinbytes@users.noreply.github.com
+          branch="sync/upstream-$(date -u +%Y%m%d)"
+          # Never overwrite a published sync branch: it may hold reviewed or amended commits.
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            echo "::error::$branch already exists on origin; never overwritten. Merge or close its PR and delete the branch, then rerun."
+            exit 1
+          fi
+          # Recorded before any assembled code runs; publish checks the bundle against it.
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "main_sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
@@ -47,36 +59,100 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y binutils imagemagick libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libsecret-1-dev patchelf pkg-config xauth xvfb
       - name: Sync
-        id: sync
         env:
+          BRANCH: ${{ steps.refs.outputs.branch }}
+          MAIN_SHA: ${{ steps.refs.outputs.main_sha }}
           SYNC_PNPM: >-
             pnpm install --no-frozen-lockfile &&
             vp run --filter @l3tools/desktop ensure:electron &&
             node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
         run: |
-          date_stamp=$(date -u +%Y%m%d)
-          echo "branch=sync/upstream-$date_stamp" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/sync"
           status=0
-          scripts/sync/sync-upstream.sh sync --no-fetch --date "$date_stamp" \
-            --report "$RUNNER_TEMP/sync-report.md" || status=$?
-          if [[ -f "$RUNNER_TEMP/sync-report.md" ]]; then
-            cat "$RUNNER_TEMP/sync-report.md"
-            cat "$RUNNER_TEMP/sync-report.md" >> "$GITHUB_STEP_SUMMARY"
+          scripts/sync/sync-upstream.sh sync --no-fetch --date "${BRANCH#sync/upstream-}" \
+            --report "$RUNNER_TEMP/sync/sync-report.md" || status=$?
+          if [[ -f "$RUNNER_TEMP/sync/sync-report.md" ]]; then
+            cat "$RUNNER_TEMP/sync/sync-report.md"
+            cat "$RUNNER_TEMP/sync/sync-report.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-          exit "$status"
+          [[ $status -eq 0 ]] || exit "$status"
+          git bundle create "$RUNNER_TEMP/sync/sync.bundle" "refs/heads/$BRANCH" "^$MAIN_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sync
+          path: |
+            ${{ runner.temp }}/sync/sync.bundle
+            ${{ runner.temp }}/sync/sync-report.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds the write token and runs no code from the assembled tree: it only verifies and pushes the bundle.
+  publish:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sync
+          path: ${{ runner.temp }}/sync
+      - name: Verify the bundle
+        env:
+          BRANCH: ${{ needs.assemble.outputs.branch }}
+          MAIN_SHA: ${{ needs.assemble.outputs.main_sha }}
+        run: |
+          if [[ ! "$BRANCH" =~ ^sync/upstream-[0-9]{8}$ ]]; then
+            echo "::error::unexpected sync branch name: $BRANCH"
+            exit 1
+          fi
+          if [[ ! "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected main SHA: $MAIN_SHA"
+            exit 1
+          fi
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$MAIN_SHA" origin/main; then
+            echo "::error::$MAIN_SHA is not on origin/main"
+            exit 1
+          fi
+          heads=$(git bundle list-heads "$RUNNER_TEMP/sync/sync.bundle")
+          if [[ "$(printf '%s\n' "$heads" | awk '{print $2}')" != "refs/heads/$BRANCH" ]]; then
+            echo "::error::the bundle must hold only refs/heads/$BRANCH, found: $heads"
+            exit 1
+          fi
+          git bundle verify --quiet "$RUNNER_TEMP/sync/sync.bundle"
+          git fetch --quiet --no-tags "$RUNNER_TEMP/sync/sync.bundle" "+refs/heads/$BRANCH:refs/heads/$BRANCH"
+          if [[ "$(git rev-parse "refs/heads/$BRANCH^1")" != "$MAIN_SHA" ]]; then
+            echo "::error::the first parent of $BRANCH is not main $MAIN_SHA"
+            exit 1
+          fi
       - name: Push and open the PR
         env:
-          BRANCH: ${{ steps.sync.outputs.branch }}
+          BRANCH: ${{ needs.assemble.outputs.branch }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          DEFAULT_TOKEN: ${{ github.token }}
         run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            push --force origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
-          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
-            --json number --jq '.[0].number // empty')
-          if [[ -n "$number" ]]; then
-            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/sync-report.md"
+          if [[ -n "$SYNC_TOKEN" ]]; then
+            token=$SYNC_TOKEN
           else
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
-              --title "chore(sync): adopt upstream ${BRANCH#sync/upstream-}" \
-              --body-file "$RUNNER_TEMP/sync-report.md"
+            echo "::warning::SYNC_TOKEN is not set; using GITHUB_TOKEN, so CI will not run on the sync PR. Set SYNC_TOKEN to a luinbytes token."
+            token=$DEFAULT_TOKEN
           fi
+          export GH_TOKEN=$token
+          auth=$(printf 'x-access-token:%s' "$token" | base64 -w0)
+          status=0
+          git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null || status=$?
+          if [[ $status -ne 2 ]]; then
+            echo "::error::$BRANCH already exists on origin (or ls-remote failed with $status); not overwriting it."
+            exit 1
+          fi
+          # Never force: a sync branch may hold reviewed or amended commits.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "chore(sync): adopt upstream ${BRANCH#sync/upstream-}" \
+            --body-file "$RUNNER_TEMP/sync/sync-report.md"
