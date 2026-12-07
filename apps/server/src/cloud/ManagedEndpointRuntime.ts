@@ -142,6 +142,11 @@ const ConnectorConfigBody = Schema.Struct({
 // immediately. Keep that evidence across registrations and connector restarts.
 const QUIC_STALLS_BEFORE_HTTP2 = 30;
 const QUIC_STALL_WINDOW_MS = 5 * 60_000;
+// One network stall times out every QUIC connection at once, so its warnings arrive together.
+const QUIC_STALL_BURST_GAP_MS = 60_000;
+// Brief stalls minutes apart never reach the dense threshold, yet each one drops remote clients.
+const QUIC_STALL_BURSTS_BEFORE_HTTP2 = 3;
+const QUIC_STALL_BURST_WINDOW_MS = 60 * 60_000;
 // cloudflared exits when its first QUIC registration times out, before its own fallback runs.
 const QUIC_STARTUP_FAILURES_BEFORE_HTTP2 = 3;
 // Retry QUIC on a later startup after transient failures or network changes; reuse never renews this hint.
@@ -292,6 +297,8 @@ export const make = Effect.gen(function* () {
       now - previousFallback.value.fellBackAt < HTTP2_FALLBACK_TTL_MS,
   );
   const quicStallsRef = yield* Ref.make<ReadonlyArray<number>>([]);
+  const lastQuicStallAtRef = yield* Ref.make<number | null>(null);
+  const quicStallBurstsRef = yield* Ref.make<ReadonlyArray<number>>([]);
   const quicStartupFailuresRef = yield* Ref.make(0);
   let reconcileConfig: CloudManagedEndpointRuntime["Service"]["applyConfig"];
 
@@ -649,7 +656,20 @@ export const make = Effect.gen(function* () {
       ...previous.filter((at) => now - at < QUIC_STALL_WINDOW_MS),
       now,
     ]);
-    if (stalls.length < QUIC_STALLS_BEFORE_HTTP2) return;
+    const previousStallAt = yield* Ref.getAndSet(lastQuicStallAtRef, now);
+    const bursts =
+      previousStallAt !== null && now - previousStallAt < QUIC_STALL_BURST_GAP_MS
+        ? yield* Ref.get(quicStallBurstsRef)
+        : yield* Ref.updateAndGet(quicStallBurstsRef, (previous) => [
+            ...previous.filter((at) => now - at < QUIC_STALL_BURST_WINDOW_MS),
+            now,
+          ]);
+    if (
+      stalls.length < QUIC_STALLS_BEFORE_HTTP2 &&
+      bursts.length < QUIC_STALL_BURSTS_BEFORE_HTTP2
+    ) {
+      return;
+    }
     // Stopping the connector interrupts the output observer that called this.
     yield* Effect.forkIn(switchToHttp2(connector), runtimeScope);
   });

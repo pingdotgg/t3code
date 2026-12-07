@@ -537,6 +537,33 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("falls back to HTTP/2 when brief QUIC stalls recur within an hour", () =>
+    Effect.gen(function* () {
+      // One stall times out all four QUIC connections, a few warnings each.
+      const burst = quicDatagramWarning.repeat(4) + quicDialWarning.repeat(4);
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+
+      // The first burst ages out of the hour before the third arrives.
+      yield* fixture.observe(runtime, 0, burst);
+      yield* TestClock.adjust(Duration.minutes(40));
+      yield* fixture.observe(runtime, 0, burst);
+      yield* TestClock.adjust(Duration.minutes(25));
+      yield* fixture.observe(runtime, 0, burst);
+      // Warnings under a minute apart belong to the same burst.
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* fixture.observe(runtime, 0, burst);
+      expect(fixture.spawned).toHaveLength(1);
+
+      yield* TestClock.adjust(Duration.minutes(10));
+      yield* fixture.emit(0, burst);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+    }),
+  );
+
   it.effect("keeps redacted connector logs bounded even when rotation fails", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
