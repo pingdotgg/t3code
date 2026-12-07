@@ -1817,10 +1817,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (triageOnly &&
       (swipeActions.primary === null || TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary)));
   const canSwipe = canUseMenu && (primaryAction !== null || secondaryAction !== null);
+  const snoozeAccessibilityAction =
+    canSwipe && primaryAction === null && secondaryAction !== null && !props.preview
+      ? { name: "snooze", label: secondaryAction.label }
+      : null;
   const swipeAccessibilityHint = !canSwipe
     ? gt`Opens the thread`
     : primaryAction === null
-      ? gt`Opens the thread. Touch and hold for snooze options.`
+      ? gt`Opens the thread. Use the Snooze action to choose a time.`
       : secondaryAction === null
         ? primaryAction.swipeHint
         : primaryAction.swipeSnoozeHint;
@@ -2042,6 +2046,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.style;
 
+  const openSnoozeFromAccessibility = (close: () => void) => {
+    if (snoozeAccessibilityAction === null) return;
+    close();
+    setCustomSnoozeOpen(true);
+  };
   const rowContent = (close: () => void) =>
     variant === "card" ? (
       <RowPressable
@@ -2055,7 +2064,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityAction === null
+              ? rowAccessibilityActions
+              : [...rowAccessibilityActions, snoozeAccessibilityAction]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
@@ -2063,6 +2078,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName === "snooze") openSnoozeFromAccessibility(close);
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
@@ -2097,13 +2113,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityAction === null
+              ? slimAccessibilityActions
+              : [...slimAccessibilityActions, snoozeAccessibilityAction]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
             : (event) => {
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName === "snooze") openSnoozeFromAccessibility(close);
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
