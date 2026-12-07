@@ -454,6 +454,11 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly pullRequestMenu?: {
+    readonly key: string;
+    readonly menu: (href: string) => MarkdownFileContextMenu | undefined;
+    readonly onAction: (href: string, actionId: string) => boolean;
+  };
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -3791,9 +3796,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         };
       }
       const target = resolveFileChipTarget(href, props.workspaceRoot);
-      return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
+      return target ? fileChipMenu(target, m, mediaLibraryKind) : props.pullRequestMenu?.menu(href);
     },
     onFileContextMenuAction: (href, actionId, reply) => {
+      if (props.pullRequestMenu?.onAction(href, actionId)) return;
       const skill = enrichedSkillReference(href, props.skills);
       if (skill) {
         const instructionsPath = enrichedSkillInstructionsPath(skill);
@@ -4046,6 +4052,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     contentWidth,
     skills: props.skills,
     workflowOpening,
+    pullRequestMenuKey: props.pullRequestMenu?.key ?? null,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {

@@ -227,6 +227,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -607,6 +608,10 @@ function ThreadDetailBody(
   );
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const { markdownMenu: pullRequestMenu } = useLinkedPullRequestActions({
+    thread: props.selectedThreadDetailRef ? props.selectedThread : null,
+    runtime: props.serverConfig ? { serverConfig: props.serverConfig } : null,
+  });
   const anyRunStop = useAtomValue(
     props.selectedThreadDetailRef === null
       ? NO_RUN_STOP_ATOM
@@ -1618,6 +1623,7 @@ function ThreadDetailBody(
                     detailRef={props.selectedThreadDetailRef}
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
+                    pullRequestMenu={pullRequestMenu}
                     pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
                     footer={

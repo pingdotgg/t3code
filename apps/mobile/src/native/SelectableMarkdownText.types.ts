@@ -61,6 +61,7 @@ export interface MarkdownFileContextMenuAction {
 export interface MarkdownFileContextMenu {
   readonly title?: string;
   readonly actions: ReadonlyArray<MarkdownFileContextMenuAction>;
+  readonly includeDefaultActions?: boolean;
 }
 
 export interface MarkdownLinkCustomization {

@@ -17,6 +17,7 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { threadPullRequestKeysEqual } from "@t3tools/client-runtime/thread-pull-requests";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
@@ -27,26 +28,28 @@ import { m } from "../../i18n/messages";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuProps } from "../../components/ui/Menu.types";
+import type { MarkdownFileContextMenu } from "../../native/SelectableMarkdownText.types";
 import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
-import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 type MenuAction = MenuProps["actions"][number];
 
 export function useLinkedPullRequestActions(input: {
   readonly thread: EnvironmentThreadShell | null;
-  readonly project: EnvironmentProject | null;
-  readonly runtime: EnvironmentRuntimeState | null;
+  readonly project?: EnvironmentProject | null;
+  readonly runtime: Pick<EnvironmentRuntimeState, "serverConfig"> | null;
 }) {
   const gt = useGT();
   const { thread, project, runtime } = input;
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const capabilities = runtime?.serverConfig?.environment.capabilities;
-  const canOperate = useEnvironmentScope(
-    thread?.environmentId ?? null,
-    AuthOrchestrationOperateScope,
-  );
+  const environmentId = thread?.environmentId;
+  const threadId = thread?.id;
+  const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
   const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
@@ -68,19 +71,23 @@ export function useLinkedPullRequestActions(input: {
     reference: { host: string; repository: string; number: number; url: string },
     linked: boolean,
   ) => {
-    if (thread === null) return;
+    if (!threadId || !environmentId) return;
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     const mutation = planThreadPullRequestMutation({
-      capabilities,
-      threadId: thread.id,
+      capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))
+        ?.environment.capabilities,
+      threadId,
       reference,
       linked,
     });
     if (mutation === null) return;
-    const environmentId = thread.environmentId;
+    const term = changeRequestTermKind(
+      sourceControlClients.findByChangeRequestUrl(reference.url)?.changeRequest ?? terminology,
+    );
     void run(
       linked
         ? gt`${select(
-            { term: changeRequestTermKind(terminology) },
+            { term },
             {
               mr: "Couldn't link this merge request",
               cr: "Couldn't link this change request",
@@ -88,7 +95,7 @@ export function useLinkedPullRequestActions(input: {
             },
           )}`
         : gt`${select(
-            { term: changeRequestTermKind(terminology) },
+            { term },
             {
               mr: "Couldn't unlink this merge request",
               cr: "Couldn't unlink this change request",
@@ -257,7 +264,49 @@ export function useLinkedPullRequestActions(input: {
     else if (action === "unlink") setLinked(link, false);
   };
 
-  return { canLink: canEdit, terminology, promptLink, menuActions, onMenuAction };
+  const pullRequestKey =
+    canEdit && thread
+      ? thread.pullRequests
+          .map((link) => `${link.host}/${link.repository}#${link.number}:${link.source}`)
+          .join("|")
+      : null;
+
+  const markdownMenu =
+    pullRequestKey !== null && environmentId && threadId
+      ? {
+          key: pullRequestKey,
+          menu: (href: string): MarkdownFileContextMenu | undefined => {
+            const links = appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+            )?.pullRequests;
+            const pr = links && sourceControlClients.parseChangeRequestUrl(href)?.link;
+            if (!pr) return undefined;
+            const source = links.find((link) => threadPullRequestKeysEqual(link, pr))?.source;
+            return {
+              includeDefaultActions: true,
+              actions: [
+                !source || source === "stack-dismissed"
+                  ? { id: "link-pr", title: gt`Link to thread` }
+                  : {
+                      id: "unlink-pr",
+                      title: source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`,
+                    },
+              ],
+            };
+          },
+          onAction: (href: string, actionId: string) => {
+            if (actionId !== "link-pr" && actionId !== "unlink-pr") return false;
+            const pr = sourceControlClients.parseChangeRequestUrl(href)?.link;
+            if (pr) {
+              const { host, repository, number } = pr;
+              setLinked({ host, repository, number, url: href }, actionId === "link-pr");
+            }
+            return true;
+          },
+        }
+      : undefined;
+
+  return { canLink: canEdit, terminology, promptLink, menuActions, onMenuAction, markdownMenu };
 }
 
 export type LinkedPullRequestActions = ReturnType<typeof useLinkedPullRequestActions>;

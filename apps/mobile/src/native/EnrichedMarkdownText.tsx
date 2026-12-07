@@ -23,7 +23,10 @@ import {
 import { codeFenceRenderer } from "./codeBlockMarkdown";
 import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
-import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
+import type {
+  MarkdownFileContextMenu,
+  SelectableMarkdownTextProps,
+} from "./SelectableMarkdownText.types";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
@@ -329,7 +332,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }
     (fileHrefs.has(url) ? (props.onImagePress ?? props.onLinkPress) : props.onLinkPress)?.(url);
   };
-  const modelContextMenu = (url: string) => {
+  const modelContextMenu = (url: string): MarkdownFileContextMenu | undefined => {
     const model = enrichedModelReference(url, props.models);
     return model
       ? {
@@ -347,19 +350,24 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     else if (actionId === "enriched-share-link") void Share.share({ message: url });
     else onFileContextMenuAction?.(url, actionId);
   };
+  const resolveLinkMenu = (url: string) => {
+    const custom = modelContextMenu(url) ?? fileContextMenu?.(url);
+    if (custom && !custom.includeDefaultActions) return custom;
+    return {
+      title: custom?.title ?? url,
+      actions: [
+        { id: "enriched-open-link", title: gt`Open link` },
+        { id: "enriched-copy-link", title: gt`Copy link` },
+        ...(Platform.OS === "ios" ? [{ id: "enriched-share-link", title: gt`Share link` }] : []),
+        ...(custom?.actions ?? []),
+      ],
+    };
+  };
   const linkContextMenuItems =
     Platform.OS === "ios" && (fileContextMenu || props.onLinkPress || props.onImagePress)
       ? Object.fromEntries(
           linkUrls.map((url) => {
-            const menu = modelContextMenu(url) ??
-              fileContextMenu?.(url) ?? {
-                title: url,
-                actions: [
-                  { id: "enriched-open-link", title: gt`Open link` },
-                  { id: "enriched-copy-link", title: gt`Copy link` },
-                  { id: "enriched-share-link", title: gt`Share link` },
-                ],
-              };
+            const menu = resolveLinkMenu(url);
             return [
               enrichedLinkVariantPattern(url),
               menu.actions.map((action) => ({
@@ -428,15 +436,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const onLinkLongPress =
       Platform.OS === "android" && props.fileContextMenu
         ? ({ url }: { url: string }) => {
-            const menu = modelContextMenu(url) ??
-              props.fileContextMenu?.(url) ?? {
-                title: url,
-                actions: [
-                  { id: "enriched-open-link", title: gt`Open link` },
-                  { id: "enriched-copy-link", title: gt`Copy link` },
-                ],
-              };
-            setActiveMenu({ url, menu });
+            setActiveMenu({ url, menu: resolveLinkMenu(url) });
             openAndroidMenu?.();
           }
         : undefined;
