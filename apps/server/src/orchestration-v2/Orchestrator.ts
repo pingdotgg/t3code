@@ -780,6 +780,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.handed-off.record":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
