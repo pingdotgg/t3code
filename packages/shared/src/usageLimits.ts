@@ -184,17 +184,24 @@ export type LimitPresentations = ReadonlyMap<
   }
 >;
 
+export interface ExternalUsageLink {
+  readonly label: string;
+  readonly url: string;
+  readonly driver: ServerProvider["driver"] | null;
+  readonly subscriptionSharing: boolean;
+  readonly message: string | undefined;
+  readonly accounts: readonly string[];
+}
+
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
   accountLabel = (provider: string, environment: string) => `${provider} on ${environment}`,
-) {
+): readonly ExternalUsageLink[] {
   const links = new Map<
     string,
     {
-      readonly label: string;
-      readonly url: string;
-      readonly message: string | undefined;
-      readonly accounts: readonly string[];
+      link: ExternalUsageLink;
+      nonSharingMessage: string | undefined;
     }
   >();
   for (const presentation of presentations.values()) {
@@ -202,18 +209,33 @@ export function collectExternalUsageLinks(
       const external = provider.usageLimits?.externalUsage;
       if (external && provider.auth.status === "authenticated") {
         const account = accountLabel(
-          provider.displayName ?? provider.instanceId,
+          provider.displayName?.trim() || provider.instanceId,
           presentation.entry.target.label,
         );
+        const existing = links.get(external.url);
+        const sharing = usesChatGptSharing(provider);
+        const providerMessage = provider.usageLimits?.unavailable?.message?.trim() || undefined;
+        const nonSharingMessage = sharing
+          ? existing?.nonSharingMessage
+          : (providerMessage ?? existing?.nonSharingMessage);
         links.set(external.url, {
-          ...external,
-          message: provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
+          nonSharingMessage,
+          link: {
+            ...external,
+            driver: existing
+              ? existing.link.driver === provider.driver
+                ? existing.link.driver
+                : null
+              : provider.driver,
+            subscriptionSharing: existing ? existing.link.subscriptionSharing && sharing : sharing,
+            message: nonSharingMessage ?? providerMessage ?? existing?.link.message,
+            accounts: [...new Set([...(existing?.link.accounts ?? []), account])],
+          },
         });
       }
     }
   }
-  return [...links.values()];
+  return [...links.values()].map((entry) => entry.link);
 }
 
 function accountKey(

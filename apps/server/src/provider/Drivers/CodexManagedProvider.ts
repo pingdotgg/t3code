@@ -112,7 +112,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       unavailable: {
         reason: "unsupported" as const,
         message:
-          "ChatGPT tracks subscription usage across connected apps. Open Usage settings with the account you connected to Codex.",
+          "ChatGPT connections do not report limits. Disconnect stops running threads. In web or desktop settings, click Disconnect, choose Use existing CLI, install Codex if needed, and sign in with ChatGPT on that environment.",
       },
       externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
     };
