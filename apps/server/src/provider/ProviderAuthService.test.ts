@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ThreadShell,
   type ProviderAuthState,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -55,14 +56,37 @@ function makeInstance(input: {
   instanceId: ProviderInstanceId;
   enabled: boolean;
   auth?: ProviderAuthService.ProviderAuthController;
+  refresh?: Effect.Effect<void>;
 }): ProviderInstance {
+  const { refresh, ...rest } = input;
   return {
-    ...input,
+    ...rest,
     driverKind,
     displayName: undefined,
     continuationIdentity: { driverKind, continuationKey: input.instanceId },
-    get snapshot(): never {
-      throw new Error("Auth routing must not refresh the provider snapshot.");
+    get snapshot(): ProviderInstance["snapshot"] {
+      if (!refresh) throw new Error("Auth routing must not refresh the provider snapshot.");
+      const unused = Effect.die("Auth routing only refreshes a shared sign-in's snapshot.");
+      const provider = {
+        instanceId: input.instanceId,
+        driver: driverKind,
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "unauthenticated" },
+        checkedAt: now,
+        version: null,
+        models: [],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      return {
+        resolveMaintenance: () => unused,
+        getSnapshot: unused,
+        refresh: refresh.pipe(Effect.as(provider)),
+        streamChanges: Stream.empty,
+        applyUsageLimits: () => unused,
+      };
     },
     get orchestrationAdapter(): never {
       throw new Error("Auth routing must not start an adapter session.");
@@ -232,6 +256,9 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
                 actions.push("invalidate-shared");
               }),
             },
+            refresh: Effect.sync(() => {
+              actions.push("refresh-shared");
+            }),
           }),
         ]
       : []),
@@ -414,6 +441,7 @@ describe("ProviderAuthService", () => {
         assert.deepStrictEqual([...sessions.keys()], [ThreadId.make("unrelated")]);
         assert.isBelow(actions.indexOf("stop:shared"), actions.indexOf("invalidate-shared"));
         assert.isBelow(actions.indexOf("invalidate-shared"), actions.indexOf("native-logout"));
+        assert.isBelow(actions.indexOf("native-logout"), actions.indexOf("refresh-shared"));
       }),
   );
   it.effect("rejects overlapping changes to a shared sign-in", () =>

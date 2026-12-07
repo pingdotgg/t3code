@@ -176,6 +176,28 @@ export const makeProviderAuthService = Effect.gen(function* () {
     }
   });
 
+  // Sibling snapshots cache the old account, and only the signing-out instance refreshes itself.
+  const refreshSharedInstances = Effect.fn("ProviderAuthService.refreshSharedInstances")(function* (
+    instanceId: ProviderInstanceId,
+    binding: ProviderAuthController["credentialBinding"],
+  ) {
+    if (!binding) return;
+    yield* Effect.forEach(
+      (yield* registry.listInstances).filter(
+        (instance) =>
+          instance.instanceId !== instanceId &&
+          instance.auth?.credentialBinding?.key === binding.key &&
+          instance.auth.credentialBinding.owner === binding.owner,
+      ),
+      (instance) =>
+        (instance.invalidateCaches ?? Effect.void).pipe(
+          Effect.andThen(instance.snapshot.refresh),
+          Effect.ignoreCause({ log: true }),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
     operation: "start" | "logout" | "removeMethod",
@@ -285,7 +307,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
-          return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+          return yield* auth
+            .logout(stopSessions(input.instanceId, auth.credentialBinding))
+            .pipe(
+              Effect.ensuring(refreshSharedInstances(input.instanceId, auth.credentialBinding)),
+            );
         }),
       );
     }),
@@ -323,7 +349,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
             if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
             yield* checkSharedBinding(input.instanceId, "logout", auth);
-            yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+            yield* auth
+              .logout(stopSessions(input.instanceId, auth.credentialBinding))
+              .pipe(
+                Effect.ensuring(refreshSharedInstances(input.instanceId, auth.credentialBinding)),
+              );
             return true;
           }),
         );
