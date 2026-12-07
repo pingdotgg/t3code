@@ -128,7 +128,12 @@ import {
   TrackChatCanvas,
 } from "./thread/mounts.ts";
 import { DeliverCitation, previewFilesOf } from "./preview/PreviewComposerInbox.ts";
-import { ComposerShortcuts } from "./composer/composerShortcuts.ts";
+import {
+  chatShortcutContext,
+  ShortcutValues,
+  shortcutValuesKey,
+  ThreadShortcutContext,
+} from "./threadShortcutContext.ts";
 import {
   citationFromHash,
   citationLocations,
@@ -357,10 +362,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
-  /** The thread's composer's part of the shortcut context (apps/web's composerEmpty); null while none is open. */
-  composerShortcuts: Schema.NullOr(
-    Schema.Struct({ composerEmpty: Schema.Boolean, composerRequiresModifier: Schema.Boolean }),
-  ),
+  /** What the thread's composer and right panel publish of apps/web's getShortcutContext. */
+  shortcutContext: ShortcutValues,
   findOpen: Schema.Boolean,
   /**
    * What the find bar's live region last said: each search's or step's outcome, once. Streaming
@@ -1726,7 +1729,7 @@ const ThreadViewBase = Html.component({
         confirmingDelete: null,
         confirmingArchive: null,
         operateGranted: null,
-        composerShortcuts: null,
+        shortcutContext: {},
         findOpen: false,
         findAnnouncement: "",
         findQuery: "",
@@ -2719,7 +2722,7 @@ const ThreadViewBase = Html.component({
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
       PressedScrollToBottom: ($) =>
         $.evolve({ scrollRequest: scrollToEnd, followRelease: "following", anchor: null }),
-      ChangedComposerShortcuts: ($, { flags }) => $.evolve({ composerShortcuts: flags }),
+      ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
       ReceivedOperateAccess: ($, { granted }) => {
         const step = $.evolve({ operateGranted: granted });
         // apps/web ChatHeader: losing the scope ends a rename.
@@ -2804,15 +2807,31 @@ const ThreadViewBase = Html.component({
             ).pipe(Effect.map((granted) => ThreadViewMessage.ReceivedOperateAccess({ granted }))),
           ).pipe(Stream.catchCause(() => Stream.empty)),
         ),
-        Subscription.make("composer-shortcuts", props.threadId, (threadId) =>
+        Subscription.make("shortcut-context", props.threadId, (threadId) =>
           Stream.unwrap(
-            Effect.map(ComposerShortcuts, (shortcuts) =>
-              shortcuts
+            Effect.map(ThreadShortcutContext, (context) =>
+              context
                 .watch(threadId)
-                .pipe(Stream.map((flags) => ThreadViewMessage.ChangedComposerShortcuts({ flags }))),
+                .pipe(Stream.map((values) => ThreadViewMessage.ChangedShortcutContext({ values }))),
             ),
           ),
         ),
+        // apps/web's getShortcutContext: the chat's terminal drawer, right panel and turn, which the
+        // composer's and panels' shortcuts read too.
+        (() => {
+          const threadId = props.threadId;
+          const values = threadShortcutValues(props, snapshot);
+          return Subscription.make(
+            "shortcut-publish",
+            `${threadId}:${shortcutValuesKey(values)}`,
+            () =>
+              Stream.unwrap(
+                Effect.map(ThreadShortcutContext, (context) =>
+                  context.publish(threadId, "thread", values),
+                ),
+              ),
+          );
+        })(),
         Subscription.make("citation-location", props.threadId, () =>
           citationLocations.pipe(
             Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
@@ -2829,7 +2848,11 @@ const ThreadViewBase = Html.component({
             }
             const command = resolveShortcutCommand(press, {
               keybindings,
-              ...(model.composerShortcuts === null ? {} : { context: model.composerShortcuts }),
+              context: chatShortcutContext(
+                model.shortcutContext,
+                null,
+                threadShortcutValues(props, snapshot),
+              ),
             });
             switch (command) {
               case "threadPanel.toggle":
@@ -4991,6 +5014,17 @@ function renderHeader(
       }),
     );
 }
+
+/** The thread view's part of apps/web's getShortcutContext. */
+const threadShortcutValues = (
+  props: ThreadViewProps,
+  snapshot: ThreadSnapshot | null,
+): ShortcutValues => ({
+  terminalOpen: props.terminalOpen,
+  rightPanelOpen: props.diffPanelOpen,
+  turnRunning: snapshot !== null && isThreadActiveStatus(snapshot.detail.status),
+  draftThreadRoute: false,
+});
 
 /** What the title menu offers: the server's support and this session's scope, as apps/web reads them. */
 function menuAccess(

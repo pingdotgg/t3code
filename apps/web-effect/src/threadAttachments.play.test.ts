@@ -9,7 +9,10 @@ import {
   MessageId,
   RunId,
 } from "@t3tools/contracts";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +21,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
+import { ThreadShortcutContext } from "./components/threadShortcutContext.ts";
+import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
 import { projectThreadSnapshot } from "./domain/thread/timeline.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -336,6 +341,92 @@ it.effect("a shortcut gated on composerEmpty runs only while the composer holds 
     yield* play.press("y", { meta: true, alt: true });
     yield* play.expectIgnored();
     // The draft holds text, so the rule no longer applies.
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// apps/web's getShortcutContext is one context for the whole chat: what the thread view knows
+// (its terminal drawer) reaches the composer's shortcuts, and what the right panel knows (its
+// preview) reaches the thread's.
+const openThreadWith = (terminalOpen: boolean) =>
+  HtmlPlay.make(HostedThreadView, {
+    threadId,
+    environmentId: memoryEnvironmentId,
+    projectTitle: "codething-mvp",
+    cwd: "",
+    modelOptions: [],
+    diffPanelOpen: false,
+    terminalOpen,
+    theme: "dark",
+  });
+
+const pickerWhileTerminalOpen = LayersFixtures.makeTestWith(
+  { url: "/" },
+  Layer.mergeAll(
+    Confirmations.layer,
+    ImageLightbox.layer,
+    ThreadApiFixtures.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(projection) } }),
+    ComposerApiFixtures.makeMemory({
+      catalog: {
+        ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+        keybindings: [
+          ...DEFAULT_RESOLVED_KEYBINDINGS,
+          ...compileResolvedKeybindingsConfig([
+            { key: "mod+alt+y", command: "modelPicker.toggle", when: "terminalOpen" },
+          ]),
+        ],
+      },
+    }),
+  ),
+);
+
+it.effect("the thread's terminal drawer reaches the composer's shortcut context", () =>
+  Effect.gen(function* () {
+    const picker = HtmlLocator.label("Search models");
+    const closed = yield* openThreadWith(false);
+    yield* closed.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* closed.press("y", { meta: true, alt: true });
+    yield* closed.expectIgnored();
+    yield* closed.expect(picker).toBeAbsent();
+
+    const open = yield* openThreadWith(true);
+    yield* open.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* open.press("y", { meta: true, alt: true });
+    yield* open.expect(picker).toExist();
+  }).pipe(Effect.provide(pickerWhileTerminalOpen)),
+);
+
+it.effect("the right panel's preview reaches the thread's shortcut context", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfigFixtures.makeMemory(
+            ServerConfigFixtures.serverConfig({
+              keybindings: compileResolvedKeybindingsConfig([
+                { key: "mod+alt+y", command: "threadPanel.toggle", when: "previewOpen" },
+              ]),
+            }),
+          ),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          }),
+        ),
+      ),
+    );
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    const details = HtmlLocator.role("button", { name: "Toggle thread details panel" });
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+
+    // The right panel says it shows a preview, as DiffView does for an active preview tab.
+    const store = yield* ThreadShortcutContext;
+    yield* store
+      .publish(threadId, "panel", { previewOpen: true })
+      .pipe(Stream.runDrain, Effect.forkChild);
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.press("y", { meta: true, alt: true });
     yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
   }).pipe(Effect.provide(testLayer)),
 );

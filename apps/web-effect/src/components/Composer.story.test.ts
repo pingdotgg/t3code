@@ -1629,3 +1629,45 @@ describe("Composer standalone command", () => {
     }
   });
 });
+
+// A chip's text changes when its upload lands (the pending id becomes the attachment's, here a
+// longer one as a server's), and the caret must move with it: Add to chat stages the next file
+// without focusing the editor, so nothing else reports a caret and it would land inside the chip.
+it("a file added after another landed goes after its chip, not inside it", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("notices").loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  s.send(ComposerMessage.ReceivedInsert({ seq: 1, text: "see " })).emitted(
+    ComposerEvents.HandledRequest({ seq: 1 }),
+  );
+  s.send(ComposerMessage.ReceivedPreviewFile({ file: new File(["one"], "notes.txt") }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const [staged] = s.current.model.pending;
+  assert.isDefined(staged);
+  s.send(
+    ComposerMessage.SucceededUploadFile({
+      attachment: {
+        type: "file",
+        id: ChatAttachmentId.make("thread-1-1f0c2e7a-91ee-411d-bab7-815216e56743-attachment-1"),
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+      },
+      previewUrl: null,
+      pendingId: staged.id,
+    }),
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.send(ComposerMessage.ReceivedPreviewFile({ file: new File(["two"], "more.txt") }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const references = collectComposerContextReferences(s.current.model.draft);
+  assert.deepStrictEqual(
+    references.map((reference) => reference.label),
+    ["notes.txt", "more.txt"],
+  );
+  assert.match(s.current.model.draft, /^see \[notes\.txt\]\([^)]+\) \[more\.txt\]\([^)]+\) $/);
+});

@@ -168,6 +168,8 @@ export const PaletteLinkedThreads = Schema.Array(
 );
 
 export const SidebarModel = Schema.Struct({
+  /** What the shown thread's chat publishes of apps/web's threadShortcutContext. */
+  shortcutContext: Schema.Record(Schema.String, Schema.Boolean),
   search: Schema.String,
   searchHighlight: Schema.Number,
   searchHistoryOpen: Schema.Boolean,
@@ -306,6 +308,7 @@ export const SidebarModel = Schema.Struct({
 export type SidebarModel = typeof SidebarModel.Type;
 
 export const SidebarMessage = UiSchema.TaggedEnum({
+  ChangedShortcutContext: { values: Schema.Record(Schema.String, Schema.Boolean) },
   /** A plain click on a row's pull request badge. */
   PressedPullRequestBadge: { thread: ScopedThreadRef, url: Schema.String },
   UpdatedSearch: { value: Schema.String },

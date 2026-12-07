@@ -4229,6 +4229,16 @@ export const NewThreadViewNoDeps = Html.component({
                           : draftComposerKey(model.draftId),
                       autoFocus: true,
                       request: model.composerRequest,
+                      // apps/web's getShortcutContext on a draft route, shared with its right panel.
+                      ...(model.draftThreadId === null
+                        ? {}
+                        : { shortcutScope: model.draftThreadId }),
+                      chatShortcuts: {
+                        terminalOpen,
+                        rightPanelOpen,
+                        turnRunning: false,
+                        draftThreadRoute: true,
+                      },
                       ...(model.draftThreadId === null
                         ? {}
                         : {

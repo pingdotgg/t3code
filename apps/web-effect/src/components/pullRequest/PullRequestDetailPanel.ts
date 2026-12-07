@@ -1,4 +1,9 @@
 import { Command, Component, Subscription } from "effect/ui";
+import {
+  chatShortcutContext,
+  PAGE_SHORTCUT_CONTEXT,
+  watchShortcutContext,
+} from "../threadShortcutContext.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
@@ -239,6 +244,7 @@ export const PullRequestDetailPanel = Html.component({
   .make({
     init: ($) =>
       $.set({
+        shortcutContext: {},
         threadPicker: null,
         unseenHeadSha: null,
         tab: "summary",
@@ -288,6 +294,10 @@ export const PullRequestDetailPanel = Html.component({
         ),
       ),
     subscriptions: ({ props, queries, model }) => [
+      props.shortcutScope !== undefined &&
+        Subscription.make("shortcut-context", props.shortcutScope, (threadId) =>
+          watchShortcutContext(threadId, (values) => Msg.ChangedShortcutContext({ values })),
+        ),
       // As apps/web's useInlineActionConfirm: an armed confirm disarms on Escape, which it takes
       // before the page's own Escape, when the window loses focus, and after 3 seconds.
       model.armed !== null &&
@@ -310,6 +320,10 @@ export const PullRequestDetailPanel = Html.component({
             if (press.defaultPrevented || press.composing || press.repeat) return undefined;
             return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
               keybindings: keybindingsOf(queries.config),
+              context:
+                props.shortcutScope === undefined
+                  ? PAGE_SHORTCUT_CONTEXT
+                  : chatShortcutContext(model.shortcutContext, null, {}),
             }) === null
               ? undefined
               : Msg.PressedCopyNumberShortcut();
@@ -329,6 +343,7 @@ export const PullRequestDetailPanel = Html.component({
       ),
     ],
     update: {
+      ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
       ReceivedPullRequestDetail: ($) => {
         const result = $.queries.detail;
         const queued = $.model.queuedCheckout;
