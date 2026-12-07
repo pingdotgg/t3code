@@ -201,7 +201,7 @@ it.effect("pinning an environment in a picker leaves the picked one as it was", 
     yield* play.click(HtmlLocator.role("button", { name: "Pin Build box" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Unpin Build box" })).toExist();
     yield* play.expect(buildBox).toHaveAttribute("aria-checked", "true");
-    yield* play.press("Escape");
+    yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
 
     yield* router.push(AppRoute.SettingsSection({ params: { section: "labs" } }));
     const scope = HtmlLocator.role("button", { name: /^Environment scope: / });
@@ -212,7 +212,7 @@ it.effect("pinning an environment in a picker leaves the picked one as it was", 
     yield* play
       .expect(HtmlLocator.role("button", { name: "Environment scope: Build box" }))
       .toBeAbsent();
-    yield* play.press("Escape");
+    yield* play.click(scope);
 
     yield* router.push(AppRoute.NewThread());
     const runOn = HtmlLocator.role("button", { name: "Run on" });
