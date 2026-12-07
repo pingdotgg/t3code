@@ -67,6 +67,10 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import {
+  toolGroupSummaryIconName,
+  workEntryIconName,
+} from "@t3tools/client-runtime/work-log/entry-icon";
+import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isThreadMoveMessage,
@@ -169,6 +173,35 @@ import { countDiffLines } from "../../lib/diffStats.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
 import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
 
+const WorkTone = Schema.Literals(["thinking", "tool", "info", "error"]);
+
+/** client-runtime's WorkEntryIconName. */
+export const WorkIconName = Schema.Literals([
+  "bot",
+  "brain",
+  "browser",
+  "check",
+  "list-todo",
+  "circle-alert",
+  "computer",
+  "code",
+  "device",
+  "eye",
+  "globe",
+  "hammer",
+  "message-circle",
+  "search",
+  "square-pen",
+  "terminal",
+  "pull-request",
+  "t3-code",
+  "wrench",
+  "x",
+  "zap",
+]);
+
+export type WorkIconName = typeof WorkIconName.Type;
+
 export const WorkEntry = Schema.Struct({
   id: Schema.String,
   /** When it started, the row's hover timestamp; empty where nothing says. */
@@ -212,6 +245,12 @@ export const WorkEntry = Schema.Struct({
   destructive: Schema.optional(Schema.Boolean),
   /** The surface the tool drove, whose glyph the row shows. */
   surface: Schema.optional(ToolActivitySurface),
+  /** apps/web's tone, which colours the row's glyph; absent reads as `tool`. */
+  tone: Schema.optional(WorkTone),
+  /** apps/web workEntryIconName: the glyph the row shows when no tool icon replaces it. */
+  icon: Schema.optional(WorkIconName),
+  /** False for a row that isn't a tool call, whose label reads in the foreground colour. */
+  toolLike: Schema.optional(Schema.Boolean),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -419,6 +458,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     toolIcon: Schema.optional(ToolActivityIcon),
     /** The surface of the group's main tool source, else of its latest entry that has one. */
     surface: Schema.optional(ToolActivitySurface),
+    /** apps/web toolGroupSummaryIconName of `kind`: the header's glyph. */
+    icon: Schema.optional(WorkIconName),
     /** The MCP server of the group's main tool source, when no entry brought an icon. */
     mcpServer: Schema.optional(Schema.String),
     entries: Schema.Array(WorkEntry),
@@ -1443,13 +1484,18 @@ function toolIconFields(
 /** apps/web's showDestructiveRowStyle: a severe or non-tool failure. */
 function drawsDestructive(entry: WorkLogPresentationEntry): boolean {
   if (!workEntryDisplayIndicatesToolFailure(entry)) return false;
-  const toolLike =
+  return entry.itemType === "error" || !isToolLike(entry);
+}
+
+/** apps/web workLogEntryIsToolLike. */
+function isToolLike(entry: WorkLogPresentationEntry): boolean {
+  return (
     entry.tone === "tool" ||
     entry.tone === "thinking" ||
     entry.tone === "error" ||
     entry.command !== undefined ||
-    entry.requestKind !== undefined;
-  return entry.itemType === "error" || !toolLike;
+    entry.requestKind !== undefined
+  );
 }
 
 function workEntryFor(
@@ -1487,6 +1533,9 @@ function workEntryFor(
     ),
     ...(drawsDestructive(presentation) ? { destructive: true } : {}),
     ...(presentation.toolSurface === undefined ? {} : { surface: presentation.toolSurface }),
+    tone: presentation.tone,
+    icon: workEntryIconName(presentation),
+    ...(isToolLike(presentation) ? {} : { toolLike: false }),
   };
   switch (item.type) {
     case "reasoning":
@@ -1652,13 +1701,15 @@ function workGroupRow(
       : (presentations.find((p) => p.toolSource?.key === primarySource.key && p.toolIcon)
           ?.toolIcon ?? primarySource.icon)) ?? presentations.findLast((p) => p.toolIcon)?.toolIcon;
   const viewedImages = workEntriesViewedImages(presentations);
+  const kind = toolGroupSummaryKind(presentations);
   const row = ThreadRow.WorkGroup({
     id: `group:${first.id}`,
     foldId,
     summary,
     hasFailure,
     live: liveness !== "none",
-    kind: toolGroupSummaryKind(presentations),
+    kind,
+    icon: toolGroupSummaryIconName(kind),
     ...toolIconFields(groupIcon, primarySource?.key),
     ...(surface === undefined ? {} : { surface }),
     entries,

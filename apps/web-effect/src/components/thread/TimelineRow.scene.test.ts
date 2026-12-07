@@ -699,6 +699,53 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("rows pick apps/web's glyph for their tool and colour it by tone", () =>
+    Effect.gen(function* () {
+      // apps/web workEntryIconName: a JavaScript REPL call is code, not the generic wrench.
+      const repl = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "tool-1",
+          type: "dynamic_tool",
+          toolName: "node_repl.js",
+          input: {},
+          output: "ok",
+        }),
+      });
+      repl.expect(Locator.attr("d", "m14.5 4-5 16")).toHaveCount(1);
+
+      // A row that isn't a tool call: its tone's glyph and colours.
+      const tool = workRow({
+        id: "tool-2",
+        type: "dynamic_tool",
+        toolName: "query",
+        input: {},
+        output: "ok",
+      });
+      const info = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: {
+          ...tool,
+          entries: tool.entries.map((entry) => ({
+            ...entry,
+            tone: "info" as const,
+            icon: "check" as const,
+            toolLike: false,
+          })),
+        },
+      });
+      info
+        .expect(Locator.attr("d", "M20 6 9 17l-5-5"))
+        .toHaveCount(1)
+        .expect(
+          Locator.and(Locator.className("size-6"), Locator.className("text-muted-foreground")),
+        )
+        .toHaveCount(1)
+        .expect(Locator.className("text-foreground/80"))
+        .toHaveCount(1);
+    }),
+  );
+
   it.effect("an icon the provider sent comes before T3's, in the theme's variant", () =>
     Effect.gen(function* () {
       const row = workRow({

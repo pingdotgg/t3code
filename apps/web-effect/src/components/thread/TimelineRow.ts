@@ -63,6 +63,7 @@ import {
   CircleDashed,
   CircleStop,
   CircleX,
+  Code2,
   Download,
   Eye,
   GitFork,
@@ -178,6 +179,7 @@ import {
   workEntryThreadRead,
   workGroupSummary,
   type WorkEntry,
+  type WorkIconName,
 } from "../../domain/thread/timeline.ts";
 import { FileReadResult } from "./FileReadResult.ts";
 import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
@@ -1585,7 +1587,7 @@ function entryIcon(
   model: IconModel,
   options: { readonly muted: boolean; readonly own: boolean } = { muted: true, own: true },
 ) {
-  if (options.own && entry.destructive === true) return LucideIcon(h, CircleAlert, { size: 16 });
+  if (options.own && entry.destructive === true) return namedGlyph(h, "circle-alert");
   return toolIconView(
     h,
     entryToolIcon(entry),
@@ -1596,7 +1598,69 @@ function entryIcon(
   );
 }
 
+/** apps/web WorkEntryIcon: the glyph a client-runtime WorkEntryIconName names. */
+function namedGlyph(h: H, name: WorkIconName) {
+  switch (name) {
+    case "pull-request":
+      return LucideIcon(h, GitPullRequest, { size: 16 });
+    case "bot":
+      return ThreadIcons.bot(h, 16);
+    case "brain":
+      return ThreadIcons.brain(h, 16);
+    case "browser":
+    case "computer":
+      return browserAppIcon(h);
+    case "code":
+      return LucideIcon(h, Code2, { size: 16 });
+    case "device":
+      return LucideIcon(h, Smartphone, { size: 16 });
+    case "t3-code":
+      return Icons.wordmark(h, 10);
+    case "check":
+      return LucideIcon(h, Check, { size: 16 });
+    case "list-todo":
+      return ThreadIcons.listTodo(h, 16);
+    case "circle-alert":
+      return LucideIcon(h, CircleAlert, { size: 16 });
+    case "eye":
+      return ThreadIcons.eye(h, 16);
+    case "globe":
+      return ThreadIcons.globe(h, 16);
+    case "hammer":
+      return LucideIcon(h, Hammer, { size: 16 });
+    case "search":
+      return Icons.search(h, 16);
+    case "message-circle":
+      return LucideIcon(h, MessageCircle, { size: 16 });
+    case "square-pen":
+      return Icons.squarePen(h, 16);
+    case "terminal":
+      return Icons.terminal(h, 16);
+    case "wrench":
+      return ThreadIcons.wrench(h, 16);
+    case "x":
+      return LucideIcon(h, X, { size: 16 });
+    case "zap":
+      return LucideIcon(h, Zap, { size: 16 });
+  }
+}
+
+/** apps/web workToneIcon's colour, for a row that isn't a tool call's. */
+function toneIconClass(tone: WorkEntry["tone"]) {
+  switch (tone) {
+    case "thinking":
+      return "text-icon-muted";
+    case "info":
+      return "text-muted-foreground";
+    case "error":
+      return "text-foreground/92";
+    default:
+      return "text-icon-muted";
+  }
+}
+
 function glyphIcon(h: H, entry: WorkEntry) {
+  if (entry.icon !== undefined) return namedGlyph(h, entry.icon);
   if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
   if (entry.itemType === "user_input_request" || entry.itemType === "approval_request") {
     return LucideIcon(h, MessageCircle, { size: 16 });
@@ -1679,16 +1743,18 @@ const workIcon = (
   h: H,
   icon: ReturnType<typeof entryIcon>,
   failed: boolean | "destructive" = false,
+  tone: WorkEntry["tone"] = "tool",
 ) =>
   h.span
     .class(
       "flex size-6 shrink-0 items-center justify-center",
-      // apps/web's iconWrapperClass: a destructive row in red, else failedToolIconClassName.
+      // apps/web's iconWrapperClass: a destructive row in red, a failed one in
+      // failedToolIconClassName, else its tone's colour.
       failed === "destructive"
         ? "text-destructive"
         : failed
           ? "text-tool-error-icon/40"
-          : "text-icon-muted",
+          : toneIconClass(tone),
     )
     .children(icon);
 
@@ -1911,12 +1977,27 @@ function renderEntry(
   const state = toggle(model, `entry:${entry.id}`, false);
   const open = state.open;
   const read = threadReadOf(entry, props, model, false);
-  const name = read === null ? workEntryLabel(entry, m, props.cwd) : threadReadText(m, read);
+  // apps/web: a thought reads as the start of its text while shut, as Thought once open.
+  const thoughtHeading = isThreadActiveStatus(entry.status)
+    ? m(msg("Thinking"))
+    : m(msg("Thought"));
+  const name =
+    entry.itemType === "reasoning"
+      ? open
+        ? thoughtHeading
+        : liveThoughtPreview(entry) || thoughtHeading
+      : read === null
+        ? workEntryLabel(entry, m, props.cwd)
+        : threadReadText(m, read);
   const label = h.span
     .class(
       "min-w-0 flex-1 truncate text-left",
-      // apps/web's headingClass for a destructive row.
-      entry.destructive === true ? "font-medium text-destructive" : "text-secondary-label",
+      // apps/web's headingClass.
+      entry.destructive === true
+        ? "font-medium text-destructive"
+        : entry.toolLike === false
+          ? "text-foreground/80"
+          : "text-secondary-label",
     )
     .attr("title", name)
     .children(
@@ -1935,7 +2016,10 @@ function renderEntry(
   // apps/web: an answered question reads "question  answer", the answer in full colour.
   const answer =
     entry.answer.length > 0 &&
-    h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
+    h.span
+      // apps/web: the answer reads in full colour while the row is shut.
+      .class("min-w-0 truncate", open ? "text-muted-foreground" : "text-foreground")
+      .children(entry.answer);
   const content = [
     entry.failed
       ? workIcon(
@@ -1945,7 +2029,7 @@ function renderEntry(
         )
           .attr("role", "img")
           .attr("aria-label", m(msg("Tool call failed")))
-      : workIcon(h, entryIcon(h, entry, props, model)),
+      : workIcon(h, entryIcon(h, entry, props, model), false, entry.tone),
     answer ? label.class("flex-none max-w-[60%]") : label,
     answer,
     additions,
@@ -2190,7 +2274,12 @@ function renderWorkGroupBody(
                 props,
                 model,
                 // apps/web: the group's surface, else its summary kind, names the glyph.
-                () => (row.surface === undefined ? groupIcon(h, row.kind) : browserAppIcon(h)),
+                () =>
+                  row.surface !== undefined
+                    ? browserAppIcon(h)
+                    : row.icon !== undefined
+                      ? namedGlyph(h, row.icon)
+                      : groupIcon(h, row.kind),
                 true,
               ),
             ),
