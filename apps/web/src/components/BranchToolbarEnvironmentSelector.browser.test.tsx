@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   setPinnedSpy: vi.fn<(input: { environmentId: EnvironmentId; pinned: boolean }) => void>(),
 }));
 
-vi.mock(import("~/state/server"), async () => {
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
   const { Atom } = await import("effect/reactivity");
   return {
+    ...actual,
     primaryServerKeybindingsAtom: Atom.make([
       {
         command: "thread.pin",

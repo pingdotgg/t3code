@@ -214,11 +214,13 @@ it("imports Pi conversations through the environment RPC and can retry a changed
 
   expect(importSessions).toHaveBeenCalledTimes(1);
   await expect
-    .element(page.getByRole("heading", { name: "Welcome to T3 Code" }))
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
     .not.toBeInTheDocument();
   changed = false;
   await router.navigate({ to: "/welcome" });
-  await expect.element(page.getByRole("heading", { name: "Welcome to T3 Code" })).toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
+    .toBeVisible();
   const findProjects = page.getByRole("button", { name: "Find my projects", exact: true });
   const reviewAll = page.getByRole("button", { name: "Review all 1", exact: true });
   const importRow = page.getByText("Import projects and their threads", { exact: true });
@@ -242,7 +244,7 @@ it("imports Pi conversations through the environment RPC and can retry a changed
     expectedWorkspaceRoot: "/workspace/render",
   });
   await expect
-    .element(page.getByRole("heading", { name: "Welcome to T3 Code" }))
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
     .not.toBeInTheDocument();
 });
 
