@@ -130,12 +130,15 @@ export const AppRoute = Route.union({
     params: { section: Schema.String },
     // The project in scope (its grouping key), as apps/web's `?project=`. On Environments,
     // `connect` (with `label`, `host`) opens Add environment for that machine, as apps/web's
-    // addEnvironmentPrefillAtom.
+    // addEnvironmentPrefillAtom. `environmentId` and `instanceId` open one provider instance's
+    // settings on that environment, as apps/web's `/settings/providers` search.
     search: {
       project: Schema.optional(Schema.String),
       connect: Schema.optional(Schema.String),
       label: Schema.optional(Schema.String),
       host: Schema.optional(Schema.String),
+      environmentId: Schema.optional(EnvironmentId),
+      instanceId: Schema.optional(ProviderInstanceId),
     },
   }),
   /** A thread on an environment this client may not reach, read through one linked to it. */

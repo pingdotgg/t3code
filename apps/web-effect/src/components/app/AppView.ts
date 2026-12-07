@@ -7,6 +7,7 @@ import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  ProviderInstanceId,
   ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -248,7 +249,20 @@ export function AppView(
         onEmit: (event) =>
           event._tag === "Finished"
             ? AppMessage.RequestedGoHome()
-            : AppMessage.RequestedSettingsSection({ section: "providers" }),
+            : AppMessage.RequestedRoute({
+                route: AppRoute.SettingsSection({
+                  params: { section: "providers" },
+                  search:
+                    event.instanceId === undefined
+                      ? {}
+                      : {
+                          instanceId: event.instanceId,
+                          ...(event.environmentId === null
+                            ? {}
+                            : { environmentId: event.environmentId }),
+                        },
+                }),
+              }),
       }),
       hasCloudPublicConfig()
         ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
@@ -925,7 +939,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
   const { m, primaryId, homeId } = page;
   const fallback = pageFallback(h, m);
   const request = model.request;
-  const settings = (section: string, projectScope: string | null) =>
+  const settings = (
+    section: string,
+    projectScope: string | null,
+    instanceId: ProviderInstanceId | null = null,
+  ) =>
     SettingsView(h, {
       // Settings and its sections are one page: a section change keeps its state.
       key: "settings",
@@ -934,6 +952,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         section,
         serverSummary: model.serverSummary,
         projectScope,
+        instanceId,
         // All environments' projects, or the chosen one's.
         projects:
           page.settingsEnvironmentId === null
@@ -1060,7 +1079,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
     // apps/web has no route for an unknown section, so it is the 404 page there.
     SettingsSection: (route) =>
       isSettingsSectionId(route.params.section)
-        ? settings(route.params.section, route.search.project ?? null)
+        ? settings(
+            route.params.section,
+            route.search.project ?? null,
+            route.search.instanceId ?? null,
+          )
         : notFoundPage(h, m),
     PullRequests: (route) =>
       PullRequestsView(h, {

@@ -169,6 +169,23 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+const selected = (name: string) =>
+  Locator.and(
+    Locator.attr("aria-pressed", "true"),
+    HtmlLocator.role("button", { name: `Select ${name}` }),
+  );
+
+it.effect("providers: a link naming an instance opens that instance, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("providers", {
+      ...props,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+    });
+    yield* play.expect(selected("Claude")).toExist();
+    yield* play.expect(selected("Codex")).toBeAbsent();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("access: create a pairing link and revoke other clients", () =>
   Effect.gen(function* () {
     const play = yield* mount("access");

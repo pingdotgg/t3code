@@ -149,7 +149,8 @@ export const WelcomeAgentsMessage = UiSchema.TaggedEnum({
   SucceededRunTerminal: { instanceId: ProviderInstanceId },
   RequestedCloseTerminal: {},
   PressedRecheck: {},
-  PressedOpenSettings: {},
+  /** One agent's settings, as apps/web's per-agent Settings link. */
+  PressedOpenSettings: { instanceId: ProviderInstanceId },
   PressedBrowseAcp: {},
 });
 export type WelcomeAgentsMessage = typeof WelcomeAgentsMessage.Type;

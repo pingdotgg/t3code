@@ -82,7 +82,8 @@ export const WelcomeAgentsProps = Schema.Struct({
 });
 
 export const WelcomeAgentsEvents = UiSchema.TaggedEnum({
-  RequestedOpenProviderSettings: {},
+  /** Providers settings, at one agent's instance when the button names one. */
+  RequestedOpenProviderSettings: { instanceId: Schema.optional(ProviderInstanceId) },
   /** The agents' status should be read again, such as after a terminal closes. */
   RequestedRecheck: {},
 });
@@ -529,8 +530,11 @@ export const WelcomeAgents = Html.component({
         case "PressedRecheck":
           return $.emit(WelcomeAgentsEvents.RequestedRecheck());
         case "PressedOpenSettings":
+          return $.emit(
+            WelcomeAgentsEvents.RequestedOpenProviderSettings({ instanceId: message.instanceId }),
+          );
         case "PressedBrowseAcp":
-          return $.emit(WelcomeAgentsEvents.RequestedOpenProviderSettings());
+          return $.emit(WelcomeAgentsEvents.RequestedOpenProviderSettings({}));
       }
     },
     subscriptions: ({ props, model }) => {
@@ -615,7 +619,7 @@ export const WelcomeAgents = Html.component({
         Button(h, {
           variant: "outline",
           size: "compact",
-          onPress: WelcomeAgentsMessage.PressedOpenSettings(),
+          onPress: WelcomeAgentsMessage.PressedOpenSettings({ instanceId: provider.instanceId }),
         })
           .attr("aria-label", m(msg`${{ action: label }}: ${{ agent: agentName(provider) }}`))
           .children(label);

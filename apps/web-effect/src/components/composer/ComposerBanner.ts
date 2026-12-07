@@ -519,7 +519,11 @@ const providerStatusItem = (
     description: m(notice.message),
     actions: [
       notice.hasSetup &&
-        BannerAction(h, m(msg("Open provider setup")), ComposerMessage.PressedOpenProviderSetup()),
+        BannerAction(
+          h,
+          m(msg("Open provider setup")),
+          ComposerMessage.PressedOpenProviderSetup({ instanceId: notice.instanceId }),
+        ),
       Button(h, {
         size: "xs",
         variant: "ghost",

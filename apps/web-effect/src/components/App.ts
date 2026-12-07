@@ -371,6 +371,10 @@ const promptLinkContinuation = (model: AppModel) => {
 /** A route's identity for the painted-route check: its tag and params. */
 const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
 
+/** The environment a Settings link names, which becomes the page's scope. */
+const settingsEnvironmentOf = (route: AppRoute) =>
+  route._tag === "SettingsSection" ? route.search.environmentId : undefined;
+
 /** Two animation frames, as apps/web waits before re-enabling panel animations. */
 const afterTwoFrames = Effect.callback<void>((resume) => {
   if (typeof window === "undefined") return resume(Effect.void);
@@ -480,7 +484,7 @@ export const AppNoDeps = Html.component({
         promptLinkOpener: storedPromptLinkOpener.readOr(null),
         continuedPromptLink: null,
         usageEnvironmentIds: null,
-        settingsEnvironmentId: null,
+        settingsEnvironmentId: settingsEnvironmentOf($.props.route) ?? null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
@@ -574,8 +578,10 @@ export const AppNoDeps = Html.component({
         const folderPicker = $.model.commandPaletteOpen
           ? $.model.commandPaletteWorkspaceFolder
           : null;
+        const settingsEnvironmentId = settingsEnvironmentOf(route);
         const step = $.evolve({
           route,
+          ...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId }),
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))

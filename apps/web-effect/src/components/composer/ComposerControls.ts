@@ -1683,7 +1683,9 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                 .class("line-clamp-3 text-muted-foreground")
                                 .children(options.m(provider.statusMessage)),
                               InlineButton(h, {
-                                onPress: ComposerMessage.PressedOpenProviderSetup(),
+                                onPress: ComposerMessage.PressedOpenProviderSetup({
+                                  instanceId: provider.instanceId,
+                                }),
                               })
                                 .class("mt-1")
                                 .children(
@@ -1705,7 +1707,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                         canUpdateInSettings && " ",
                         canUpdateInSettings &&
                           InlineButton(h, {
-                            onPress: ComposerMessage.PressedOpenProviderSetup(),
+                            onPress: ComposerMessage.PressedOpenProviderSetup({}),
                           }).children(options.m(msg("Provider settings"))),
                       ),
                   ),

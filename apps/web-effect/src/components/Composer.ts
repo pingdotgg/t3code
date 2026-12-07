@@ -344,6 +344,19 @@ const PromptRef = Html.ref("ComposerPrompt", "div");
 const DRAFT_SAVE_DELAY = "300 millis";
 const OPTION_ADVANCE_DELAY = "200 millis";
 
+/** apps/web's `/settings/providers?environmentId&instanceId`: one instance's settings, or the page. */
+const openProviderSettings = (
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId | undefined,
+) =>
+  Router.push(
+    AppRoute,
+    AppRoute.SettingsSection({
+      params: { section: "providers" },
+      search: instanceId === undefined ? {} : { environmentId, instanceId },
+    }),
+  ).pipe(Command.asNoop);
+
 /** apps/web's banner Set up: Welcome sets up its first-class agents on the banner's computer. */
 class OpenWelcomeSetup extends Command.Service<OpenWelcomeSetup>()("t3/ComposerOpenWelcomeSetup", {
   args: { environmentId: EnvironmentId, instanceId: ProviderInstanceId },
@@ -2664,7 +2677,12 @@ function ComposerFooter(
         .attr("data-chat-provider-unavailable", "true")
         .attr("disabled", setupAvailable ? undefined : "")
         .class(COMPOSER_CONTROL, "shrink-0")
-        .on("click", ComposerMessage.PressedOpenProviderSetup())
+        .on(
+          "click",
+          ComposerMessage.PressedOpenProviderSetup({
+            instanceId: enabledProviders(model.catalog)[0]?.instanceId,
+          }),
+        )
         .children(
           LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "size-4"),
           setupAvailable ? m(msg("Open provider settings")) : m(msg("No provider available")),
@@ -8435,19 +8453,11 @@ export const ComposerNoDeps = ComposerDef.make({
             }),
           )
         : $.evolve({ panel: "none" }).run(
-            Router.push(
-              AppRoute,
-              AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
-            ).pipe(Command.asNoop),
+            openProviderSettings(notice.environmentId, notice.instanceId),
           );
     },
-    PressedOpenProviderSetup: ($) =>
-      $.evolve({ panel: "none" }).run(
-        Router.push(
-          AppRoute,
-          AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
-        ).pipe(Command.asNoop),
-      ),
+    PressedOpenProviderSetup: ($, { instanceId }) =>
+      $.evolve({ panel: "none" }).run(openProviderSettings($.props.environmentId, instanceId)),
     ReceivedProjectClone: ($, { clone }) => $.evolve({ projectClone: clone }),
     PressedProjectCloneAction: ($, { action }) =>
       $.props.projectId === undefined

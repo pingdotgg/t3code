@@ -1638,8 +1638,8 @@ export const ProvidersSettingsLayers = [
 
 /** The page without its Layers, for the settings content that provides them. */
 export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
-  init: () => ({
-    selectedInstanceId: null,
+  init: ({ props }) => ({
+    selectedInstanceId: props.instanceId ?? null,
     refreshing: false,
     updating: [],
     updatingAll: false,

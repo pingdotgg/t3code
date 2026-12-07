@@ -95,7 +95,10 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   SucceededScanProjects: { scan: AgentSessionScanResult, scannedAt: Schema.Number },
   FailedScanProjects: { message: Schema.String },
   FailedAction: { message: Schema.String },
-  PressedOpenSettings: {},
+  PressedOpenSettings: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    instanceId: Schema.optional(ProviderInstanceId),
+  },
   PressedRecheck: {},
   PressedRetryScan: {},
   PressedFindProjects: {},
@@ -114,7 +117,11 @@ export type WelcomeMessage = typeof WelcomeMessage.Type;
 export const WelcomeEvents = UiSchema.TaggedEnum({
   /** Setup is done; the app moves on to its home. */
   Finished: {},
-  RequestedOpenProviderSettings: {},
+  /** apps/web's `/settings/providers?environmentId&instanceId`, or the page when no agent is named. */
+  RequestedOpenProviderSettings: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    instanceId: Schema.optional(ProviderInstanceId),
+  },
 });
 export type WelcomeEvents = typeof WelcomeEvents.Type;
 
@@ -377,7 +384,8 @@ export const WelcomeView = Html.component({
         }),
       FailedScanProjects: ($, { message }) => $.evolve({ scanError: message }),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
-      PressedOpenSettings: ($) => $.emit(WelcomeEvents.RequestedOpenProviderSettings()),
+      PressedOpenSettings: ($, { environmentId, instanceId }) =>
+        $.emit(WelcomeEvents.RequestedOpenProviderSettings({ environmentId, instanceId })),
       PressedRecheck: ($) =>
         $.run(LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true })),
       PressedRetryScan: ($) =>
@@ -561,7 +569,10 @@ export const WelcomeView = Html.component({
                     onEmit: (event) =>
                       event._tag === "RequestedRecheck"
                         ? WelcomeMessage.PressedRecheck()
-                        : WelcomeMessage.PressedOpenSettings(),
+                        : WelcomeMessage.PressedOpenSettings({
+                            environmentId: model.environmentId ?? h.props.primaryEnvironmentId,
+                            instanceId: event.instanceId,
+                          }),
                   }),
                   model.loadError === null
                     ? null

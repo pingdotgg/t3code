@@ -9,6 +9,7 @@ import {
   resolveEnvironmentMachineKind,
   ServerSettings,
   EnvironmentId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -125,6 +126,8 @@ export const SettingsProps = Schema.Struct({
   scope: Schema.optional(Schema.NullOr(EnvironmentId)),
   /** The project in scope (its grouping key, the route's `?project=`); null is all projects. */
   projectScope: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The provider instance the route's `?instanceId=` opens on Providers. */
+  instanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** The environments to pick from; the picker shows when there are several. */
   environments: Schema.optional(
     Schema.Array(
@@ -1133,6 +1136,7 @@ const SettingsViewBase = SettingsDef.make({
         searchTarget: model.scrollTarget,
         machine,
         environmentId: scopedEnvironmentOf(h.props),
+        instanceId: h.props.instanceId ?? null,
       },
       formProps,
       onCoreEvent: coreFormEventMessage,

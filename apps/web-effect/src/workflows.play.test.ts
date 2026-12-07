@@ -1182,3 +1182,42 @@ it.effect("welcome installs Claude Code, then signs in with a pasted code (#4978
     ),
   ),
 );
+
+const failingCodex = Schema.decodeSync(ServerProvider)({
+  instanceId: "codex",
+  driver: "codex",
+  enabled: true,
+  installed: true,
+  version: "0.51.0",
+  status: "error",
+  message: "Codex could not start.",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-26T12:00:00.000Z",
+  models: [],
+});
+
+it.effect(
+  "an agent's settings on welcome open that instance's provider settings, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.click(HtmlLocator.role("button", { name: "Details: Codex" }));
+      const url = new URL(router.location().url, "http://localhost");
+      assert.strictEqual(url.pathname, "/settings/providers");
+      assert.strictEqual(url.searchParams.get("instanceId"), "codex");
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/welcome" },
+          OnboardingApiFixtures.makeMemory({
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+            welcome: {
+              ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+              providers: [failingCodex],
+            },
+          }),
+        ),
+      ),
+    ),
+);

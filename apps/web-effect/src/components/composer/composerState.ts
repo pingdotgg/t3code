@@ -1100,7 +1100,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedRefreshProviderStatus: {},
   CompletedRefreshProviderStatus: {},
   DismissedProviderStatus: { key: Schema.String },
-  PressedOpenProviderSetup: {},
+  /** Opens Providers settings, at `instanceId` when the control names one, as apps/web. */
+  PressedOpenProviderSetup: { instanceId: Schema.optional(ProviderInstanceId) },
   PressedSetUpProvider: {},
   ReceivedProjectClone: { clone: Schema.NullOr(ProjectCloneNotice) },
   PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry"]) },

@@ -141,7 +141,8 @@ export function renderSettingsSection<Msg>(
     case "maintenance":
       return MaintenanceSettings(h, { props });
     case "providers":
-      return ProvidersSettings(h, { props });
+      // A link to another instance opens it, as apps/web keys its panel by the target.
+      return ProvidersSettings(h, { key: `providers:${props.instanceId ?? ""}`, props });
     case "projects":
       return ProjectsSettings(h, { props });
     case "archived":
