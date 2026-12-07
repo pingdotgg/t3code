@@ -1,4 +1,4 @@
-import type { View } from "effect/ui";
+import { Component, Mount, type View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -8,14 +8,18 @@ import {
   deriveProjectGroupLabel,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  EnvironmentMachineKind,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 
 import { DEFAULT_PROJECT_GROUPING } from "../../lib/projectGroups.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";
 import { Pin, PinOff } from "lucide";
 
 import { Button, LucideIcon, Menu } from "../../ui/index.ts";
-import { isPinnedSectionBoundary } from "./connections/environmentPin.ts";
+import { isPinnedSectionBoundary, PinShortcutPressed } from "./connections/environmentPin.ts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
@@ -229,13 +233,13 @@ function ScopeMenu<Msg>(
     /** The highlighted row's value, which the thread pin shortcut pins. */
     readonly highlighted?: string | null;
     readonly onHighlight?: ((value: string | null) => Msg) | undefined;
-    readonly isPinShortcut?: ((press: Html.KeyPayload) => boolean) | undefined;
+    readonly keybindings?: ResolvedKeybindingsConfig | undefined;
   },
 ) {
-  const pinHighlighted = (press: Html.KeyPayload) => {
-    const pin = options.choices.find((choice) => choice.value === options.highlighted)?.pin;
-    return pin !== undefined && options.isPinShortcut?.(press) === true ? pin.onToggle : undefined;
-  };
+  const pinHighlighted = () =>
+    options.choices.find((choice) => choice.value === options.highlighted)?.pin?.onToggle ??
+    Component.noop;
+  const keybindings = options.keybindings ?? [];
   const items = [...(options.all ? [options.all] : []), ...options.choices];
   const searchable = options.choices.length > SEARCH_THRESHOLD;
   return Menu.Root(h, {
@@ -280,8 +284,7 @@ function ScopeMenu<Msg>(
           .children(
             h.div
               .class(searchable ? "w-80 max-w-full" : "w-72 max-w-full")
-              // The kit owns the popup's own keydown; the focused item's bubbles through here.
-              .on("keydown", pinHighlighted, { preventDefault: true })
+              .onMount(PinShortcutPressed({ keybindings }).pipe(Mount.map(pinHighlighted)))
               .children(
                 searchable
                   ? h.div
@@ -378,7 +381,7 @@ export function CoreScopeSentence<Msg>(
     /** The open menu's highlighted row, which the thread pin shortcut pins. */
     readonly highlighted?: string | null;
     readonly onHighlight?: (value: string | null) => Msg;
-    readonly isPinShortcut?: (press: Html.KeyPayload) => boolean;
+    readonly keybindings?: ResolvedKeybindingsConfig;
   },
 ) {
   const primaryEnvironmentId = options.primaryEnvironmentId;
@@ -531,7 +534,7 @@ export function CoreScopeSentence<Msg>(
           pinShortcut: options.pinShortcut ?? null,
           highlighted: options.highlighted ?? null,
           onHighlight: options.onHighlight,
-          isPinShortcut: options.isPinShortcut,
+          keybindings: options.keybindings,
           onPick: (value) =>
             options.onPickEnvironment(
               options.environments.find((environment) => environment.environmentId === value)

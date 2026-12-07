@@ -1,11 +1,19 @@
 import type { Html } from "effect/ui/html";
-import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import { Component, Mount } from "effect/ui";
+import type {
+  EnvironmentId,
+  ResolvedKeybindingsConfig,
+  UsageProviderKind,
+} from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, CircleAlert, Pin, PinOff, SlidersHorizontal } from "lucide";
 
 import { Button, LucideIcon, Menu } from "../../ui/index.ts";
-import { isPinnedSectionBoundary } from "../settings/connections/environmentPin.ts";
+import {
+  isPinnedSectionBoundary,
+  PinShortcutPressed,
+} from "../settings/connections/environmentPin.ts";
 import { BreadcrumbText, INLINE_BUTTON_CLASS } from "../workflows/breadcrumb.ts";
 import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import { ProviderMark } from "./UsageOverview.ts";
@@ -90,18 +98,18 @@ export const EnvironmentFilter = (
     readonly coverage: ReadonlyArray<string>;
     /** The highlighted row's key, which the thread pin shortcut pins. */
     readonly highlighted: string | null;
-    readonly isPinShortcut: (press: Html.KeyPayload) => boolean;
+    readonly keybindings: ResolvedKeybindingsConfig;
   },
 ) => {
   const { m } = options;
-  const pinHighlighted = (press: Html.KeyPayload) => {
+  const pinHighlighted = () => {
     const row = options.rows.find((candidate) => candidate.key === options.highlighted);
-    return row !== undefined && options.isPinShortcut(press)
-      ? UsageMessage.PressedPinEnvironment({
+    return row === undefined
+      ? Component.noop
+      : UsageMessage.PressedPinEnvironment({
           environmentId: row.environmentId,
           pinned: !row.pinned,
-        })
-      : undefined;
+        });
   };
   return Menu.Root(h, {
     key: "environments",
@@ -146,10 +154,13 @@ export const EnvironmentFilter = (
               ),
           ),
         Menu.Popup(h, menu).children(
-          // The kit owns the popup's own keydown; the focused item's bubbles through here.
           h.div
             .class("contents")
-            .on("keydown", pinHighlighted, { preventDefault: true })
+            .onMount(
+              PinShortcutPressed({ keybindings: options.keybindings }).pipe(
+                Mount.map(pinHighlighted),
+              ),
+            )
             .children(
               Menu.CheckboxItem(h, menu, {
                 value: ALL_ENVIRONMENTS,

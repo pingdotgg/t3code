@@ -263,3 +263,67 @@ it.live("Escape after pressing a pin in a submenu closes the command palette, as
     });
   }).pipe(Effect.provide(twoMachines)),
 );
+
+const ENVIRONMENT_PICKERS = PICKERS.filter((picker) => picker.unpin !== undefined);
+
+/** The Build box row: a radio item in Run on and the scope picker, a checkbox in Usage. */
+const buildBoxRow = () => {
+  const row = Array.from(document.querySelectorAll("[data-menu-item]")).find(
+    (item) => item.textContent?.includes("Build box") === true,
+  );
+  if (row === undefined) throw new Error("No Build box row");
+  return row;
+};
+
+it.live.each(ENVIRONMENT_PICKERS)(
+  "the pin shortcut pins the row the arrow keys highlight in $name, as apps/web",
+  (picker) =>
+    Effect.gen(function* () {
+      yield* mountApp(picker.go);
+      yield* step(async () => {
+        const trigger = picker.trigger();
+        await expect.element(trigger).toBeVisible();
+        focusOn(trigger);
+        await userEvent.keyboard("{Enter}");
+        await expect.element(picker.popup()).toBeVisible();
+        for (let press = 0; press < 6; press++) {
+          if (buildBoxRow().hasAttribute("data-highlighted")) break;
+          await userEvent.keyboard("{ArrowDown}");
+        }
+        expect(buildBoxRow().hasAttribute("data-highlighted")).toBe(true);
+        const a = document.activeElement;
+        console.log("DBGACTIVE", a?.tagName, a?.getAttribute("role"), a?.textContent?.slice(0, 40));
+        document.addEventListener(
+          "keydown",
+          (e) =>
+            console.log(
+              "DBGDOC",
+              e.key,
+              e.metaKey,
+              e.shiftKey,
+              e.target instanceof Element ? e.target.outerHTML.slice(0, 120) : "",
+            ),
+          true,
+        );
+        window.addEventListener("keydown", (e) => console.log("DBGBUBBLE", e.key), false);
+        await userEvent.keyboard("{Shift>}{Meta>}p{/Meta}{/Shift}");
+        await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
+      });
+    }).pipe(Effect.provide(twoMachines)),
+);
+
+it.live.each(ENVIRONMENT_PICKERS)(
+  "the pin shortcut pins the row under the pointer in $name, as apps/web",
+  (picker) =>
+    Effect.gen(function* () {
+      yield* mountApp(picker.go);
+      yield* step(async () => {
+        await picker.trigger().click();
+        await expect.element(picker.popup()).toBeVisible();
+        await userEvent.hover(buildBoxRow());
+        await expect.poll(() => buildBoxRow().hasAttribute("data-highlighted")).toBe(true);
+        await userEvent.keyboard("{Shift>}{Meta>}p{/Meta}{/Shift}");
+        await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
+      });
+    }).pipe(Effect.provide(twoMachines)),
+);

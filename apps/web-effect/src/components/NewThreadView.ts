@@ -73,6 +73,7 @@ import {
   environmentPinFailedToast,
   isPinnedSectionBoundary,
   isPinShortcut,
+  PinShortcutPressed,
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./settings/connections/environmentPin.ts";
@@ -3552,15 +3553,19 @@ export const NewThreadViewNoDeps = Html.component({
         : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
     };
     // apps/web's handleHighlightedPinKeyDown: the thread pin shortcut pins the highlighted machine.
-    const pinHighlightedMachine = (press: Html.KeyPayload) => {
-      const env = environmentOptions.find((option) => option.environmentId === model.pinHighlight);
-      return env !== undefined && isPinShortcut(press, keybindings)
-        ? NewThreadMessage.PressedPinEnvironment({
-            environmentId: env.environmentId,
-            pinned: !env.pinned,
-          })
-        : undefined;
-    };
+    const pinHighlightedMachine = PinShortcutPressed({ keybindings }).pipe(
+      Mount.map(() => {
+        const env = environmentOptions.find(
+          (option) => option.environmentId === model.pinHighlight,
+        );
+        return env === undefined
+          ? Component.noop
+          : NewThreadMessage.PressedPinEnvironment({
+              environmentId: env.environmentId,
+              pinned: !env.pinned,
+            });
+      }),
+    );
     // apps/web's RunContextSelector rows: pinned machines first, a separator, and a pin per row.
     // The pin sits beside the item, so pressing it does not pick the machine.
     const machineRows = (
@@ -3629,8 +3634,7 @@ export const NewThreadViewNoDeps = Html.component({
                 .children(
                   menu
                     .group({ element: h.div, group: "run-on" })
-                    // The kit owns the popup's own keydown; the focused item's bubbles through here.
-                    .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                    .onMount(pinHighlightedMachine)
                     .children(
                       Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
                       menu
@@ -3821,7 +3825,7 @@ export const NewThreadViewNoDeps = Html.component({
               canPickEnvironment &&
                 menu
                   .group({ element: h.div, group: "run-context-machine" })
-                  .on("keydown", pinHighlightedMachine, { preventDefault: true })
+                  .onMount(pinHighlightedMachine)
                   .children(
                     Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
                       m(msg("Run on")),

@@ -79,7 +79,6 @@ import {
 import { keybindingsOf, shortcutLabelForCommand } from "../lib/keybindings.ts";
 import {
   environmentPinFailedToast,
-  isPinShortcut,
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./settings/connections/environmentPin.ts";
@@ -1431,8 +1430,7 @@ const SettingsViewBase = SettingsDef.make({
                             SettingsMessage.PressedPinScopeEnvironment({ environmentId, pinned }),
                           highlighted: model.scopeHighlight,
                           onHighlight: (value) => SettingsMessage.HighlightedScopeRow({ value }),
-                          isPinShortcut: (press) =>
-                            isPinShortcut(press, keybindingsOf(h.queries.config)),
+                          keybindings: keybindingsOf(h.queries.config),
                         }),
                     model.error
                       ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))

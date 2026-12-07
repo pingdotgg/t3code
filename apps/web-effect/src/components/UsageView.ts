@@ -35,7 +35,6 @@ import {
   environmentPinFailedToast,
   SetEnvironmentPinned,
   setEnvironmentPinned,
-  isPinShortcut,
 } from "./settings/connections/environmentPin.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../lib/keybindings.ts";
 import { resolveHour12 } from "../lib/time.ts";
@@ -1331,7 +1330,7 @@ const UsageViewBase = Html.component({
                         isPartial,
                         coverage,
                         highlighted: model.environmentHighlight,
-                        isPinShortcut: (press) => isPinShortcut(press, pageKeybindings),
+                        keybindings: pageKeybindings,
                       }),
                     ),
                   BreadcrumbSeparator(h),

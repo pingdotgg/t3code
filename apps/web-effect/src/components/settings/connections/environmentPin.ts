@@ -1,7 +1,9 @@
-import { EnvironmentId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/ui";
+import * as Stream from "effect/Stream";
+import { Command, Mount } from "effect/ui";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -78,3 +80,44 @@ export const isPinShortcut = (press: KeyPressLike, keybindings: ResolvedKeybindi
     keybindings,
     context: { modelPickerOpen: false, editableFocus: true },
   }) === "thread.pin";
+
+/**
+ * The thread pin shortcut pressed inside a picker, cancelled as apps/web's. The kit's items and
+ * search field handle their own keydown, and Effect UI hands an event to the innermost handler
+ * only, so a handler drawn around them never hears it; this listens on the element itself.
+ */
+export const PinShortcutPressed = Mount.makeStream(
+  "PinShortcutPressed",
+  { args: { keybindings: ResolvedKeybindingsConfig } },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<void>((queue) =>
+      Effect.gen(function* () {
+        let keybindings = args.keybindings;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const onKeyDown = (event: KeyboardEvent) => {
+              if (event.isComposing) return;
+              const press = {
+                key: event.key,
+                meta: event.metaKey,
+                ctrl: event.ctrlKey,
+                shift: event.shiftKey,
+                alt: event.altKey,
+              };
+              if (!isPinShortcut(press, keybindings)) return;
+              event.preventDefault();
+              Queue.offerUnsafe(queue, undefined);
+            };
+            node.addEventListener("keydown", onKeyDown);
+            return onKeyDown;
+          }),
+          (onKeyDown) => Effect.sync(() => node.removeEventListener("keydown", onKeyDown)),
+        );
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            keybindings = next.keybindings;
+          }),
+        ).pipe(Effect.forkScoped);
+      }),
+    ),
+);
