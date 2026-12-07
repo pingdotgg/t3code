@@ -174,7 +174,8 @@ export const PaletteLinkedThreads = Schema.Array(
 
 export const SidebarModel = Schema.Struct({
   search: Schema.String,
-  searchHighlight: Schema.Number,
+  /** The search result Enter opens, by `threadKey`; it follows its thread as rows arrive. */
+  searchHighlight: Schema.NullOr(Schema.String),
   /** The order message results show in, held once the arrow keys move or every machine answered. */
   messageOrder: Schema.NullOr(MessageOrder),
   searchHistoryOpen: Schema.Boolean,
@@ -262,6 +263,8 @@ export const SidebarModel = Schema.Struct({
     Schema.String,
     Schema.Literals(["connecting", "reconnecting", "offline"]),
   ),
+  /** Every saved machine's name by environment id, which search matches when there are several. */
+  environmentLabels: Schema.Record(Schema.String, Schema.String),
   /** Environments that move thread workspaces for this session ("Move to project…"). */
   workspaceMoveEnvironments: Schema.Array(Schema.String),
   /** Connected environments that report host pressure; the footer warning and thread rows read it. */
@@ -333,6 +336,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedSearchKey: { key: Schema.String },
   /** A machine answered the message search. */
   AnsweredMessageSearch: {},
+  /** The pointer moved over a search result, which takes the highlight. */
+  HighlightedSearchResult: { thread: ScopedThreadRef },
   /** The settle window passed while a machine was still answering `query`. */
   SettledMessageOrder: { query: Schema.String },
   OpenedSearchHistory: {},
@@ -447,6 +452,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
   ChangedReadOnlyEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedEnvironmentLabels: { labels: Schema.Record(Schema.String, Schema.String) },
   ChangedEnvironmentConnections: {
     connections: Schema.Record(
       Schema.String,

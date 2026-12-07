@@ -16,6 +16,7 @@ import {
   RunPortForward,
 } from "./CommandPalette.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
+import { findForMessageMatch } from "./sidebar/messageFind.ts";
 import { sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 
 const props = {
@@ -327,10 +328,28 @@ describe("CommandPalette", () => {
         );
         return { s, ownArgs: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
       });
-      // This machine's whole-word match is better.
+      // This machine's whole-word match is better, and an older settled thread's title matches.
       const better = {
         matches: [{ thread: own.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
-        threads: [],
+        threads: [
+          {
+            id: ThreadId.make("older"),
+            environmentId: memoryEnvironmentId,
+            projectId: ProjectId.make("proj-1"),
+            title: "Zebra crossing",
+            status: "idle" as const,
+            provider: ProviderInstanceId.make("devReplay"),
+            model: "showcase",
+            interactionMode: "default" as const,
+            runtimeMode: "full-access" as const,
+            branch: null,
+            updatedAt: "2026-11-01T00:00:00.000Z",
+            latestMessagePreview: null,
+            hasPendingApproval: false,
+            lastError: null,
+            settled: true,
+          },
+        ],
       };
 
       // Untouched, the late better match ranks first.
@@ -352,6 +371,54 @@ describe("CommandPalette", () => {
         threadKey(theirs.ref),
         threadKey(own.ref),
       ]);
+
+      // The older title match lands above the highlighted row; Enter still opens the highlighted one.
+      held.s
+        .send(CommandPaletteMessage.PressedEnter({}))
+        .emitted(
+          CommandPaletteEvents.SelectedThread({
+            thread: theirs.ref,
+            find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
+          }),
+        )
+        .emitted(CommandPaletteEvents.RequestedClose());
     }),
+  );
+
+  it.effect(
+    "searches each machine below its own older-settled cut, with its name, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const remote = EnvironmentId.make("remote");
+        const s = yield* Story.make(CommandPaletteNoDeps, {
+          ...props,
+          olderSettledCuts: [
+            { environmentId: remote, cut: { before: "2026-11-20T00:00:00.000Z", count: 2 } },
+          ],
+        });
+        s.keepPending("theme").keepPending("configs");
+        s.send(
+          CommandPaletteMessage.ReceivedEnvironments({
+            environments: [
+              { id: memoryEnvironmentId, label: "Studio", primary: true },
+              { id: remote, label: "Build box", primary: false },
+            ],
+            count: 2,
+          }),
+        )
+          .keepPending("configs")
+          .send(CommandPaletteMessage.Ticked({ now: NOW }))
+          .send(CommandPaletteMessage.UpdatedQuery({ value: "zebra" }))
+          .keepPending("messagesAcross");
+        assert.deepStrictEqual(s.queryInfo.find((info) => info.name === "messagesAcross")?.args, [
+          { environmentId: memoryEnvironmentId, query: "zebra" },
+          {
+            environmentId: remote,
+            query: "zebra",
+            olderSettledBefore: "2026-11-20T00:00:00.000Z",
+            environmentLabel: "Build box",
+          },
+        ]);
+      }),
   );
 });

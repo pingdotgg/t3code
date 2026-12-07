@@ -126,6 +126,7 @@ import {
   SlimRow,
   ThreadCard,
   avatarProject,
+  threadPreviewTriggerId,
 } from "./sidebar/SidebarRows.ts";
 import {
   EMPTY_OLDER_SETTLED,
@@ -185,6 +186,8 @@ import {
   pressedSearchKey,
   answered,
   answeredMessageSearch,
+  hoveredSearchResult,
+  searchHighlightIndex,
   settledMessageOrder,
   clearSearch,
   pickedSearchHistory,
@@ -258,6 +261,21 @@ const guestSharingEnvironments = Stream.unwrap(
 ).pipe(Stream.catchCause(() => Stream.empty));
 
 /** The environments that are down, as apps/web's rows read each thread's connection phase. */
+/** apps/web's environment identities: every saved machine's name, which search matches. */
+const environmentLabels = Stream.unwrap(
+  Effect.map(Environments.Environments, (environments) => environments.entries),
+).pipe(
+  Stream.map((entries): Record<string, string> =>
+    Object.fromEntries(entries.map((entry) => [entry.environmentId, entry.label])),
+  ),
+  Stream.changesWith(
+    (a, b) =>
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.entries(a).every(([id, label]) => b[id] === label),
+  ),
+  Stream.map((labels) => SidebarMessage.ChangedEnvironmentLabels({ labels })),
+);
+
 const environmentConnections = Stream.unwrap(
   Effect.map(Environments.Environments, (environments) => environments.entries),
 ).pipe(
@@ -790,7 +808,7 @@ export const SidebarNoDeps = SidebarDef.make({
   init: () => {
     return {
       search: "",
-      searchHighlight: 0,
+      searchHighlight: null,
       messageOrder: null,
       searchHistoryOpen: false,
       hiddenNavigationEntries: [],
@@ -823,6 +841,7 @@ export const SidebarNoDeps = SidebarDef.make({
       environment: SidebarApi.DEFAULT_ENVIRONMENT_INFO,
       guestSharingEnvironments: [],
       environmentConnections: {},
+      environmentLabels: {},
       readOnlyEnvironments: [],
       workspaceMoveEnvironments: [],
       hostPressures: [],
@@ -841,7 +860,8 @@ export const SidebarNoDeps = SidebarDef.make({
   },
   update: {
     // The message search follows `search` through the `messageSearch` query.
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: 0 }),
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: null }),
+    HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
     AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
@@ -1064,6 +1084,7 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ guestSharingEnvironments: environmentIds }),
     ChangedReadOnlyEnvironments: ($, { environmentIds }) =>
       $.evolve({ readOnlyEnvironments: environmentIds }),
+    ChangedEnvironmentLabels: ($, { labels }) => $.evolve({ environmentLabels: labels }),
     ChangedEnvironmentConnections: ($, { connections }) =>
       $.evolve({ environmentConnections: connections }),
     ChangedWorkspaceMoveEnvironments: ($, { environmentIds }) =>
@@ -1363,6 +1384,7 @@ export const SidebarNoDeps = SidebarDef.make({
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
+      Subscription.make("environmentLabels", environmentLabels),
       Subscription.make("mainAppPages", mainAppPages),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
       Subscription.make(
@@ -1548,6 +1570,13 @@ export const SidebarNoDeps = SidebarDef.make({
         )
       : undefined;
 
+    // apps/web's highlighted search result: the row Enter opens, which follows its thread.
+    const highlighted = derived.searching
+      ? derived.visibleThreads[searchHighlightIndex(derived.visibleThreads, model.searchHighlight)]
+      : undefined;
+    const searchRow = (thread: SidebarThread) => ({
+      highlighted: highlighted !== undefined && sameThreadRef(highlighted, thread.ref),
+    });
     const listChildren = derived.searching
       ? [
           derived.searchResults.length + derived.messageResults.length === 0
@@ -1564,7 +1593,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 )
             : null,
           ...derived.searchResults.map((thread) =>
-            SlimRow(h, rows, thread, "search", jumpOf(thread.ref)),
+            SlimRow(h, rows, thread, "search", jumpOf(thread.ref), undefined, searchRow(thread)),
           ),
           derived.messageResults.length > 0
             ? h.li
@@ -1575,11 +1604,15 @@ export const SidebarNoDeps = SidebarDef.make({
                 .children(m(msg("In messages")))
             : null,
           ...derived.messageResults.map(({ thread, snippet, source }) =>
-            SlimRow(h, rows, thread, "search", jumpOf(thread.ref), {
-              snippet,
-              source,
-              query: model.search.trim(),
-            }),
+            SlimRow(
+              h,
+              rows,
+              thread,
+              "search",
+              jumpOf(thread.ref),
+              { snippet, source, query: model.search.trim() },
+              searchRow(thread),
+            ),
           ),
           // Titles still match locally; only the server's message search is missing.
           messageSearchFailed(messageSearchOf(h.queries)) &&
@@ -1862,6 +1895,10 @@ export const SidebarNoDeps = SidebarDef.make({
                     .attr("aria-autocomplete", "list")
                     .attr("aria-expanded", derived.searching ? "true" : "false")
                     .attr("aria-controls", "sidebar-thread-list")
+                    .attr(
+                      "aria-activedescendant",
+                      highlighted === undefined ? undefined : threadPreviewTriggerId(highlighted),
+                    )
                     .class(
                       "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
                     )

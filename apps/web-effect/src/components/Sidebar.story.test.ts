@@ -34,6 +34,7 @@ import {
   StoredSnoozedShelf,
   StoredWorkingShelf,
 } from "./sidebar/sidebarStored.ts";
+import { findForMessageMatch } from "./sidebar/messageFind.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import {
@@ -127,6 +128,8 @@ type SearchArgs = {
   readonly environmentId: EnvironmentId;
   readonly query: string;
   readonly projectIds: ReadonlyArray<ProjectId>;
+  readonly olderSettledBefore?: string;
+  readonly environmentLabel?: string;
 };
 
 /** The message search's args, one per machine it asks, for the search as typed now. */
@@ -747,10 +750,14 @@ describe("Sidebar", () => {
       );
       return { s, own: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
     };
-    // This machine's whole-word match is better.
+    // This machine's whole-word match is better, and an older settled thread's title matches.
+    const older = {
+      ...thread("older", "Zebra crossing", "2026-11-01T00:00:00.000Z"),
+      settled: true,
+    };
     const better = {
       matches: [{ thread: first!.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
-      threads: [],
+      threads: [older],
     };
     const shown = (s: ReturnType<typeof start>["s"]) =>
       ctxOf(s.current.props, s.model, {
@@ -765,8 +772,81 @@ describe("Sidebar", () => {
 
     // Once the arrow keys move, the rows already shown keep their places.
     const held = start();
-    held.s.send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }));
+    held.s
+      .send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }))
+      .resolve(HtmlCommand.ScrollIntoView, { found: true });
     held.s.loaded("messageSearchAcross", held.own, better);
     assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
+
+    // The older title match lands above the highlighted row; Enter still opens the highlighted one.
+    held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter" })).emitted(
+      SidebarEvents.SelectedThread({
+        thread: remoteThread.ref,
+        find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
+      }),
+    );
+  });
+
+  it("search skips every machine's No project name and sends machine names, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const scratch = {
+      ...project("remote-scratch", "Scratch pad"),
+      environmentId: remote,
+      workspaceRoot: "/srv/scratch",
+    };
+    const quick = sidebarThreadOf({
+      ...thread("quick", "Quick question", "2026-11-26T01:00:00.000Z"),
+      environmentId: remote,
+      projectId: scratch.id,
+    });
+    const s = Story.start(SidebarNoDeps, {
+      ...props,
+      projects: [...projects, sidebarProjectOf(scratch)],
+      threads: [...threads, quick],
+      olderSettledCuts: [
+        { environmentId: remote, cut: { before: "2026-11-20T00:00:00.000Z", count: 1 } },
+      ],
+    })
+      .shared(I18n, { locale: "en" })
+      .shared(SidebarClock, NOW)
+      .shared(StoredSidebarWidth, 256)
+      .shared(StoredSettledShelf, false)
+      .shared(StoredSnoozedShelf, false)
+      .shared(StoredWorkingShelf, false)
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .keepPending("config")
+      .loaded(
+        "configs",
+        { environmentId: remote },
+        serverConfig({ scratchWorkspaceRoot: "/srv/scratch" }),
+      )
+      .keepPending("configs")
+      .send(
+        SidebarMessage.ChangedEnvironmentLabels({
+          labels: { [memoryEnvironmentId]: "Studio", [remote]: "Build box" },
+        }),
+      )
+      .send(SidebarMessage.UpdatedSearch({ value: "scratch" }))
+      .keepPending("messageSearchAcross");
+    const derived = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived;
+    // The other machine's scratch home is "No project" there too: its name matches nothing.
+    assert.notInclude(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    // The machine's name matches, and reaches the server with its older settled search.
+    s.send(SidebarMessage.UpdatedSearch({ value: "build box" })).keepPending("messageSearchAcross");
+    assert.include(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    assert.deepInclude(
+      searchArgs(s).find((args) => args.environmentId === remote),
+      { olderSettledBefore: "2026-11-20T00:00:00.000Z", environmentLabel: "Build box" },
+    );
   });
 });

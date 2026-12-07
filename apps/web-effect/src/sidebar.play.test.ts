@@ -59,6 +59,8 @@ const testLayer = LayersFixtures.makeTestWith(
 );
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
+/** A thread search result, an option of the search box's listbox as in apps/web. */
+const result = (title: string) => HtmlLocator.role("option", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 
 it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
@@ -143,8 +145,8 @@ it.effect("filters threads by search and project, and moves between threads by k
     const router = yield* Router.Router;
 
     yield* play.type(HtmlLocator.label("Search threads"), "keybind");
-    yield* play.expect(row("Wire keybindings")).toExist();
-    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    yield* play.expect(result("Wire keybindings")).toExist();
+    yield* play.expect(result("Try Effect UI")).toBeAbsent();
     yield* play.keydown(HtmlLocator.label("Search threads"), "Enter");
     assert.strictEqual(router.location().url, "/local/thread-3");
     yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
@@ -464,8 +466,8 @@ it.effect(
 
       // With two machines, the sidebar's search matches the machine's name.
       yield* play.type(HtmlLocator.label("Search threads"), "build box");
-      yield* play.expect(row("Tune the cache")).toExist();
-      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.expect(result("Tune the cache")).toExist();
+      yield* play.expect(result("Try Effect UI")).toBeAbsent();
       yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
 
       // A thread whose project is gone still names its machine in the palette.
@@ -547,3 +549,89 @@ it.effect("waits 180 ms before searching several machines, as apps/web", () => {
     ),
   );
 });
+
+/**
+ * Two machines' message search: the first asked (this one) answers at once with a match inside a
+ * word, the other after `lateBy` with a whole-word match, which ranks higher.
+ */
+const answersLate = (lateBy: number) => {
+  let calls = 0;
+  return Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        searchThreadMessages: () =>
+          Effect.suspend(() =>
+            calls++ === 0
+              ? Effect.succeed({
+                  matches: [
+                    {
+                      thread: {
+                        environmentId: memoryEnvironmentId,
+                        threadId: ThreadId.make("thread-1"),
+                      },
+                      snippet: "zebras",
+                      source: "user" as const,
+                      quality: 0.3,
+                    },
+                  ],
+                  threads: [],
+                })
+              : Effect.as(Effect.sleep(lateBy), {
+                  matches: [
+                    {
+                      thread: { environmentId: buildBox, threadId: ThreadId.make("box-1") },
+                      snippet: "a zebra",
+                      source: "user" as const,
+                      quality: 1,
+                    },
+                  ],
+                  threads: [],
+                }),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+};
+
+const searchWithLateMachine = (lateBy: number) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.type(HtmlLocator.label("Search threads"), "zebra");
+    // Past the debounce, this machine answers; the other is still searching.
+    yield* TestClock.adjust(180);
+    yield* play.expect(result("Try Effect UI")).toExist();
+    yield* TestClock.adjust(lateBy);
+    yield* play.expect(result("Tune the cache")).toExist();
+    // The results' order, by their accessible names (title first).
+    return play.root
+      .all(HtmlLocator.role("option"))
+      .flatMap((node) => (node._tag === "Element" ? [node.attrs["aria-label"] ?? ""] : []))
+      .map((label) => label.split(",")[0]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: { shell },
+          url: "/threads/thread-1",
+          environments: withBuildBox,
+          seeds: buildBoxSeeds,
+          sidebarApi: answersLate(lateBy),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+
+it.effect("a machine answering within 250 ms still ranks its matches first, as apps/web", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* searchWithLateMachine(200), ["Tune the cache", "Try Effect UI"]);
+  }),
+);
+
+it.effect("after 250 ms the shown results hold their places for a late machine, as apps/web", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* searchWithLateMachine(1000), ["Try Effect UI", "Tune the cache"]);
+  }),
+);

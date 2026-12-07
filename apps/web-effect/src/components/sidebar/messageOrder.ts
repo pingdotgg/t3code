@@ -48,7 +48,7 @@ export function rankMessageKeys(
   }>,
   normalizedQuery: string,
   now: number,
-  options?: { readonly picks?: boolean },
+  options?: { readonly picks?: boolean; readonly withoutTitleMatches?: boolean },
 ): ReadonlyArray<string> {
   const subjectByKey = new Map(entries.map((entry) => [entry.key, entry.subject]));
   return rankMessageMatches(

@@ -26,6 +26,8 @@ export class SearchThreadMessages extends Query.Service<SearchThreadMessages>()(
       /** The shell's older-settled cut; set, the server also ranks the threads below it. */
       olderSettledBefore: Schema.optional(Schema.String),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
+      /** The client's name for the machine, which the server's older settled ranking matches. */
+      environmentLabel: Schema.optional(Schema.String),
       /** Older settled titles only, without message matches. */
       titlesOnly: Schema.optional(Schema.Boolean),
     },
@@ -37,11 +39,23 @@ export class SearchThreadMessages extends Query.Service<SearchThreadMessages>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<SidebarApi>();
-      return ({ environmentId, query, olderSettledBefore, projectIds, titlesOnly }) =>
+      return ({
+        environmentId,
+        query,
+        olderSettledBefore,
+        projectIds,
+        environmentLabel,
+        titlesOnly,
+      }) =>
         route.effect(
           environmentId,
           Effect.flatMap(SidebarApi, (api) =>
-            api.searchThreadMessages(query, { olderSettledBefore, projectIds, titlesOnly }),
+            api.searchThreadMessages(query, {
+              olderSettledBefore,
+              projectIds,
+              environmentLabel,
+              titlesOnly,
+            }),
           ),
         );
     }),

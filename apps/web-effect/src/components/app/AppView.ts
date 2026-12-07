@@ -741,6 +741,7 @@ export function AppView(
             threads: rows.threads,
             archivedThreads: rows.archivedThreads,
             olderSettled: model.olderSettled,
+            olderSettledCuts: model.olderSettledCuts,
             theme: model.theme,
           },
           onEmit: (event) => {

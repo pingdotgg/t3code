@@ -102,31 +102,37 @@ export const olderSettledScopes = (props: SidebarProps, model: SidebarModel) =>
 /** apps/web's sidebar caps title matches; message matches past the cap still list. */
 const SEARCH_TITLE_LIMIT = 50;
 
+/** Each machine's scratch "No project" folder by environment id, from its server config. */
+export type ScratchRoots = ReadonlyMap<string, string | null>;
+
 /**
  * What the sidebar's search matches a thread's project and machine by, as apps/web: the project
- * unless it is the scratch "No project" home, and the machine only when there are two or more.
+ * unless it is its machine's scratch "No project" home, and the machine's name only when there
+ * are two or more machines.
  */
-export function searchLabelsOf(props: SidebarProps, model: SidebarModel) {
+export function searchLabelsOf(
+  model: SidebarModel,
+  props: SidebarProps,
+  scratchRoots: ScratchRoots,
+) {
   const projectByKey = new Map(props.projects.map((project) => [projectKey(project.ref), project]));
-  const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
-  const scratchRoot = model.environment.scratchWorkspaceRoot;
-  const environmentIds = new Set<string>(
-    [...props.projects, ...props.threads].map((entry) => entry.environmentId),
-  );
-  if (home !== null) environmentIds.add(home);
-  const several = environmentIds.size > 1;
+  const labels = searchEnvironmentLabels(model);
   return {
     projectTitleOf: (thread: SidebarThread) => {
       const project = projectByKey.get(projectKey(thread.groupProject));
       return project === undefined ||
-        (project.environmentId === home && isScratchProject(project, scratchRoot))
+        isScratchProject(project, scratchRoots.get(project.environmentId))
         ? null
         : project.title;
     },
     environmentLabelOf: (thread: SidebarThread) =>
-      several ? (thread.environmentLabel ?? props.environmentLabel ?? null) : null,
+      labels === null ? null : (labels[thread.ref.environmentId] ?? null),
   };
 }
+
+/** apps/web's environment names for search: every saved machine's, only when there are several. */
+export const searchEnvironmentLabels = (model: SidebarModel) =>
+  Object.keys(model.environmentLabels).length > 1 ? model.environmentLabels : null;
 
 /**
  * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
@@ -142,6 +148,7 @@ export function deriveSidebar(
     readonly snoozedExpanded: boolean;
     readonly workingExpanded: boolean;
   },
+  scratchRoots: ScratchRoots = new Map(),
 ): SidebarDerived {
   const projectRowByKey = new Map(
     props.projects.map((project) => [projectKey(project.ref), project] as const),
@@ -257,7 +264,7 @@ export function deriveSidebar(
       if (!threadByKey.has(key)) threadByKey.set(key, thread);
     }
   }
-  const labels = searchLabelsOf(props, model);
+  const labels = searchLabelsOf(model, props, scratchRoots);
   const nowMs = Date.parse(now);
   const searchResults = searching
     ? searchThreads({

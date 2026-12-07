@@ -388,22 +388,20 @@ export function threadStatusPill(thread: SidebarThread, m: M): ThreadStatusPill 
 }
 
 /** apps/web's projectEnvironmentLocationById label: Local for this device, else the machine's. */
+/** apps/web's projectEnvironmentLocationById label: "Local", "<name> (Local)" or the name. */
+export function environmentLocationLabel(environment: PaletteEnvironment, m: M): string {
+  if (environment.primary) return m(msg({ context: "machine location" })`Local`);
+  if (environment.desktopLocal === true) return m(msg`${{ label: environment.label }} (Local)`);
+  return environment.label;
+}
+
 function environmentLocation(input: PaletteContext, thread: SidebarThread) {
   const environment = input.environments?.find((entry) => entry.id === thread.ref.environmentId);
-  if (
-    environment?.primary === true ||
-    (environment === undefined && thread.ref.environmentId === input.primaryEnvironmentId)
-  ) {
+  if (environment !== undefined) return environmentLocationLabel(environment, input.m);
+  if (thread.ref.environmentId === input.primaryEnvironmentId) {
     return input.m(msg({ context: "machine location" })`Local`);
   }
-  if (environment?.desktopLocal === true) {
-    return input.m(msg`${{ label: environment.label }} (Local)`);
-  }
-  return (
-    environment?.label ??
-    thread.environmentLabel ??
-    input.m(msg({ context: "machine location" })`Remote`)
-  );
+  return thread.environmentLabel ?? input.m(msg({ context: "machine location" })`Remote`);
 }
 
 export interface PaletteGroup {
@@ -430,6 +428,8 @@ export interface PaletteInput {
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
   readonly environments?: ReadonlyArray<PaletteEnvironment> | undefined;
+  /** How many machines are saved, connected or not; with two or more, search matches their names. */
+  readonly environmentCount?: number | undefined;
   readonly capabilities?: PaletteCapabilities | undefined;
   /** Links to the open thread's saved draft, when it has one that fits in a link. */
   readonly promptLinks?: PromptLinks | null | undefined;
@@ -1117,9 +1117,10 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
   );
   const branch = thread.branch?.trim() || null;
   const meta = branch === null ? lead : [...lead, branch];
+  // apps/web matches the machine's location label, with two or more machines saved.
   const searchEnvironment =
-    (input.environments?.length ?? 0) > 1
-      ? input.environments?.find((entry) => entry.id === thread.ref.environmentId)?.label
+    (input.environmentCount ?? input.environments?.length ?? 0) > 1
+      ? environmentLocation(input, thread)
       : undefined;
   const statusPill = threadStatusPill(thread, input.m);
   const trailing = [
@@ -1723,13 +1724,10 @@ function searchGroups(
     };
   });
   if (!searchesEverything) return groups;
-  const listed = new Set(
-    groups.flatMap((group) => group.items.flatMap((item) => (item.thread ? [item.thread] : []))),
-  );
+  // Message rows are for threads whose titles don't match, as apps/web's `withoutTitleMatches`.
   const candidates = input.messageMatches.flatMap((match) => {
     const thread = findThread(input, match.thread);
-    if (!thread || !isSearchableThread(thread) || listed.has(thread)) return [];
-    listed.add(thread);
+    if (!thread || !isSearchableThread(thread)) return [];
     return [{ ...match, thread, item: threadItem(input, thread, "message") }];
   });
   // Ranked across machines as apps/web ranks them; shown rows hold once the order locks.
@@ -1748,6 +1746,7 @@ function searchGroups(
     })),
     query,
     nowMs,
+    { withoutTitleMatches: true },
   );
   const order = nextMessageOrder(
     input.messageOrder ?? null,

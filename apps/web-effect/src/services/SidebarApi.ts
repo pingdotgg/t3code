@@ -309,6 +309,8 @@ export class SidebarApi extends Context.Service<
         /** The shell's older-settled cut; set, the server also ranks the threads below it. */
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        /** The client's name for this machine, which the server's older settled ranking matches. */
+        readonly environmentLabel?: string | undefined;
         /** Older settled titles only, as a thread link picker searches; no message matches. */
         readonly titlesOnly?: boolean | undefined;
       },
@@ -560,6 +562,7 @@ const make = Effect.gen(function* () {
       options?: {
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        readonly environmentLabel?: string | undefined;
         readonly titlesOnly?: boolean | undefined;
       },
     ) {
@@ -582,6 +585,9 @@ const make = Effect.gen(function* () {
               ...(options?.projectIds && options.projectIds.length > 0
                 ? { projectIds: options.projectIds }
                 : {}),
+              ...(options?.environmentLabel === undefined
+                ? {}
+                : { environmentLabel: options.environmentLabel }),
               ...(searchMessages ? {} : { titlesOnly: true }),
             }),
       }).pipe(

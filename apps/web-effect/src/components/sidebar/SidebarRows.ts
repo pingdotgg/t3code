@@ -624,10 +624,32 @@ const trackRowFocus = (li: H["li"], row: string) =>
     .on("focusin", ({ within }) => (within ? undefined : SidebarMessage.FocusedThreadRow({ row })))
     .on("focusout", ({ within }) => (within ? undefined : SidebarMessage.LeftThreadRow({ row })));
 
-function surfaceClass(view: RowView, recede: boolean) {
+/**
+ * apps/web's search result row: an option the search box points at (focus stays in the box), whose
+ * highlight the mouse takes as it moves over it.
+ */
+function searchOption(
+  surface: ReturnType<typeof rowSurface>,
+  thread: SidebarThread,
+  search: { readonly highlighted: boolean } | undefined,
+) {
+  return search === undefined
+    ? surface
+    : surface
+        .attr("role", "option")
+        .attr("tabindex", "-1")
+        .attr("aria-selected", search.highlighted ? "true" : "false")
+        .on("pointermove", () =>
+          search.highlighted
+            ? undefined
+            : SidebarMessage.HighlightedSearchResult({ thread: thread.ref }),
+        );
+}
+
+function surfaceClass(view: RowView, recede: boolean, highlighted = false) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    view.isActive
+    view.isActive || highlighted
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : view.isSelected
         ? "bg-sidebar-row-selected text-sidebar-foreground"
@@ -1276,6 +1298,8 @@ export function SlimRow(
     readonly source: "user" | "assistant" | undefined;
     readonly query: string;
   },
+  /** A search result: an option of the search box's listbox, which may hold its highlight. */
+  search?: { readonly highlighted: boolean },
 ) {
   const view = rowViewOf(ctx, thread, jumpIndex);
   const { m } = view;
@@ -1346,9 +1370,13 @@ export function SlimRow(
     .key(`${section}:${key}`)
     .class("list-none")
     .children(
-      rowSurface(h, view, state, thread, section === "search" ? "active" : section)
+      searchOption(
+        rowSurface(h, view, state, thread, section === "search" ? "active" : section),
+        thread,
+        search,
+      )
         .class(
-          surfaceClass(view, receded),
+          surfaceClass(view, receded, search?.highlighted === true),
           match === undefined ? "flex h-9 items-center" : "flex flex-col justify-center py-1",
           "px-2.5",
         )

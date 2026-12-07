@@ -32,6 +32,7 @@ import { Toast } from "../../ui/index.ts";
 import {
   deriveSidebar,
   projectOf,
+  type ScratchRoots,
   sectionOfThread,
   type SidebarDerived,
   threadOf,
@@ -350,11 +351,28 @@ interface Inputs {
     readonly configs: ReadonlyArray<{
       readonly args: { readonly environmentId: string };
       readonly result: AsyncResult.AsyncResult<
-        Pick<ServerConfig, "environment" | "settings">,
+        Pick<ServerConfig, "environment" | "settings" | "scratchWorkspaceRoot">,
         unknown
       >;
     }>;
   };
+}
+
+/** Each machine's scratch folder from its config; the home machine's while its config loads. */
+function scratchRootsOf(
+  props: SidebarProps,
+  model: SidebarModel,
+  configs: Inputs["queries"]["configs"],
+): ScratchRoots {
+  const roots = new Map<string, string | null>();
+  const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+  if (home !== null) roots.set(home, model.environment.scratchWorkspaceRoot);
+  for (const { args, result } of configs) {
+    if (AsyncResult.isSuccess(result)) {
+      roots.set(args.environmentId, result.value.scratchWorkspaceRoot ?? null);
+    }
+  }
+  return roots;
 }
 
 export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Inputs): Ctx => {
@@ -368,6 +386,7 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
       answered(messageSearchOf(inputs.queries)),
       inputs.reads.now,
       inputs.reads,
+      scratchRootsOf(props, model, inputs.queries.configs),
     ),
     m: messagesFor(inputs.reads.i18n.locale),
     linkEnvironments: inputs.queries.configs.flatMap(({ args, result }) =>
@@ -1359,7 +1378,7 @@ export const rememberSearch = SidebarDef.update(($) => {
 });
 
 export const clearSearch = SidebarDef.update(($) =>
-  $.combine(rememberSearch).evolve({ search: "", searchHighlight: 0 }),
+  $.combine(rememberSearch).evolve({ search: "", searchHighlight: null }),
 );
 
 export const pickedSearchHistory = (value: string) =>
@@ -1367,38 +1386,62 @@ export const pickedSearchHistory = (value: string) =>
     const closed = $.evolve({ searchHistoryOpen: false });
     if (value === "clear") {
       return closed
-        .evolve({ search: "", searchHighlight: 0 })
+        .evolve({ search: "", searchHighlight: null })
         .run(StoredSearchHistory.set(searchHistoryFile([])));
     }
     const query = searchQueriesOf($.reads.searchHistory)[Number(value.replace("search:", ""))];
     if (query === undefined) return closed;
     return closed
-      .evolve({ search: query, searchHighlight: 0 })
+      .evolve({ search: query, searchHighlight: null })
       .run(HtmlCommand.focus(SearchInputRef, silent));
   });
 
+/**
+ * Where the highlighted search result is: its thread's row, wherever late rows put it, or the
+ * first row for a new query (apps/web's `searchHighlightKey`).
+ */
+export const searchHighlightIndex = (
+  visible: ReadonlyArray<ScopedThreadRef>,
+  highlight: string | null,
+) => Math.max(0, highlight === null ? 0 : visible.findIndex((ref) => threadKey(ref) === highlight));
+
+/** Moves the highlight to `ref`, holding the results' order so late rows can't move it. */
+const highlightSearchResult = (ref: ScopedThreadRef, scroll: boolean) =>
+  SidebarDef.update(($) => {
+    const key = threadKey(ref);
+    const moved = $.evolve({
+      searchHighlight: key,
+      messageOrder: lockedMessageOrder(ctxFor($).derived.messageOrder),
+    });
+    return scroll
+      ? moved.run(
+          HtmlCommand.scrollIntoView(ThreadRowRef.at(key), () => Component.noop, {
+            block: "nearest",
+          }),
+        )
+      : moved;
+  });
+
+export const hoveredSearchResult = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) =>
+    $.model.searchHighlight === threadKey(ref)
+      ? $.model
+      : $.combine(highlightSearchResult(ref, false)),
+  );
+
 export const pressedSearchKey = (key: string) =>
   SidebarDef.update(($) => {
-    const { visibleThreads: visible, messageOrder } = ctxFor($).derived;
+    const visible = ctxFor($).derived.visibleThreads;
     const count = visible.length;
-    // Moving through the results holds their order, so a late machine can't move the target.
+    const at = searchHighlightIndex(visible, $.model.searchHighlight);
     switch (key) {
       case "ArrowDown":
-        return count === 0
-          ? $.model
-          : $.evolve({
-              searchHighlight: ($.model.searchHighlight + 1) % count,
-              messageOrder: lockedMessageOrder(messageOrder),
-            });
-      case "ArrowUp":
-        return count === 0
-          ? $.model
-          : $.evolve({
-              searchHighlight: ($.model.searchHighlight - 1 + count) % count,
-              messageOrder: lockedMessageOrder(messageOrder),
-            });
+      case "ArrowUp": {
+        const target = visible[(at + (key === "ArrowDown" ? 1 : -1) + count) % count];
+        return target === undefined ? $.model : $.combine(highlightSearchResult(target, true));
+      }
       case "Enter": {
-        const target = visible[Math.min($.model.searchHighlight, count - 1)];
+        const target = visible[at];
         const remembered = $.combine(rememberSearch);
         return target ? remembered.emit(selectedThreadEvent(ctxFor($), target)) : remembered;
       }

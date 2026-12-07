@@ -246,6 +246,41 @@ describe("command palette rows", () => {
     assert.isTrue(groups.some((group) => group.id === "threads"));
   });
 
+  it("lists in messages only threads whose titles don't match, as apps/web's withoutTitleMatches", () => {
+    // More title matches than the threads group shows: the last ones' rows are cut, not freed.
+    const threads = Array.from({ length: 25 }, (_, index) => thread(`Zebra ${index}`));
+    const groups = buildPaletteGroups(
+      input({
+        query: "zebra",
+        threads: [...threads, thread("Quiet")],
+        messageMatches: [threads[24]!, thread("Quiet")].map((match) => ({
+          thread: match.ref,
+          snippet: "a zebra",
+          source: "user" as const,
+        })),
+      }),
+    );
+    assert.deepStrictEqual(
+      groups.find((group) => group.id === "messages")?.items.map((item) => item.label),
+      ["Quiet"],
+    );
+  });
+
+  it("search matches a thread's machine as its row names it once two machines are saved", () => {
+    const labels = (environmentCount: number) =>
+      buildPaletteGroups(
+        input({
+          query: "local",
+          threads: [thread("Ported")],
+          environments: [{ id: memoryEnvironmentId, label: "Studio", primary: true }],
+          environmentCount,
+        }),
+      ).flatMap((group) => group.items.map((item) => item.label));
+    // One machine connected of two saved: apps/web still matches its location, "Local".
+    assert.include(labels(2), "Ported");
+    assert.notInclude(labels(1), "Ported");
+  });
+
   it("search leaves out delegated and departed threads, a home folder and No project's name", () => {
     const delegated = { ...thread("Delegated port"), delegated: true };
     const departed = {

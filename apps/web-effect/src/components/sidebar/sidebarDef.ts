@@ -15,6 +15,7 @@ import {
   THREAD_SEARCH_DEBOUNCE,
   THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
 } from "../../queries/SearchThreadMessages.ts";
+import { searchEnvironmentLabels } from "./sidebarDerive.ts";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
 // Two letters reach the server only for titles below the older-settled cut.
@@ -34,11 +35,14 @@ function messageSearchArgs(props: SidebarProps, model: SidebarModel) {
       props.olderSettledCuts?.find((entry) => entry.environmentId === environmentId)?.cut ??
       (environmentId === props.primaryEnvironmentId ? props.olderSettled : null) ??
       null;
+    // The server matches older settled titles by this name too, as the sidebar's own ranking does.
+    const label = searchEnvironmentLabels(model)?.[environmentId];
     return [
       {
         environmentId,
         query,
         ...(cut === null ? {} : { olderSettledBefore: cut.before }),
+        ...(cut === null || label === undefined ? {} : { environmentLabel: label }),
         projectIds: scoped.map((ref) => ref.projectId),
       },
     ];
