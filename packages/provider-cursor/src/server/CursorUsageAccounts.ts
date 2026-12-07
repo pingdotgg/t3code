@@ -11,6 +11,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -31,6 +32,19 @@ import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
+const CURSOR_EXPIRED_API_KEY_ERROR =
+  "Grok Build sign-in expired. Sign in again to read account usage.";
+
+const StoredCredentialsExpiry = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    backendUrl: Schema.String,
+    apiKey: Schema.String,
+    createdAtMs: Schema.Finite,
+    apiKeyExpiresAtMs: Schema.optionalKey(Schema.Finite),
+  }),
+);
+const decodeStoredCredentialsExpiry = Schema.decodeUnknownEffect(StoredCredentialsExpiry);
 
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
@@ -273,20 +287,53 @@ const make = Effect.gen(function* () {
     } satisfies ProviderUsageScan;
   });
 
+  const hasExpiredStoredCursorApiKey = Effect.fn(
+    "CursorUsageAccounts.hasExpiredStoredCursorApiKey",
+  )(function* (instanceId: ProviderInstanceId) {
+    const stored = yield* (yield* host.credentials("cursor", instanceId)).get;
+    if (Option.isNone(stored)) return false;
+    const credentials = yield* decodeStoredCredentialsExpiry(
+      new TextDecoder().decode(stored.value),
+    ).pipe(Effect.option);
+    if (Option.isNone(credentials)) return false;
+    const { apiKeyExpiresAtMs } = credentials.value;
+    return apiKeyExpiresAtMs !== undefined && apiKeyExpiresAtMs <= (yield* Clock.currentTimeMillis);
+  });
+
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
     function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) {
-      const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
-        (environment.CURSOR_API_KEY?.trim()
-          ? Effect.succeed(environment.CURSOR_API_KEY.trim())
-          : readStoredCursorApiKey(instanceId).pipe(
-              Effect.provideService(ProviderHost.ProviderHost, host),
-              Effect.orElseSucceed(() => undefined),
-            )
-        ).pipe(Effect.map((apiKey) => ({ instanceId, apiKey }))),
+      const resolvedInstances = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
+        Effect.gen(function* () {
+          const envApiKey = environment.CURSOR_API_KEY?.trim();
+          if (envApiKey) return { instanceId, apiKey: envApiKey, expired: false as const };
+          const apiKey = yield* readStoredCursorApiKey(instanceId).pipe(
+            Effect.provideService(ProviderHost.ProviderHost, host),
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (apiKey !== undefined) return { instanceId, apiKey, expired: false as const };
+          const expired = yield* hasExpiredStoredCursorApiKey(instanceId).pipe(
+            Effect.orElseSucceed(() => false),
+          );
+          return { instanceId, apiKey: undefined, expired };
+        }),
       );
       const instanceIdsByApiKey = new Map<string, Set<ProviderInstanceId>>();
-      for (const { instanceId, apiKey } of apiKeys) {
-        if (apiKey === undefined) continue;
+      const expiredSources: ProviderUsageScan[] = [];
+      for (const { instanceId, apiKey, expired } of resolvedInstances) {
+        if (apiKey === undefined) {
+          if (expired) {
+            expiredSources.push({
+              dir: `cursor-account:expired:${instanceId}`,
+              instanceIds: [instanceId],
+              hostId: "cursor.com",
+              volumeId: `expired:${instanceId}`,
+              files: null,
+              status: "failed",
+              message: CURSOR_EXPIRED_API_KEY_ERROR,
+            });
+          }
+          continue;
+        }
         let ownerIds = instanceIdsByApiKey.get(apiKey);
         if (ownerIds === undefined) {
           ownerIds = new Set();
@@ -326,9 +373,9 @@ const make = Effect.gen(function* () {
             instanceIds: [...new Set([...(kept.instanceIds ?? []), ...(source.instanceIds ?? [])])],
           });
         }
-        return [...byAccount.values()];
+        return [...byAccount.values(), ...expiredSources];
       }
-      return [];
+      return expiredSources;
     },
   );
 
