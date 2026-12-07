@@ -911,7 +911,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-input: var(--contrast-input);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
-  /* Text only: the fill hue at a lightness that reads on this scope's surfaces. */
   --text-color-destructive: light-dark(
     oklch(from var(--destructive) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(from var(--destructive) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h)
@@ -3538,9 +3537,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     }
   }
 
-  /* Colored labels clamp to --text-floor in dark. A named theme lifts its overlays and
-     cards off the canvas, and its sidebar sits close to them, so labels there start lighter,
-     with the chroma sRGB holds at that lightness. */
   html[data-theme-id]:not([data-theme-id=""]) .surface-popover,
   html[data-theme-id]:not([data-theme-id=""]) .surface-palette,
   html[data-theme-id]:not([data-theme-id=""]) .surface-dialog,
