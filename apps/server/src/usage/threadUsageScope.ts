@@ -53,8 +53,8 @@ const THREAD_USAGE_FIELDS = ["runs", "attempts", "providerThreads", "subagents"]
 type ThreadUsageRecords = ProjectionRecords<(typeof THREAD_USAGE_FIELDS)[number]>;
 type RunStart = { readonly runId: RunId; readonly ordinal: number; readonly startMs: number };
 type TargetRunIndex = {
-  readonly runIds: ReadonlySet<RunId>;
-  readonly firstRunIdByUserMessageId: ReadonlyMap<MessageId, RunId>;
+  readonly runsById: ReadonlyMap<RunId, ThreadUsageRecords["runs"][number]>;
+  readonly firstRunByUserMessageId: ReadonlyMap<MessageId, ThreadUsageRecords["runs"][number]>;
 };
 type ScopeEntry = { all: boolean; readonly runIds: Set<RunId> };
 type PendingScope = {
@@ -65,6 +65,18 @@ type PendingScope = {
 
 const compareRunStarts = (left: RunStart, right: RunStart) =>
   left.startMs - right.startMs || left.ordinal - right.ordinal;
+
+const buildTargetRunIndex = (runs: ThreadUsageRecords["runs"]): TargetRunIndex => {
+  const runsById = new Map<RunId, ThreadUsageRecords["runs"][number]>();
+  const firstRunByUserMessageId = new Map<MessageId, ThreadUsageRecords["runs"][number]>();
+  for (const run of runs) {
+    runsById.set(run.id, run);
+    if (!firstRunByUserMessageId.has(run.userMessageId)) {
+      firstRunByUserMessageId.set(run.userMessageId, run);
+    }
+  }
+  return { runsById, firstRunByUserMessageId };
+};
 
 const mergeWindows = (windows: ReadonlyArray<UsageWindow>): ReadonlyArray<UsageWindow> => {
   const sorted = [...windows].sort((left, right) => left.startMs - right.startMs);
@@ -96,6 +108,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
   const sentMessagesByThread = new Map<ThreadId, ReadonlyArray<SentMessage>>();
   const runStartsByThread = new Map<ThreadId, Array<RunStart>>();
   const targetRunIndexByThread = new Map<ThreadId, TargetRunIndex>();
+  const reloadedTargetThreads = new Set<ThreadId>();
   const resolvedSessionIds = new Map<string, string>();
   const scopes = new Map<ThreadId, ScopeEntry>();
   const pending: Array<PendingScope> = [{ threadId: rootThreadId, all: true, runIds: [] }];
@@ -310,29 +323,38 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       }
 
       let targetRecords = recordsByThread.get(message.threadId);
+      const hadCachedRecords = targetRecords !== undefined;
       if (targetRecords === undefined) {
         targetRecords = yield* reader.getThreadRecords(message.threadId, THREAD_USAGE_FIELDS);
         recordsByThread.set(message.threadId, targetRecords);
       }
       let targetRunIndex = targetRunIndexByThread.get(message.threadId);
       if (targetRunIndex === undefined) {
-        const runIds = new Set<RunId>();
-        const firstRunIdByUserMessageId = new Map<MessageId, RunId>();
-        for (const run of targetRecords.runs) {
-          runIds.add(run.id);
-          if (!firstRunIdByUserMessageId.has(run.userMessageId)) {
-            firstRunIdByUserMessageId.set(run.userMessageId, run.id);
-          }
-        }
-        targetRunIndex = { runIds, firstRunIdByUserMessageId };
+        targetRunIndex = buildTargetRunIndex(targetRecords.runs);
         targetRunIndexByThread.set(message.threadId, targetRunIndex);
       }
-      const targetRunId =
-        message.runId !== null && targetRunIndex.runIds.has(message.runId)
-          ? message.runId
-          : targetRunIndex.firstRunIdByUserMessageId.get(message.messageId);
-      if (targetRunId !== undefined) {
-        pending.push({ threadId: message.threadId, all: false, runIds: [targetRunId] });
+      if (
+        hadCachedRecords &&
+        message.runId !== null &&
+        !targetRunIndex.runsById.has(message.runId) &&
+        !reloadedTargetThreads.has(message.threadId)
+      ) {
+        reloadedTargetThreads.add(message.threadId);
+        targetRecords = yield* reader.getThreadRecords(message.threadId, THREAD_USAGE_FIELDS);
+        recordsByThread.set(message.threadId, targetRecords);
+        runStartsByThread.delete(message.threadId);
+        targetRunIndex = buildTargetRunIndex(targetRecords.runs);
+        targetRunIndexByThread.set(message.threadId, targetRunIndex);
+      }
+      const targetRun =
+        (message.runId !== null ? targetRunIndex.runsById.get(message.runId) : undefined) ??
+        targetRunIndex.firstRunByUserMessageId.get(message.messageId);
+      if (
+        targetRun !== undefined &&
+        (targetRun.startedAt === null ||
+          DateTime.toEpochMillis(targetRun.startedAt) >= DateTime.toEpochMillis(message.createdAt))
+      ) {
+        pending.push({ threadId: message.threadId, all: false, runIds: [targetRun.id] });
       }
     }
   }

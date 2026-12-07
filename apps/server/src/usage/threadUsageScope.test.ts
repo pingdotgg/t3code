@@ -809,9 +809,14 @@ it.effect("loads sent messages once when a thread has many managed sends", () =>
       createdAt: at(index < 25 ? 35 : 55),
     }));
     const targetRuns = messages.map((message, index) =>
-      makeRun(target, `many-sends-run-${index}`, null, 70 + index, null, {
-        userMessageId: message.messageId,
-      }),
+      makeRun(
+        target,
+        `many-sends-run-${index}`,
+        index < 25 ? "many-sends-target-provider-1" : "many-sends-target-provider-2",
+        70 + index,
+        null,
+        { userMessageId: message.messageId },
+      ),
     );
     const calls = new Map<ThreadId, number>();
     const reader = makeReader(
@@ -827,14 +832,205 @@ it.effect("loads sent messages once when a thread has many managed sends", () =>
           },
         ],
         [child, { runs: [firstChildRun, secondChildRun] }],
-        [target, { runs: targetRuns }],
+        [
+          target,
+          {
+            runs: targetRuns,
+            providerThreads: [
+              makeProviderThread("many-sends-target-provider-1", "many-sends-target-session-1"),
+              makeProviderThread("many-sends-target-provider-2", "many-sends-target-session-2"),
+            ],
+          },
+        ],
       ]),
       new Map([[child, messages]]),
       calls,
     );
 
-    yield* resolveThreadUsageScope(reader, root);
+    const scope = yield* resolveThreadUsageScope(reader, root);
     expect(calls.get(child)).toBe(1);
+    expectScope(
+      scope,
+      {
+        "many-sends-target-session-1": [{ startMs: 70, endMs: null }],
+        "many-sends-target-session-2": [{ startMs: 95, endMs: null }],
+      },
+      { threads: 3 },
+    );
+  }),
+);
+
+it.effect("reloads a cached target once when a later send references a newly committed run", () =>
+  Effect.gen(function* () {
+    const root = threadId("stale-target-root");
+    const sender = threadId("stale-target-sender");
+    const target = threadId("stale-target-thread");
+    const targetTask = taskId("stale-target-task");
+    const senderTask = taskId("stale-target-sender-task");
+    const parentRun = makeRun(root, "stale-target-parent", null, 10, 20);
+    const initialTargetRun = makeRun(
+      target,
+      "stale-target-initial",
+      "stale-target-provider-1",
+      30,
+      40,
+      { ordinal: 1, delegatedTaskId: targetTask },
+    );
+    const senderRun = makeRun(sender, "stale-target-sender-run", null, 50, 60, {
+      delegatedTaskId: senderTask,
+    });
+    const lateTargetRun = makeRun(
+      target,
+      "stale-target-late",
+      "stale-target-provider-2",
+      70,
+      null,
+      { ordinal: 2, userMessageId: messageId("stale-target-replacement-message") },
+    );
+    const baseFixtures = new Map<ThreadId, Fixture>([
+      [
+        root,
+        {
+          runs: [parentRun],
+          subagents: [
+            makeTask(root, "stale-target-task", parentRun.id, target),
+            makeTask(root, "stale-target-sender-task", parentRun.id, sender),
+          ],
+        },
+      ],
+      [sender, { runs: [senderRun] }],
+      [
+        target,
+        {
+          runs: [initialTargetRun],
+          providerThreads: [
+            makeProviderThread("stale-target-provider-1", "stale-target-session-1"),
+            makeProviderThread("stale-target-provider-2", "stale-target-session-2"),
+          ],
+        },
+      ],
+    ]);
+    const baseReader = makeReader(
+      baseFixtures,
+      new Map([
+        [
+          sender,
+          [
+            {
+              threadId: target,
+              messageId: messageId("stale-target-late-message"),
+              createdAt: at(55),
+              runId: lateTargetRun.id,
+            },
+            {
+              threadId: target,
+              messageId: messageId("stale-target-missing-message"),
+              createdAt: at(56),
+              runId: runId("stale-target-still-missing"),
+            },
+          ],
+        ],
+      ]),
+    );
+    let targetReads = 0;
+    const reader: ThreadUsageScopeReader = {
+      ...baseReader,
+      getThreadRecords: (thread, fields, filter) => {
+        if (thread === target && fields.some((field) => field === "runs")) {
+          targetReads += 1;
+          if (targetReads === 2) {
+            baseFixtures.set(target, {
+              ...baseFixtures.get(target),
+              runs: [initialTargetRun, lateTargetRun],
+            });
+          }
+        }
+        return baseReader.getThreadRecords(thread, fields, filter);
+      },
+    };
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expect(targetReads).toBe(2);
+    expectScope(
+      scope,
+      {
+        "stale-target-session-1": [{ startMs: 30, endMs: null }],
+        "stale-target-session-2": [{ startMs: 70, endMs: null }],
+      },
+      { threads: 3 },
+    );
+  }),
+);
+
+it.effect("excludes an already-active manual run steered or restarted by a managed send", () =>
+  Effect.gen(function* () {
+    const root = threadId("steer-manual-root");
+    const activeSteerTarget = threadId("steer-manual-active-target");
+    const restartSteerTarget = threadId("steer-manual-restart-target");
+    const activeSteerMessage = messageId("steer-manual-active-message");
+    const restartSteerMessage = messageId("steer-manual-restart-message");
+    const parentRun = makeRun(root, "steer-manual-parent", null, 10, 40);
+    const activeManualRun = makeRun(
+      activeSteerTarget,
+      "steer-manual-active-run",
+      "steer-manual-active-provider",
+      15,
+      35,
+      { userMessageId: messageId("manual-user-message") },
+    );
+    const restartedManualRun = makeRun(
+      restartSteerTarget,
+      "steer-manual-restart-run",
+      "steer-manual-restart-provider",
+      15,
+      35,
+      { userMessageId: restartSteerMessage },
+    );
+    const reader = makeReader(
+      new Map([
+        [root, { runs: [parentRun] }],
+        [
+          activeSteerTarget,
+          {
+            runs: [activeManualRun],
+            providerThreads: [
+              makeProviderThread("steer-manual-active-provider", "steer-manual-active-session"),
+            ],
+          },
+        ],
+        [
+          restartSteerTarget,
+          {
+            runs: [restartedManualRun],
+            providerThreads: [
+              makeProviderThread("steer-manual-restart-provider", "steer-manual-restart-session"),
+            ],
+          },
+        ],
+      ]),
+      new Map([
+        [
+          root,
+          [
+            {
+              threadId: activeSteerTarget,
+              messageId: activeSteerMessage,
+              createdAt: at(25),
+              runId: activeManualRun.id,
+            },
+            {
+              threadId: restartSteerTarget,
+              messageId: restartSteerMessage,
+              createdAt: at(25),
+              runId: restartedManualRun.id,
+            },
+          ],
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(scope, {}, { threads: 1 });
   }),
 );
 
