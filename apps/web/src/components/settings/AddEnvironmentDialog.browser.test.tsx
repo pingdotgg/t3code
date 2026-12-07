@@ -1,6 +1,7 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -83,6 +84,19 @@ async function expectDefaultModeAfterReopen() {
 }
 
 describe("AddEnvironmentDialog", () => {
+  it("keeps the pairing code field out of the invitation flow", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    const invite = page.getByRole("textbox", { name: "Pairing link or host" });
+    await expect.element(page.getByPlaceholder("PAIRCODE")).not.toBeInTheDocument();
+    await userEvent.fill(invite, buildPairingAppLink("https://pc.tail.ts.net/pair#token=abc"));
+    await expect.element(page.getByPlaceholder("PAIRCODE")).not.toBeInTheDocument();
+    await userEvent.fill(invite, "pc.tail.ts.net");
+    await expect.element(page.getByPlaceholder("PAIRCODE")).toBeInTheDocument();
+  });
+
   it("reopens on Remote link after adding an SSH environment", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
@@ -131,6 +145,7 @@ describe("AddEnvironmentDialog", () => {
 
     await expectDefaultModeAfterReopen();
     await expect.element(page.getByPlaceholder("backend.example.com")).toHaveValue("");
+    await userEvent.fill(page.getByPlaceholder("backend.example.com"), "devbox.example.com");
     await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("");
     await userEvent.click(sshCard());
     await expect.element(page.getByPlaceholder("Search hosts or type devbox")).toHaveValue("");

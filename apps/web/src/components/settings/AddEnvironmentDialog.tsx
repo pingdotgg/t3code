@@ -368,14 +368,16 @@ export function AddEnvironmentDialog({
     }
   };
 
+  const hasKnownRemoteHost = routeTarget !== null || prefill != null;
   const handleSavedBackendHostChange = (value: string) => {
-    const parsedPairingUrl = parsePairingUrlFields(value);
+    const parsedPairingUrl = hasKnownRemoteHost ? parsePairingUrlFields(value) : null;
     if (parsedPairingUrl) {
       setSavedBackendHost(parsedPairingUrl.host);
       setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
       return;
     }
     setSavedBackendHost(value);
+    if (!hasKnownRemoteHost) setSavedBackendPairingCode("");
   };
   const renderConnectionModeCard = (input: {
     readonly mode: "remote" | "ssh";
@@ -420,12 +422,18 @@ export function AddEnvironmentDialog({
     );
   };
 
+  const showPairingCode =
+    hasKnownRemoteHost ||
+    (savedBackendHost.trim() !== "" && parsePairingUrlFields(savedBackendHost) === null);
+
   const renderRemoteFields = () => (
     <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+      <div
+        className={showPairingCode ? "grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]" : "grid gap-3"}
+      >
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
-            <T>Host</T>
+            {hasKnownRemoteHost ? <T>Host</T> : gt("Pairing link or host")}
           </span>
           <Input
             value={savedBackendHost}
@@ -435,23 +443,20 @@ export function AddEnvironmentDialog({
             spellCheck={false}
           />
         </label>
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-foreground">
-            <T>Pairing code</T>
-          </span>
-          <Input
-            value={savedBackendPairingCode}
-            onChange={(event) => setSavedBackendPairingCode(event.target.value)}
-            placeholder={gt("PAIRCODE")}
-            disabled={isAddingSavedBackend}
-            spellCheck={false}
-          />
-        </label>
-      </div>
-      <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
-        </span>
+        {showPairingCode ? (
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-foreground">
+              <T>Pairing code</T>
+            </span>
+            <Input
+              value={savedBackendPairingCode}
+              onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+              placeholder={gt("PAIRCODE")}
+              disabled={isAddingSavedBackend}
+              spellCheck={false}
+            />
+          </label>
+        ) : null}
       </div>
     </div>
   );
@@ -714,7 +719,9 @@ export function AddEnvironmentDialog({
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt("Remote link"),
-                description: gt("Enter a backend host and pairing code."),
+                description: gt(
+                  "Paste a pairing link from the other PC, or enter its host and pairing code.",
+                ),
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
               {desktopBridge
