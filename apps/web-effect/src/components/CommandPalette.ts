@@ -142,7 +142,11 @@ import {
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
-import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
+import {
+  SearchThreadMessages,
+  THREAD_SEARCH_DEBOUNCE,
+  THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+} from "../queries/SearchThreadMessages.ts";
 import { makeInEnvironment } from "./palette/paletteEnvironment.ts";
 import {
   desktopBackendIdOf,
@@ -1042,6 +1046,7 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
 /** What the palette's queries hold that its rows read. */
 interface PaletteResults {
   readonly messages: Component.KeyedResults<typeof SearchThreadMessages>;
+  readonly messagesAcross: Component.KeyedResults<typeof SearchThreadMessages>;
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
@@ -1074,6 +1079,10 @@ const searchedThreads = new WeakMap<
     readonly error: SidebarApi.SidebarError | null;
   }
 >();
+
+/** One machine's search, or several machines', which wait longer before they ask. */
+const messageResultsOf = (results: Pick<PaletteResults, "messages" | "messagesAcross">) =>
+  results.messagesAcross.length === 0 ? results.messages : results.messagesAcross;
 
 /** Every environment's message search for the typed query; an unsettled one adds nothing yet. */
 function messageSearchOf(results: PaletteResults["messages"]) {
@@ -1394,6 +1403,7 @@ function groupsFor(
     built.props === props &&
     built.m === m &&
     built.results.messages === results.messages &&
+    built.results.messagesAcross === results.messagesAcross &&
     built.results.theme === results.theme &&
     built.results.configs === results.configs &&
     built.results.draft === results.draft &&
@@ -1426,7 +1436,7 @@ function buildGroups(
     model.query === props.initialQuery
       ? props.linkedThreads
       : null;
-  const search = messageSearchOf(results.messages);
+  const search = messageSearchOf(messageResultsOf(results));
   const groups = buildPaletteGroups(
     {
       activeThread: props.activeThread ?? null,
@@ -2023,6 +2033,26 @@ function FooterHint(
     );
 }
 
+/** The machines the palette's message search asks for the typed query, one entry each. */
+function messageSearchArgs(props: CommandPaletteProps, model: CommandPaletteModel) {
+  const query = model.query.trim();
+  return !props.open ||
+    model.inputMode !== null ||
+    model.submenu !== null ||
+    model.query.startsWith(">") ||
+    isFilesystemBrowseQuery(query) ||
+    query.length < MESSAGE_SEARCH_MIN_LENGTH
+    ? []
+    : model.environments.map(({ id }) => ({
+        environmentId: id,
+        query,
+        // The older-settled cut is the primary shell's.
+        ...(props.olderSettled && id === props.primaryEnvironmentId
+          ? { olderSettledBefore: props.olderSettled.before }
+          : {}),
+      }));
+}
+
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
   props: CommandPaletteProps,
@@ -2031,27 +2061,22 @@ const CommandPaletteDef = Html.component({
   events: CommandPaletteEvents,
   reads: { i18n: I18n },
   queries: {
-    // Every connected environment's threads, as apps/web; typed text waits for a pause.
+    // Every connected environment's threads, as apps/web; typed text waits for a pause, longer
+    // when several machines are asked.
     messages: {
       queryMany: SearchThreadMessages,
-      debounce: "200 millis",
+      debounce: THREAD_SEARCH_DEBOUNCE,
       args: ({ props, model }) => {
-        const query = model.query.trim();
-        return !props.open ||
-          model.inputMode !== null ||
-          model.submenu !== null ||
-          model.query.startsWith(">") ||
-          isFilesystemBrowseQuery(query) ||
-          query.length < MESSAGE_SEARCH_MIN_LENGTH
-          ? []
-          : model.environments.map(({ id }) => ({
-              environmentId: id,
-              query,
-              // The older-settled cut is the primary shell's.
-              ...(props.olderSettled && id === props.primaryEnvironmentId
-                ? { olderSettledBefore: props.olderSettled.before }
-                : {}),
-            }));
+        const args = messageSearchArgs(props, model);
+        return args.length === 1 ? args : [];
+      },
+    },
+    messagesAcross: {
+      queryMany: SearchThreadMessages,
+      debounce: THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
+      args: ({ props, model }) => {
+        const args = messageSearchArgs(props, model);
+        return args.length > 1 ? args : [];
       },
     },
     theme: { query: LiveTheme, args: () => ({}) },
@@ -3061,7 +3086,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             children: [],
           });
         const groups = groupsFor(h.props, model, m, h.queries);
-        const messageSearch = messageSearchOf(h.queries.messages);
+        const messageSearch = messageSearchOf(messageResultsOf(h.queries));
         const keybindings = keybindingsIn(h.props, h.queries.configs);
         const items = flattenPalette(groups);
         const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));

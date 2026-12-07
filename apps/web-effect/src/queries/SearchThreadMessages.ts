@@ -6,10 +6,16 @@ import { Query } from "effect/ui";
 import { SidebarApi, SidebarError, ThreadSearchResults } from "../services/SidebarApi.ts";
 import { environmentRouter } from "./environment.ts";
 
+/** apps/web's THREAD_SEARCH_DEBOUNCE_MS: how long typing pauses before one machine is asked. */
+export const THREAD_SEARCH_DEBOUNCE = "120 millis";
+/** apps/web's THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS: several machines wait longer, sparing them. */
+export const THREAD_SEARCH_MULTI_ENV_DEBOUNCE = "180 millis";
+
 /**
  * Threads on one environment whose messages match `query`, plus the older settled threads the
  * shell left out that match. Short or wordless queries answer empty without asking the server.
- * Declare it with a `debounce` so typing doesn't send a request per keystroke.
+ * Declare it with a `debounce` so typing doesn't send a request per keystroke: the constants
+ * below, by how many machines are asked.
  */
 export class SearchThreadMessages extends Query.Service<SearchThreadMessages>()(
   "sidebar/SearchThreadMessages",

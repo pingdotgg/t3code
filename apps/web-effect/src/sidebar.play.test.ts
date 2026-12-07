@@ -6,6 +6,8 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as SidebarApi from "./services/SidebarApi.ts";
+import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
@@ -412,6 +414,46 @@ it.effect("General hides a navigation entry from the sidebar until it is shown a
 );
 
 const buildBox = EnvironmentId.make("build-box");
+const withBuildBox = [
+  LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+  {
+    environmentId: buildBox,
+    label: "Build box",
+    primary: false,
+    phase: "connected",
+    error: null,
+    address: "https://build-box.example",
+  } as const,
+];
+const buildBoxSeeds = {
+  [buildBox]: {
+    shell: {
+      projects: [
+        {
+          id: ProjectId.make("proj-box"),
+          environmentId: buildBox,
+          title: "infra",
+          workspaceRoot: "/srv/infra",
+          defaultProvider: ProviderInstanceId.make("devReplay"),
+          defaultModel: "showcase",
+        },
+      ],
+      threads: [
+        {
+          ...thread("box-1", "Tune the cache", "2026-11-26T00:30:00.000Z"),
+          environmentId: buildBox,
+          projectId: ProjectId.make("proj-box"),
+        },
+        {
+          ...thread("box-2", "Scratchpad investigation", "2026-11-26T00:20:00.000Z"),
+          environmentId: buildBox,
+          projectId: ProjectId.make("missing-project"),
+          branch: null,
+        },
+      ],
+    },
+  },
+};
 
 it.effect(
   "search matches a thread's machine and names it on a row without a project, as apps/web",
@@ -438,49 +480,70 @@ it.effect(
           {
             server: { shell },
             url: "/threads/thread-1",
-            environments: [
-              LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-              {
-                environmentId: buildBox,
-                label: "Build box",
-                primary: false,
-                phase: "connected",
-                error: null,
-                address: "https://build-box.example",
-              },
-            ],
-            seeds: {
-              [buildBox]: {
-                shell: {
-                  projects: [
-                    {
-                      id: ProjectId.make("proj-box"),
-                      environmentId: buildBox,
-                      title: "infra",
-                      workspaceRoot: "/srv/infra",
-                      defaultProvider: ProviderInstanceId.make("devReplay"),
-                      defaultModel: "showcase",
-                    },
-                  ],
-                  threads: [
-                    {
-                      ...thread("box-1", "Tune the cache", "2026-11-26T00:30:00.000Z"),
-                      environmentId: buildBox,
-                      projectId: ProjectId.make("proj-box"),
-                    },
-                    {
-                      ...thread("box-2", "Scratchpad investigation", "2026-11-26T00:20:00.000Z"),
-                      environmentId: buildBox,
-                      projectId: ProjectId.make("missing-project"),
-                      branch: null,
-                    },
-                  ],
-                },
-              },
-            },
+            environments: withBuildBox,
+            seeds: buildBoxSeeds,
           },
           TestGlobalEvents.layer,
         ),
       ),
     ),
 );
+
+/** The memory SidebarApi, recording each message search it is asked for. */
+const recordingSearches = (asked: Array<string>) =>
+  Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        searchThreadMessages: (query, options) =>
+          Effect.suspend(() => {
+            asked.push(query);
+            return memory.searchThreadMessages(query, options);
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+
+const searchesAfterPause = (asked: Array<string>, pause: number) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.type(HtmlLocator.label("Search threads"), "zebra");
+    yield* TestClock.adjust(pause - 1);
+    yield* play.expect(HtmlLocator.label("Search threads")).toHaveValue("zebra");
+    assert.deepStrictEqual(asked, []);
+    yield* TestClock.adjust(1);
+    yield* play.expect(HtmlLocator.label("Search threads")).toHaveValue("zebra");
+    assert.isNotEmpty(asked);
+    assert.isTrue(asked.every((query) => query === "zebra"));
+  });
+
+it.effect("searches one machine 120 ms after typing pauses, as apps/web", () => {
+  const asked: Array<string> = [];
+  return searchesAfterPause(asked, 120).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell }, url: "/threads/thread-1", sidebarApi: recordingSearches(asked) },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("waits 180 ms before searching several machines, as apps/web", () => {
+  const asked: Array<string> = [];
+  return searchesAfterPause(asked, 180).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: { shell },
+          url: "/threads/thread-1",
+          environments: withBuildBox,
+          seeds: buildBoxSeeds,
+          sidebarApi: recordingSearches(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});

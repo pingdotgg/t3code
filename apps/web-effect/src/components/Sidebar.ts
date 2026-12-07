@@ -212,6 +212,7 @@ import {
   toggledShelf,
   unsentDraftProjectKey,
   messageSearchFailed,
+  messageSearchOf,
   messageSearchWaiting,
 } from "./sidebar/sidebarUpdate.ts";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
@@ -1474,9 +1475,9 @@ export const SidebarNoDeps = SidebarDef.make({
                 .attr("role", "status")
                 .class("list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
                 .children(
-                  messageSearchWaiting(h.queries.messageSearch)
+                  messageSearchWaiting(messageSearchOf(h.queries))
                     ? m(msg("Searching thread messages…"))
-                    : messageSearchFailed(h.queries.messageSearch)
+                    : messageSearchFailed(messageSearchOf(h.queries))
                       ? m(msg("Couldn't search thread messages"))
                       : m(msg("No threads found")),
                 )
@@ -1500,7 +1501,7 @@ export const SidebarNoDeps = SidebarDef.make({
             }),
           ),
           // Titles still match locally; only the server's message search is missing.
-          messageSearchFailed(h.queries.messageSearch) &&
+          messageSearchFailed(messageSearchOf(h.queries)) &&
           derived.searchResults.length + derived.messageResults.length > 0
             ? h.li
                 .key("search-failed")

@@ -29,6 +29,7 @@ import {
   answered,
   ctxOf,
   messageSearchFailed,
+  messageSearchOf,
   LoadOlderSettled,
   DiscardDraft,
   menuItemsFor,
@@ -119,8 +120,11 @@ type SearchArgs = {
 
 /** The message search's args, one per machine it asks, for the search as typed now. */
 const searchArgs = (cursor: ReturnType<typeof story>) =>
-  (cursor.queryInfo.find((info) => info.name === "messageSearch")?.args ??
-    []) as ReadonlyArray<SearchArgs>;
+  ["messageSearch", "messageSearchAcross"].flatMap(
+    (name) =>
+      (cursor.queryInfo.find((info) => info.name === name)?.args ??
+        []) as ReadonlyArray<SearchArgs>,
+  );
 
 describe("Sidebar", () => {
   it("attaches files dropped on another row only once its thread opens, as apps/web", () => {
@@ -626,17 +630,17 @@ describe("Sidebar", () => {
     );
     const own = asked.find((args) => args.environmentId === memoryEnvironmentId)!;
     const theirs = asked.find((args) => args.environmentId === remote)!;
-    s.loaded("messageSearch", theirs, {
+    s.loaded("messageSearchAcross", theirs, {
       matches: [{ thread: remoteThread.ref, snippet: "a zebra", source: "user" as const }],
       threads: [],
     });
     // The remote machine answered while the other is still searching.
-    assert.deepStrictEqual(answered(s.queries.messageSearch)?.matches.length, 1);
+    assert.deepStrictEqual(answered(messageSearchOf(s.queries))?.matches.length, 1);
     s.loadFailed(
-      "messageSearch",
+      "messageSearchAcross",
       own,
       new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
     );
-    assert.isFalse(messageSearchFailed(s.queries.messageSearch), "one machine still answered");
+    assert.isFalse(messageSearchFailed(messageSearchOf(s.queries)), "one machine still answered");
   });
 });

@@ -319,6 +319,13 @@ export const answered = (results: MessageSearch): SidebarApi.ThreadSearchResults
       };
 };
 
+/** One machine's search, or several machines', which wait longer before they ask. */
+export const messageSearchOf = (queries: {
+  readonly messageSearch: MessageSearch;
+  readonly messageSearchAcross: MessageSearch;
+}): MessageSearch =>
+  queries.messageSearchAcross.length === 0 ? queries.messageSearch : queries.messageSearchAcross;
+
 /** Some machine is still answering the search. */
 export const messageSearchWaiting = (results: MessageSearch) =>
   results.some(({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result));
@@ -338,6 +345,7 @@ interface Inputs {
   };
   readonly queries: {
     readonly messageSearch: MessageSearch;
+    readonly messageSearchAcross: MessageSearch;
     readonly configs: ReadonlyArray<{
       readonly args: { readonly environmentId: string };
       readonly result: AsyncResult.AsyncResult<
@@ -356,7 +364,7 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
     derived: deriveSidebar(
       props,
       model,
-      answered(inputs.queries.messageSearch),
+      answered(messageSearchOf(inputs.queries)),
       inputs.reads.now,
       inputs.reads,
     ),
