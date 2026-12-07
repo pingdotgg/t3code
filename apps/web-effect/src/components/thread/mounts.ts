@@ -877,6 +877,44 @@ export const TrackChatCanvas = Mount.makeStream(
 );
 
 const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
+// Controls where Space / Shift+Space activates the widget instead of scrolling the viewport.
+const SPACE_ACTIVATED_SELECTOR = [
+  "button",
+  "summary",
+  "audio[controls]",
+  "video[controls]",
+  '[role="application"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="tab"]',
+].join(",");
+
+/** A key that scrolls up: an up key alone, or Shift+Space outside a control Space presses. */
+export function scrollsUp(event: {
+  readonly key: string;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly target: EventTarget | null;
+}): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey) return false;
+  if (event.key === " ") {
+    return (
+      event.shiftKey &&
+      !(
+        event.target !== null &&
+        event.target instanceof Element &&
+        event.target.closest(SPACE_ACTIVATED_SELECTOR) !== null
+      )
+    );
+  }
+  return UP_KEYS.has(event.key) && !event.shiftKey;
+}
 // Wide enough for an overlay scrollbar, which takes no layout space.
 const SCROLLBAR_HIT_PX = 16;
 
@@ -923,8 +961,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
           };
           // Clicking message text can leave focus on body, so scroll keys count from there too.
           const key = (event: KeyboardEvent) => {
-            if (!UP_KEYS.has(event.key) || event.defaultPrevented) return;
-            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (!scrollsUp(event) || event.defaultPrevented) return;
             const target = event.target;
             if (
               target !== scroller.ownerDocument.body &&
@@ -1046,7 +1083,7 @@ export const PrefetchEarlierHistory = Mount.makeStream(
           if (!event.ctrlKey && event.deltaY < 0 && atTop()) dispatch("intent-up");
         };
         const onKey = (event: KeyboardEvent) => {
-          if (UP_KEYS.has(event.key) && !event.defaultPrevented && atTop()) dispatch("intent-up");
+          if (scrollsUp(event) && !event.defaultPrevented && atTop()) dispatch("intent-up");
         };
         yield* Effect.acquireRelease(
           Effect.sync(() => {
