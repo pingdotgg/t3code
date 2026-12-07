@@ -9,7 +9,6 @@ apps/server/src/mcp/AgentMcpServers.ts
 apps/server/src/mcp/OrchestratorMcpService.ts
 apps/server/src/orchestration-v2/Orchestrator.ts
 apps/server/src/provider/ProviderRegistry.ts
-apps/server/src/provider/model-manifest.json
 apps/server/src/resourceTelemetry/Model.ts
 apps/server/src/server.ts
 apps/server/src/telemetry/ProviderDimensions.ts
