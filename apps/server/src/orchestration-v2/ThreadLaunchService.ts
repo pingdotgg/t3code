@@ -1712,7 +1712,15 @@ const make = Effect.gen(function* () {
         }
 
         // Fork preparation before the full projection read; it is only part of the reply.
-        const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : true;
+        // An empty launch has no run to resume, so its retry prepares a new worktree
+        // again until the worktree is recorded on the thread.
+        const shouldSchedule =
+          runId !== null ||
+          Option.isNone(launchReceipt) ||
+          (workspaceStrategy.type === "worktree" &&
+            Option.isNone(
+              yield* readReceipt(input, CommandId.make(`${input.commandId}:workspace`)),
+            ));
         if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
           yield* Effect.gen(function* () {
             const current =
