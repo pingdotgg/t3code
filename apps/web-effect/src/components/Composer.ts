@@ -264,6 +264,7 @@ import {
   promptSuggestionKey,
   type PendingAttachment,
   type QuestionAttachment,
+  type QuestionImport,
   type SetAsideAnswer,
   type VoiceError,
   type VoiceSetupModel,
@@ -4603,7 +4604,7 @@ const uploadFiles = (
   const target = intakeTarget($);
   if (target === "refused") return $.model;
   if (target === "question refused") return questionRefusedFiles($, m);
-  if (target !== "draft") return attachToQuestion($, m, target, files);
+  if (target !== "draft") return attachToQuestion($, m, questionTargetOf(target), files);
   const { fields, uploads } = intake($, m, files, options);
   return $.evolve(fields).run(...uploads);
 };
@@ -4643,18 +4644,40 @@ const requestAttachments = (
   progress: QuestionProgress,
 ) => model.questionAttachments.filter((entry) => entry.requestId === progress.pending.requestId);
 
+/** The question an answer's files belong to. */
+interface QuestionTarget {
+  readonly requestId: RuntimeRequestId;
+  readonly questionId: string;
+}
+
+const questionTargetOf = (progress: QuestionProgress): QuestionTarget => ({
+  requestId: progress.pending.requestId,
+  questionId: progress.question.id,
+});
+
+/** The files a request's answers hold or are still downloading; each takes a send slot. */
+const reservedRequestAttachments = (
+  model: Pick<ComposerModel, "questionAttachments" | "questionImports">,
+  requestId: RuntimeRequestId,
+) =>
+  model.questionAttachments.filter((entry) => entry.requestId === requestId).length +
+  model.questionImports.filter((entry) => entry.live && entry.requestId === requestId).length;
+
 /** apps/web's intake into a question's attachment draft: checked the same, uploaded at once. */
 const attachToQuestion = (
   $: ComposerStep,
   m: Messages,
-  progress: QuestionProgress,
+  target: QuestionTarget,
   files: ReadonlyArray<File>,
+  /** The download slot these files came in on, which they release. */
+  landed?: QuestionImport,
 ) => {
   const catalog = viewOf($).catalog;
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
-  let reserved = requestAttachments($.model, progress).length;
+  let reserved =
+    reservedRequestAttachments($.model, target.requestId) - (landed?.live === true ? 1 : 0);
   let error: string | null = null;
   const accepted: Array<QuestionAttachment> = [];
   for (const source of files) {
@@ -4677,8 +4700,8 @@ const attachToQuestion = (
     pendingSeq += 1;
     accepted.push({
       id: `question-${pendingTag}-${pendingSeq}`,
-      requestId: progress.pending.requestId,
-      questionId: progress.question.id,
+      requestId: target.requestId,
+      questionId: target.questionId,
       file: admitted.file,
       type: admitted.type,
       status: "uploading",
@@ -4690,6 +4713,7 @@ const attachToQuestion = (
   }
   return $.evolve({
     questionAttachments: (list) => [...list, ...accepted],
+    questionImports: (list) => list.filter((entry) => entry !== landed),
     uploadError: error,
     dragActive: false,
   }).run(...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })));
@@ -4830,7 +4854,7 @@ const attachLongPaste = (
   if (target === "refused") return $.model;
   if (target === "question refused") return questionRefusedFiles($, m);
   if (target !== "draft") {
-    return attachToQuestion($, m, target, [file]).evolve({
+    return attachToQuestion($, m, questionTargetOf(target), [file]).evolve({
       pastedNames: [...$.model.pastedNames, name],
     });
   }
@@ -4901,6 +4925,9 @@ const pasteContext = (
   $: ComposerStep,
   prepared: Extract<ComposerMessage, { readonly _tag: "PreparedPastedContext" }>,
 ) => {
+  const target = intakeTarget($);
+  if (target === "refused") return $.model;
+  if (target !== "draft") return pasteContextIntoAnswer($, prepared, target);
   const imported = importPastedContext({
     paste: { text: prepared.text, context: prepared.context },
     environmentId: $.props.environmentId,
@@ -4951,6 +4978,93 @@ const pasteContext = (
       ),
     );
 };
+
+/** Marks the downloads held for a question's answer as ended (apps/web's ended slot). */
+const endQuestionImports = (target: QuestionTarget) => (list: ReadonlyArray<QuestionImport>) =>
+  list.map((entry) =>
+    entry.requestId === target.requestId && entry.questionId === target.questionId
+      ? { ...entry, live: false }
+      : entry,
+  );
+
+/**
+ * apps/web's useComposerContextImport with a question open: the pasted text goes into the answer
+ * and its images and files into the answer's attachments, each download holding a slot on the
+ * question until it lands. An answer holds its files as tiles, so their chips leave the text.
+ * Threads are not carried into an answer.
+ */
+const pasteContextIntoAnswer = (
+  $: ComposerStep,
+  prepared: Extract<ComposerMessage, { readonly _tag: "PreparedPastedContext" }>,
+  progress: QuestionProgress | "question refused",
+) => {
+  const m = messagesFor($.reads.i18n.locale);
+  const imported = importPastedContext({
+    paste: { text: prepared.text, context: prepared.context },
+    environmentId: $.props.environmentId,
+    linked: new Set(),
+    existing: new Map(
+      draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments).map((record) => [
+        record.contextId,
+        record,
+      ]),
+    ),
+    ids: prepared.ids,
+  });
+  if (progress === "question refused") {
+    return imported.attachments.length > 0 ? questionRefusedFiles($, m) : $.model;
+  }
+  if (!answerTyping(progress, $.props)) return $.model;
+  const tiles = new Set(
+    imported.attachments.flatMap((entry) => (entry.annotation === null ? [entry.contextId] : [])),
+  );
+  const text = replaceComposerContextReferences(imported.text, (reference) =>
+    tiles.has(reference.contextId) ? "" : reference.source,
+  );
+  const current = progress.customAnswer;
+  const caret = Math.min(progress.draft.cursor ?? current.length, current.length);
+  const at = current === prepared.draft ? prepared.selection : { start: caret, end: caret };
+  const next = replaceRange(current, at.start, at.end, text);
+  const added = new Set(imported.annotations.map((record) => record.contextId));
+  const target = questionTargetOf(progress);
+  return $.evolve({
+    questionDraft: typeAnswer(progress, next.text, next.cursor),
+    annotations: (list) => [
+      ...list.filter((entry) => !added.has(entry.contextId)),
+      ...imported.annotations,
+    ],
+    questionImports: (list) => [
+      ...list,
+      ...imported.attachments.map((entry) => ({
+        contextId: entry.contextId,
+        ...target,
+        live: true,
+      })),
+    ],
+  }).run(
+    ...imported.attachments.map((entry) =>
+      ImportPastedAttachment.make({
+        sourceEnvironmentId: prepared.context.source.environmentId,
+        record: entry.record,
+        contextId: entry.contextId,
+        annotation: entry.annotation,
+      }),
+    ),
+    focusPrompt(),
+  );
+};
+
+/**
+ * A pasted file downloaded for a question's answer lands there while its slot is live and the
+ * question is still asked; otherwise it lands nowhere.
+ */
+const landQuestionImport = ($: ComposerStep, held: QuestionImport, file: File) =>
+  !held.live || $.props.pendingQuestion?.requestId !== held.requestId
+    ? $.evolve({ questionImports: (list) => list.filter((entry) => entry !== held) })
+    : attachToQuestion($, messagesFor($.reads.i18n.locale), held, [file], held);
+
+const heldQuestionImport = ($: ComposerStep, contextId: string) =>
+  $.model.questionImports.find((entry) => entry.contextId === contextId);
 
 const pasteTooLarge = ($: ComposerStep, m: Messages, reason: "message" | "attachment") =>
   $.send(
@@ -5466,6 +5580,7 @@ const pickQuestionOption = (
       pending,
       uploading: $.model.uploading + files.filter((entry) => entry.status === "uploading").length,
       questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
+      questionImports: endQuestionImports(questionTargetOf(progress)),
       ...(textDisplaced && {
         setAsideAnswers: [
           ...$.model.setAsideAnswers,
@@ -5505,7 +5620,10 @@ const pickQuestionOption = (
       ? $.send(Toast.Owner, Toast.add(toast))
       : $.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
   }
-  const step = !textDisplaced && files.length === 0 ? $.evolve(picked) : setAside();
+  const step =
+    !textDisplaced && files.length === 0
+      ? $.evolve({ ...picked, questionImports: endQuestionImports(questionTargetOf(progress)) })
+      : setAside();
   return progress.question.multiSelect
     ? step
     : step.run(
@@ -6429,6 +6547,7 @@ export const ComposerNoDeps = ComposerDef.make({
       heldQuestion: null,
       setAsideAnswers: [],
       questionAttachments: [],
+      questionImports: [],
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -6880,13 +6999,15 @@ export const ComposerNoDeps = ComposerDef.make({
           text,
           context,
           selection,
-          draft: $.model.draft,
+          draft: openQuestion($.model, $.props)?.customAnswer ?? $.model.draft,
           readLinks: pastedForeignThreads({ text, context }, $.props.environmentId),
         }),
       ),
     PreparedPastedContext: ($, prepared) => pasteContext($, prepared),
-    ReceivedPastedAttachment: ($, { contextId, annotation, file }) =>
-      $.combine(
+    ReceivedPastedAttachment: ($, { contextId, annotation, file }) => {
+      const held = heldQuestionImport($, contextId);
+      if (held !== undefined) return landQuestionImport($, held, file);
+      return $.combine(
         ($) => $.evolve({ uploading: Math.max(0, $.model.uploading - 1) }),
         ($) => {
           // apps/web: a chip removed while its bytes were on their way takes nothing in.
@@ -6907,14 +7028,22 @@ export const ComposerNoDeps = ComposerDef.make({
         },
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-      ),
-    FailedPastedAttachment: ($, { name, reason }) => {
+      );
+    },
+    FailedPastedAttachment: ($, { contextId, name, reason }) => {
       const m = messagesFor($.reads.i18n.locale);
-      return $.evolve({
-        uploading: Math.max(0, $.model.uploading - 1),
-        // apps/web cancels a held send when one of its files cannot come.
-        sendAfterUpload: false,
-      }).send(
+      const held = heldQuestionImport($, contextId);
+      // A download held for an answer counts against neither the draft nor its send.
+      const step =
+        held === undefined
+          ? $.evolve({
+              uploading: Math.max(0, $.model.uploading - 1),
+              // apps/web cancels a held send when one of its files cannot come.
+              sendAfterUpload: false,
+            })
+          : $.evolve({ questionImports: (list) => list.filter((entry) => entry !== held) });
+      if (held !== undefined && !held.live) return step;
+      return step.send(
         Toast.Owner,
         Toast.add({
           id: `composer-paste-import:${name}`,
@@ -7469,12 +7598,25 @@ export const ComposerNoDeps = ComposerDef.make({
     ArrivedQuestion: ($, { requestId }) => {
       // apps/web's onThreadRequestsResolved: answered questions' files go with them.
       const resolved = $.model.questionAttachments.filter((entry) => entry.requestId !== requestId);
+      const ended = $.model.questionImports.some(
+        (entry) => entry.live && entry.requestId !== requestId,
+      )
+        ? $.evolve({
+            questionImports: (list) =>
+              list.map((entry) =>
+                entry.requestId === requestId ? entry : { ...entry, live: false },
+              ),
+          })
+        : $;
       const step =
         resolved.length === 0
-          ? $
-          : $.evolve({
-              questionAttachments: (list) => list.filter((entry) => entry.requestId === requestId),
-            }).run(...revokeQuestionPreviews(resolved));
+          ? ended
+          : ended
+              .evolve({
+                questionAttachments: (list) =>
+                  list.filter((entry) => entry.requestId === requestId),
+              })
+              .run(...revokeQuestionPreviews(resolved));
       return $.model.typingEdits > 0
         ? step.evolve({ heldQuestion: requestId })
         : step.evolve({ shownQuestion: requestId, heldQuestion: null });

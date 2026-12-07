@@ -1585,7 +1585,11 @@ describe("pasting copied context", () => {
     const s = pasted();
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.send(
-      ComposerMessage.FailedPastedAttachment({ name: "shot.png", reason: "disconnected" }),
+      ComposerMessage.FailedPastedAttachment({
+        contextId: "image_shot",
+        name: "shot.png",
+        reason: "disconnected",
+      }),
     ).sent(
       Toast.Owner,
       Toast.add({
@@ -1598,6 +1602,138 @@ describe("pasting copied context", () => {
     );
     assert.strictEqual(s.current.model.uploading, 0);
     assert.deepStrictEqual(s.current.model.pending, []);
+  });
+});
+
+describe("pasting copied context into a question's answer", () => {
+  const elsewhere = EnvironmentId.make("laptop");
+  const shot = (id: string): ImageContextRecord => ({
+    version: 1,
+    kind: "image",
+    contextId: ComposerContextId.make(`image_${id}`),
+    label: `${id}.png`,
+    attachmentId: id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 4,
+  });
+  const settle = (s: ReturnType<typeof startAsked>) => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  const paste = (s: ReturnType<typeof startAsked>, record: ImageContextRecord, id: string) => {
+    const answer = s.current.model.questionDraft?.answers["db"]?.customAnswer ?? "";
+    const text = `Like ${formatComposerContextReference(record)}`;
+    s.send(
+      ComposerMessage.PreparedPastedContext({
+        text,
+        context: { version: 1, source: { environmentId: elsewhere }, records: [record] },
+        selection: { start: answer.length, end: answer.length },
+        draft: answer,
+        ids: [id],
+        linked: [],
+      }),
+    );
+    settle(s);
+    return toKindScopedComposerContextId("image", id);
+  };
+  const received = (s: ReturnType<typeof startAsked>, contextId: string) => {
+    s.send(
+      ComposerMessage.ReceivedPastedAttachment({
+        contextId,
+        annotation: null,
+        file: new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      }),
+    );
+    settle(s);
+  };
+  const asked = () => startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  const pick = (s: ReturnType<typeof startAsked>) => {
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+      Toast.ScopedOwner,
+      Toast.addScoped(threadScope, {
+        id: "composer-question-set-aside",
+        variant: "info",
+        title: "Your typed text was set aside",
+        description: "It will be back in the composer once the question is answered.",
+      }),
+    );
+    settle(s);
+  };
+
+  it("puts the text in the answer and the downloaded image in the answer's files", () => {
+    const s = asked();
+    const chip = paste(s, shot("one"), "fresh-1");
+    assert.strictEqual(s.current.model.draft, "");
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Like ");
+    assert.strictEqual(s.current.model.uploading, 0);
+    received(s, chip);
+    assert.deepStrictEqual(s.current.model.pending, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      questionId: "db",
+      status: "uploading",
+    });
+    assert.deepStrictEqual(s.current.model.questionImports, []);
+  });
+
+  it("an option picked while the screenshot downloads keeps it off the question (#49639)", () => {
+    const s = asked();
+    const chip = paste(s, shot("one"), "fresh-1");
+    pick(s);
+    received(s, chip);
+    assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    assert.deepStrictEqual(s.current.model.pending, []);
+  });
+
+  it("a screenshot set aside by an option stays out of a replacement answer (#49906)", () => {
+    const s = asked();
+    const stale = paste(s, shot("one"), "fresh-1");
+    pick(s);
+    s.send(ComposerMessage.EditedPrompt({ value: "Other", cursor: 5, textChanged: true }));
+    settle(s);
+    const current = paste(s, shot("two"), "fresh-2");
+    received(s, stale);
+    assert.deepStrictEqual(s.current.model.questionAttachments, []);
+    received(s, current);
+    assert.lengthOf(s.current.model.questionAttachments, 1);
+  });
+
+  it("restoring a custom answer brings back an image set aside while preparing (#49643)", () => {
+    const s = asked();
+    s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    settle(s);
+    pick(s);
+    assert.deepInclude(s.current.model.pending[0], { id: staged.id, status: "uploading" });
+    // The editor's undo brings the answer back while the image is still being prepared.
+    s.send(ComposerMessage.EditedPrompt({ value: "Like this", cursor: 9, textChanged: true }));
+    settle(s);
+    assert.deepStrictEqual(s.current.model.pending, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      id: staged.id,
+      status: "uploading",
+    });
+    const attachment = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-shot"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    s.send(
+      ComposerMessage.SucceededUploadFile({ attachment, previewUrl: null, pendingId: staged.id }),
+    );
+    settle(s);
+    assert.deepStrictEqual(s.current.model.attachments, []);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      status: "ready",
+      uploaded: attachment,
+    });
   });
 });
 

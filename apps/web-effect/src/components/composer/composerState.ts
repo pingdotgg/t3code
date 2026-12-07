@@ -435,6 +435,19 @@ export const QuestionAttachment = Schema.Struct({
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
 /**
+ * apps/web's question attachment preparation slot: a pasted image or file still downloading for
+ * an answer. An option that sets the answer aside, or the question going, ends it (`live: false`),
+ * so the bytes land in no answer.
+ */
+export const QuestionImport = Schema.Struct({
+  contextId: Schema.String,
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  live: Schema.Boolean,
+});
+export type QuestionImport = typeof QuestionImport.Type;
+
+/**
  * Typed text an option set aside, by the question it was typed for, in the order set aside, with
  * the files given to that answer, which went to the thread's draft with it.
  */
@@ -641,6 +654,8 @@ export const ComposerModel = Schema.Struct({
   setAsideAnswers: Schema.Array(SetAsideAnswer),
   /** Files given to the open question's answers, by question. */
   questionAttachments: Schema.Array(QuestionAttachment),
+  /** Pasted files still downloading for a question's answer. */
+  questionImports: Schema.Array(QuestionImport),
   /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
@@ -830,6 +845,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** A pasted image or file that could not be read from where it was copied. */
   FailedPastedAttachment: {
+    contextId: Schema.String,
     name: Schema.String,
     reason: Schema.Literals(["disconnected", "unreachable", "unavailable", "download"]),
   },

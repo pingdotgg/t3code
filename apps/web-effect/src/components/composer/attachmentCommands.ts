@@ -471,7 +471,7 @@ export class ImportPastedAttachment extends Command.Service<ImportPastedAttachme
       const client = yield* HttpClient.HttpClient;
       return ({ sourceEnvironmentId, record, contextId, annotation }) => {
         const failed = (reason: "disconnected" | "unreachable" | "unavailable" | "download") =>
-          ComposerMessage.FailedPastedAttachment({ name: record.name, reason });
+          ComposerMessage.FailedPastedAttachment({ contextId, name: record.name, reason });
         return route
           .effect(
             sourceEnvironmentId,
