@@ -2748,6 +2748,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
+  messageCount: OrchestrationV2ThreadShell.fields.messageCount,
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
 
