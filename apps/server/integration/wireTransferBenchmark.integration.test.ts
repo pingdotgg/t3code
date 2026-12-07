@@ -104,6 +104,10 @@ import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.t
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as ServerConfigModule from "../src/config.ts";
+import * as ContextAgentAccounts from "../src/contextAgent/ContextAgentAccounts.ts";
+import * as ContextAgentAppSettings from "../src/contextAgent/ContextAgentAppSettings.ts";
+import * as ContextAgentBoard from "../src/contextAgent/ContextAgentBoard.ts";
+import * as ContextAgentGoalWatch from "../src/contextAgent/ContextAgentGoalWatch.ts";
 import * as DeviceService from "../src/device/DeviceService.ts";
 import * as ProcessDiagnostics from "../src/diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "../src/diagnostics/ProcessResourceMonitor.ts";
@@ -1368,6 +1372,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
         Layer.mock(IssueService.IssueService)({}),
         Layer.mock(AgentMcpServers.AgentMcpServers)({}),
+        Layer.mock(ContextAgentBoard.ContextAgentBoard)({}),
+        Layer.mock(ContextAgentAccounts.ContextAgentAccounts)({}),
+        Layer.mock(ContextAgentAppSettings.ContextAgentAppSettings)({}),
+        Layer.mock(ContextAgentGoalWatch.ContextAgentGoalWatch)({}),
         Layer.mock(ThreadIssueService.ThreadIssueService)({}),
         Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
         Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
