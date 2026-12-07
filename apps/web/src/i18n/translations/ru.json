@@ -24508,6 +24508,6 @@
   "e7099a2abf7a2773": "tts синтез речи озвучка чтение вслух голос воспроизведение Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Отслеживание пул-реквестов ", ["references"]],
   "8aa9ad39cfb09049": "Relay ограничивает обновления активности агента из этой среды.",
-  "c610fb3e2a828ac6": "Boring sidebar folder rows keep the title and time on the first line and fold the remaining items onto a second line below.",
-  "c16a8d3be59808fd": "Boring sidebar folder rows stay on one line with the title and time. Turn on Two-line folder rows in Labs to show the remaining items below."
+  "c610fb3e2a828ac6": "Строки в папках упрощённой боковой панели оставляют заголовок и время на первой строке, а остальные элементы переносят на вторую строку ниже.",
+  "c16a8d3be59808fd": "Строки в папках упрощённой боковой панели отображаются в одну строку с заголовком и временем. Включите «Двухстрочные строки в папках» в разделе «Эксперименты», чтобы показывать остальные элементы ниже."
 }
