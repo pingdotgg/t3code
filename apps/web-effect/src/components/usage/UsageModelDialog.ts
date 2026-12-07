@@ -48,7 +48,7 @@ export const UsageModelDialog = (
   const chartMetric = costUnknown ? "tokens" : options.metric;
   const stats = [
     { label: m(msg("Cost")), value: costUnknown ? m(msg("Unpriced")) : usd(model.costUsd) },
-    { label: m(msg("Tokens")), value: formatTokens(model.totalTokens) },
+    { label: m(msg("Tokens")), value: formatTokens(model.totalTokens, locale) },
     perMillion === null ? null : { label: m(msg("Per 1M tokens")), value: usd(perMillion) },
     hitRate === null
       ? null
@@ -119,7 +119,7 @@ export const UsageModelDialog = (
                 ShareBar(h, m, {
                   label: m(msg("Tokens by type")),
                   segments: tokenTypeSegments(model.tokens),
-                  format: formatTokens,
+                  format: (value: number) => formatTokens(value, locale),
                   locale,
                 }),
                 usage.speedCost.fast + usage.speedCost.ultrafast > 0
@@ -142,7 +142,7 @@ export const UsageModelDialog = (
                     .class("text-xs text-muted-foreground")
                     .children(
                       m(
-                        msg`${plural({ n: Math.round(model.unpricedTokens) }, { one: gtPart`${{ tokens: formatTokens(model.unpricedTokens) }} token has no known price`, other: gtPart`${{ tokens: formatTokens(model.unpricedTokens) }} tokens have no known price` })}`,
+                        msg`${plural({ n: Math.round(model.unpricedTokens) }, { one: gtPart`${{ tokens: formatTokens(model.unpricedTokens, locale) }} token has no known price`, other: gtPart`${{ tokens: formatTokens(model.unpricedTokens, locale) }} tokens have no known price` })}`,
                       ),
                     ),
                   Button(h, {

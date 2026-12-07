@@ -232,7 +232,9 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                 "text-4xl font-semibold text-foreground tabular-nums",
                 figureClass(loading.partial),
               )
-              .children(metric === "cost" ? usd(data.costUsd) : formatTokens(data.totalTokens)),
+              .children(
+                metric === "cost" ? usd(data.costUsd) : formatTokens(data.totalTokens, locale),
+              ),
             h.p.class("inline-flex items-center gap-1 text-xs text-muted-foreground").children(
               h.span.children(
                 h.span
@@ -316,7 +318,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                           ? "-"
                           : metric === "cost"
                             ? usd(totals?.costUsd ?? 0)
-                            : formatTokens(totals?.totalTokens ?? 0),
+                            : formatTokens(totals?.totalTokens ?? 0, locale),
                       ),
                   ),
                 h.p
@@ -328,7 +330,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                   .children(
                     metric === "cost"
                       ? m(
-                          msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} ${plural({ n: Math.round(totals?.totalTokens ?? 0) }, { one: "token", other: "tokens" })}`,
+                          msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural({ n: Math.round(totals?.totalTokens ?? 0) }, { one: "token", other: "tokens" })}`,
                         )
                       : m(
                           msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: usd(totals?.costUsd ?? 0) }}`,
@@ -376,10 +378,10 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                   h,
                   label,
                   [
-                    formatTokens(data.totalTokens),
-                    formatTokens(data.cachedInputTokens),
-                    formatTokens(data.uncachedInputTokens),
-                    formatTokens(data.outputTokens),
+                    formatTokens(data.totalTokens, locale),
+                    formatTokens(data.cachedInputTokens, locale),
+                    formatTokens(data.uncachedInputTokens, locale),
+                    formatTokens(data.outputTokens, locale),
                     usd(data.costQuality.cacheSavingsUsd),
                   ][index] ?? "",
                   loading.partial,
@@ -395,7 +397,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                 ? ShareBar(h, m, {
                     label: m(msg("Tokens by type")),
                     segments: tokenTypeSegments(data),
-                    format: formatTokens,
+                    format: (value: number) => formatTokens(value, locale),
                     locale,
                   })
                 : ShareBar(h, m, {
@@ -434,6 +436,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
         options.breakdown === "model"
           ? ModelTable(h, { m, locale, usd, models, peak, metric, loadingProviders })
           : TimeTable(h, {
+              tokens: (value) => formatTokens(value, locale),
               m,
               usd,
               periods,
@@ -531,7 +534,7 @@ const ModelTable = (
                   .children(share === null ? "" : formatPercent(share, undefined, locale)),
                 h.td
                   .class("py-2.5 pr-2 pl-6", rowFigures)
-                  .children(formatTokens(entry.totalTokens)),
+                  .children(formatTokens(entry.totalTokens, locale)),
               );
           }),
     ),
@@ -543,6 +546,7 @@ const TimeTable = (
   options: {
     readonly m: Messages;
     readonly usd: (value: number) => string;
+    readonly tokens: (value: number) => string;
     readonly periods: ReadonlyArray<DailyTotals | HourlyTotals>;
     readonly active: ReadonlyArray<UsageProviderKind>;
     readonly hourly: boolean;
@@ -611,7 +615,7 @@ const TimeTable = (
                         "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
                         figureClass(options.partial),
                       )
-                      .children(formatTokens(period.totalTokens)),
+                      .children(options.tokens(period.totalTokens)),
                   ),
               ),
         ),

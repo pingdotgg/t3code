@@ -945,6 +945,21 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
 );
 
+it.effect("Usage token counts use the app language's decimal separator", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Tokens" }));
+    yield* play.expect(Locator.text("1.50M")).toExist();
+
+    // The catalog is a lazy chunk; load it here so the switch does not race the import.
+    yield* loadLocale("de");
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ language: "de" });
+    yield* play.expect(Locator.text("1,50M")).toExist();
+    yield* settings.updateClientSettings({ language: "en" });
+  }).pipe(Effect.provide(makeTestLayer("/usage"))),
+);
+
 it.effect("asks which agents' usage to read and saves the answer for each", () =>
   Effect.gen(function* () {
     const access = yield* SubscriptionRef.make<

@@ -351,8 +351,8 @@ export const UsageProviderChart = Html.component({
         };
       })
       .toSorted((a, b) => b.total - a.total);
-    const format =
-      props.metric === "tokens" ? formatTokens : (value: number) => formatUsd(value, locale);
+    const format = (value: number) =>
+      props.metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
     const series = (busy: boolean) =>
       busy ? "transition-opacity opacity-40 delay-150" : "transition-opacity";
     const toY = (value: number) => valueToY(value, scale.max);
