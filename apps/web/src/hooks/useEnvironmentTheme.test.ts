@@ -3,17 +3,32 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const publishedThemes = vi.hoisted(() => ({
   atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
+  locked: null as unknown as import("effect/reactivity").Atom.Writable<string | null>,
+  lockedThemes: null as unknown as import("effect/reactivity").Atom.Writable<
+    ReadonlyArray<EnvironmentTheme>
+  >,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
-  return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
+  publishedThemes.locked = Atom.make<string | null>(null);
+  publishedThemes.lockedThemes = Atom.make<ReadonlyArray<EnvironmentTheme>>([]);
+  return {
+    themeServerEnvironmentThemesAtom: publishedThemes.atom,
+    lockedDefaultThemeAtom: publishedThemes.locked,
+    lockedThemeEnvironmentThemesAtom: publishedThemes.lockedThemes,
+  } as never;
 });
 const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { getThemeDefinition, publishedThemeDefinitions } from "../themePalette";
+import {
+  CUSTOM_THEMES_STORAGE_KEY,
+  getThemeDefinition,
+  invalidateCustomThemes,
+  publishedThemeDefinitions,
+} from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",
@@ -25,6 +40,10 @@ const NIGHTFALL_THEME = {
 
 afterEach(() => {
   appAtomRegistry.set(publishedThemes.atom, []);
+  appAtomRegistry.set(publishedThemes.locked, null);
+  appAtomRegistry.set(publishedThemes.lockedThemes, []);
+  vi.unstubAllGlobals();
+  invalidateCustomThemes();
 });
 
 describe("environment themes", () => {
@@ -59,5 +78,21 @@ describe("environment themes", () => {
 
     appAtomRegistry.set(publishedThemes.atom, [{ ...NIGHTFALL_THEME, name: "Nightfall 2" }]);
     expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall 2");
+  });
+
+  it("resolves a locked palette from the policy's environment, not a same-id custom theme", () => {
+    const custom = { id: "nightfall", label: "Mine", appearance: "dark", colors: {} };
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) =>
+          key === CUSTOM_THEMES_STORAGE_KEY ? JSON.stringify([custom]) : null,
+      },
+    });
+    invalidateCustomThemes();
+    expect(getThemeDefinition("nightfall")?.label).toBe("Mine");
+
+    appAtomRegistry.set(publishedThemes.locked, "nightfall");
+    appAtomRegistry.set(publishedThemes.lockedThemes, [NIGHTFALL_THEME]);
+    expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
   });
 });

@@ -57,7 +57,7 @@ t3 theme clear           # Remove the default without changing current client th
 t3 theme show            # List the default and all published themes
 ```
 
-When a [managed policy](managed-policy.md) locks the default theme, web and desktop clients always use it and you cannot choose another theme.
+When a [managed policy](managed-policy.md) locks the default theme, web and desktop clients always use it and you cannot choose another theme. You can still switch between light and dark if the locked theme has both. Your own theme returns when the lock is removed.
 
 ### Publish a theme
 

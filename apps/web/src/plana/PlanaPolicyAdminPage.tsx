@@ -72,6 +72,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
   const [draft, setDraft] = useState<PolicyAdminDraft>(() =>
     createInitialPolicyDraft(activePolicy),
   );
+  const themeValue = draft.defaultTheme === undefined ? NO_THEME : String(draft.defaultTheme.value);
   const [userOverrides, setUserOverrides] = useState<ClientSettingsPatch>({});
   const [secrets, setSecrets] = useState<ReadonlyArray<RemoteSecretMeta>>([]);
   const [auditEntries, setAuditEntries] = useState<ReadonlyArray<RemoteAuditRow>>([]);
@@ -570,16 +571,20 @@ export function PlanaPolicyAdminPage(): ReactNode {
                         onValueChange={(value) =>
                           setDraft((prev) => ({
                             ...prev,
-                            defaultTheme: value === NO_THEME || value === null ? "" : value,
+                            defaultTheme:
+                              value === NO_THEME || value === null
+                                ? undefined
+                                : { value, locked: true },
                           }))
                         }
-                        value={draft.defaultTheme || NO_THEME}
+                        value={themeValue}
                       >
                         <SelectTrigger aria-label="Organization theme">
                           <span>
-                            {POLICY_THEMES.find((theme) => theme.id === draft.defaultTheme)
-                              ?.label ??
-                              (draft.defaultTheme || "None")}
+                            {draft.defaultTheme === undefined
+                              ? "None"
+                              : (POLICY_THEMES.find((theme) => theme.id === themeValue)?.label ??
+                                (themeValue || "Stock theme"))}
                           </span>
                         </SelectTrigger>
                         <SelectPopup>

@@ -133,8 +133,11 @@ export interface PolicyAdminDraft {
   readonly connectAllowed: boolean;
   readonly webhookTasksAllowed: boolean;
   readonly clientSettings: Readonly<Record<string, ManagedPolicySetting>>;
-  /** Theme id the policy locks as `defaultTheme`; empty leaves the theme to users. */
-  readonly defaultTheme: string;
+  /**
+   * The policy's `defaultTheme` rule as loaded, until the theme control replaces it. Undefined
+   * leaves the theme to users; `{ value: "", locked: true }` locks the stock theme.
+   */
+  readonly defaultTheme: ManagedPolicySetting | undefined;
 }
 
 export function createInitialPolicyDraft(
@@ -152,7 +155,7 @@ export function createInitialPolicyDraft(
     connectAllowed: activePolicy?.limits?.connect !== false,
     webhookTasksAllowed: activePolicy?.limits?.webhookTasks !== false,
     clientSettings: { ...activePolicy?.clientSettings },
-    defaultTheme: activePolicy === undefined ? PLANA_THEME.id : "",
+    defaultTheme: activePolicy === undefined ? { value: PLANA_THEME.id, locked: true } : undefined,
   };
 }
 
@@ -186,9 +189,7 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
   const { defaultTheme: _oldDefaultTheme, ...preservedSettings } = base?.settings ?? {};
   const settings = {
     ...preservedSettings,
-    ...(draft.defaultTheme !== ""
-      ? { defaultTheme: { value: draft.defaultTheme, locked: true } }
-      : {}),
+    ...(draft.defaultTheme === undefined ? {} : { defaultTheme: draft.defaultTheme }),
   };
 
   return {
@@ -298,10 +299,7 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
     connectAllowed: document.limits?.connect !== false,
     webhookTasksAllowed: document.limits?.webhookTasks !== false,
     clientSettings: { ...document.clientSettings },
-    defaultTheme:
-      typeof document.settings?.defaultTheme?.value === "string"
-        ? document.settings.defaultTheme.value
-        : "",
+    defaultTheme: document.settings?.defaultTheme,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type KeybindingRule,
   type ManagedPolicyUi,
@@ -23,15 +24,20 @@ import {
   shouldSubscribeEnvironmentThemes,
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
+import { configuredHostedAppUrl } from "../hostedPairing";
 import { resolveShortcutCommand } from "../keybindings";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
   createShortcutKeybindingsAtom,
+  globalEnvironmentIdAtom,
   latestProviderCheckedAt,
+  lockedDefaultThemeAtom,
+  lockedThemeEnvironmentThemesAtom,
   primaryRelayTracingAllowedAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
+  themeLockedByAtom,
 } from "./server";
 import { environmentSession } from "./session";
 
@@ -347,6 +353,27 @@ it("clears relay tracing permission when the primary session ends", () => {
   expect(answers).toEqual([true, null, false]);
 });
 
+// The hosted app registers no primary, so the lock follows the environment app-wide UI follows.
+it("locks the theme from the global environment when there is no local one", () => {
+  const published = [{ id: "brand", name: "Brand", appearance: "dark" as const }];
+  const locking = {
+    ...config([]),
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultTheme: "brand" },
+    managedPolicy: { organization: "Example Corp", lockedSettings: ["defaultTheme"] },
+    environmentThemes: published,
+  } as unknown as ServerConfig;
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [globalEnvironmentIdAtom, A],
+      [serverEnvironment.configValueAtom(A), locking],
+    ],
+  });
+  registries.push(registry);
+  expect(registry.get(themeLockedByAtom)).toBe("Example Corp");
+  expect(registry.get(lockedDefaultThemeAtom)).toBe("brand");
+  expect(registry.get(lockedThemeEnvironmentThemesAtom)).toBe(published);
+});
+
 describe("web server config subscription options", () => {
   it("enables on-demand provider catalogs, digests, and status deltas for web and desktop", () => {
     expect(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS).toMatchObject({
@@ -359,7 +386,7 @@ describe("web server config subscription options", () => {
     });
   });
 
-  it("subscribes to environmentThemes only for the primary target unless desktop local env is disabled", () => {
+  it("subscribes to environmentThemes only for the primary target unless there is no local environment", () => {
     const primaryTarget = new PrimaryConnectionTarget({
       environmentId: PRIMARY,
       label: "Local",
@@ -385,6 +412,15 @@ describe("web server config subscription options", () => {
     });
     try {
       expect(shouldSubscribeEnvironmentThemes(primaryTarget)).toBe(true);
+      expect(shouldSubscribeEnvironmentThemes(bearerTarget)).toBe(true);
+      expect(shouldSubscribeEnvironmentThemes(relayTarget)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // The hosted app has no local environment, so any one may lock the theme.
+    vi.stubGlobal("window", { location: { href: `${configuredHostedAppUrl()}/` } });
+    try {
       expect(shouldSubscribeEnvironmentThemes(bearerTarget)).toBe(true);
       expect(shouldSubscribeEnvironmentThemes(relayTarget)).toBe(true);
     } finally {

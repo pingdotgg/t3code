@@ -2,6 +2,7 @@ import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
+import { useAtomValue } from "@effect/atom-react";
 import { useSyncExternalStore } from "react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { lockedDefaultThemeAtom } from "../state/server";
@@ -11,6 +12,8 @@ import {
   invalidateCustomThemes,
   canonicalThemePreference,
   isKnownThemePreference,
+  lockedThemeDefinitionAtom,
+  lockedThemeFixesAppearance,
   getThemePreferenceMode,
   getThemePreviewAppearance,
   parseThemeHalves,
@@ -223,10 +226,19 @@ export function isThemeLocked(): boolean {
   return appAtomRegistry.get(lockedDefaultThemeAtom) !== null;
 }
 
-/** A locked theme other than the stock one has a single appearance, so the mode is locked too. */
+/** For handlers outside React; Settings and the palette use `useAppearanceLocked`. */
 export function isAppearanceLocked(): boolean {
-  const locked = appAtomRegistry.get(lockedDefaultThemeAtom);
-  return locked !== null && locked !== "";
+  return lockedThemeFixesAppearance(
+    appAtomRegistry.get(lockedDefaultThemeAtom),
+    appAtomRegistry.get(lockedThemeDefinitionAtom),
+  );
+}
+
+export function useAppearanceLocked(): boolean {
+  return lockedThemeFixesAppearance(
+    useAtomValue(lockedDefaultThemeAtom),
+    useAtomValue(lockedThemeDefinitionAtom),
+  );
 }
 
 function getStored(): Theme {
@@ -537,7 +549,8 @@ export function useRenderedAppearance() {
 
 export function setTheme(next: Theme): boolean {
   if (typeof window === "undefined") return false;
-  if (isThemeLocked() && next !== getStored()) return false;
+  // The policy's theme renders without a write, so the user's own choice survives the lock.
+  if (isThemeLocked()) return next === getStored();
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);

@@ -86,5 +86,15 @@ describe("planaPolicyAdmin.logic", () => {
       clients: ["desktop"],
       previewTunnel: false,
     });
+
+    // An edit elsewhere keeps the theme rule: a locked stock theme, an unlocked default, or none.
+    for (const defaultTheme of [
+      { value: "", locked: true },
+      { value: "grove", locked: false },
+    ]) {
+      const themed = { ...original, settings: { ...original.settings, defaultTheme } };
+      const edited = draftToPolicyDocument({ ...policyDocumentToDraft(themed), supportUrl: "x" });
+      expect(edited.settings).toEqual(themed.settings);
+    }
   });
 });

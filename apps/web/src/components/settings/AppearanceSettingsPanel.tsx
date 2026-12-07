@@ -22,9 +22,9 @@ import {
 } from "../SidebarStageBackdrop";
 import { useAtomValue } from "@effect/atom-react";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
-import { lockedDefaultThemeAtom, themeLockedByAtom } from "../../state/server";
+import { themeLockedByAtom } from "../../state/server";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
-import { useTheme } from "../../hooks/useTheme";
+import { useAppearanceLocked, useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -111,7 +111,7 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const themeLockedBy = useAtomValue(themeLockedByAtom);
-  const lockedTheme = useAtomValue(lockedDefaultThemeAtom);
+  const appearanceLocked = useAppearanceLocked();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -176,7 +176,7 @@ export function AppearanceSettingsPanel() {
             themeHalves={themeHalves}
             onImportOpenChange={setIsImportThemeOpen}
             lockedBy={themeLockedBy}
-            appearanceLocked={lockedTheme !== null && lockedTheme !== ""}
+            appearanceLocked={appearanceLocked}
           />
         </div>
       </SettingsSection>
