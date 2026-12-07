@@ -124,10 +124,13 @@ export type FleetNode =
       readonly label: string;
       /** Where the first environment linking to it reaches it. */
       readonly address: string | null;
+      /** The longest line its card can show under its name, once `withFleetText` has set it. */
+      readonly status?: string;
     };
 
 export type FleetEnvironmentNode = Extract<FleetNode, { kind: "environment" }>;
 export type FleetConnectNode = Extract<FleetNode, { kind: "connect" }>;
+export type FleetTargetNode = Extract<FleetNode, { kind: "target" }>;
 
 export type FleetEdge =
   | {
@@ -302,15 +305,13 @@ export function buildFleetGraph(input: {
 export function withFleetText(
   graph: FleetGraph,
   text: {
-    readonly status: (node: FleetEnvironmentNode | FleetConnectNode) => string;
+    readonly status: (node: FleetEnvironmentNode | FleetConnectNode | FleetTargetNode) => string;
     readonly access: (access: AuthMcpClientAccess) => string;
   },
 ): FleetGraph {
   return {
     nodes: graph.nodes.map((node) =>
-      node.kind === "environment" || node.kind === "connect"
-        ? { ...node, status: text.status(node) }
-        : node,
+      node.kind === "client" ? node : { ...node, status: text.status(node) },
     ),
     edges: graph.edges.map((edge) =>
       edge.kind === "link" ? { ...edge, accessLabel: text.access(edge.link.access) } : edge,
@@ -461,6 +462,16 @@ export interface FleetStack {
   readonly expanded: boolean;
   /** The members an open stack draws on the map; the rest are in the details only. */
   readonly shownIds: ReadonlyArray<string>;
+  /** Its card's two lines and its "more" card's, once `withFleetStackText` has set them. */
+  readonly text?: { readonly title: string; readonly subtitle: string; readonly more: string };
+}
+
+/** The stacks with the words their cards show, which the layout sizes them by. */
+export function withFleetStackText(
+  stacks: ReadonlyArray<FleetStack>,
+  text: (stack: FleetStack) => NonNullable<FleetStack["text"]>,
+): FleetStack[] {
+  return stacks.map((stack) => ({ ...stack, text: text(stack) }));
 }
 
 /** Below this many machines a group of link targets is clearer drawn one by one. */
@@ -774,7 +785,7 @@ export function fleetShapeKey(graph: FleetGraph, stacks: ReadonlyArray<FleetStac
     // Which environments fold follows their state, which nothing above carries.
     ...stacks.map(
       (stack) =>
-        `${stack.id}\u0000${stack.expanded}\u0000${fleetStackPartial(stack)}\u0000${stack.kind === "environments" ? stack.memberIds.join() : ""}`,
+        `${stack.id}\u0000${stack.expanded}\u0000${fleetStackPartial(stack)}\u0000${stack.kind === "environments" ? stack.memberIds.join() : ""}\u0000${stack.text ? Object.values(stack.text).join("\u0000") : ""}`,
     ),
   ].join("\n");
 }
@@ -858,6 +869,8 @@ export interface FleetLayout {
   readonly links: ReadonlyMap<string, FleetLinkGeometry>;
   /** Where an environment's links leave it and its link handle sits, on its right edge. */
   readonly handles: ReadonlyMap<string, FleetPoint>;
+  /** Machines drawn as chips in an open stack's tray, which show their name alone. */
+  readonly chips: ReadonlySet<string>;
   readonly columns: ReadonlyArray<{ readonly id: FleetColumn; readonly x: number }>;
   readonly width: number;
   readonly height: number;
@@ -880,9 +893,14 @@ const CARD = { height: 56, text: 88, line: 16, inset: 20 };
 /** Routes enter a card as one bundle: this far apart, and never wider than `spread`. */
 const ROUTE_ENTRY = { pitch: 4, spread: 10 };
 const OFFER = { height: 44, inset: 12 };
-const TARGET = { height: 44 };
+/** `text` is the room for its words beside its glyph and access meter on the narrowest card. */
+const TARGET = { height: 44, inset: 12, text: 77 };
 /** `partial` is the room a closed stack adds to say how many of its machines answer. */
-const STACK = { height: 50, partial: 20, lift: 8 };
+/**
+ * `inset` is the room above and below a stack card's words; `text` the room beside its toggle,
+ * less `count` on the line that shows how many machines a group holds.
+ */
+const STACK = { height: 50, partial: 20, lift: 8, inset: 18, text: 44, count: 30 };
 
 /**
  * Every horizontal measure the map can give up or take. Heights never change with the width, so
@@ -959,7 +977,8 @@ const mixMetrics = (from: FleetMetrics, to: FleetMetrics, t: number): FleetMetri
     betweenLast: at("betweenLast"),
   };
 };
-const CHIP = { width: 124, height: 26 };
+/** `text` is the room a chip's name gives up to its padding and glyph; `line` each line it takes. */
+const CHIP = { width: 124, height: 26, inset: 12, line: 14, text: 38 };
 const CHIP_GAP = 6;
 const FRAME_PAD = 8;
 /** Between a stack's card and the tray it opens. */
@@ -1015,27 +1034,63 @@ export function fleetTextWidth(text: string, size: number, bold = false): number
   return Math.ceil(ems * size * (bold ? BOLD : 1));
 }
 
-/** How many lines `text` takes wrapped at spaces into `width`, a long word broken anywhere. */
+/**
+ * How many lines `text` takes wrapped into `width` as a browser wraps it: at spaces and after
+ * hyphens, and a piece wider than a line broken anywhere.
+ */
 export function fleetTextLines(text: string, size: number, width: number, bold = false): number {
   const space = fleetTextWidth(" ", size, bold);
   let lines = 1;
   let used = 0;
   for (const word of text.split(" ").filter((part) => part !== "")) {
-    const wide = fleetTextWidth(word, size, bold);
-    if (used > 0 && used + space + wide <= width) {
-      used += space + wide;
-      continue;
-    }
-    if (used > 0) lines += 1;
-    lines += Math.ceil(wide / width) - 1;
-    used = wide % width === 0 ? width : wide % width;
+    word.split(/(?<=-)/).forEach((piece, index) => {
+      const wide = fleetTextWidth(piece, size, bold);
+      const gap = index === 0 ? space : 0;
+      if (used > 0 && used + gap + wide <= width) {
+        used += gap + wide;
+        return;
+      }
+      if (used > 0) lines += 1;
+      lines += Math.ceil(wide / width) - 1;
+      used = wide % width === 0 ? width : wide % width;
+    });
   }
   return lines;
 }
 
+/** The height of a machine's card in the column of linked machines. */
+function targetHeight(node: FleetNode | undefined): number {
+  if (node?.kind !== "target") return TARGET.height;
+  const lines =
+    fleetTextLines(node.label, 12, TARGET.text, true) +
+    (node.status ? fleetTextLines(node.status, 11, TARGET.text) : 0);
+  return Math.max(TARGET.height, TARGET.inset + lines * CARD.line);
+}
+
+/** The height of a stack's card, set against its narrowest width. */
+function stackFaceHeight(stack: FleetStack, faceWidth: number): number {
+  if (stack.text === undefined) return STACK.height;
+  const width = faceWidth - STACK.text;
+  const lines =
+    fleetTextLines(stack.text.title, 12, width - (stack.group === null ? 0 : STACK.count), true) +
+    fleetTextLines(stack.text.subtitle, 11, width);
+  return Math.max(STACK.height, STACK.inset + lines * CARD.line);
+}
+
+/** The lines the longest name in an open stack takes in a chip of `chipWidth`. */
+function chipLines(stack: FleetStack, chipWidth: number, labelOf: (id: string) => string): number {
+  const width = chipWidth - CHIP.text;
+  return Math.max(
+    ...stack.shownIds.map((id) => fleetTextLines(labelOf(id), 11, width)),
+    stack.memberIds.length > stack.shownIds.length && stack.text !== undefined
+      ? fleetTextLines(stack.text.more, 11, width)
+      : 1,
+  );
+}
+
 /** Lines a card's name (12px semibold) and the line under it (11px) take on the narrowest card. */
 function cardTextLines(node: FleetNode): number {
-  const status = node.kind === "environment" || node.kind === "connect" ? node.status : undefined;
+  const status = node.kind === "client" ? undefined : node.status;
   return (
     fleetTextLines(node.label, 12, CARD.text, true) + fleetTextLines(status ?? "", 11, CARD.text)
   );
@@ -1089,11 +1144,11 @@ const frameCells = (stack: FleetStack) =>
 
 const trayWidth = (columns: number) => FRAME_PAD * 2 + columns * (CHIP.width + CHIP_GAP) - CHIP_GAP;
 
-/** What an open stack adds below its card. */
-const trayHeight = (stack: FleetStack, columns: number) =>
+/** What an open stack adds below its card, its chips each `chipHeight` tall. */
+const trayHeight = (stack: FleetStack, columns: number, chipHeight: number) =>
   TRAY_GAP +
   FRAME_PAD * 2 +
-  Math.ceil(frameCells(stack) / columns) * (CHIP.height + CHIP_GAP) -
+  Math.ceil(frameCells(stack) / columns) * (chipHeight + CHIP_GAP) -
   CHIP_GAP;
 
 /**
@@ -1236,6 +1291,7 @@ function layoutFleetGraphAt(
   const routes = new Map<string, FleetRouteGeometry>();
   const linkGeometry = new Map<string, FleetLinkGeometry>();
   const handles = new Map<string, FleetPoint>();
+  const chips = new Set<string>();
   const links = graph.edges.filter(isLinkEdge);
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const folds = stacks.filter((stack) => stack.kind === "environments");
@@ -1392,7 +1448,10 @@ function layoutFleetGraphAt(
   };
   const pillsHeight = (hostId: string) =>
     (Math.max(1, routesInto(hostId)) - 1) * FLEET_ROUTE_PITCH + PILL.height;
-  const foldFace = { width: metrics.card - STACK.lift, height: STACK.height };
+  const foldFaceWidth = metrics.card - STACK.lift;
+  /** A stack's card: a group of environments in their column, link targets in theirs. */
+  const stackFace = (stack: FleetStack) =>
+    stackFaceHeight(stack, stack.kind === "environments" ? foldFaceWidth : metrics.target);
   const closedWidth = metrics.target + STACK.lift;
   /**
    * A group of environments opens one machine wide, under its card. Link targets take the
@@ -1412,40 +1471,52 @@ function layoutFleetGraphAt(
       width,
     };
   };
+  /** Every chip in an open stack is as tall as its longest name needs. */
+  const chipHeight = (stack: FleetStack) => {
+    const { columns, width } = trayShape(stack);
+    const chipWidth = (width - FRAME_PAD * 2 - (columns - 1) * CHIP_GAP) / columns;
+    return Math.max(CHIP.height, CHIP.inset + chipLines(stack, chipWidth, labelOf) * CHIP.line);
+  };
+  const stackTray = (stack: FleetStack) =>
+    trayHeight(stack, trayShape(stack).columns, chipHeight(stack));
   /** `open` false is the place an entry takes with its stack closed, which is where it starts. */
   const entryHeight = (entry: ColumnEntry, open: boolean) =>
     entry.kind === "host"
       ? // The place a card takes in the column: its own height, or what its route names need.
         Math.max(cardHeight(entry.host), pillsHeight(entry.id) - PILL_OVERHANG * 2)
-      : STACK.height +
+      : stackFace(entry.stack) +
         STACK.lift +
-        (open && entry.stack.expanded
-          ? trayHeight(entry.stack, trayShape(entry.stack).columns)
-          : 0);
+        (open && entry.stack.expanded ? stackTray(entry.stack) : 0);
   /** Tall enough that each line in keeps its own entry. */
   const faceHeight = (item: BayItem, least: number) =>
     Math.max(least, 20 + (item.entries.length - 1) * ENTRY_PITCH);
   const itemSize = (item: BayItem, open: boolean) => {
     if (item.kind === "target") {
-      return { width: metrics.target, height: faceHeight(item, TARGET.height) };
+      return {
+        width: metrics.target,
+        height: faceHeight(item, targetHeight(byId.get(item.targetId))),
+      };
     }
     const closed = {
       width: closedWidth,
       height:
-        faceHeight(item, STACK.height + (fleetStackPartial(item.stack) ? STACK.partial : 0)) +
-        STACK.lift,
+        faceHeight(
+          item,
+          stackFace(item.stack) + (fleetStackPartial(item.stack) ? STACK.partial : 0),
+        ) + STACK.lift,
     };
     if (!open || !item.stack.expanded) return closed;
     const shape = trayShape(item.stack);
     return {
       width: shape.width,
-      height: closed.height + trayHeight(item.stack, shape.columns),
+      height: closed.height + stackTray(item.stack),
     };
   };
   /** Places an open stack's machines in the tray below its card, and returns the card for the rest. */
   const fillTray = (stack: FleetStack, face: FleetRect): FleetRect | null => {
     const { columns, width } = trayShape(stack);
     const chipWidth = (width - FRAME_PAD * 2 - (columns - 1) * CHIP_GAP) / columns;
+    const tall = chipHeight(stack);
     const cell = (index: number): FleetRect => ({
       x: face.x + FRAME_PAD + (index % columns) * (chipWidth + CHIP_GAP),
       y:
@@ -1453,17 +1524,20 @@ function layoutFleetGraphAt(
         face.height +
         TRAY_GAP +
         FRAME_PAD +
-        Math.floor(index / columns) * (CHIP.height + CHIP_GAP),
+        Math.floor(index / columns) * (tall + CHIP_GAP),
       width: chipWidth,
-      height: CHIP.height,
+      height: tall,
     });
-    stack.shownIds.forEach((memberId, index) => nodes.set(memberId, cell(index)));
+    stack.shownIds.forEach((memberId, index) => {
+      nodes.set(memberId, cell(index));
+      chips.add(memberId);
+    });
     return stack.memberIds.length > stack.shownIds.length ? cell(stack.shownIds.length) : null;
   };
   /** An open stack's footprint, its card and tray, and the tray alone. */
   const openRects = (stack: FleetStack, face: FleetRect) => {
-    const { columns, width } = trayShape(stack);
-    const height = trayHeight(stack, columns);
+    const { width } = trayShape(stack);
+    const height = stackTray(stack);
     return {
       rect: { x: face.x, y: face.y, width, height: face.height + height },
       tray: {
@@ -1522,7 +1596,12 @@ function layoutFleetGraphAt(
         column.push({ entry, center: anchor });
         restCenters.push(restY + rest / 2);
       } else {
-        const face = { x: cardX, y: cardY + STACK.lift, ...foldFace };
+        const face = {
+          x: cardX,
+          y: cardY + STACK.lift,
+          width: foldFaceWidth,
+          height: stackFace(entry.stack),
+        };
         stackGeometry.set(entry.id, {
           ...(entry.stack.expanded
             ? openRects(entry.stack, face)
@@ -1829,6 +1908,7 @@ function layoutFleetGraphAt(
     routes,
     links: linkGeometry,
     handles,
+    chips,
     columns: [
       { id: "client", x: 0 },
       ...(column.length > 0 ? [{ id: "environments" as const, x: cardX }] : []),

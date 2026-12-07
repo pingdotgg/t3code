@@ -123,6 +123,21 @@ vi.mock(import("~/state/peerLinks"), async (original) => ({
           label: "lwenb4004 WSL",
           access: "auto-accept-edits",
         },
+        // Known only through the hub's links: one card of its own, and a stack of runners.
+        {
+          ...hubLinks[0]!,
+          environmentId: EnvironmentId.make("lwenb4004-ubuntu"),
+          label: "lwenb4004 WSL Ubuntu-24.04",
+          access: "auto-accept-edits",
+          // Soon to expire, so its card says so beside the access: its longest line.
+          expiresAt: DateTime.makeUnsafe(Date.now() + 2 * 24 * 60 * 60 * 1000),
+        },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          ...hubLinks[0]!,
+          environmentId: EnvironmentId.make(`runner-${index + 1}`),
+          label: `nasx1-ci-runner-wsl-0${index + 1}`,
+          access: "full-access" as const,
+        })),
       ],
     }),
     AsyncResult.success({
@@ -275,6 +290,10 @@ describe("EnvironmentsMap text", () => {
       expect(scene.textContent).toContain("Auto-accept edits");
       // pc0 is reached at the hub's address, so its route names the hub and not localhost.
       expect(scene.textContent?.match(/localhost/g)).toHaveLength(2);
+      expect(cutText(scene)).toEqual([]);
+      // The stack of runners, open: each runner is a chip in its tray.
+      await screen.getByRole("button", { name: "Show each machine on the map" }).click();
+      await vi.waitFor(() => expect(scene.textContent).toContain("nasx1-ci-runner-wsl-06"));
       expect(cutText(scene)).toEqual([]);
       const legend = screen.getByRole("list", { name: "How to read the lines" }).element();
       expect(legend.scrollWidth).toBeLessThanOrEqual(legend.clientWidth);
