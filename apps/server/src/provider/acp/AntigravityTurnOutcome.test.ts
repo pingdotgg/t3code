@@ -6655,10 +6655,11 @@ describe("watchAntigravityPromptOutcome", () => {
         {
           priorPromptCount: 1,
           promptCountBaseline: staleRaceBaseA,
-          promptSequence: { chain: staleRaceChain, targetIndex: 1 },
+          promptSequence: { chain: staleRaceChain, targetIndex: 1, preAdmission: true },
         },
       );
-      yield* staleRaceStaleWatcher.hasUserInputSinceBaseline!();
+      assert.isFalse(yield* staleRaceStaleWatcher.hasUserInputSinceBaseline!());
+      assert.isUndefined(yield* staleRaceStaleWatcher.ownUserInputIndex!());
       assert.equal(
         staleRaceChain.baseIndex,
         0,
@@ -6777,11 +6778,11 @@ describe("watchAntigravityPromptOutcome", () => {
         {
           priorPromptCount: 1,
           promptCountBaseline: staleProtoBaseA,
-          promptSequence: { chain: staleProtoChain, targetIndex: 1 },
+          promptSequence: { chain: staleProtoChain, targetIndex: 1, preAdmission: true },
         },
       );
-      yield* staleProtoStaleWatcher.hasUserInputSinceBaseline!();
-      yield* staleProtoStaleWatcher.ownUserInputIndex!();
+      assert.isFalse(yield* staleProtoStaleWatcher.hasUserInputSinceBaseline!());
+      assert.isUndefined(yield* staleProtoStaleWatcher.ownUserInputIndex!());
       assert.equal(
         staleProtoChain.baseIndex,
         0,
@@ -6829,6 +6830,128 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "completed",
         "C must complete cleanly after retrying past the stale mixed-field watcher capture",
+      );
+
+      // A stale pre-admission watcher on a 16-entry clean settled chain must not compact the chain
+      // during capture, claim the prior prompt's input, provide a bogus upper bound, or complete on
+      // a delayed planner response without its own user input.
+      const cleanStaleSessionId = "session-clean-stale-preadmission";
+      const cleanStaleDbPath = path.join(conversations, `${cleanStaleSessionId}.db`);
+      let cleanStaleNextIdx = 0;
+      const writeCleanStaleSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(cleanStaleDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(cleanStaleNextIdx, type, status, payload);
+            cleanStaleNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeCleanStaleSteps([]);
+      const cleanStaleChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [] as Array<{
+          readonly needle: string;
+          settled: boolean;
+          maybeRejected: boolean;
+          confirmedAbsent: boolean;
+        }>,
+      };
+      const cleanStaleEntry0 = {
+        needle: "clean-prompt-0",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanStaleBaseCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        cleanStaleSessionId,
+      );
+      cleanStaleChain.entries.push(cleanStaleEntry0);
+      cleanStaleBaseCheck.attachPromptSequence!({
+        chain: cleanStaleChain,
+        targetEntry: cleanStaleEntry0,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeCleanStaleSteps([
+        [USER_INPUT, 3, Buffer.from("clean-prompt-0")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      let cleanStaleCheck15 = cleanStaleBaseCheck;
+      for (let i = 1; i < 16; i += 1) {
+        const entry = {
+          needle: `clean-prompt-${i}`,
+          settled: true,
+          maybeRejected: false,
+          confirmedAbsent: false,
+        };
+        const watcher = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          cleanStaleSessionId,
+          cleanStaleBaseCheck,
+          {
+            priorPromptCount: i,
+            promptCountBaseline: cleanStaleBaseCheck,
+            promptSequence: { chain: cleanStaleChain, targetIndex: i, preAdmission: true },
+          },
+        );
+        cleanStaleChain.entries.push(entry);
+        watcher.attachPromptSequence!({
+          chain: cleanStaleChain,
+          targetEntry: entry,
+          targetIndex: i,
+        });
+        cleanStaleCheck15 = watcher;
+        writeCleanStaleSteps([
+          [USER_INPUT, 3, Buffer.from(`clean-prompt-${i}`)],
+          [PLANNER_RESPONSE, 3, reply],
+        ]);
+      }
+      assert.equal(cleanStaleChain.baseIndex, 0);
+      const cleanStaleWatcher = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        cleanStaleSessionId,
+        cleanStaleBaseCheck,
+        {
+          priorPromptCount: 15,
+          promptCountBaseline: cleanStaleBaseCheck,
+          promptSequence: { chain: cleanStaleChain, targetIndex: 15, preAdmission: true },
+        },
+      );
+      assert.equal(
+        cleanStaleChain.baseIndex,
+        0,
+        "stale preAdmission watcher on a clean settled chain must not compact baseIndex during capture",
+      );
+      assert.isUndefined(yield* cleanStaleWatcher.ownUserInputIndex!());
+      assert.isFalse(yield* cleanStaleWatcher.hasUserInputSinceBaseline!());
+      assert.isUndefined(yield* cleanStaleWatcher.errorExclusionIndex!());
+      assert.isUndefined(
+        yield* cleanStaleCheck15.ownUserInputIndex!(0, {
+          stopBeforeUserInputAfter: () => cleanStaleWatcher,
+          requireUserInputUpperBound: true,
+        }),
+        "conflicting stale watcher must report an unresolved upper bound",
+      );
+      writeCleanStaleSteps([[PLANNER_RESPONSE, 3, reply]]);
+      assert.isUndefined(
+        yield* cleanStaleWatcher(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true },
+        ),
+        "stale preAdmission watcher must not complete from a delayed planner response without its own user input",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

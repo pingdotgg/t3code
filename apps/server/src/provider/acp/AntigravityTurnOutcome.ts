@@ -1529,6 +1529,42 @@ const entryConflictsWithUnattachedBaseline = (
   (entry.bound === true ||
     (entry.minRowIndex !== undefined && baselineStartIndex > entry.minRowIndex));
 
+const isConflictingUnattachedSequence = (
+  baseline: PromptBaseline,
+  sequence: PromptSequenceContext,
+  localIndex?: number,
+): boolean => {
+  if (sequence.targetEntry !== undefined) return false;
+  if (sequence.allowChainCompaction === false) return true;
+  const { chain } = sequence;
+  const baseSlotIndex = sequence.targetIndex - chain.baseIndex;
+  if (baseSlotIndex < 0) return true;
+  const baseSlotEntry = chain.entries[baseSlotIndex];
+  if (
+    (sequence.preAdmission === true && baseSlotEntry !== undefined) ||
+    entryConflictsWithUnattachedBaseline(baseSlotEntry, baseline.startIndex)
+  ) {
+    return true;
+  }
+  if (localIndex !== undefined && localIndex >= 0) {
+    const targetSlotEntry = chain.entries[localIndex];
+    if (
+      (sequence.preAdmission === true && targetSlotEntry !== undefined) ||
+      entryConflictsWithUnattachedBaseline(targetSlotEntry, baseline.startIndex)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const UNRESOLVED_SEQUENCE_USER_INPUT = {
+  index: undefined,
+  provenOwnIndex: undefined,
+  completionIndex: undefined,
+  errorExclusionIndex: undefined,
+} as const;
+
 const resolvePromptSequenceUserInputIndex = (
   database: NodeSqlite.DatabaseSync,
   selectAfter: (
@@ -1552,6 +1588,9 @@ const resolvePromptSequenceUserInputIndex = (
     }
   | undefined => {
   const { chain } = sequence;
+  if (isConflictingUnattachedSequence(baseline, sequence)) {
+    return UNRESOLVED_SEQUENCE_USER_INPUT;
+  }
   const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
   const filterUpper = (idx: number | undefined): number | undefined =>
     idx !== undefined && (exclusiveUpper === undefined || idx < exclusiveUpper) ? idx : undefined;
@@ -1666,21 +1705,11 @@ const resolvePromptSequenceUserInputIndex = (
     }
   }
   const effectiveExtraCompletion = effectiveSequenceExtraCompletionCount(sequence);
-  const baseSlotIndex = sequence.targetIndex - chain.baseIndex;
-  const unattachedSlotConflicts =
-    sequence.targetEntry === undefined &&
-    (entryConflictsWithUnattachedBaseline(
-      baseSlotIndex >= 0 ? chain.entries[baseSlotIndex] : undefined,
-      baseline.startIndex,
-    ) ||
-      entryConflictsWithUnattachedBaseline(
-        effectiveTarget >= 0 ? chain.entries[effectiveTarget] : undefined,
-        baseline.startIndex,
-      ));
+  if (isConflictingUnattachedSequence(baseline, sequence, effectiveTarget)) {
+    return UNRESOLVED_SEQUENCE_USER_INPUT;
+  }
   const canCompactChain =
-    sequence.allowChainCompaction !== false &&
-    !unattachedSlotConflicts &&
-    chain.frozenAtReanchor !== true;
+    sequence.allowChainCompaction !== false && chain.frozenAtReanchor !== true;
   const needsAlignment = chainNeedsSequenceAlignment(chain, effectiveTarget);
   if (effectiveExtraCompletion === 0 && !needsAlignment) {
     if (canCompactChain) {
@@ -2209,28 +2238,18 @@ const resolveSingleUpperBound = (
   if (sequence !== undefined) {
     const { chain } = sequence;
     const targetEntry = sequence.targetEntry;
+    const initialUpperLocal =
+      targetEntry !== undefined
+        ? chain.entries.indexOf(targetEntry)
+        : sequence.targetIndex - chain.baseIndex;
+    if (isConflictingUnattachedSequence(baseline, sequence, initialUpperLocal)) {
+      return { _tag: "unresolved" };
+    }
     let effectiveExtraCompletion = effectiveSequenceExtraCompletionCount(sequence);
-    const canCompactUpperBoundChain = (localIndex: number): boolean => {
-      if (sequence.allowChainCompaction === false || chain.frozenAtReanchor === true) {
-        return false;
-      }
-      if (sequence.targetEntry === undefined) {
-        const baseSlotIndex = sequence.targetIndex - chain.baseIndex;
-        if (
-          entryConflictsWithUnattachedBaseline(
-            baseSlotIndex >= 0 ? chain.entries[baseSlotIndex] : undefined,
-            baseline.startIndex,
-          ) ||
-          entryConflictsWithUnattachedBaseline(
-            localIndex >= 0 ? chain.entries[localIndex] : undefined,
-            baseline.startIndex,
-          )
-        ) {
-          return false;
-        }
-      }
-      return true;
-    };
+    const canCompactUpperBoundChain = (localIndex: number): boolean =>
+      sequence.allowChainCompaction !== false &&
+      chain.frozenAtReanchor !== true &&
+      !isConflictingUnattachedSequence(baseline, sequence, localIndex);
     if (chain.entries.length + effectiveExtraCompletion > MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES) {
       const targetLocal =
         targetEntry !== undefined
@@ -3335,6 +3354,7 @@ interface PromptSequenceContext {
   readonly targetEntry: PromptSequenceEntry | undefined;
   readonly targetIndex: number;
   readonly extraCompletionPromptCount: number;
+  readonly preAdmission?: boolean | undefined;
   readonly allowChainCompaction?: boolean | undefined;
 }
 
@@ -3498,6 +3518,24 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         }
       : yield* readSteps(NodePath.join(before.root, ...segments), (database) => {
           const currentStartIndex = lastStepIndex(database) ?? -1;
+          const captureSequenceInput = watchOptions?.promptSequence;
+          const captureSequenceChain = captureSequenceInput?.chain;
+          const captureSlotIndex =
+            captureSequenceChain !== undefined
+              ? captureSequenceInput!.targetIndex - captureSequenceChain.baseIndex
+              : -1;
+          const captureSlotEntry =
+            captureSequenceChain !== undefined &&
+            captureSequenceInput!.targetEntry === undefined &&
+            captureSlotIndex >= 0
+              ? captureSequenceChain.entries[captureSlotIndex]
+              : undefined;
+          const captureTargetConflicts =
+            captureSequenceChain !== undefined &&
+            captureSequenceInput!.targetEntry === undefined &&
+            (captureSlotIndex < 0 ||
+              (captureSequenceInput!.preAdmission === true && captureSlotEntry !== undefined) ||
+              entryConflictsWithUnattachedBaseline(captureSlotEntry, currentStartIndex));
           const frozenBaselines = new Set<PromptBaseline>();
           const freezeResolvedBeforeDispatch = (baseline: PromptBaseline | undefined) => {
             if (
@@ -3508,6 +3546,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
               return;
             }
             const sequence = baseline.promptSequence;
+            if (sequence !== undefined && isConflictingUnattachedSequence(baseline, sequence)) {
+              return;
+            }
             const hasSettledMaybeRejectedSequence =
               sequence !== undefined &&
               sequence.chain.frozenAtReanchor !== true &&
@@ -3675,16 +3716,18 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
               baseline.resolvedBeforeLaterPrompt = resolvedRow.idx;
             }
           };
-          freezeResolvedBeforeDispatch(turnBaseline);
-          freezeResolvedBeforeDispatch(countBaseline);
-          if (watchOptions?.freezeBaselines !== undefined) {
-            for (const candidate of watchOptions.freezeBaselines) {
-              freezeResolvedBeforeDispatch(
-                candidate !== null &&
-                  (typeof candidate === "object" || typeof candidate === "function")
-                  ? promptBaselines.get(candidate)
-                  : undefined,
-              );
+          if (!captureTargetConflicts) {
+            freezeResolvedBeforeDispatch(turnBaseline);
+            freezeResolvedBeforeDispatch(countBaseline);
+            if (watchOptions?.freezeBaselines !== undefined) {
+              for (const candidate of watchOptions.freezeBaselines) {
+                freezeResolvedBeforeDispatch(
+                  candidate !== null &&
+                    (typeof candidate === "object" || typeof candidate === "function")
+                    ? promptBaselines.get(candidate)
+                    : undefined,
+                );
+              }
             }
           }
           const matchedCountAnchor = matchesBaseline(countBaseline, currentStartIndex);
@@ -3693,6 +3736,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             const sequenceInput = watchOptions?.promptSequence;
             const chain = sequenceInput?.chain;
             if (chain !== undefined) {
+              if (captureTargetConflicts) {
+                return {
+                  startIndex: currentStartIndex,
+                  committedPriorUserInputs: 0,
+                  sequenceOutstandingPrior: undefined as number | undefined,
+                  resolvedRemainingExtraCompletion: undefined as number | undefined,
+                  remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+                };
+              }
               if (chain.anchorStartIndex === undefined) {
                 chain.anchorStartIndex = baseAnchorStartIndex;
               }
@@ -4207,7 +4259,27 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     hasCountAnchor && watchOptions?.promptSequence !== undefined
       ? watchOptions.promptSequence.chain
       : undefined;
-  if (initialSequenceChain !== undefined && initialSequenceChain.anchorStartIndex === undefined) {
+  const explicitTargetEntry = watchOptions?.promptSequence?.targetEntry;
+  const isPreAdmission = watchOptions?.promptSequence?.preAdmission === true;
+  const initialSlotIndex =
+    initialSequenceChain !== undefined
+      ? watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
+      : -1;
+  const indexedTargetEntry =
+    initialSequenceChain !== undefined && explicitTargetEntry === undefined && initialSlotIndex >= 0
+      ? initialSequenceChain.entries[initialSlotIndex]
+      : undefined;
+  const indexedTargetConflicts =
+    initialSequenceChain !== undefined &&
+    explicitTargetEntry === undefined &&
+    (initialSlotIndex < 0 ||
+      (isPreAdmission && indexedTargetEntry !== undefined) ||
+      entryConflictsWithUnattachedBaseline(indexedTargetEntry, startIndex));
+  if (
+    !indexedTargetConflicts &&
+    initialSequenceChain !== undefined &&
+    initialSequenceChain.anchorStartIndex === undefined
+  ) {
     initialSequenceChain.anchorStartIndex = matchedCountBaseline ? countBaseline.startIndex : -1;
   }
   const effectiveChainExtraCompletionPromptCount =
@@ -4345,28 +4417,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       upperBoundBaselines: sameFile && afterLookup._tag === "managed" ? candidates : [],
     } as const;
   };
-  const explicitTargetEntry = watchOptions?.promptSequence?.targetEntry;
-  const isPreAdmission = watchOptions?.promptSequence?.preAdmission === true;
-  const indexedTargetEntry =
-    initialSequenceChain !== undefined && explicitTargetEntry === undefined && !isPreAdmission
-      ? initialSequenceChain.entries[
-          watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
-        ]
-      : undefined;
-  const indexedTargetConflicts = entryConflictsWithUnattachedBaseline(
-    indexedTargetEntry,
-    startIndex,
-  );
   const initialTargetEntry =
     initialSequenceChain !== undefined
-      ? (explicitTargetEntry ?? (indexedTargetConflicts ? undefined : indexedTargetEntry))
+      ? (explicitTargetEntry ??
+        (isPreAdmission || indexedTargetConflicts ? undefined : indexedTargetEntry))
       : undefined;
   if (explicitTargetEntry !== undefined) {
     explicitTargetEntry.minRowIndex = maxDefined(explicitTargetEntry.minRowIndex, startIndex);
     explicitTargetEntry.bound = true;
   }
-  const allowChainCompaction =
-    explicitTargetEntry !== undefined || (!isPreAdmission && !indexedTargetConflicts);
+  const allowChainCompaction = explicitTargetEntry !== undefined || !indexedTargetConflicts;
   const selfBaseline: PromptBaseline = {
     root: before.root,
     sessionId,
@@ -4383,6 +4443,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             targetEntry: initialTargetEntry,
             targetIndex: watchOptions!.promptSequence!.targetIndex,
             extraCompletionPromptCount: effectiveChainExtraCompletionPromptCount,
+            preAdmission: isPreAdmission,
             allowChainCompaction,
           }
         : undefined,
@@ -4562,6 +4623,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             (attach.anchorAtSelfBaseline === true
               ? effectiveBaselineExtraCompletionPromptCount
               : effectiveChainExtraCompletionPromptCount)),
+      preAdmission: false,
       allowChainCompaction: true,
     };
   };
