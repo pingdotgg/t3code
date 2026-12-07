@@ -23,7 +23,7 @@ A column without an instruction only moves the card.
 
 ## What a move does
 
-Moving a card forward into a column with an instruction starts or continues a session after a 5 second Undo window. Undo cancels the move before anything starts. Moving a card backwards never starts a session.
+Moving a card forward into a column with an instruction starts or continues a session after a 5 second Undo window. Undo cancels the move before anything starts. Moving the card again inside the window replaces the pending move, and Undo then returns the card to where it started. Moving a card backwards never starts a session.
 
 A tracker state, if the column has one, is applied on any move into that column.
 
@@ -37,6 +37,6 @@ Removing a card deletes no session and changes nothing in the tracker. The issue
 
 ## Agents
 
-Agents can read the board, add cards, and move cards through MCP tools. Moves made by an agent take effect immediately, without an Undo window.
+Agents can read the board, add cards, and move cards through MCP tools. Moves made by an agent take effect immediately, without an Undo window. A session started by an agent's move never gets more access than that agent has; if the column asks for more, the card shows an error instead.
 
 The board is not available in the mobile apps yet.
