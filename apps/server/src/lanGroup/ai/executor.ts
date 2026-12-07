@@ -973,9 +973,16 @@ export const makeExecutor = Effect.gen(function* () {
 
   const readState = Effect.gen(function* () {
     const settings = yield* readSettings;
+    // Every job still waiting for me or at work, so none loses its buttons or its thread's
+    // panel; of the rest, the newest.
     const rows = yield* sql<JobRow>`
-      SELECT * FROM lan_group_ai_jobs ORDER BY received_at DESC, round DESC
-      LIMIT ${REQUESTS_SHOWN}
+      SELECT * FROM lan_group_ai_jobs
+      WHERE status IN ('pending', 'running', 'awaiting-review')
+        OR job_id IN (
+          SELECT job_id FROM lan_group_ai_jobs ORDER BY received_at DESC, round DESC
+          LIMIT ${REQUESTS_SHOWN}
+        )
+      ORDER BY received_at DESC, round DESC
     `;
     const requests = yield* Effect.forEach(rows, (row) =>
       decodeJob(row).pipe(

@@ -34,6 +34,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -2248,6 +2249,35 @@ it.effect("starts no job the host withdrew while this machine was away", () =>
           [asked.id, "withdrawn"],
           [auto.id, "withdrawn"],
         ].toSorted(),
+      );
+    }),
+  ),
+);
+
+it.effect("keeps a job waiting for me on my page however many newer ones are done", () =>
+  run(() =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      const sql = yield* SqlClient.SqlClient;
+      yield* ai.personal.update({ enabled: true, projectId: PROJECT, autoAcceptFrom: [] });
+      const waiting = jobFor();
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: waiting });
+      yield* ai.drain;
+      // A hundred newer jobs, all finished, as from busy weeks in other groups.
+      for (let index = 0; index < 100; index++) {
+        const job = otherTask(`task-done-${index}`);
+        yield* sql`
+          INSERT INTO lan_group_ai_jobs
+            (job_id, group_id, task_id, round, job, status, received_at, updated_at)
+          VALUES (${job.id}, ${GROUP}, ${job.taskId}, 0, ${JSON.stringify(job)}, 'done',
+            '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')
+        `;
+      }
+      const state = yield* stateOf(ai);
+      assert.strictEqual(state?.requests.length, 101);
+      assert.strictEqual(
+        state?.requests.find((request) => request.job.id === waiting.id)?.status,
+        "pending",
       );
     }),
   ),
