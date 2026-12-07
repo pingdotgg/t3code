@@ -1,6 +1,7 @@
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState, useId } from "react";
+import { memo, useState, useId, type ComponentProps } from "react";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 import { findRevealRef } from "./markdownFindContext";
 import {
   isAtomCommandInterrupted,
@@ -47,6 +48,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   workspaceRoot,
   findActive = false,
   onApprove,
+  citationSource,
 }: {
   /** Approves the plan and lets the agent run it; absent, the card offers no approval. */
   onApprove?: (() => Promise<void>) | undefined;
@@ -56,10 +58,23 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   findActive?: boolean;
+  citationSource?: Omit<ComponentProps<typeof AssistantCitationSource>, "children">;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const expandKey =
+    citationSource?.request?.citation.messageId === citationSource?.messageId
+      ? (citationSource?.request?.key ?? null)
+      : null;
+  // A row remounted after its jump landed must not reopen a plan the user collapsed.
+  const [lastExpandKey, setLastExpandKey] = useState<string | null>(() =>
+    citationSource?.request?.activationRef.current.scrolled ? expandKey : null,
+  );
+  if (expandKey !== lastExpandKey) {
+    setLastExpandKey(expandKey);
+    if (expandKey !== null) setExpanded(true);
+  }
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");
@@ -77,15 +92,15 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not copy plan"),
+          title: gt`Could not copy plan`,
           description:
-            error instanceof Error ? error.message : gt("An error occurred while copying."),
+            error instanceof Error ? error.message : gt`An error occurred while copying.`,
         }),
       );
     },
   });
-  const title = proposedPlanTitle(planMarkdown) ?? gt("Proposed plan");
-  const lineCount = planMarkdown.split("\n").length;
+  const title = proposedPlanTitle(planMarkdown) ?? gt`Proposed plan`;
+  const lineCount = planMarkdown.split(/\r\n?|\n/).length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
   const collapsedPreview = canCollapse
@@ -112,8 +127,8 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Workspace path is unavailable"),
-          description: gt("This thread does not have a workspace path to save into."),
+          title: gt`Workspace path is unavailable`,
+          description: gt`This thread does not have a workspace path to save into.`,
         }),
       );
       return;
@@ -129,7 +144,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     if (!relativePath) {
       toastManager.add({
         type: "warning",
-        title: gt("Enter a workspace path"),
+        title: gt`Enter a workspace path`,
       });
       return;
     }
@@ -150,7 +165,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         setIsSaveDialogOpen(false);
         toastManager.add({
           type: "success",
-          title: gt("Plan saved to workspace"),
+          title: gt`Plan saved to workspace`,
           description: result.value.relativePath,
         });
         return;
@@ -160,9 +175,9 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not save plan"),
+            title: gt`Could not save plan`,
             description:
-              error instanceof Error ? error.message : gt("An error occurred while saving."),
+              error instanceof Error ? error.message : gt`An error occurred while saving.`,
           }),
         );
       }
@@ -173,7 +188,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="secondary">{gt("Plan", { $context: "badge, noun" })}</Badge>
+          <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
           {}
           <h3 data-thread-find-text="true" className="truncate text-sm font-medium text-foreground">
             {title}
@@ -187,13 +202,13 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           )}
           <Menu>
             <MenuTrigger
-              render={<Button aria-label={gt("Plan actions")} size="icon-xs" variant="outline" />}
+              render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
             >
               <EllipsisIcon aria-hidden="true" className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
               <MenuItem onClick={handleCopyPlan}>
-                {isCopied ? gt("Copied!") : gt("Copy to clipboard")}
+                {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
               </MenuItem>
               <MenuItem onClick={handleDownload}>
                 <T>Download as markdown</T>
@@ -224,6 +239,17 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               isStreaming={false}
               headingLevelOffset={3}
             />
+          ) : citationSource ? (
+            <AssistantCitationSource {...citationSource}>
+              <ChatMarkdown
+                text={displayedPlanMarkdown}
+                cwd={cwd}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                isStreaming={false}
+                headingLevelOffset={3}
+              />
+            </AssistantCitationSource>
           ) : (
             <ChatMarkdown
               text={displayedPlanMarkdown}
@@ -246,7 +272,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               data-scroll-anchor-ignore
               onClick={() => setExpanded((value) => !value)}
             >
-              {expanded ? gt("Collapse plan") : gt("Expand plan")}
+              {expanded ? gt`Collapse plan` : gt`Expand plan`}
             </Button>
           </div>
         ) : null}
@@ -344,7 +370,7 @@ function SavePlanToWorkspaceForm({
           <T>Cancel</T>
         </Button>
         <Button type="submit" size="sm" disabled={!canWriteFiles || saving}>
-          {saving ? gt("Saving...") : gt("Save")}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </DialogFooter>
     </form>

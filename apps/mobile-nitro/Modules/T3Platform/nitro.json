@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "t3platform"],
+  "apple": {
+    "moduleName": "T3Platform"
+  },
+  "android": {
+    "namespace": ["app", "t3platform"],
+    "cxxLibName": "T3Platform"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

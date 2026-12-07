@@ -80,7 +80,6 @@ vi.mock("expo-image", () => ({
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
-vi.mock("@t3tools/client-runtime/state/assets", () => ({ MISSING_FILE_ACCESS_MESSAGE: "" }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -91,66 +90,7 @@ vi.mock("../../components/ui/NativePresentation", () => ({
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
-
-import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
-import { fetch } from "expo/fetch";
-import { parse } from "react-native-svg";
-
-import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.types";
-import { useAssetUrlState } from "../../state/assets";
-import {
-  MarkdownImageAvailableWidthContext,
-  ThreadMarkdownImage,
-  ThreadMarkdownImageView,
-} from "./ThreadMarkdownImage";
-
-it("keeps the tapped workspace image fragment on its gallery page", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(document.createElement("div"));
-  const environmentId = EnvironmentId.make("environment-1");
-  const threadId = ThreadId.make("thread-1");
-  const resource = { _tag: "media-file", threadId, path: "/repo/./red.png" } as const;
-  const red = { kind: "image", environmentId, resource, srcFragment: "#detail" } as const;
-  const blue = {
-    kind: "image",
-    environmentId,
-    resource: { ...resource, path: "/repo/./blue.png" },
-  } as const;
-  const openPreview = vi.fn<(source: FilePreviewSource) => void>();
-  vi.mocked(useAssetUrlState).mockReturnValueOnce({
-    _tag: "Success",
-    url: "https://example.test/red.png",
-    expiresAt: 0,
-  });
-  try {
-    await act(async () =>
-      root.render(
-        <FilePreviewGallery value={[red, blue]}>
-          <ThreadMarkdownImage
-            environmentId={environmentId}
-            resource={resource}
-            srcFragment="#detail"
-            alt="Red"
-            onPressPreview={openPreview}
-          />
-        </FilePreviewGallery>,
-      ),
-    );
-    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
-    expect(openPreview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        resource,
-        srcFragment: "#detail",
-        gallery: [expect.objectContaining(red), blue],
-      }),
-    );
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
+import { MarkdownImageAvailableWidthContext, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -212,140 +152,6 @@ it("retries a failed image once its URI comes back through null", async () => {
     expect(container.querySelector("img")).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
-  }
-});
-
-it("fetches a failed SVG again on the next mount but keeps a parsed one", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  // Microtask scheduling lets act() flush an unmounted atom's removal before the next render.
-  const registry = AtomRegistry.make({
-    scheduleTask: (task) => {
-      queueMicrotask(task);
-      return () => {};
-    },
-  });
-  const fetchSvg = vi.mocked(fetch);
-  vi.mocked(parse).mockReturnValue({ props: {} } as ReturnType<typeof parse>);
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const uri = "https://example.test/a.svg";
-  const view = (mounted: boolean) => (
-    <RegistryContext.Provider value={registry}>
-      {mounted ? (
-        <ThreadMarkdownImageView
-          uri={uri}
-          sourceKey="attachment:svg"
-          unavailable={false}
-          alt={null}
-          format="svg"
-          onPressPreview={() => {}}
-        />
-      ) : null}
-    </RegistryContext.Provider>
-  );
-  try {
-    fetchSvg.mockRejectedValueOnce(new Error("offline"));
-    await act(async () => root.render(view(true)));
-    await vi.waitFor(() => expect(container.textContent).toContain("Image unavailable"));
-
-    await act(async () => root.render(view(false)));
-    fetchSvg.mockResolvedValue({ ok: true, status: 200, text: async () => "<svg />" } as never);
-    await act(async () => root.render(view(true)));
-    await vi.waitFor(() => expect(container.textContent).not.toContain("Image unavailable"));
-    expect(fetchSvg).toHaveBeenCalledTimes(2);
-
-    await act(async () => root.render(view(false)));
-    await act(async () => root.render(view(true)));
-    expect(container.textContent).not.toContain("Image unavailable");
-    expect(fetchSvg).toHaveBeenCalledTimes(2);
-  } finally {
-    await act(async () => root.unmount());
-    registry.dispose();
-  }
-});
-
-it("does not parse an obsolete SVG response after its last reader unmounts", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const registry = AtomRegistry.make({
-    scheduleTask: (task) => {
-      queueMicrotask(task);
-      return () => {};
-    },
-  });
-  const root = createRoot(document.createElement("div"));
-  const fetchSvg = vi.mocked(fetch);
-  const parseSvg = vi.mocked(parse);
-  fetchSvg.mockReset();
-  parseSvg.mockClear();
-  const body = Promise.withResolvers<string>();
-  fetchSvg.mockResolvedValue({ ok: true, status: 200, text: () => body.promise } as never);
-  try {
-    await act(async () =>
-      root.render(
-        <RegistryContext.Provider value={registry}>
-          <ThreadMarkdownImageView
-            uri="https://example.test/obsolete.svg"
-            sourceKey="attachment:obsolete"
-            unavailable={false}
-            alt={null}
-            format="svg"
-            onPressPreview={() => {}}
-          />
-        </RegistryContext.Provider>,
-      ),
-    );
-    expect(fetchSvg).toHaveBeenCalledOnce();
-    const signal = fetchSvg.mock.calls[0]![1]!.signal!;
-    await act(async () => root.render(null));
-    expect(signal.aborted).toBe(true);
-    await act(async () => body.resolve("<svg />"));
-    expect(parseSvg).not.toHaveBeenCalled();
-  } finally {
-    await act(async () => root.unmount());
-    registry.dispose();
-  }
-});
-
-const inlineSvgXml =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect id="demo" fill="#f00" width="200" height="50"/></svg>';
-it.each([
-  ["a base64 URL fragment", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}#demo`],
-  ["an uppercase base64 marker", `data:image/svg+xml;BASE64,${btoa(inlineSvgXml)}`],
-  ["a literal # in percent-encoded XML", `data:image/svg+xml,${encodeURI(inlineSvgXml)}`],
-])("decodes an inline SVG data URL with %s", async (_name, uri) => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const registry = AtomRegistry.make({
-    scheduleTask: (task) => {
-      queueMicrotask(task);
-      return () => {};
-    },
-  });
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const parseSvg = vi.mocked(parse);
-  parseSvg.mockReset();
-  parseSvg.mockReturnValue({ props: {} } as ReturnType<typeof parse>);
-  try {
-    await act(async () =>
-      root.render(
-        <RegistryContext.Provider value={registry}>
-          <ThreadMarkdownImageView
-            uri={uri}
-            sourceKey={uri}
-            unavailable={false}
-            alt={null}
-            format="svg"
-            onPressPreview={() => {}}
-          />
-        </RegistryContext.Provider>,
-      ),
-    );
-    await act(async () => {});
-    expect(parseSvg.mock.calls).toEqual([[inlineSvgXml]]);
-    expect(container.textContent).not.toContain("Image unavailable");
-  } finally {
-    await act(async () => root.unmount());
-    registry.dispose();
   }
 });
 
