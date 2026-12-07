@@ -138,6 +138,8 @@ const NON_ASCII = /[\u0080-\uffff]/;
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
   const forms = (char: string) => {
+    // Lowercasing word-final Σ yields ς, while messageMatcher folds σ and ς together.
+    if (char === "σ" || char === "ς") return ["σ", "ς", "Σ"];
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     return [char, char.toUpperCase(), plain, plain.toUpperCase()];
   };
