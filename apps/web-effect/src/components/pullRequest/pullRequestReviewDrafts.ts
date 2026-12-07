@@ -41,8 +41,19 @@ export const pullRequestReviewKey = (reference: PullRequestRefArgs) =>
     reference.number,
   ]);
 
-const readFile = (): ReviewDraftsFile =>
+const loadFile = (): ReviewDraftsFile =>
   Option.getOrElse(Option.flatMap(stored.read(), decodeFile), () => ({ state: {}, version: 0 }));
+
+// apps/web's zustand store keeps the drafts in memory and only mirrors them to storage, so a
+// draft outlives storage that is missing, blocked or full; another tab's write reloads them.
+let current: ReviewDraftsFile | null = null;
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === stored.key || event.key === null) current = null;
+  });
+}
+
+const readFile = (): ReviewDraftsFile => (current ??= loadFile());
 
 /** Rewrites one record's entry for `key`, leaving every other entry as apps/web wrote it. */
 const update = (
@@ -52,12 +63,11 @@ const update = (
 ): void => {
   const file = readFile();
   const { [key]: _replaced, ...rest } = file.state[record] ?? {};
-  stored.write(
-    encodeFile({
-      ...file,
-      state: { ...file.state, [record]: value === undefined ? rest : { ...rest, [key]: value } },
-    }),
-  );
+  current = {
+    ...file,
+    state: { ...file.state, [record]: value === undefined ? rest : { ...rest, [key]: value } },
+  };
+  stored.write(encodeFile(current));
 };
 
 const lineOf = (position: PullRequestReviewCommentDraft["position"]) =>
