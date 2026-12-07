@@ -14,7 +14,7 @@ import {
   withWithheldFiles,
   type PullRequestDiffPage,
 } from "../review/pullRequestDiffPages.ts";
-import { pressedViewed, type ViewedPress } from "./pullRequestFilesViewed.ts";
+import { pressedViewed, unreplacedPresses, type ViewedPress } from "./pullRequestFilesViewed.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];
@@ -97,13 +97,15 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const result = useAtomValue(pullRequests.filesViewed(target));
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
   const [presses, setPresses] = useState<Readonly<Record<string, ViewedPress>>>({});
+  const live = unreplacedPresses(result, presses);
+  if (live !== presses) setPresses(live);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const isViewed = useCallback(
     (path: string) =>
-      pressedViewed(key, result, presses[path]) ??
+      pressedViewed(key, live[path]) ??
       server?.files.some((file) => file.path === path && file.state === "viewed") ??
       false,
-    [key, presses, result, server],
+    [key, live, server],
   );
   const toggle = useCallback(
     async (path: string) => {

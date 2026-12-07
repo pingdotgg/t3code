@@ -26,7 +26,7 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import { pressedViewed } from "./pullRequestFilesViewed.ts";
+import { pressedViewed, unreplacedPresses } from "./pullRequestFilesViewed.ts";
 import {
   canPerformPullRequestAction,
   pullRequestReviewSummary,
@@ -336,20 +336,25 @@ describe("pull request actions", () => {
   });
 });
 
-describe("pressedViewed", () => {
-  const read = AsyncResult.success({ files: [] });
+describe("viewed presses", () => {
   const reread = AsyncResult.success({ files: [] }, { waiting: true });
+  const failed = AsyncResult.failure(Cause.fail("offline"));
 
   it("shows a press only on the pull request it was made on", () => {
     const press = { key: "pr-1", viewed: true };
-    expect(pressedViewed("pr-1", read, press)).toBe(true);
-    expect(pressedViewed("pr-2", read, press)).toBeUndefined();
+    expect(pressedViewed("pr-1", press)).toBe(true);
+    expect(pressedViewed("pr-2", press)).toBeUndefined();
   });
 
-  it("keeps a press until a successful read after its write, even one with the same data", () => {
-    const press = { key: "pr-1", viewed: true, landed: reread };
-    expect(pressedViewed("pr-1", reread, press)).toBe(true);
-    expect(pressedViewed("pr-1", AsyncResult.failure(Cause.fail("offline")), press)).toBe(true);
-    expect(pressedViewed("pr-1", AsyncResult.success({ files: [] }), press)).toBeUndefined();
+  it("keeps a press until a successful read after its write, then never brings it back", () => {
+    let presses: ReturnType<typeof unreplacedPresses> = {
+      a: { key: "pr-1", viewed: true, landed: reread },
+    };
+    for (const next of [reread, failed]) presses = unreplacedPresses(next, presses);
+    expect(pressedViewed("pr-1", presses.a)).toBe(true);
+    for (const next of [AsyncResult.success({ files: [] }), reread, failed]) {
+      presses = unreplacedPresses(next, presses);
+      expect(pressedViewed("pr-1", presses.a)).toBeUndefined();
+    }
   });
 });

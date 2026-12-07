@@ -8,14 +8,22 @@ export type ViewedPress = {
   /** The read the write's refresh started; unset while the write is in flight. */
   readonly landed?: ViewedRead;
 };
+type ViewedPresses = Readonly<Record<string, ViewedPress>>;
 
-/** A press shows on its own pull request until a successful read after its write replaces it. */
-export function pressedViewed(key: string, read: ViewedRead, press: ViewedPress | undefined) {
-  if (press?.key !== key) return undefined;
-  const replaced =
-    press.landed !== undefined &&
-    read !== press.landed &&
-    AsyncResult.isSuccess(read) &&
-    !read.waiting;
-  return replaced ? undefined : press.viewed;
+const replacedBy = (read: ViewedRead, press: ViewedPress) =>
+  press.landed !== undefined &&
+  read !== press.landed &&
+  AsyncResult.isSuccess(read) &&
+  !read.waiting;
+
+/**
+ * Drops presses a successful read after their write has replaced, for good: a later waiting or
+ * failed read must not bring them back. Returns `presses` itself when none was replaced.
+ */
+export function unreplacedPresses(read: ViewedRead, presses: ViewedPresses): ViewedPresses {
+  const kept = Object.entries(presses).filter(([, press]) => !replacedBy(read, press));
+  return kept.length === Object.keys(presses).length ? presses : Object.fromEntries(kept);
 }
+
+export const pressedViewed = (key: string, press: ViewedPress | undefined) =>
+  press?.key === key ? press.viewed : undefined;
