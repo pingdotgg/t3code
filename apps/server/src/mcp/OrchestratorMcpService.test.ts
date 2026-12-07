@@ -2065,13 +2065,13 @@ describe("OrchestratorMcpService provider resolution", () => {
 
     it.effect("search matches accents written precomposed or with combining marks", () =>
       Effect.gen(function* () {
-        // The name is decomposed (NFD); searches arrive in either form.
+        // The name is decomposed (NFD); searches arrive in either form, or as an unaccented prefix.
         const [codex, opencode] = catalog;
         const providers = [
           { ...codex!, models: [...codex!.models, model("gpt-7", { name: "Cafe\u0301" })] },
           opencode!,
         ];
-        for (const search of ["caf\u00e9", "CAFE\u0301"]) {
+        for (const search of ["cafe", "caf\u00e9", "CAFE\u0301"]) {
           assert.deepEqual(listing(yield* capabilitiesWith(search, providers))[0], {
             id: codexInstanceId,
             models: ["gpt-7"],
