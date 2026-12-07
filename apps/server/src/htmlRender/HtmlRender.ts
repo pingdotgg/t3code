@@ -265,24 +265,33 @@ const HTML_COMMENT_CONTEXT = new RegExp(
 );
 const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/dg;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
-const isPlainTextAttrMatch = (tag: string, offset: number, match: RegExpExecArray) => {
-  if (match.index >= offset + tag.length) return false;
+const makePlainTextAttrMatcher = (tag: string, offset: number) => {
   const nameEnd = /^<[a-z][^\s/>]*/i.exec(tag)?.[0].length ?? 0;
-  const mStart = match.index - offset - nameEnd;
-  const mEnd = mStart + match[0].length;
-  for (const attr of tag.slice(nameEnd).matchAll(HTML_TAG_ATTR)) {
+  const attrs = tag.slice(nameEnd).matchAll(HTML_TAG_ATTR);
+  let attr = attrs.next().value;
+  return (match: RegExpExecArray) => {
+    const mStart = match.index - offset - nameEnd;
+    const mEnd = mStart + match[0].length;
+    while (attr && (!attr.indices?.[2] || attr.indices[2][1] <= mStart)) {
+      attr = attrs.next().value;
+    }
+    if (!attr) return false;
     const span = attr.indices?.[2];
-    if (!span || span[1] <= mStart) continue;
-    if (span[0] > mStart) return false;
+    if (!span || span[0] > mStart) return false;
     return mEnd > span[1] || PLAIN_TEXT_ATTR.test(attr[1] ?? "");
-  }
-  return false;
+  };
 };
 
 // A path in text content between tags is visible text, never an image reference.
 const findLocalImages = (html: string) => {
   const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
   let context = contexts.next().value;
+  let tagMatcher:
+    | {
+        readonly context: RegExpExecArray;
+        readonly isPlainText: (match: RegExpExecArray) => boolean;
+      }
+    | undefined;
   return Array.from(
     // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
     html
@@ -302,7 +311,12 @@ const findLocalImages = (html: string) => {
     const [source, rawOpenTag, rawText] = context;
     const isStartTag = !rawText && /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
     const tag = rawOpenTag ?? (isStartTag ? source : undefined);
-    if (tag && isPlainTextAttrMatch(tag, context.index, match)) return [];
+    if (tag && match.index < context.index + tag.length) {
+      if (tagMatcher?.context !== context) {
+        tagMatcher = { context, isPlainText: makePlainTextAttrMatcher(tag, context.index) };
+      }
+      if (tagMatcher.isPlainText(match)) return [];
+    }
     const path =
       isStartTag && end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
