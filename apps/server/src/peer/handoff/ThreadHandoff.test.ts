@@ -524,9 +524,13 @@ it.live("finishes the original thread move after disconnecting during packaging"
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each([0, 2])(
-  "a thread moves with its conversation and work after %i lost import replies",
-  (lost) =>
+it.live.each([
+  { lost: 0, checkoutMoved: false },
+  { lost: 2, checkoutMoved: false },
+  { lost: 2, checkoutMoved: true },
+])(
+  "a thread moves with its conversation and work ($lost lost replies, source moved: $checkoutMoved)",
+  ({ lost, checkoutMoved }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -565,7 +569,15 @@ it.live.each([0, 2])(
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
-          expect(before.thread.handoff?.state).toBe("departing");
+          expect(before.thread.handoff).toMatchObject({
+            state: "departing",
+            confirmingImport: true,
+          });
+          if (checkoutMoved) {
+            // The import finished; only its acknowledgement failed to reach the source.
+            expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+            yield* fileSystem.rename(laptopRepo, path.join(root, "laptop-relocated"));
+          }
           yield* a.handoff.settle(threadId);
         } else {
           yield* start;
