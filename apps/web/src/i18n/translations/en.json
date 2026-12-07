@@ -12872,12 +12872,12 @@
   "df94c015517e1027": "Set up an agent",
   "1f8486f9b5a75976": "Could not save usage access",
   "76b95046237ec3d3": ["Could not check projects. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
       {
-        "one": ["Import ", ["count"], " project and their threads"],
+        "one": ["Import ", ["count"], " project and its threads"],
         "other": ["Import ", ["count"], " projects and their threads"]
       }
     ]

@@ -391,9 +391,8 @@ export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
   readonly style: "one-ui" | "material";
   readonly hasConnections: boolean;
-  readonly chatsTabIndex: number;
 }): string {
-  const { theme, style, hasConnections, chatsTabIndex } = input;
+  const { theme, style, hasConnections } = input;
   const v = theme.variables;
   const screen = v["--color-screen"];
   const headerBg = flattenThemeColor(v["--color-header"], screen);
@@ -432,6 +431,5 @@ export function buildAndroidChromeConfigJson(input: {
     inputCursor: flattenThemeColor(v["--color-focus"], screen),
     searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
     hasConnections,
-    chatsTabIndex,
   });
 }
