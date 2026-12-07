@@ -219,6 +219,50 @@ describe("McpAppFrameView as a page", () => {
     // The app's own size report does not shrink a page.
     expect(frame.parentElement!.parentElement!.style.height).toBe("");
   });
+
+  it("hands its running app a new row's call without reloading", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (event.data?.id === "init") parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+  if (event.data?.method !== "ui/notifications/tool-input") return;
+  const text = event.data.params.arguments.id;
+  parent.postMessage({ jsonrpc: "2.0", id: text, method: "ui/update-model-context", params: { content: [{ type: "text", text }] } }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const seen: Array<unknown> = [];
+    const updateModelContext = vi.fn(async (params: { content?: unknown }) => {
+      seen.push(params.content);
+    });
+    const page = (id: string) => (
+      <McpAppFrameView
+        environmentId={EnvironmentId.make("environment")}
+        target={{ pageTool: "items.show_item" }}
+        app={{
+          attachmentId: "attachment",
+          server: "executor",
+          tool: "items.show_item",
+          resourceUri: "ui://items/list",
+        }}
+        toolCall={{ arguments: { id }, result: { content: [] } }}
+        active
+        handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
+      />
+    );
+    await using screen = await render(page("1"));
+    const frame = screen.getByTitle("executor app").element();
+    await vi.waitFor(() => expect(seen).toEqual([[{ type: "text", text: "1" }]]));
+    await screen.rerender(page("2"));
+    await vi.waitFor(() =>
+      expect(seen).toEqual([[{ type: "text", text: "1" }], [{ type: "text", text: "2" }]]),
+    );
+    expect(screen.getByTitle("executor app").element()).toBe(frame);
+  });
 });
 
 describe("McpApp document link", () => {

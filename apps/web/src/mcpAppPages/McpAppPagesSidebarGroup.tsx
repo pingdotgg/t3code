@@ -4,10 +4,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Link, useMatchRoute, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { AppWindowIcon, SlidersHorizontalIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
 import { Button } from "../components/ui/button";
@@ -35,6 +35,7 @@ function AppPagesGroup(props: {
   const { environmentId } = props;
   const gt = useGT();
   const matchRoute = useMatchRoute();
+  const openRow = useSearch({ strict: false }).row ?? null;
   const state = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} })).data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
@@ -50,6 +51,10 @@ function AppPagesGroup(props: {
     : !canWriteSettings
       ? gt`This connection lacks permission to change settings on this environment.`
       : undefined;
+  const isOpen = (pageTool: string, rowId: string | null) =>
+    openRow === rowId &&
+    matchRoute({ to: "/$environmentId/pages/$pageTool", params: { environmentId, pageTool } }) !==
+      false;
   const setShown = (appId: string, shown: boolean) => {
     const others = hidden.filter((id) => id !== appId);
     void save({
@@ -120,21 +125,18 @@ function AppPagesGroup(props: {
         </p>
       )}
       <SidebarMenu>
-        {apps.filter(isShown).flatMap((app) =>
-          app.pages
-            .filter((page) => page.sidebar)
-            .map((page) => {
-              const params = { environmentId, pageTool: page.pageTool };
-              return (
+        {apps.filter(isShown).map((app) => (
+          <Fragment key={app.id}>
+            {app.pages
+              .filter((page) => page.sidebar)
+              .map((page) => (
                 <SidebarMenuItem key={page.pageTool}>
                   <SidebarMenuButton
-                    isActive={
-                      matchRoute({ to: "/$environmentId/pages/$pageTool", params }) !== false
-                    }
+                    isActive={isOpen(page.pageTool, null)}
                     render={
                       <Link
                         to="/$environmentId/pages/$pageTool"
-                        params={params}
+                        params={{ environmentId, pageTool: page.pageTool }}
                         onClick={props.onNavigate}
                       />
                     }
@@ -143,9 +145,36 @@ function AppPagesGroup(props: {
                     <span className="flex-1 truncate">{page.title}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-              );
-            }),
-        )}
+              ))}
+            {app.rows.length === 0 ? null : (
+              <div className="mt-0.5 ml-3 space-y-0.5 border-border border-l pl-2">
+                {app.rows.map((row) => (
+                  <SidebarMenuItem key={row.id}>
+                    <SidebarMenuButton
+                      size="sm"
+                      isActive={isOpen(row.pageTool, row.id)}
+                      render={
+                        <Link
+                          to="/$environmentId/pages/$pageTool"
+                          params={{ environmentId, pageTool: row.pageTool }}
+                          search={{ row: row.id }}
+                          onClick={props.onNavigate}
+                        />
+                      }
+                    >
+                      <span className="flex-1 truncate">{row.title}</span>
+                      {row.subtitle === undefined ? null : (
+                        <span className="shrink-0 truncate text-muted-foreground text-xs">
+                          {row.subtitle}
+                        </span>
+                      )}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </div>
+            )}
+          </Fragment>
+        ))}
       </SidebarMenu>
     </SidebarGroup>
   );

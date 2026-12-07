@@ -116,6 +116,11 @@ export interface McpAppHost {
     readonly arguments: unknown;
     readonly result: McpAppCallToolResult | undefined;
   }) => void;
+  /** Starts another finished call in the same document, as when a page opens a different row. */
+  readonly replaceToolCall: (call: {
+    readonly arguments: unknown;
+    readonly result: McpAppCallToolResult;
+  }) => void;
   readonly updateHostContext: () => void;
   /**
    * Asks the app to wrap up before its document goes away (`ui/resource-teardown`),
@@ -455,6 +460,11 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       // The app already has this call's input; it only needs the result.
       toolCall = { arguments: toolCall.arguments, result: call.result };
       notify("ui/notifications/tool-result", normalizeMcpAppToolResult(call.result));
+    },
+    replaceToolCall: (call) => {
+      toolCall = call;
+      toolCallSent = false;
+      sendToolCall();
     },
     updateHostContext: () => {
       // The spec forbids messages before the app finishes initializing; it

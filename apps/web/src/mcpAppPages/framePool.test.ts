@@ -14,6 +14,7 @@ const uri = (slug: string, own: string) => `ui://${slug}/${encodeURIComponent(ow
 const app = (id: string): McpAppPagesApp => ({
   id,
   hidden: false,
+  rows: [],
   pages: [
     {
       pageTool: `${id}.open`,
@@ -32,11 +33,17 @@ const ready = (...apps: ReadonlyArray<McpAppPagesApp | string>): McpAppPagesStat
 
 const opened = (
   app: string,
-  options: { environmentId?: EnvironmentId; attachmentId?: string; connection?: string } = {},
+  options: {
+    environmentId?: EnvironmentId;
+    attachmentId?: string;
+    connection?: string;
+    rowId?: string;
+  } = {},
 ) => ({
   environmentId: options.environmentId ?? ALPHA,
   connection: options.connection ?? CONNECTION,
   pageTool: `${app}.open`,
+  rowId: options.rowId ?? null,
   document: {
     attachmentId: options.attachmentId ?? `doc-${app}`,
     server: "executor",
@@ -116,6 +123,16 @@ describe("framePool", () => {
     expect(nextFramePool(pool, undefined, elsewhere)).toEqual([]);
   });
 
+  it("keeps the frame when only the row changes, with the row's call", () => {
+    const state = ready("a");
+    const pool = visit([opened("a")], state);
+    const row = opened("a", { rowId: "r1" });
+    const next = nextFramePool(pool, row, keep(state));
+    expect(frameKey(next[0]!)).toBe(frameKey(pool[0]!));
+    expect(next[0]!.rowId).toBe("r1");
+    expect(next[0]!.toolCall).toBe(row.toolCall);
+  });
+
   it("remounts a page whose document changed and keeps its place", () => {
     const state = ready("a", "b");
     const pool = visit([opened("a"), opened("b")], state);
@@ -132,6 +149,7 @@ describe("resolveMcpAppPageLink", () => {
     {
       id: "items",
       hidden: false,
+      rows: [{ id: "1", title: "milk", pageTool: "items.show_item", arguments: { id: "1" } }],
       pages: [
         {
           pageTool: "items.show_item",
@@ -152,16 +170,28 @@ describe("resolveMcpAppPageLink", () => {
 
   it("matches the advertised resource or the app's own URI as Executor wraps it", () => {
     const listed = uri("inbox", "ui://inbox/index.html");
-    expect(resolveMcpAppPageLink(items, listed, "items.show_items", [])).toBe("inbox.open");
-    expect(resolveMcpAppPageLink(items, "ui://inbox/index.html", "items.show_items", [])).toBe(
-      "inbox.open",
+    const inbox = { pageTool: "inbox.open", rowId: null };
+    expect(resolveMcpAppPageLink(items, listed, "items.show_items", [])).toEqual(inbox);
+    expect(resolveMcpAppPageLink(items, "ui://inbox/index.html", "items.show_items", [])).toEqual(
+      inbox,
     );
   });
 
   it("prefers the current page among pages sharing a resource, then a sidebar page", () => {
     const own = "ui://items/list.html";
-    expect(resolveMcpAppPageLink(items, own, "items.show_item", [])).toBe("items.show_item");
-    expect(resolveMcpAppPageLink(items, own, "inbox.open", [])).toBe("items.show_items");
+    expect(resolveMcpAppPageLink(items, own, "items.show_item", [])?.pageTool).toBe(
+      "items.show_item",
+    );
+    expect(resolveMcpAppPageLink(items, own, "inbox.open", [])?.pageTool).toBe("items.show_items");
+  });
+
+  it("opens a row named by #row= on the page the row belongs to", () => {
+    expect(
+      resolveMcpAppPageLink(items, "ui://items/list.html#row=1", "items.show_items", []),
+    ).toEqual({ pageTool: "items.show_item", rowId: "1" });
+    expect(
+      resolveMcpAppPageLink(items, "ui://items/list.html#row=2", "items.show_items", []),
+    ).toBeUndefined();
   });
 
   it("refuses hidden and unknown pages", () => {

@@ -512,9 +512,15 @@ export function McpAppFrameView(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
-    if (toolCall !== undefined) hostRef.current?.setToolCall(toolCall);
+    if (toolCall === undefined) return;
+    // A page opening another row hands its running app the new call.
+    if (page && toolCall.result !== undefined) {
+      hostRef.current?.replaceToolCall({ arguments: toolCall.arguments, result: toolCall.result });
+    } else {
+      hostRef.current?.setToolCall(toolCall);
+    }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new document needs the call.
-  }, [toolCall, appDocument]);
+  }, [toolCall, appDocument, page]);
 
   if (closed) {
     return (

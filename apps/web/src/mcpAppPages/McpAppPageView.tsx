@@ -84,8 +84,10 @@ function PooledPage(props: {
 export function McpAppPageView(props: {
   readonly environmentId: EnvironmentId;
   readonly pageTool: string;
+  /** A sidebar row of this page: the page opens with the row's arguments. */
+  readonly rowId: string | null;
 }): ReactNode {
-  const { environmentId, pageTool } = props;
+  const { environmentId, pageTool, rowId } = props;
   const gt = useGT();
   const pagesQuery = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} }));
   const state = pagesQuery.data;
@@ -94,11 +96,19 @@ export function McpAppPageView(props: {
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const found = findPage(state, pageTool);
   const appHidden = found !== undefined && (found.app.hidden || hidden.includes(found.app.id));
+  const row =
+    rowId === null
+      ? null
+      : found?.app.rows.find(
+          (candidate) => candidate.id === rowId && candidate.pageTool === pageTool,
+        );
   const want =
-    found === undefined || appHidden || connection === null
+    found === undefined || appHidden || connection === null || row === undefined
       ? undefined
-      : { environmentId, connection, pageTool };
+      : { environmentId, connection, pageTool, rowId };
   const wantKey = want === undefined ? null : poolKey(want);
+  // One open per page and row: a late answer for another one never shows.
+  const openKey = want === undefined ? null : JSON.stringify([wantKey, rowId]);
 
   const [pool, setPool] = useState<ReadonlyArray<PooledPageFrame>>([]);
   const [opened, setOpened] = useState<OpenedPage | null>(null);
@@ -106,7 +116,7 @@ export function McpAppPageView(props: {
     null,
   );
   const pooled = pool.find((entry) => poolKey(entry) === wantKey);
-  const fresh = opened !== null && opened.key === wantKey ? opened : null;
+  const fresh = opened !== null && opened.key === openKey ? opened : null;
   const active =
     want === undefined
       ? undefined
@@ -121,40 +131,46 @@ export function McpAppPageView(props: {
   if (nextPool !== pool) setPool(nextPool);
 
   const openPage = useAtomCommand(mcpAppEnvironment.openPage, { reportFailure: false });
-  const currentKey = useStableCallback(() => wantKey);
+  const currentKey = useStableCallback(() => openKey);
   const opening = useRef<string | null>(null);
   const needsOpen =
-    wantKey !== null && pooled === undefined && fresh === null && failure?.key !== wantKey;
+    openKey !== null &&
+    (pooled === undefined || pooled.rowId !== rowId) &&
+    fresh === null &&
+    failure?.key !== openKey;
+  const openArguments = row?.arguments ?? {};
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a page calls its tool on the environment; a pooled page shows without one
   useEffect(() => {
-    if (!needsOpen || wantKey === null || opening.current === wantKey) return;
-    const key = wantKey;
+    if (!needsOpen || openKey === null || opening.current === openKey) return;
+    const key = openKey;
     opening.current = key;
-    void openPage({ environmentId, input: { pageTool, arguments: {} } }).then((result) => {
-      if (opening.current === key) opening.current = null;
-      // An answer for a page, environment or pages server the user has since left never shows.
-      if (currentKey() !== key) return;
-      if (result._tag !== "Success") {
-        const error = squashAtomCommandFailure(result);
-        setFailure({ key, message: error instanceof Error ? error.message : String(error) });
-        return;
-      }
-      const document = readMcpAppReference(result.value.document);
-      if (document === undefined) {
-        setFailure({ key, message: m(msg("The server answered without an app document.")) });
-        return;
-      }
-      setOpened({
-        key,
-        document,
-        toolCall: {
-          arguments: result.value.toolCall.arguments,
-          result: result.value.toolCall.result as McpAppCallToolResult,
-        },
-      });
-    });
+    void openPage({ environmentId, input: { pageTool, arguments: openArguments } }).then(
+      (result) => {
+        if (opening.current === key) opening.current = null;
+        // An answer for a page, environment or pages server the user has since left never shows.
+        if (currentKey() !== key) return;
+        if (result._tag !== "Success") {
+          const error = squashAtomCommandFailure(result);
+          setFailure({ key, message: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+        const document = readMcpAppReference(result.value.document);
+        if (document === undefined) {
+          setFailure({ key, message: m(msg("The server answered without an app document.")) });
+          return;
+        }
+        setOpened({
+          key,
+          document,
+          toolCall: {
+            arguments: result.value.toolCall.arguments,
+            result: result.value.toolCall.result as McpAppCallToolResult,
+          },
+        });
+      },
+    );
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key names everything an open reads.
-  }, [needsOpen, wantKey]);
+  }, [needsOpen, openKey]);
 
   const reopen = () => {
     pagesQuery.refresh();
@@ -165,8 +181,9 @@ export function McpAppPageView(props: {
   };
 
   const title = found?.page.title ?? pageTool;
+  const heading = row === null || row === undefined ? title : `${title} · ${row.title}`;
   const shown = active !== undefined;
-  const status = shown ? null : failure !== null && failure.key === wantKey ? (
+  const status = shown ? null : failure !== null && failure.key === openKey ? (
     <>
       <p>
         <T>
@@ -207,20 +224,24 @@ export function McpAppPageView(props: {
     <p>
       <T>This app is hidden.</T>
     </p>
+  ) : row === undefined ? (
+    <p>
+      <T>This row is not available.</T>
+    </p>
   ) : (
     <Spinner className="size-5" />
   );
 
   return (
     <SidebarInset
-      {...workspaceAreaProps("home", 1, title)}
+      {...workspaceAreaProps("home", 1, heading)}
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-border border-b px-4">
-          <h1 className="truncate font-semibold text-foreground text-sm">{title}</h1>
+          <h1 className="truncate font-semibold text-foreground text-sm">{heading}</h1>
           <Button
             aria-label={gt`Reload ${{ page: title }}`}
             onClick={reopen}
