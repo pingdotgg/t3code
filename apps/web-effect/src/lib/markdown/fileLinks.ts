@@ -7,6 +7,7 @@ import {
 } from "@t3tools/shared/fileLinks";
 import {
   inlineCodeFilePathCandidate,
+  isMarkdownFileLinkLabel,
   normalizeMarkdownLinkDestination,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -137,6 +138,11 @@ export interface FoundFileChip {
   readonly element: Element;
   readonly chip: FileChip;
   readonly copy: string;
+  /**
+   * Read aloud says this chip's file: a path in code, or a link labelled with its file. A link
+   * with its own label is said by that label instead.
+   */
+  readonly spoken: boolean;
 }
 
 /** File links and file-path code spans in `node`, as apps/web's ChatMarkdown finds them. */
@@ -148,13 +154,19 @@ export function findFileChips(node: ParentNode, cwd: string | undefined): Array<
     const fileUrl = parseFileUrlHref(normalizeMarkdownLinkDestination(raw));
     const chip = resolveFileChip(fileUrl ? `${fileUrl.path}${fileUrl.hash}` : raw, cwd);
     if (chip !== null) {
-      found.push({ element: anchor, chip, copy: `[${anchor.textContent ?? ""}](${raw})` });
+      const label = anchor.textContent ?? "";
+      found.push({
+        element: anchor,
+        chip,
+        copy: `[${label}](${raw})`,
+        spoken: isMarkdownFileLinkLabel(label, normalizeMarkdownLinkDestination(raw)),
+      });
     }
   }
   for (const code of node.querySelectorAll(":not(pre) > code")) {
     const text = code.textContent ?? "";
     const chip = resolveInlineCodeChip(text, cwd);
-    if (chip !== null) found.push({ element: code, chip, copy: `\`${text}\`` });
+    if (chip !== null) found.push({ element: code, chip, copy: `\`${text}\``, spoken: true });
   }
   return found;
 }

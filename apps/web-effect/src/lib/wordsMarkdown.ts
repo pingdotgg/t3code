@@ -1239,17 +1239,19 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
   const found = findFileChips(node, cwd);
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));
-  found.forEach(({ element, chip, copy }, index) => {
+  found.forEach(({ element, chip, copy, spoken }, index) => {
     const chipElement = fileChipElement(chip, labels[index] ?? chip.filePath, copy, {
       interactive: mode === "link",
       resolve,
     });
+    if (spoken) chipElement.dataset.spokenFile = "";
     if (mode === "inert") {
       const span = document.createElement("span");
       span.className = chipElement.className;
       span.dir = "ltr";
       span.title = chip.targetPath;
       span.dataset.markdownCopy = copy;
+      if (spoken) span.dataset.spokenFile = "";
       span.append(...chipElement.childNodes);
       element.replaceWith(span);
       return;
