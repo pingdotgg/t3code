@@ -17,9 +17,9 @@ import * as Semaphore from "effect/Semaphore";
 
 import { readAppsWebIndexedDbValue } from "../../lib/appsWebIndexedDb.ts";
 
-// apps/web's connection/storage.ts cache stores, so a reload paints each environment's last
-// shell, threads, server config and refs before the network answers. Its own database: the
-// two apps must not share one, as with the catalog key.
+// apps/web's connection/storage.ts caches in this app's own database. web-effect replaces apps/web,
+// so what a user had there carries over: while this database has no copy of a row, it is read from
+// apps/web's (`t3code:connection-runtime`), which is never shared, written, upgraded or pruned.
 const DATABASE_NAME = "t3code:web-effect:connection-cache";
 const DATABASE_VERSION = 2;
 const SHELL_STORE_NAME = "shell";
@@ -27,7 +27,7 @@ const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 // apps/web's per-query offline cache: rows keyed `${environmentId}:v1:${key}`, in its shape and
-// bounds, read from apps/web's own database while this one has no copy.
+// bounds.
 const QUERY_STORE_NAME = "query";
 const QUERY_UPDATED_INDEX_NAME = "environment-updated";
 const QUERY_MAX_ROWS = 256;
@@ -174,6 +174,25 @@ const read = (database: IDBDatabase, storeName: string, key: IDBValidKey) =>
     }
   });
 
+/** This database's row, else apps/web's (`fromAppsWeb`), which is read and never changed. */
+const readOwnOrAppsWeb = (
+  withDatabase: <A>(
+    use: (database: IDBDatabase) => Effect.Effect<A, DatabaseError>,
+  ) => Effect.Effect<A, DatabaseError>,
+  storeName: string,
+  key: string,
+) =>
+  Effect.flatMap(
+    withDatabase((db) => read(db, storeName, key)),
+    (own) =>
+      typeof own === "string"
+        ? Effect.succeed({ raw: own, fromAppsWeb: false })
+        : Effect.map(readAppsWebIndexedDbValue(APPS_WEB_DATABASE_NAME, storeName, key), (raw) => ({
+            raw,
+            fromAppsWeb: true,
+          })),
+  );
+
 /** Runs `change` in one readwrite transaction; it settles when the transaction does. */
 const transact = (
   database: IDBDatabase,
@@ -258,8 +277,8 @@ export const make = Effect.gen(function* () {
 
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("EnvironmentCacheStore.loadShell")(function (environmentId) {
-      return withDatabase((db) => read(db, SHELL_STORE_NAME, environmentId)).pipe(
-        Effect.flatMap((raw) =>
+      return readOwnOrAppsWeb(withDatabase, SHELL_STORE_NAME, environmentId).pipe(
+        Effect.flatMap(({ raw, fromAppsWeb }) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeOrDiscardOrchestrationCache(
@@ -275,7 +294,9 @@ export const make = Effect.gen(function* () {
                       : Option.none(),
                   ),
                 ),
-                withDatabase((db) => remove(db, SHELL_STORE_NAME, environmentId)),
+                fromAppsWeb
+                  ? Effect.void
+                  : withDatabase((db) => remove(db, SHELL_STORE_NAME, environmentId)),
               ),
         ),
         Effect.mapError(persistenceError("load-shell")),
@@ -294,8 +315,8 @@ export const make = Effect.gen(function* () {
       Effect.mapError(persistenceError("save-shell")),
     ),
     loadServerConfig: Effect.fn("EnvironmentCacheStore.loadServerConfig")(function (environmentId) {
-      return withDatabase((db) => read(db, SERVER_CONFIG_STORE_NAME, environmentId)).pipe(
-        Effect.flatMap((raw) =>
+      return readOwnOrAppsWeb(withDatabase, SERVER_CONFIG_STORE_NAME, environmentId).pipe(
+        Effect.flatMap(({ raw }) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeStoredServerConfig(raw).pipe(
@@ -322,8 +343,8 @@ export const make = Effect.gen(function* () {
     ),
     loadThread: Effect.fn("EnvironmentCacheStore.loadThread")(function (environmentId, threadId) {
       const key = threadKey(environmentId, threadId);
-      return withDatabase((db) => read(db, THREAD_STORE_NAME, key)).pipe(
-        Effect.flatMap((raw) =>
+      return readOwnOrAppsWeb(withDatabase, THREAD_STORE_NAME, key).pipe(
+        Effect.flatMap(({ raw, fromAppsWeb }) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeOrDiscardOrchestrationCache(
@@ -335,7 +356,9 @@ export const make = Effect.gen(function* () {
                       : Option.none(),
                   ),
                 ),
-                withDatabase((db) => remove(db, THREAD_STORE_NAME, key)),
+                fromAppsWeb
+                  ? Effect.void
+                  : withDatabase((db) => remove(db, THREAD_STORE_NAME, key)),
               ),
         ),
         Effect.mapError(persistenceError("load-thread")),
@@ -365,10 +388,12 @@ export const make = Effect.gen(function* () {
       },
     ),
     loadVcsRefs: Effect.fn("EnvironmentCacheStore.loadVcsRefs")(function (environmentId, cwd) {
-      return withDatabase((db) =>
-        read(db, VCS_REFS_STORE_NAME, vcsRefsKey(environmentId, cwd)),
+      return readOwnOrAppsWeb(
+        withDatabase,
+        VCS_REFS_STORE_NAME,
+        vcsRefsKey(environmentId, cwd),
       ).pipe(
-        Effect.flatMap((raw) =>
+        Effect.flatMap(({ raw }) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeStoredVcsRefs(raw).pipe(
