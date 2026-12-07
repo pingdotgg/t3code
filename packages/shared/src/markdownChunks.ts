@@ -1644,7 +1644,9 @@ function splitMarkdownBlocks(
             !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
             !QUOTED_BLANK_LINE.test(line) &&
-            (!isSpanningBlockOpen(line) || INLINE_MATH_LINE.test(line))
+            (!isSpanningBlockOpen(line) ||
+              INLINE_MATH_LINE.test(line) ||
+              (!math && DISPLAY_MATH_OPEN.test(line)))
           ) {
             isBodyLine[lineIndex] =
               ATX_HEADING.test(line) || thematicBreak || setextHeading
