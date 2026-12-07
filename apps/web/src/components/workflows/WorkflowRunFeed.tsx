@@ -275,10 +275,14 @@ export function WorkflowRunFeed({
     (detail.data !== null || detail.error !== null)
       ? run.parentRunId
       : null;
+  // Share the detail key that the inbox uses when opening this unlisted parent.
   const parentDetail = useEnvironmentQuery(
     parentId === null
       ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
+      : serverEnvironment.workflowRun({
+          environmentId,
+          input: { runId: parentId, includeParent: true },
+        }),
   );
   const parent = listedParent ?? detail.data?.parent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
