@@ -19,7 +19,6 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
-  managedPolicyUpdates: true,
   modelCapabilityProfiles: true,
   omitRefreshedProviders: true,
 });

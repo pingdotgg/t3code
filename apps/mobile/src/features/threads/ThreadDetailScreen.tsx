@@ -1,9 +1,4 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import {
-  applyManagedClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
-  resolveUiShell,
-} from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -555,22 +550,9 @@ function ThreadDetailBody(
   });
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const storedToolCallVisibility = AsyncResult.isSuccess(preferences)
-    ? preferences.value.toolCallVisibility
-    : undefined;
-  const managedPolicy = props.serverConfig?.managedPolicy;
-  const toolCallVisibility = applyManagedClientSettings({
-    persisted: {
-      ...DEFAULT_CLIENT_SETTINGS,
-      ...(storedToolCallVisibility === undefined
-        ? {}
-        : { toolCallVisibility: storedToolCallVisibility }),
-    },
-    persistedKeys:
-      storedToolCallVisibility === undefined ? new Set<string>() : new Set(["toolCallVisibility"]),
-    policy: managedPolicy,
-    shell: resolveUiShell(managedPolicy?.ui),
-  }).toolCallVisibility;
+  const toolCallVisibility = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.toolCallVisibility ?? "showAll")
+    : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
