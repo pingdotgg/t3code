@@ -16,6 +16,7 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
+  antigravityUsageEnvironment,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
@@ -61,6 +62,8 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+      agy_cli_force_file_token_storage: "false",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -92,11 +95,36 @@ describe("Antigravity process environment", () => {
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
         ELECTRON_RUN_AS_NODE: "1",
       },
+    });
+  });
+
+  it("runs `agy usage` on the copied token file, whatever token storage the host asks for", () => {
+    const env = antigravityUsageEnvironment(
+      {
+        HOME: "/home/developer",
+        PATH: "/usr/bin",
+        AGY_ACP_FORCE_FILE_STORAGE: "0",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+        agy_cli_force_file_token_storage: "false",
+      },
+      "/usage-home",
+      undefined,
+    );
+
+    expect(env).toEqual({
+      HOME: "/usage-home",
+      PATH: "/usr/bin",
+      USERPROFILE: "/usage-home",
+      SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
   });
 
@@ -139,8 +167,10 @@ describe("Antigravity process environment", () => {
     expect(business.GEMINI_API_KEY).toBeUndefined();
     expect(business.GOOGLE_API_KEY).toBeUndefined();
 
-    // Only the Google account method has the `--login` sign-in that works without the keyring.
+    // Only the Google account method uses `--login`; other methods keep SSH_CONNECTION unset.
     for (const env of [geminiKey, vertexKey, business]) expect(env.SSH_CONNECTION).toBeUndefined();
+    // Gemini Enterprise also signs in to Google, so its token must stay in the profile too.
+    expect(business.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     expect(
       spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
         .SSH_CONNECTION,
