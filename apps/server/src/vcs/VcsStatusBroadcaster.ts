@@ -144,6 +144,15 @@ interface VcsStatusChange {
   readonly event: VcsStatusStreamEvent;
 }
 
+const MAX_PENDING_STATUS_CHANGES = 16;
+
+interface PendingStatusChanges {
+  readonly recent: ReadonlyArray<VcsStatusChange>;
+  readonly droppedRevision: number;
+  readonly local: VcsStatusLocalResult;
+  readonly remote: VcsStatusRemoteResult | null;
+}
+
 interface CachedValue<T> {
   readonly fingerprint: string;
   readonly value: T;
@@ -1486,9 +1495,54 @@ export const make = Effect.gen(function* () {
             ),
           ),
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd && event.revision > snapshotRevision),
-            Stream.map((event) =>
-              projectStatusEventForSubscriber(event.event, omitWorkingTreeFiles),
+            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
+            // A reader that falls behind gets only the latest status instead of every change it
+            // missed; holding them all grows without bound while a connection stalls.
+            Stream.scan(
+              (): PendingStatusChanges => ({
+                recent: [],
+                droppedRevision: 0,
+                local: initialLocal,
+                remote: initialRemote,
+              }),
+              (pending, change) => {
+                const recent = [...pending.recent, change];
+                const dropped = recent.length > MAX_PENDING_STATUS_CHANGES ? recent.shift() : null;
+                return {
+                  recent,
+                  droppedRevision: dropped?.revision ?? pending.droppedRevision,
+                  local: change.event._tag === "localUpdated" ? change.event.local : pending.local,
+                  remote:
+                    change.event._tag === "remoteUpdated" ? change.event.remote : pending.remote,
+                };
+              },
+            ),
+            Stream.buffer({ capacity: 1, strategy: "sliding" }),
+            Stream.mapAccum(
+              () => snapshotRevision,
+              (sentRevision, pending) => {
+                const latestRevision = pending.recent.at(-1)?.revision ?? sentRevision;
+                const events: ReadonlyArray<VcsStatusStreamEvent> =
+                  pending.droppedRevision > sentRevision
+                    ? // Cleared first, as a checkout publishes, so no state pairs one branch's
+                      // local status with another branch's remote.
+                      [
+                        { _tag: "remoteUpdated", remote: null },
+                        { _tag: "localUpdated", local: pending.local },
+                        ...(pending.remote
+                          ? [{ _tag: "remoteUpdated" as const, remote: pending.remote }]
+                          : []),
+                      ]
+                    : pending.recent
+                        .filter((change) => change.revision > sentRevision)
+                        .map((change) => change.event);
+                return [
+                  Math.max(sentRevision, latestRevision),
+                  events.map((event) =>
+                    projectStatusEventForSubscriber(event, omitWorkingTreeFiles),
+                  ),
+                ] as const;
+              },
             ),
           ),
         ).pipe(Stream.ensuring(release));
