@@ -13,6 +13,7 @@ import {
   SearchProjectFiles,
 } from "../CommandPalette.ts";
 import type { SidebarProject } from "../sidebar/sidebarLogic.ts";
+import { ReachedEnd } from "./ProjectContentSearch.ts";
 
 const project: SidebarProject = {
   id: ProjectId.make("bench"),
@@ -85,6 +86,21 @@ it.effect("content search counts results and files, singular when one, under fil
       .toHaveText(/^a\.tssrc2/)
       .expect(Locator.tag("mark"))
       .toHaveCount(3);
+  }),
+);
+
+it.effect("a file's header counts every match of the file, not only the rows shown", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommandPaletteNoDeps, props);
+    const results = Array.from({ length: 150 }, (_, index) => match("big.ts", index + 1));
+    s.given((model) => ({ ...model, ...searched("helper", results) }))
+      .keepPending("theme")
+      .keepPending("configs")
+      .keepPending("favicons")
+      .keepPending("highlighted")
+      .expectMount(ReachedEnd({}))
+      .expect(Locator.inside(HtmlLocator.role("group", { name: "big.ts" }), Locator.text("150")))
+      .toExist();
   }),
 );
 
