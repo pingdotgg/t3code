@@ -77,12 +77,17 @@ function scopeCommandHandler(
   if (event.isComposing || event.keyCode === 229) return undefined;
   if (!scope.hasCommands) return undefined;
   const { commands, options } = scope;
-  const focusContext = getFocusContext();
-  const extraContext = options.context?.();
   const command = resolveShortcutCommand(
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
-    { context: extraContext ? { ...focusContext, ...extraContext } : focusContext },
+    {
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      readContext: () => {
+        const focusContext = getFocusContext();
+        const extraContext = options.context?.();
+        return extraContext ? { ...focusContext, ...extraContext } : focusContext;
+      },
+    },
   );
   return command === null ? undefined : commands[command];
 }

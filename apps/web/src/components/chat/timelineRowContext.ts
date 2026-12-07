@@ -34,7 +34,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
@@ -60,8 +60,11 @@ export interface TimelineRowSharedState {
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
+  /** Bare commands on this host run in cmd or PowerShell. */
+  windowsHost?: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
+  shownRunIds: ReadonlySet<RunId>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;

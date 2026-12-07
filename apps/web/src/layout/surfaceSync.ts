@@ -6,6 +6,7 @@ import { useEffect } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import {
+  isPreviewFileSurface,
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectThreadRightPanelState,
@@ -43,7 +44,6 @@ const LIST_PANEL_KEYS: ReadonlySet<string> = new Set([
   scopedThreadKey(ISSUES_PANEL_REF),
 ]);
 
-/** Where the surfaces an open adds go (see `openLayoutSurfaceAt`). */
 export type LayoutSurfacePlacement =
   | { kind: "beside" }
   | { kind: "below" }
@@ -60,10 +60,6 @@ interface PlacementRequest {
 
 const runningPlacements: PlacementRequest[] = [];
 
-/**
- * Run `open` so the surfaces it adds land at `placement`, for one group and only while `open`
- * runs; an open that adds its surface after an await carries it with `holdLayoutSurfacePlacement`.
- */
 export function openLayoutSurfaceAt<T>(
   threadRef: ScopedThreadRef,
   placement: LayoutSurfacePlacement,
@@ -82,11 +78,6 @@ export function openLayoutSurfaceAt<T>(
   }
 }
 
-/**
- * For an open that adds its surface after an await (a browser or side chat
- * the server starts): takes the placement the running open asked for, and
- * returns the wrapper that applies it to the later add.
- */
 export function holdLayoutSurfacePlacement(threadRef: ScopedThreadRef): <T>(add: () => T) => T {
   const placement = takePlacement(scopedThreadKey(threadRef), false);
   return placement === undefined
@@ -94,12 +85,13 @@ export function holdLayoutSurfacePlacement(threadRef: ScopedThreadRef): <T>(add:
     : (add) => openLayoutSurfaceAt(threadRef, placement, add);
 }
 
-/** Below (cmd+J) is for the thread's terminal, beside (alt+cmd+B) for its other surfaces. */
 function takePlacement(threadKey: string, terminal: boolean): LayoutSurfacePlacement | undefined {
   for (let index = runningPlacements.length - 1; index >= 0; index -= 1) {
     const request = runningPlacements[index]!;
     if (request.used || request.threadKey !== threadKey) continue;
     const { kind } = request.placement;
+    // Below (cmd+J) is for the thread's terminal, beside (alt+cmd+B) for its
+    // other surfaces; the other kind's open leaves it for its own.
     if (kind === "below" ? !terminal : kind === "beside" ? terminal : false) continue;
     request.used = true;
     return request.placement;
@@ -238,8 +230,8 @@ export function hideThreadTerminalPane(threadRef: ScopedThreadRef): void {
 }
 
 /**
- * Place new surface tabs of a thread where the running open asked, else at
- * `fallback`, else next to the thread's other surfaces or its chat.
+ * Place new surface tabs of a thread. Returns the placement used, so a beside
+ * or below one can be sized.
  */
 function placeSurfaceTabs(
   threadRef: ScopedThreadRef,
@@ -343,6 +335,19 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
   activeSurfaceId: null,
   surfaces: [],
 };
+
+/** Promotes a layout tab's provisional preview file surface to a permanent tab, if it is one. */
+export function keepLayoutPreviewFileTab(tab: LayoutTab): void {
+  if (tab.content.kind !== "surface") return;
+  const { threadRef, surfaceId } = tab.content;
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  ).surfaces.find((candidate) => candidate.id === surfaceId);
+  if (surface && isPreviewFileSurface(surface)) {
+    useRightPanelStore.getState().keepFile(threadRef, surface.relativePath);
+  }
+}
 
 /** Points the thread's layout tabs showing surface `from` at surface `to`. */
 function retargetReplacedSurface(threadRef: ScopedThreadRef, from: string, to: string) {
@@ -690,6 +695,18 @@ function start(): () => void {
         const replacement = state.surfaceReplacementByThreadKey[key];
         if (replacement && replacement !== previous.surfaceReplacementByThreadKey[key]) {
           retargetReplacedSurface(threadRef, replacement.from, replacement.to);
+        } else if (after.isOpen) {
+          const afterIds = new Set<string>(after.surfaces.map((surface) => surface.id));
+          const beforeIds = new Set<string>(before.surfaces.map((surface) => surface.id));
+          const prevPreview = before.surfaces.find(
+            (surface) => isPreviewFileSurface(surface) && !afterIds.has(surface.id),
+          );
+          const nextPreview = after.surfaces.find(
+            (surface) => isPreviewFileSurface(surface) && !beforeIds.has(surface.id),
+          );
+          if (prevPreview && nextPreview) {
+            retargetReplacedSurface(threadRef, prevPreview.id, nextPreview.id);
+          }
         }
         syncThreadSurfaces(threadRef, before, after, {
           byUser:

@@ -16,15 +16,15 @@ import {
   type RunId,
   hostPressureRanking,
 } from "@t3tools/contracts";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
-import { formatBytes } from "../../lib/formatBytes";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -90,8 +90,21 @@ export function HostPressurePill(props: {
         });
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
-  const title =
-    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
+  const compactLabel =
+    only === null ? compactMachinesLabel(gt, strained) : compactKindLabel(gt, only.kinds[0]!);
+  const compactDetail =
+    only === null
+      ? gt`${plural(
+          { count: strained.length },
+          {
+            one: part`${{ count: strained.length }} machine`,
+            other: part`${{ count: strained.length }} machines`,
+          },
+        )}`
+      : configs.size > 1
+        ? only.label
+        : null;
+  const title = compactDetail === null ? compactLabel : `${compactLabel} · ${compactDetail}`;
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
     setExpanded(false);
@@ -192,26 +205,28 @@ const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
   index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
-function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
-  const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt`${{ count }} machines need attention`;
-  switch ([...groups][0]!) {
+function compactKindLabel(gt: GT, kind: HostPressureKind): string {
+  switch (kind) {
     case "memory":
-      return gt`Memory is slowing agents on ${{ count }} machines`;
+      return gt`High memory`;
     case "disk":
-      return gt`${{ count }} machines are almost out of disk space`;
-    default:
-      return gt`${{ count }} machines are overloaded`;
+      return gt`Low disk space`;
+    case "cpu":
+    case "io":
+      return gt`High load`;
   }
+}
+
+function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string {
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  if (groups.size > 1) return gt`System pressure`;
+  return compactKindLabel(gt, strained[0]!.kinds[0]!);
 }
 
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt`Memory is slowing agents down`
-        : gt`Memory is slowing agents on ${{ name }}`;
+      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
     case "disk":
       return name === null
         ? gt`Almost out of disk space`
@@ -249,7 +264,7 @@ function SingleMachineDetails(props: {
     <>
       {props.entry.kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {props.entry.kinds.length > 1 && startsTitleGroup(props.entry.kinds, index) ? (
+          {startsTitleGroup(props.entry.kinds, index) ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {kindTitle(gt, kind, props.machineName)}
             </AppText>
@@ -277,8 +292,8 @@ function MachinesDetails(props: {
     <>
       {kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
-            <AppText textRole="footnote" className="text-foreground">
+          {startsTitleGroup(kinds, index) ? (
+            <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {kindTitle(gt, kind, null)}
             </AppText>
           ) : null}

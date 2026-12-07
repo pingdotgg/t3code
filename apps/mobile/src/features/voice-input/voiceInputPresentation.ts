@@ -43,7 +43,7 @@ export function resolveVoiceComposerPresentation(
         showsSend: false,
         statusKind: "active",
         statusLabel: resolve(msg({ context: "voice input status" })`Preparing`),
-        confirmationEnabled: false,
+        confirmationEnabled: true,
       };
     case "recording": {
       const seconds = Math.max(0, Math.floor(elapsedSeconds));
@@ -65,7 +65,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing…`),
         confirmationEnabled: false,
       };
   }

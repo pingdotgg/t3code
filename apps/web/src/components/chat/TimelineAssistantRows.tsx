@@ -4,6 +4,13 @@ import {
   useCarriedTextFade,
 } from "./TimelineRowParts";
 import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
+import {
+  clearReadAloudHover,
+  hoverReadAloudWord,
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+} from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -38,6 +45,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
+  const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
@@ -48,7 +56,20 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     <>
       <div className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-        <div ref={textRef} data-thread-find-text="true">
+        <div
+          data-thread-find-text="true"
+          ref={(node) => {
+            textRef.current = node;
+            return readAloudHighlightRoot(readAloudId)(node);
+          }}
+          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+          onMouseLeave={() => clearReadAloudHover(readAloudId)}
+          onClick={(event) => {
+            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+            if (reading)
+              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+          }}
+        >
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -82,7 +103,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
+            <AssistantStatusNote status="interrupted" />
           </div>
         ) : null}
         {row.showAssistantMeta ? (
@@ -234,7 +255,7 @@ function AssistantMessageMeta({
       )}
     >
       {projectedItem && projectedItem.item.status !== "completed" ? (
-        <AssistantStatusBadge status={projectedItem.item.status} />
+        <AssistantStatusNote status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton
         message={message}
@@ -247,6 +268,9 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!copyStreaming && message.text?.trim() && (
+        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+      )}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-dim-foreground font-medium text-xs tabular-nums" />}
@@ -308,10 +332,28 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   );
 }
 
-function AssistantStatusBadge({ status }: { status: string }) {
+function AssistantStatusNote({
+  status,
+}: {
+  status: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>["item"]["status"];
+}) {
+  const gt = useGT();
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of an assistant reply that failed" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of an assistant reply that was interrupted" })`Interrupted`
+        : gt({ context: "status of an assistant reply that was cancelled" })`Cancelled`;
   return (
-    <span className="rounded-badge border border-transparent bg-badge-neutral px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-      {status}
+    <span
+      data-assistant-message-status={status}
+      className={cn(
+        "text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
     </span>
   );
 }

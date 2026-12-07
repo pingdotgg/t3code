@@ -490,7 +490,7 @@ function AboutVersionSection() {
   );
 }
 
-export function useSettingsRestore(onRestored?: () => void) {
+function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
@@ -860,7 +860,11 @@ function AutoSettleDaysInput({
         onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) {
+            // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
+            if (event.key === "Escape") event.stopPropagation();
+            return;
+          }
           if (event.key === "Enter") commit();
           if (event.key === "Escape" && field.dirty) {
             // An unhandled Escape closes the settings page, and the blur that follows would save.

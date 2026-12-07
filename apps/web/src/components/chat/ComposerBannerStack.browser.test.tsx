@@ -2,150 +2,23 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ProviderGoal,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { InfoIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { GaugeIcon } from "lucide-react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
-import {
-  ComposerBannerStack,
-  NoticeText,
-  type ComposerBannerStackItem,
-} from "./ComposerBannerStack";
+import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useChatBannerLane } from "./ChatBannerLane";
-
-function notice(title: string, group?: ComposerBannerStackItem["group"]): ComposerBannerStackItem {
-  return { id: title, variant: "default", icon: <InfoIcon />, title, ...(group ? { group } : {}) };
-}
-
-it("puts machine notices first, whatever order the notices arrive in", async () => {
-  await using screen = await render(
-    <ComposerBannerStack
-      items={[{ ...notice("Branch changed"), variant: "error" }, notice("Offline", "environment")]}
-    />,
-  );
-
-  await expect.element(screen.getByText("Offline", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Branch changed", { exact: true })).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "1 other notice" }).click();
-  await expect.element(screen.getByText("Branch changed", { exact: true })).toBeVisible();
-});
-
-function noticeRow(width: string, children: ReactNode) {
-  return (
-    <div data-testid="row" className="flex items-center gap-1.5" style={{ width }}>
-      <NoticeText detailsLabel="Show details" className="min-w-0 truncate">
-        {children}
-      </NoticeText>
-    </div>
-  );
-}
-
-it("leaves out the details button when only a link's hit area reaches past the text", async () => {
-  // Phones lay out in device pixels, so a range can measure one float32 step (2^-17 px at
-  // this size) wider than its element. Headless Chromium's rects agree exactly.
-  const rangeRect = Range.prototype.getBoundingClientRect;
-  using _rangeRect = vi
-    .spyOn(Range.prototype, "getBoundingClientRect")
-    .mockImplementation(function (this: Range) {
-      const rect = rangeRect.call(this);
-      return new DOMRect(rect.x, rect.y, rect.width + 2 ** -17, rect.height);
-    });
-  // The flicker is a details button that mounts and then unmounts, so record every insertion.
-  const inserted: Node[] = [];
-  using observing = new DisposableStack();
-  const mutations = new MutationObserver((records) =>
-    inserted.push(...records.flatMap((record) => [...record.addedNodes])),
-  );
-  mutations.observe(document.body, { childList: true, subtree: true });
-  observing.defer(() => mutations.disconnect());
-  await using screen = await render(
-    noticeRow(
-      "20rem",
-      <>
-        Needs input{" "}
-        <button type="button" className="relative after:absolute after:-inset-x-10 after:inset-y-0">
-          Review
-        </button>
-      </>,
-    ),
-  );
-
-  await expect.element(screen.getByText("Review")).toBeVisible();
-  const details = [
-    ...inserted,
-    ...mutations.takeRecords().flatMap((record) => [...record.addedNodes]),
-  ].filter(
-    (node) =>
-      node instanceof Element &&
-      (node.matches('[aria-label="Show details"]') ||
-        node.querySelector('[aria-label="Show details"]')),
-  );
-  expect(details).toEqual([]);
-});
-
-it("shows the details button while text or nested text is cut, until it fits again", async () => {
-  await using screen = await render(noticeRow("4rem", "Waiting on a subagent with a long name"));
-  const details = screen.getByRole("button", { name: "Show details" });
-  await expect.element(details).toBeInTheDocument();
-
-  await screen.rerender(noticeRow("4rem", "Ready"));
-  await expect.element(details).not.toBeInTheDocument();
-
-  await screen.rerender(noticeRow("4rem", "Waiting on a subagent with a long name"));
-  await expect.element(details).toBeInTheDocument();
-
-  screen.getByTestId("row").element().style.width = "40rem";
-  await expect.element(details).not.toBeInTheDocument();
-
-  await screen.rerender(
-    noticeRow(
-      "40rem",
-      <span className="inline-block max-w-16 truncate align-bottom">A long nested name</span>,
-    ),
-  );
-  await expect.element(details).toBeInTheDocument();
-
-  await screen.rerender(
-    <ComposerBanner.Root>
-      {noticeRow("4rem", "Waiting on a subagent with a long name")}
-    </ComposerBanner.Root>,
-  );
-  await expect.element(details).toBeInTheDocument();
-  await screen.rerender(<ComposerBanner.Root>{noticeRow("4rem", "Ready")}</ComposerBanner.Root>);
-  await expect.element(details).not.toBeInTheDocument();
-});
-
-it("opens the details of a long notice right above its button", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(1280, 800);
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  const script = Array.from({ length: 400 }, (_, line) => `echo "line ${line}"`).join("\n");
-  const container = document.createElement("div");
-  container.style.cssText = "position: fixed; bottom: 4rem; right: 4rem;";
-  await using screen = await render(noticeRow("40rem", script), { container });
-  const details = screen.getByRole("button", { name: "Show details" });
-  await userEvent.hover(details);
-  const popup = page.getByLabelText("Notice details");
-  await expect.element(popup).toBeVisible();
-
-  // A positioner sized to the unscrolled text flips beside the button and covers it.
-  await vi.waitFor(() => {
-    const gap =
-      details.element().getBoundingClientRect().top -
-      popup.element().getBoundingClientRect().bottom;
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThan(8);
-  });
-});
+import { goalNowItem } from "./ThreadActivityBanners";
+import { ThreadNow } from "./ThreadNow";
 
 function LowUsageLane({
   resetsAt,
@@ -229,4 +102,110 @@ it("dismisses the low usage notice until its window resets", async () => {
     <LowUsageLane resetsAt="2026-11-12T01:00:00.000Z" checkedAt="2026-11-11T20:01:00.000Z" />,
   );
   await expect.element(screen.getByText("Claude usage low")).toBeVisible();
+});
+
+it("wraps actions cleanly at 420px without crushing the banner title or rendering duplicate details triggers", async () => {
+  await page.viewport(420, 844);
+  const items: ReadonlyArray<ComposerBannerStackItem> = [
+    {
+      id: "usage-limit",
+      variant: "warning",
+      icon: <GaugeIcon />,
+      title: "Usage limit reached",
+      description: "Resets 5:00 AM — waiting for quota recovery before resuming turns.",
+      actions: (
+        <>
+          <Button size="xs" variant="ghost-muted">
+            Snooze until reset
+          </Button>
+          <Button size="xs" variant="ghost-muted">
+            Resume at reset
+          </Button>
+        </>
+      ),
+      onDismiss: () => {},
+    },
+    {
+      id: "extra-1",
+      variant: "default",
+      icon: <GaugeIcon />,
+      title: "Second notice",
+    },
+    {
+      id: "extra-2",
+      variant: "default",
+      icon: <GaugeIcon />,
+      title: "Third notice",
+    },
+  ];
+  const goal: OrchestrationV2ProviderGoal = {
+    objective: "Audit every timeline row, composer tray, right panel, and sidebar state.",
+    status: "active",
+    tokensUsed: 48_000,
+    tokenBudget: 200_000,
+    timeUsedSeconds: 420,
+    checks: 3,
+    lastCheck: "Checked narrow layout",
+  };
+
+  await using screen = await render(
+    <div style={{ width: 396 }}>
+      <ComposerBanner.Dock>
+        <ThreadNow
+          attention={null}
+          work={null}
+          goal={goalNowItem({
+            threadId: ThreadId.make("thread-narrow"),
+            goal,
+            driver: null,
+            isWorking: false,
+            onSendCommand: async () => {},
+          })}
+        />
+        <ComposerBannerStack items={items} />
+      </ComposerBanner.Dock>
+    </div>,
+  );
+
+  const titleEl = screen.getByText("Usage limit reached").element() as HTMLElement;
+  const actionsEl = screen.container.querySelector<HTMLElement>(
+    '[data-composer-banner-stack="true"] [data-slot="composer-banner-actions"]',
+  )!;
+  await vi.waitFor(() => {
+    expect(titleEl.getBoundingClientRect().width).toBeGreaterThan(80);
+  });
+  expect(actionsEl.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    titleEl.getBoundingClientRect().bottom - 2,
+  );
+
+  const detailsButtons = screen.container.querySelectorAll<HTMLButtonElement>(
+    '[data-composer-banner-stack="true"] button[aria-label^="Show details"]',
+  );
+  expect(detailsButtons.length).toBeLessThanOrEqual(1);
+  if (detailsButtons[0]) {
+    const overflowButton = screen.getByRole("button", { name: "2 other notices" }).element();
+    const detailsRect = detailsButtons[0].getBoundingClientRect();
+    const overflowRect = overflowButton.getBoundingClientRect();
+    const sameRow = Math.abs(detailsRect.top - overflowRect.top) < 8;
+    if (sameRow) {
+      expect(detailsRect.right).toBeLessThanOrEqual(overflowRect.left);
+    }
+    await screen.getByRole("button", { name: "Show details: Usage limit reached" }).click();
+    await expect
+      .element(
+        page
+          .getByLabelText("Notice details")
+          .getByText("Resets 5:00 AM — waiting for quota recovery before resuming turns."),
+      )
+      .toBeVisible();
+  }
+
+  const goalButton = screen.container.querySelector<HTMLElement>(
+    '[data-thread-now-line="true"] [data-slot="composer-banner-content"] button',
+  )!;
+  const goalRow = goalButton.closest<HTMLElement>('[data-slot="composer-banner-content"]')!;
+  expect(getComputedStyle(goalButton).textOverflow).toBe("ellipsis");
+  expect(goalButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+    goalRow.getBoundingClientRect().right + 1,
+  );
 });

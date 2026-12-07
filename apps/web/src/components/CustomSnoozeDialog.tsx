@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import { create } from "zustand";
+import { finishCustomSnooze } from "./customSnoozeDialogStore";
 import { useNowMinute } from "../hooks/useNowMinute";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { MessageResolver } from "../i18n/messages";
@@ -39,32 +39,10 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 
-type SnoozeChoice = { readonly snoozedUntil: string };
-type Request = { readonly resolve: (choice: SnoozeChoice | null) => void };
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
-
-export function requestCustomSnooze(): Promise<SnoozeChoice | null> {
-  useRequest.getState().request?.resolve(null);
-  return new Promise((resolve) => useRequest.setState({ request: { resolve } }));
-}
-
-function finish(choice: SnoozeChoice | null) {
-  const request = useRequest.getState().request;
-  useRequest.setState({ request: null });
-  request?.resolve(choice);
-}
-
 function startOfLocalDay(ms: number) {
   const day = new Date(ms);
   day.setHours(0, 0, 0, 0);
   return day;
-}
-
-export function CustomSnoozeDialogHost() {
-  const request = useRequest((state) => state.request);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves any pending snooze request promise with null when the dialog host unmounts
-  useEffect(() => () => finish(null), []);
-  return request ? <CustomSnoozeDialog /> : null;
 }
 
 type DurationParts = { readonly days: number; readonly hours: number; readonly minutes: number };
@@ -123,7 +101,7 @@ function useMinuteClock(): Date {
   return new Date(`${now}:00Z`);
 }
 
-function CustomSnoozeDialog() {
+export function CustomSnoozeDialog() {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
@@ -151,7 +129,7 @@ function CustomSnoozeDialog() {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) finish(null);
+        if (!open) finishCustomSnooze(null);
       }}
     >
       <DialogPopup className="sm:max-w-md">
@@ -168,7 +146,7 @@ function CustomSnoozeDialog() {
               );
               return;
             }
-            finish({ snoozedUntil });
+            finishCustomSnooze({ snoozedUntil });
           }}
         >
           <DialogHeader>
@@ -266,10 +244,11 @@ function CustomSnoozeDialog() {
                         {DURATION_FIELDS.map((field) => (
                           <NumberField
                             size="sm"
-                            key={field.key}
+                            key={`${field.key}:${locale ?? "system"}`}
                             id={`${id}-${field.key}`}
                             min={0}
                             step={1}
+                            {...(locale === undefined ? {} : { locale })}
                             value={duration[field.key]}
                             onValueChange={(value) => {
                               setDuration((current) => ({
@@ -320,7 +299,7 @@ function CustomSnoozeDialog() {
               variant="ghost-muted"
               className="sm:mr-auto"
               onClick={() => {
-                finish(null);
+                finishCustomSnooze(null);
                 void navigate({
                   to: "/settings/threads",
                   hash: "snooze-options",
@@ -330,7 +309,12 @@ function CustomSnoozeDialog() {
               <Settings2Icon />
               <T>Edit snooze options</T>
             </Button>
-            <Button size="standard" type="button" variant="secondary" onClick={() => finish(null)}>
+            <Button
+              size="standard"
+              type="button"
+              variant="secondary"
+              onClick={() => finishCustomSnooze(null)}
+            >
               <T>Cancel</T>
             </Button>
             <Button size="standard" type="submit">

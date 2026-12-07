@@ -11,12 +11,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  isManagedSettingPath,
-  type ServerSettings,
-} from "@t3tools/contracts";
-import * as Equal from "effect/Equal";
+import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useLayoutPageLocation } from "../../layout/pageNavigation";
@@ -54,6 +49,7 @@ import {
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
+  isEnvironmentSettingCustomized,
   SettingInheritance,
   type SettingInheritanceState,
   SettingOverrideCount,
@@ -276,6 +272,7 @@ export function SettingsSection({
   warning,
   titleAction,
   headerAction,
+  description,
   variant = "grouped",
   children,
   className,
@@ -287,6 +284,8 @@ export function SettingsSection({
   warning?: string | undefined;
   titleAction?: ReactNode;
   headerAction?: ReactNode;
+  /** A line under the title on what the section is for, when its rows don't say. */
+  description?: ReactNode;
   variant?: "grouped" | "plain";
   children: ReactNode;
 }) {
@@ -326,7 +325,7 @@ export function SettingsSection({
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            <h2 className="flex items-center gap-2 text-title text-foreground">
+            <h2 className="flex items-center gap-2 text-title text-dim-foreground">
               {icon}
               {title}
             </h2>
@@ -353,6 +352,9 @@ export function SettingsSection({
               {headerAction}
               {lockIndicator}
             </div>
+          ) : null}
+          {description ? (
+            <p className="w-full text-meta text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
@@ -612,7 +614,7 @@ export function SettingsRow({
         const environmentSettings = environmentSettingsById.get(candidate.environmentId);
         return (
           environmentSettings !== undefined &&
-          !Equal.equals(environmentSettings[key], DEFAULT_SERVER_SETTINGS[key])
+          isEnvironmentSettingCustomized(environmentSettings, key)
         );
       }),
     );

@@ -132,7 +132,7 @@ import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { basenameOfPath } from "~/pierre-icons";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
@@ -335,7 +335,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         path={path}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
-        label={basenameOfPath(path).normalize("NFC")}
+        label={fileDisplayName(path)}
         theme={resolvedThemeFromDocument()}
       />
     </ContextChip>
@@ -868,6 +868,65 @@ function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSe
 
 type TiptapEditor = NonNullable<ReturnType<typeof useEditor>>;
 
+// Pausing native caret blink after 15s of rest keeps Chromium's compositor idle when nothing changes.
+function installSteadyIdleCaret(editor: TiptapEditor) {
+  if (typeof CSS === "undefined" || !CSS.supports?.("caret-animation", "manual")) return;
+  const { view } = editor;
+  const controller = new AbortController();
+  const idleDelayMs = 15_000;
+  let timer: number | undefined;
+  let activeUntil = 0;
+
+  const clearIdle = () => {
+    window.clearTimeout(timer);
+    timer = undefined;
+    view.dom.removeAttribute("data-idle-caret");
+  };
+
+  const settle = () => {
+    const remaining = activeUntil - performance.now();
+    if (remaining > 0) {
+      timer = window.setTimeout(settle, remaining);
+      return;
+    }
+    timer = undefined;
+    if (view.hasFocus() && !view.composing) {
+      view.dom.setAttribute("data-idle-caret", "");
+    }
+  };
+
+  const wake = () => {
+    activeUntil = performance.now() + idleDelayMs;
+    if (timer !== undefined) return;
+    view.dom.removeAttribute("data-idle-caret");
+    timer = window.setTimeout(settle, idleDelayMs);
+  };
+
+  const onSelectionUpdate = () => {
+    if (view.hasFocus()) wake();
+  };
+
+  for (const eventType of [
+    "focus",
+    "keydown",
+    "pointerdown",
+    "beforeinput",
+    "compositionstart",
+    "compositionend",
+  ]) {
+    view.dom.addEventListener(eventType, wake, { signal: controller.signal });
+  }
+  view.dom.addEventListener("blur", clearIdle, { signal: controller.signal });
+  editor.on("selectionUpdate", onSelectionUpdate);
+  if (view.hasFocus()) wake();
+
+  return () => {
+    controller.abort();
+    editor.off("selectionUpdate", onSelectionUpdate);
+    clearIdle();
+  };
+}
+
 const SILENT_SELECTION_META = "composerSilentSelection";
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
@@ -883,11 +942,12 @@ function replaceSkillChips(
 
 export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   const restoreFocusRef = useRef(false);
-  const { onChange: onPromptChange } = props;
+  const { onChange: onPromptChange, literalText = false } = props;
   const [selection, setSelection] = useState<{
     value: string;
     cursor: number;
     expandedCursor: number;
+    literalText: boolean;
   } | null>(null);
   const onChange: ComposerPromptEditorProps["onChange"] = (
     value,
@@ -895,21 +955,32 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
     expandedCursor,
     ...rest
   ) => {
-    setSelection({ value, cursor, expandedCursor });
+    setSelection({ value, cursor, expandedCursor, literalText });
     onPromptChange(value, cursor, expandedCursor, ...rest);
   };
+  const echoedSelection =
+    selection?.value === props.value &&
+    selection.cursor === props.cursor &&
+    selection.literalText === literalText
+      ? selection
+      : null;
   // Changing text mode remounts the editor; switching drafts reuses it (see the controlled-value
   // effect). Its collapsed cursor cannot represent a caret inside unknown `$name` text, so retain
   // the exact Markdown offset here.
   return (
     <ComposerPromptEditorTiptapInner
-      key={props.literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
+      key={literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
       {...props}
       restoreFocusRef={restoreFocusRef}
+      cursor={
+        echoedSelection
+          ? echoedSelection.cursor
+          : clampCollapsedComposerCursor(props.value, props.cursor, literalText)
+      }
       initialExpandedCursor={
-        selection?.value === props.value && selection.cursor === props.cursor
-          ? selection.expandedCursor
-          : expandCollapsedComposerCursor(props.value, props.cursor, props.literalText)
+        echoedSelection
+          ? echoedSelection.expandedCursor
+          : expandCollapsedComposerCursor(props.value, props.cursor, literalText)
       }
       onChange={onChange}
     />
@@ -1026,7 +1097,12 @@ function createComposerExtensions(richText: boolean) {
                             "bulletList",
                           ),
                         ]
-                      : [listMarkerInputRule(/^(?<marker>\d+[.)])(?<space>\s)$/, "orderedList")];
+                      : [
+                          listMarkerInputRule(
+                            /^(?<marker>\d{1,9}[.)])(?<space>\s)$/,
+                            "orderedList",
+                          ),
+                        ];
                   },
                 }),
           ),
@@ -1084,18 +1160,12 @@ function ComposerPromptEditorTiptapInner(
     restoreFocusRef,
   } = props;
   const richText = !literalText && (richTextEnabled ?? false);
-  const clampEditorCursor = (text: string, position: number) =>
-    literalText
-      ? Math.max(
-          0,
-          Math.min(text.length, Number.isFinite(position) ? Math.floor(position) : text.length),
-        )
-      : clampCollapsedComposerCursor(text, position);
   const expandEditorCursor = (text: string, position: number) =>
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
+  const lastKeydownCodeRef = useRef("");
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
@@ -1112,11 +1182,10 @@ function ComposerPromptEditorTiptapInner(
     modelKeys.has(modelMentionKey(instanceId, model)),
   );
 
-  const initialCursor = clampEditorCursor(value, cursor);
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
   const snapshotRef = useRef({
     value,
-    cursor: initialCursor,
+    cursor,
     expandedCursor: initialExpandedCursor,
     contextIds: literalText ? [] : collectInlineContextIds(value),
   });
@@ -1173,7 +1242,6 @@ function ComposerPromptEditorTiptapInner(
       0,
       Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
     );
-    const nextCursor = collapseExpandedComposerCursor(map.value, nextExpandedCursor, literalText);
     const nextSelectionRange = {
       start: Math.min(nextExpandedCursor, flatToMarkdown(map, toFlat)),
       end: Math.max(nextExpandedCursor, flatToMarkdown(map, toFlat)),
@@ -1184,7 +1252,6 @@ function ComposerPromptEditorTiptapInner(
     const previousSnapshot = snapshotRef.current;
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
-      previousSnapshot.cursor === nextCursor &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
       previousSnapshot.contextIds.length === contextIds.length &&
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
@@ -1201,6 +1268,8 @@ function ComposerPromptEditorTiptapInner(
     if (previousSnapshot.value === nextValue && nextValue !== latestValueRef.current) {
       return;
     }
+    // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
+    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1225,8 +1294,10 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const editorAttributes = {
+    // Two relaxed lines are a fractional height; rounded up so the composer, and the banners
+    // stacked above it, sit on whole pixels where icons and text render crisp and aligned.
     class: cn(
-      "composer-tiptap block max-h-42 min-h-5 overflow-y-auto bg-transparent text-foreground focus:outline-none",
+      "composer-tiptap -m-1 block max-h-42 min-h-5 overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
       COMPOSER_TEXT_CLASS_NAME,
       className,
     ),
@@ -1375,11 +1446,6 @@ function ComposerPromptEditorTiptapInner(
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
-      content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
-        styling: richText,
-        literalText,
-        isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-      }),
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
@@ -1389,6 +1455,7 @@ function ComposerPromptEditorTiptapInner(
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
+            lastKeydownCodeRef.current = event.code;
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
@@ -1577,6 +1644,11 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
+            // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
+            // always "Enter". Restore the real keydown's code: empty for a software keyboard.
+            if (!(event instanceof KeyboardEvent)) {
+              Object.assign(event, { code: lastKeydownCodeRef.current });
+            }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
             const isListItem = richText && (instance?.isActive("listItem") ?? false);
@@ -1748,6 +1820,11 @@ function ComposerPromptEditorTiptapInner(
   };
   const onClipboardPasteCaptureStable = useStableCallback(onClipboardPasteCapture);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses native caret blinking after 15s idle in the focused editor DOM
+  useEffect(() => {
+    if (editor) return installSteadyIdleCaret(editor);
+  }, [editor]);
+
   const resumeEditingFocusRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves native selection focus across temporarily making the editor read-only for dictation
   useEffect(() => {
@@ -1862,21 +1939,20 @@ function ComposerPromptEditorTiptapInner(
       appliedDraftKeyRef.current = draftKey;
       const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
       hasAppliedControlledSelectionRef.current = true;
-      const normalizedCursor = clampEditorCursor(value, cursor);
       const previousSnapshot = snapshotRef.current;
       if (
         !initialSelection &&
         previousSnapshot.value === value &&
-        previousSnapshot.cursor === normalizedCursor
+        previousSnapshot.cursor === cursor
       ) {
         return;
       }
       const normalizedExpandedCursor = initialSelection
         ? initialExpandedCursor
-        : expandEditorCursor(value, normalizedCursor);
+        : expandEditorCursor(value, cursor);
       snapshotRef.current = {
         value,
-        cursor: normalizedCursor,
+        cursor,
         expandedCursor: normalizedExpandedCursor,
         contextIds: collectInlineContextIds(value),
       };
@@ -1927,6 +2003,20 @@ function ComposerPromptEditorTiptapInner(
           const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
           if (replacements.length > 0) replaceSkillChips(editor, replacements);
         }
+      } else if (initialSelection && value.length > 0) {
+        // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
+        editor.view.updateState(
+          EditorState.create({
+            doc: editor.schema.nodeFromJSON(
+              buildDocJson(value, skillLabelFor, {
+                styling: richText,
+                literalText,
+                isKnownModel,
+              }),
+            ),
+            plugins: editor.state.plugins,
+          }),
+        );
       } else if (previousSnapshot.value !== value) {
         saveCitationDraft(editor, previousSnapshot.value, draftKey);
         editor.commands.setContent(
@@ -1976,7 +2066,6 @@ function ComposerPromptEditorTiptapInner(
       active = false;
     };
   }, [
-    clampEditorCursor,
     cursor,
     draftKey,
     editor,
@@ -2063,7 +2152,11 @@ function ComposerPromptEditorTiptapInner(
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
     if (snapshotRef.current.value !== latestValueRef.current) return;
-    const boundedCursor = clampEditorCursor(snapshotRef.current.value, nextCursor);
+    const boundedCursor = clampCollapsedComposerCursor(
+      snapshotRef.current.value,
+      nextCursor,
+      literalText,
+    );
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
     selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);

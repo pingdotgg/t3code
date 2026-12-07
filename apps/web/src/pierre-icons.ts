@@ -361,7 +361,7 @@ function getOrCreatePierreSpriteSvg(): SVGSVGElement | null {
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");
   container.append(svg);
-  document.body.prepend(container);
+  document.body.append(container);
   return svg;
 }
 

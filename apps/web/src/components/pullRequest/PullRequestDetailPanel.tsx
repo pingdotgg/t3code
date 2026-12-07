@@ -5,6 +5,7 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import {
   internPullRequestReference,
   pullRequestRefKey,
@@ -22,7 +23,6 @@ import {
   PullRequestStateBadge,
 } from "./PullRequestDetailActions";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
-import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { pullRequestCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { copyThreadReference } from "~/lib/copyThreadReference";
@@ -32,6 +32,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -96,10 +97,11 @@ import { readLocalApi } from "~/localApi";
 import { type ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
-import { useEnvironmentQuery } from "~/state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
@@ -155,6 +157,7 @@ import {
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
+  pullRequestReferenceHostTarget,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowedPullRequestMergeMethods,
@@ -163,9 +166,12 @@ import {
   isPullRequestConflicting,
   resolveBaseFreshness,
   resolvePullRequestMergeMethod,
+  pullRequestTabUsesActivity,
   type PullRequestChatSubject,
   type PullRequestFinding,
+  shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestReadinessCard } from "./PullRequestReadinessCard";
@@ -441,11 +447,8 @@ export function PullRequestDetailPanel({
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
-  const unavailableHostUrl = projectChangeRequestUrl(
-    repositoryIdentity,
-    reference.repository,
-    reference.number,
-  );
+  const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
+  const unavailableHostUrl = referenceHost.url;
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
@@ -472,16 +475,7 @@ export function PullRequestDetailPanel({
   useEnvironmentQuery(pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }));
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
   const [openReviewRequest, setOpenReviewRequest] = useState(0);
-  const {
-    canWriteSourceControl,
-    detailQuery,
-    activityQuery,
-    activity,
-    sharedSummary,
-    coreDetail,
-    detail,
-    observedAt,
-  } = usePullRequestDetail(environmentId, reference, matchingListEntry);
+  const backgroundThread = use(BackgroundThreadContext);
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
     () => linkedTab(revealAnchor) ?? initialTab,
@@ -499,6 +493,31 @@ export function PullRequestDetailPanel({
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
+  const tabScopeKey = `${environmentId}:${pullRequestKey}`;
+  const effectiveTabBeforeDetail: PullRequestDetailTab =
+    requestedTab === "guide" && !reviewGuidesEnabled ? "summary" : requestedTab;
+  const [tabMountState, setTabMountState] = useState(() => ({
+    key: tabScopeKey,
+    tabs: new Set<PullRequestDetailTab>([effectiveTabBeforeDetail]),
+  }));
+  const [activityIntentKey, setActivityIntentKey] = useState<string | null>(null);
+  const loadActivity = shouldLoadPullRequestActivity({
+    activeTab: effectiveTabBeforeDetail,
+    mountedTabs: tabMountState.key === tabScopeKey ? tabMountState.tabs : null,
+    activityIntent: activityIntentKey === pullRequestKey,
+    backgroundThread,
+    hasTimelineReveal: revealAnchor?.kind === "timeline",
+  });
+  const {
+    canWriteSourceControl,
+    detailQuery,
+    activityQuery,
+    activity,
+    sharedSummary,
+    coreDetail,
+    detail,
+    observedAt,
+  } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
   const codeTabAvailable = detail === null || detail.capabilities.diff;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
@@ -565,11 +584,6 @@ export function PullRequestDetailPanel({
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
   }, [revealUrl]);
-  const tabScopeKey = `${environmentId}:${pullRequestKey}`;
-  const [tabMountState, setTabMountState] = useState(() => ({
-    key: tabScopeKey,
-    tabs: new Set<PullRequestDetailTab>([tab]),
-  }));
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
@@ -585,11 +599,15 @@ export function PullRequestDetailPanel({
       ? pullRequestEnvironment.diff({ environmentId, input: { ...reference } })
       : null,
   );
-  // A pointer passing over the Code tab is not intent; it must rest like a list row does.
-  const codeIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // A pointer passing over a tab is not intent; it must rest like a list row does.
+  const tabIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A rest timer still pending when the panel unmounts must not read for a closed panel.
-  useEffect(() => () => clearTimeout(codeIntentTimer.current), []);
-  const intendCodeTab = () => {
+  useEffect(() => () => clearTimeout(tabIntentTimer.current), []);
+  // Scoped to the pull request key so query updates keep tab handlers stable
+  // while a pending hover timer still targets the pull request that started it.
+  const handleTabIntent = (item: PullRequestDetailTab) => {
+    if (pullRequestTabUsesActivity(item)) setActivityIntentKey(pullRequestKey);
+    if (item !== "code") return;
     void loadCodeTab();
     setCodeIntentKey(pullRequestKey);
   };
@@ -653,10 +671,10 @@ export function PullRequestDetailPanel({
   };
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const [handoff, setHandoff] = useState<string | null>(null);
-  const turnRefresh = usePullRequestTurnRefresh(environmentId);
+  const turnRefresh = usePullRequestTurnRefresh(environmentId, reference);
   const handoffSummary = detail ?? sharedSummary;
   const terminology = sourceControlClients.get(
-    handoffSummary?.provider ?? listEntry?.provider ?? repositoryIdentity?.provider,
+    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
   ).changeRequest;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
@@ -687,7 +705,6 @@ export function PullRequestDetailPanel({
       }),
   });
   const paneFocusedRef = useLayoutPaneFocusedRef();
-  const backgroundThread = use(BackgroundThreadContext);
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!paneFocusedRef.current) return;
     if (
@@ -701,7 +718,7 @@ export function PullRequestDetailPanel({
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
-    const url = handoffSummary?.url;
+    const url = handoffSummary?.url ?? referenceHost.url;
     if (command === "thread.copyReference" && url) {
       event.preventDefault();
       event.stopPropagation();
@@ -809,7 +826,7 @@ export function PullRequestDetailPanel({
   const { refresh: refreshNativeStack } = nativeStackQuery;
   const refreshDetail = () => {
     refreshDetailQuery();
-    refreshActivityQuery();
+    if (loadActivity) refreshActivityQuery();
     refreshNativeStack();
   };
   const [refreshToken, setRefreshToken] = useState(0);
@@ -834,6 +851,7 @@ export function PullRequestDetailPanel({
   const [activityRevalidations, setActivityRevalidations] = useState(0);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
+    loadActivity &&
     coreUpdatedAt !== null &&
     (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
   ) {
@@ -847,7 +865,9 @@ export function PullRequestDetailPanel({
       setRefreshToken((token) => token + 1);
     }
   }
-  const revalidateActivity = useEffectEvent(() => activityQuery.refresh());
+  const revalidateActivity = useEffectEvent(() => {
+    if (loadActivity) activityQuery.refresh();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
@@ -888,6 +908,7 @@ export function PullRequestDetailPanel({
   const revealMissedAt =
     timelineAnchor !== null &&
     detail !== null &&
+    loadActivity &&
     !activityQuery.isPending &&
     !pullRequestConversationItems(detail.comments, detail.reviewThreads).some((item) =>
       pullRequestConversationItemComments(item).some((comment) =>
@@ -1182,9 +1203,18 @@ export function PullRequestDetailPanel({
     kind: string,
     task: { prompt: string; reviewComments?: ReadonlyArray<ReviewCommentContext> } | null,
     mode: "worktree" | "local" = "worktree",
+    options?: { readonly preclaimed?: boolean },
   ) => {
-    if (!handoffSummary || handoff !== null) return;
+    const preclaimed = options?.preclaimed === true;
+    const releaseClaim = () => {
+      if (preclaimed) setHandoff((current) => (current === kind ? null : current));
+    };
+    if (!handoffSummary || (!preclaimed && handoff !== null)) {
+      releaseClaim();
+      return;
+    }
     if (attachTarget !== null && task !== null) {
+      releaseClaim();
       writeHandoffToComposer(attachTarget, task);
       toastManager.add({
         type: "success",
@@ -1193,20 +1223,25 @@ export function PullRequestDetailPanel({
       });
       return;
     }
-    if (checkoutRoot === null) return;
+    if (checkoutRoot === null) {
+      releaseClaim();
+      return;
+    }
     if (
       !prepareThread.isAllowed ||
       !readEnvironmentScope(actingEnvironmentId, AuthSourceControlWriteScope)
     ) {
+      releaseClaim();
       return;
     }
     if (
       mode === "worktree" &&
       !readEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope)
     ) {
+      releaseClaim();
       return;
     }
-    setHandoff(kind);
+    if (!preclaimed) setHandoff(kind);
     const cancel = new AbortController();
     const toastId = toastManager.add({
       type: "loading",
@@ -1471,10 +1506,19 @@ export function PullRequestDetailPanel({
     );
   };
 
+  const findingsFetchAbortRef = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts an in-flight on-demand activity fetch when switching pull requests or unmounting
+  useEffect(() => {
+    return () => {
+      findingsFetchAbortRef.current?.abort();
+      findingsFetchAbortRef.current = null;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- switching pull requests cancels any pending activity fetch for the previous PR
+  }, [tabScopeKey]);
+
   const startFixFindings = () => {
-    if (!detail) return;
-    void startHandoff(
-      "findings",
+    if (!detail || handoff !== null || findingsFetchAbortRef.current !== null) return;
+    const buildTask = (loadedActivity: NonNullable<typeof activity>) =>
       buildFixFindingsHandoff({
         number: detail.number,
         title: detail.title,
@@ -1483,13 +1527,56 @@ export function PullRequestDetailPanel({
         baseBranch: detail.baseBranch,
         state: detail.state,
         isDraft: detail.isDraft,
-        reviewThreads: detail.reviewThreads,
-        comments: detail.comments,
+        reviewThreads: loadedActivity.reviewThreads,
+        comments: loadedActivity.comments,
         checks: checksStale ? [] : detail.checks,
-        commentsTruncated: detail.commentsTruncated,
+        commentsTruncated: loadedActivity.commentsTruncated,
         inThisThread: attachTarget !== null,
-      }),
-    );
+      });
+    if (activity !== null) {
+      void startHandoff("findings", buildTask(activity));
+      return;
+    }
+    const controller = new AbortController();
+    findingsFetchAbortRef.current = controller;
+    setHandoff("findings");
+    void (async () => {
+      const activityAtom = pullRequestEnvironment.activity({ environmentId, input: reference });
+      const fetched = await executeAtomQuery(appAtomRegistry, activityAtom, {
+        refresh: shouldRefreshPullRequestActivityRead(
+          appAtomRegistry.get(activityAtom),
+          PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+        ),
+        reportFailure: false,
+        signal: controller.signal,
+      });
+      if (findingsFetchAbortRef.current === controller) {
+        findingsFetchAbortRef.current = null;
+      }
+      if (controller.signal.aborted) {
+        setHandoff((current) => (current === "findings" ? null : current));
+        return;
+      }
+      if (fetched._tag !== "Success") {
+        setHandoff((current) => (current === "findings" ? null : current));
+        toastManager.add({
+          type: "error",
+          title: m(
+            msg`Could not load ${select(
+              { term: changeRequestTermKind(terminology) },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} activity`,
+          ),
+          description: formatEnvironmentQueryError(fetched.cause),
+        });
+        return;
+      }
+      await startHandoff("findings", buildTask(fetched.value), "worktree", { preclaimed: true });
+    })();
   };
 
   const startResolveConflicts = () => {
@@ -2258,17 +2345,26 @@ export function PullRequestDetailPanel({
                   value={item.value}
                   className="@container/pr-tab flex-1"
                   onPointerEnter={
-                    item.value === "code"
+                    item.value === "code" || pullRequestTabUsesActivity(item.value)
                       ? () => {
-                          clearTimeout(codeIntentTimer.current);
-                          codeIntentTimer.current = setTimeout(intendCodeTab, 150);
+                          clearTimeout(tabIntentTimer.current);
+                          tabIntentTimer.current = setTimeout(
+                            () => handleTabIntent(item.value),
+                            150,
+                          );
                         }
                       : undefined
                   }
                   onPointerLeave={
-                    item.value === "code" ? () => clearTimeout(codeIntentTimer.current) : undefined
+                    item.value === "code" || pullRequestTabUsesActivity(item.value)
+                      ? () => clearTimeout(tabIntentTimer.current)
+                      : undefined
                   }
-                  onFocus={item.value === "code" ? intendCodeTab : undefined}
+                  onFocus={
+                    item.value === "code" || pullRequestTabUsesActivity(item.value)
+                      ? () => handleTabIntent(item.value)
+                      : undefined
+                  }
                 >
                   <item.icon aria-hidden className="hidden @max-[4.25em]/pr-tab:block" />
                   <span className="@max-[4.25em]/pr-tab:sr-only">{item.label}</span>
@@ -2291,7 +2387,7 @@ export function PullRequestDetailPanel({
 
       <SourceControlAppAccessNotice
         environmentId={environmentId}
-        provider={detail?.provider ?? repositoryIdentity?.provider}
+        provider={detail?.provider ?? referenceHost.provider}
         host={reference.host}
         repository={reference.repository}
         className="border-b border-(--detail-separator)"
@@ -2353,7 +2449,7 @@ export function PullRequestDetailPanel({
                     url: unavailableHostUrl,
                     threadRef,
                     openLabel: openOnHostLabel(
-                      sourceControlClients.get(repositoryIdentity?.provider),
+                      sourceControlClients.get(referenceHost.provider),
                       resolve,
                     ),
                   },

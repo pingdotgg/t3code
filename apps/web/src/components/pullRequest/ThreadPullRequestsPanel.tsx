@@ -36,6 +36,7 @@ import {
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
@@ -165,11 +166,17 @@ function LinkRowImpl({
     <div
       // Content on the panel's 16px lines: the 6px list inset plus 10px of row padding a side.
       className={cn(PULL_REQUEST_ROW_CLASS, "relative pr-2.5 hover:surface-ghost-hover")}
-      onPointerEnter={() => onIntent(link)}
+      onPointerEnter={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onPointerLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) onIntent(null);
       }}
-      onFocus={() => onIntent(link)}
+      onFocus={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.matches(":hover")) onIntent(null);
       }}

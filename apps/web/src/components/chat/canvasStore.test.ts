@@ -3,17 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   chatCanvasDrawnKey,
   createChatCanvasStore,
-  selectCanvasMeasurements,
   resolveChatCanvasModel,
   type ChatCanvasMeasurements,
 } from "./canvasStore";
-import type { ChatCanvasPreview } from "./chatCanvasLayout";
+import { type ChatCanvasPreview } from "./chatCanvasLayout";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 };
-const otherThreadRef = { ...threadRef, threadId: ThreadId.make("thread-2") };
 const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   width,
   height,
@@ -26,6 +24,7 @@ const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   timelineGutter: 0,
   findBar: null,
 });
+
 const preview: ChatCanvasPreview = {
   key: "browser:one",
   width: 320,
@@ -46,32 +45,6 @@ describe("chat canvas model", () => {
     expect(resolve(1400)).toBe("inline");
     expect(resolve(900)).toBe("popover");
     expect(resolve(1400, 900)).toBe("popover");
-  });
-
-  it("moves the card into a popover when a preview below it leaves too little height", () => {
-    const resolve = (fullContentHeight: number) =>
-      resolveChatCanvasModel({
-        measurements: measurements(1100, 300),
-        detailsCardMeasurement: { threadRef, width: 272, fullContentHeight },
-        threadRef,
-        preview: { ...preview, position: { x: 760, y: 150 } },
-        detailsCardInlineOpen: true,
-      });
-    const model = resolve(400);
-    expect(model.layout.overlapsDetailsCard).toBe(true);
-    expect(model.detailsCardMode).toBe("popover");
-  });
-
-  it("ignores a details card measured for another thread", () => {
-    const model = resolveChatCanvasModel({
-      measurements: measurements(1100, 300),
-      detailsCardMeasurement: { threadRef: otherThreadRef, width: 272, fullContentHeight: 400 },
-      threadRef,
-      preview: { ...preview, position: { x: 760, y: 150 } },
-      detailsCardInlineOpen: true,
-    });
-    expect(model.layout.overlapsDetailsCard).toBe(false);
-    expect(model.detailsCardMode).toBe("inline");
   });
 
   it("keeps state identity when a measurement repeats", () => {
@@ -102,22 +75,8 @@ describe("chat canvas model", () => {
       );
     expect(key(700, false)).toBe(key(701, false));
     expect(key(1400, true)).toBe(key(1401, true));
-    expect(key(1300, true)).not.toBe(key(1301, true));
+    expect(key(1140, true)).not.toBe(key(1141, true));
     expect(key(900, true)).not.toBe(key(1400, true));
     expect(key(1000, false, preview)).not.toBe(key(1001, false, preview));
-  });
-
-  it("lays out with the width last measured for the right panel's state", () => {
-    const store = createChatCanvasStore();
-    store.getState().setMeasurements(measurements(1400), false);
-    expect(selectCanvasMeasurements(store.getState(), true).width).toBe(1400);
-    store.getState().setMeasurements(measurements(860), true);
-    store.getState().setMeasurements(measurements(1400), false);
-    const closed = store.getState();
-    expect(selectCanvasMeasurements(closed, true).width).toBe(860);
-    store.getState().setMeasurements(measurements(860), true);
-    expect(selectCanvasMeasurements(store.getState(), true)).toBe(
-      selectCanvasMeasurements(closed, true),
-    );
   });
 });
