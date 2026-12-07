@@ -1,9 +1,7 @@
 /**
- * The context-agent app's settings as T3 shows and changes them. The app keeps every setting,
- * account and key: T3 relays reads and commands and stores none of them.
- *
- * Accounts are the first part: the subscription accounts, the OpenAI-compatible endpoints with the
- * models registered on them, and the model the app runs when a client names none.
+ * The context-agent app's settings as T3 shows and changes them: its accounts, endpoints and
+ * default model, then its own settings. The app keeps every setting, account and key; T3 relays
+ * reads and commands and stores none of them.
  */
 import * as Schema from "effect/Schema";
 
@@ -12,6 +10,8 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 export const CONTEXT_AGENT_SETTINGS_WS_METHODS = {
   subscribeAccounts: "contextAgent.subscribeAccounts",
   accountCommand: "contextAgent.accountCommand",
+  subscribeAppSettings: "contextAgent.subscribeAppSettings",
+  appSettingsCommand: "contextAgent.appSettingsCommand",
 } as const;
 
 export const ContextAgentSubscribeAccountsInput = Schema.Struct({ instanceId: ProviderInstanceId });
@@ -206,6 +206,114 @@ export type ContextAgentAccountCommandResult = typeof ContextAgentAccountCommand
  */
 export class ContextAgentAccountError extends Schema.TaggedError<ContextAgentAccountError>()(
   "ContextAgentAccountError",
+  {
+    reason: Schema.Literals(["unknown_instance", "unreachable", "not_loopback", "refused"]),
+    message: Schema.String,
+  },
+) {}
+
+export const ContextAgentSubscribeAppSettingsInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+});
+export type ContextAgentSubscribeAppSettingsInput =
+  typeof ContextAgentSubscribeAppSettingsInput.Type;
+
+/**
+ * A model the app runs for a role, as the app stores it. `account` names the subscription account
+ * the model runs on, or null to follow the provider's account in use; an OpenAI-compatible model
+ * names the endpoint it is registered on.
+ */
+export const ContextAgentModelSelection = Schema.Struct({
+  provider: ContextAgentAccountProvider,
+  account: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  reasoningEffort: Schema.String,
+});
+export type ContextAgentModelSelection = typeof ContextAgentModelSelection.Type;
+
+/** The roles a Goal's board runs: writing the Plan, carrying out a card, and judging the result. */
+export const ContextAgentGoalRole = Schema.Literals(["planner", "executor", "verifier"]);
+export type ContextAgentGoalRole = typeof ContextAgentGoalRole.Type;
+
+/** A project the app has, in the order its Goals' cards get free slots. */
+export const ContextAgentOrderedProject = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** The project's folder, which tells apart projects of the same name. */
+  root: Schema.String,
+});
+export type ContextAgentOrderedProject = typeof ContextAgentOrderedProject.Type;
+
+/** How the app runs Goals on a board, and the models it runs them and skill searches with. */
+export const ContextAgentGoalSettings = Schema.Struct({
+  /** Cards of every Goal that run at once: the number set, or null for the machine's default. */
+  concurrency: Schema.NullOr(Schema.Int),
+  /** The number the app runs now, the machine's default when none is set. */
+  effectiveConcurrency: Schema.Int,
+  /** The most cards the app runs at once. */
+  concurrencyLimit: Schema.Int,
+  /** The projects the app shows, the first one's cards first. */
+  projectOrder: Schema.Array(ContextAgentOrderedProject),
+  /** Each role's model; null runs the role on the app's default model. */
+  roleModels: Schema.Struct({
+    planner: Schema.NullOr(ContextAgentModelSelection),
+    executor: Schema.NullOr(ContextAgentModelSelection),
+    verifier: Schema.NullOr(ContextAgentModelSelection),
+  }),
+  /** The model that picks the skills a search found for the task; null leaves the search's order. */
+  skillRouterModel: Schema.NullOr(ContextAgentModelSelection),
+  /** The model that reads a project's repeated corrections and failures; null runs the default. */
+  improvementModel: Schema.NullOr(ContextAgentModelSelection),
+});
+export type ContextAgentGoalSettings = typeof ContextAgentGoalSettings.Type;
+
+/** The app's own settings, which apply to every project and client. */
+export const ContextAgentAppSettings = Schema.Struct({
+  goals: ContextAgentGoalSettings,
+});
+export type ContextAgentAppSettings = typeof ContextAgentAppSettings.Type;
+
+/**
+ * The app's settings as it last answered them, one update per change. `Unreachable` and
+ * `UnknownInstance` mean what they mean for the accounts.
+ */
+export const ContextAgentAppSettingsUpdate = Schema.TaggedUnion({
+  Available: { settings: ContextAgentAppSettings },
+  Unreachable: {},
+  UnknownInstance: {},
+});
+export type ContextAgentAppSettingsUpdate = typeof ContextAgentAppSettingsUpdate.Type;
+
+/** What a client changes in the app's settings; the settings subscription carries the result. */
+export const ContextAgentAppSettingsCommand = Schema.TaggedUnion({
+  /** Null goes back to the machine's default. */
+  SetConcurrency: { concurrency: Schema.NullOr(Schema.Int) },
+  /** Puts the project in front of `before`, or last when it is null. */
+  MoveProject: { projectId: Schema.String, before: Schema.NullOr(Schema.String) },
+  /** Null runs the role on the app's default model. */
+  SetRoleModel: {
+    role: ContextAgentGoalRole,
+    selection: Schema.NullOr(ContextAgentModelSelection),
+  },
+  /** Null turns skill picking off. */
+  SetSkillRouterModel: { selection: Schema.NullOr(ContextAgentModelSelection) },
+  /** Null reads improvements with the app's default model. */
+  SetImprovementModel: { selection: Schema.NullOr(ContextAgentModelSelection) },
+});
+export type ContextAgentAppSettingsCommand = typeof ContextAgentAppSettingsCommand.Type;
+
+export const ContextAgentAppSettingsCommandInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  command: ContextAgentAppSettingsCommand,
+});
+export type ContextAgentAppSettingsCommandInput = typeof ContextAgentAppSettingsCommandInput.Type;
+
+/**
+ * Why a settings command did nothing. The reasons are the account commands': no such instance,
+ * a silent app, a key kept from an app on another machine, or the app's refusal.
+ */
+export class ContextAgentAppSettingsError extends Schema.TaggedError<ContextAgentAppSettingsError>()(
+  "ContextAgentAppSettingsError",
   {
     reason: Schema.Literals(["unknown_instance", "unreachable", "not_loopback", "refused"]),
     message: Schema.String,

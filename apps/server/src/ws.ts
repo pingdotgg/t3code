@@ -159,6 +159,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ContextAgentAccounts from "./contextAgent/ContextAgentAccounts.ts";
+import * as ContextAgentAppSettings from "./contextAgent/ContextAgentAppSettings.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -2046,6 +2047,7 @@ export const layerWsRpc = (
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const contextAgentBoard = yield* ContextAgentBoard.ContextAgentBoard;
       const contextAgentAccounts = yield* ContextAgentAccounts.ContextAgentAccounts;
+      const contextAgentAppSettings = yield* ContextAgentAppSettings.ContextAgentAppSettings;
       const contextAgentGoalWatch = yield* ContextAgentGoalWatch.ContextAgentGoalWatch;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
@@ -3161,6 +3163,10 @@ export const layerWsRpc = (
           contextAgentAccounts.subscribe(input.instanceId),
         [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: (input) =>
           contextAgentAccounts.command(input),
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAppSettings]: (input) =>
+          contextAgentAppSettings.subscribe(input.instanceId),
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand]: (input) =>
+          contextAgentAppSettings.command(input),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

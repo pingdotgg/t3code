@@ -34,6 +34,13 @@ const EngineRefusalCode = Schema.Literals([
   "provider_unavailable",
   "model_unavailable",
   "model_list_failed",
+  "invalid_kanban_settings",
+  "role_model_unavailable",
+  "project_not_found",
+  "settings_failed",
+  "storage_failed",
+  "schedule_storage_failed",
+  "kanban_storage_failed",
 ]);
 
 const ENGINE_REFUSALS = {
@@ -68,6 +75,16 @@ const ENGINE_REFUSALS = {
   provider_unavailable: "The context-agent app cannot use this provider right now.",
   model_unavailable: "The context-agent app does not list this model with that effort.",
   model_list_failed: "The context-agent app could not read the provider's models.",
+  invalid_kanban_settings:
+    "The context-agent app did not take this value. It runs 1 to 32 cards at once, and a branch name uses only letters, digits and . _ / -.",
+  role_model_unavailable:
+    "The context-agent app cannot run this model. Check that its provider is signed in and that the model and effort are right.",
+  project_not_found: "The context-agent app no longer has this project.",
+  settings_failed: "The context-agent app could not save the setting. Try again in a moment.",
+  storage_failed: "The context-agent app could not save the setting. Try again in a moment.",
+  schedule_storage_failed:
+    "The context-agent app could not save the setting. Try again in a moment.",
+  kanban_storage_failed: "The context-agent app could not save the setting. Try again in a moment.",
 } satisfies Record<typeof EngineRefusalCode.Type, string>;
 
 const isEngineRefusalCode = Schema.is(EngineRefusalCode);
