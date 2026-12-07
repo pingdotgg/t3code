@@ -128,7 +128,9 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     };
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups({ secretProviders: enabled, contextAgent: false }).flatMap(
+        (group) => group.paths,
+      );
       const searchPaths = searchSettings(
         "1password",
         filterAvailableSettingsSearchItems({
@@ -138,6 +140,31 @@ describe("searchSettings", () => {
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/secrets")).toBe(enabled);
       expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
+    }
+  });
+
+  it("shows the context-agent page in nav and search only when an environment runs one", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups({ secretProviders: false, contextAgent: enabled }).flatMap(
+        (group) => group.paths,
+      );
+      const searchPaths = searchSettings(
+        "planner",
+        filterAvailableSettingsSearchItems({
+          ...availability,
+          hasContextAgentEnvironment: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/context-agent")).toBe(enabled);
+      expect(searchPaths.includes("/settings/context-agent")).toBe(enabled);
     }
   });
 

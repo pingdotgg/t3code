@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/context-agent"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -62,6 +63,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
+  readonly contextAgentOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -94,6 +96,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  /** An environment running a context-agent provider, which has a settings page of its own. */
+  readonly hasContextAgentEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -106,6 +110,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/context-agent": msg("context-agent", { $context: "the context-agent app's name" }),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -156,6 +161,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/context-agent",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -177,16 +183,22 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
-
-/** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment
-    ? ALL_SETTINGS_NAV_GROUPS
-    : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
+/**
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
+ * context-agent only when some environment runs a context-agent provider.
+ */
+export function settingsNavGroups(available: {
+  readonly secretProviders: boolean;
+  readonly contextAgent: boolean;
+}): ReadonlyArray<SettingsNavGroup> {
+  return ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter(
+      (path) =>
+        (path !== "/settings/secrets" || available.secretProviders) &&
+        (path !== "/settings/context-agent" || available.contextAgent),
+    ),
+  }));
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1557,6 +1569,41 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "context-agent-concurrency",
+    title: msg("Cards at once"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban board cards concurrency parallel slots")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-project-order",
+    title: msg("Project order"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban board projects priority order")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-role-models",
+    title: msg("Goal role models"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent goal kanban planner executor verifier model")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-skill-router",
+    title: msg("Skill picker model"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent skill router search model")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-improvement-model",
+    title: msg("Improvement scan model"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent project improvement scan model")],
+    contextAgentOnly: true,
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1579,6 +1626,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/context-agent": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1730,7 +1778,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
+      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
+      (!item.contextAgentOnly || availability.hasContextAgentEnvironment === true),
   );
 }
 

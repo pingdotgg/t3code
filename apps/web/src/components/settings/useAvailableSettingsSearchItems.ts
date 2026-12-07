@@ -7,7 +7,11 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -23,6 +27,14 @@ export function useHasSecretProvidersEnvironment() {
   const { environments } = useEnvironments();
   return environments.some((environment) =>
     hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+}
+
+/** Any environment running a context-agent provider; gates the context-agent page, nav and search. */
+export function useHasContextAgentEnvironment() {
+  const providersByEnvironment = useEnvironmentProviders();
+  return [...providersByEnvironment.values()].some((providers) =>
+    providers.some((provider) => provider.driver === "contextAgent"),
   );
 }
 
@@ -58,6 +70,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasContextAgentEnvironment = useHasContextAgentEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -93,5 +106,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasContextAgentEnvironment,
   });
 }
