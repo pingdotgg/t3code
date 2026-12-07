@@ -35,7 +35,12 @@ import * as Onboarding from "./onboarding.ts";
 import { prepareBearerConnectionUpdate, preparePairingRegistration } from "./onboarding.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
-import { connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
+import {
+  connectionRoutes,
+  entryWithRoutes,
+  mergeLearnedRoutes,
+  routeHttpBaseUrl,
+} from "./routes.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const layerClientPresentation = Layer.succeed(
@@ -167,7 +172,6 @@ function layerPairingOnboarding(
   options?: Parameters<typeof layerPairingHttp>[1],
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
   provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
-  savedCredential?: BearerConnectionCredential,
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -184,10 +188,7 @@ function layerPairingOnboarding(
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
-    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({
-      get: () => Effect.succeed(Option.fromUndefinedOr(savedCredential)),
-      put: () => Effect.void,
-    }),
+    ConnectionCredentialStore.layerMemory(),
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)(provision ? { provision } : {}),
     Layer.succeed(
       Connectivity.Connectivity,
@@ -664,5 +665,44 @@ describe("connection onboarding", () => {
         credential: { token: "bearer-token" },
       });
     }),
+  );
+
+  it.effect("saves an address edit after the host advertises a preferred tailnet route", () =>
+    Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      yield* onboarding.registerPairing(PAIRING_INPUT);
+      yield* credentials.put(
+        PAIRED_PROFILE.connectionId,
+        new BearerConnectionCredential({ token: "bearer-token" }),
+      );
+      const entries = yield* SubscriptionRef.get(registry.entries);
+      const paired = entries.get(PAIRED_ENVIRONMENT_ID)!;
+      const routes = mergeLearnedRoutes({
+        entry: paired,
+        activeRoute: paired,
+        reported: [{ httpBaseUrl: "https://host.tail1234.ts.net", kind: "tailnet" }],
+        allowInsecure: false,
+      })!;
+      yield* SubscriptionRef.set(
+        registry.entries,
+        new Map(entries).set(PAIRED_ENVIRONMENT_ID, entryWithRoutes(paired, routes)),
+      );
+
+      const httpBaseUrl = "https://new.example.test/";
+      const result = yield* onboarding
+        .updateBearer({ environmentId: PAIRED_ENVIRONMENT_ID, httpBaseUrl })
+        .pipe(Effect.result);
+
+      const saved = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)!;
+      const manuallyPairedRoute = connectionRoutes(saved).find(
+        ({ target }) =>
+          target._tag === "BearerConnectionTarget" &&
+          target.connectionId === PAIRED_PROFILE.connectionId,
+      )!;
+      expect(routeHttpBaseUrl(manuallyPairedRoute)).toBe(httpBaseUrl);
+      if (result._tag === "Failure") return yield* result.failure;
+    }).pipe(Effect.provide(layerPairingOnboarding())),
   );
 });
