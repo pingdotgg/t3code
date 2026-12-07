@@ -5538,5 +5538,20 @@
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "351164a9c0df0123": "Minimal",
+  "ed14c0b2455af7a8": "Faible",
+  "a79e4677c1019396": "Moyen",
+  "611cecd85ce278f2": "Élevé",
+  "f7eb064fa3c302aa": "Très élevé",
+  "175a0d01f0995996": "Maximum",
+  "43c88ac2b4695d4a": "Ultra",
+  "b60bf50d23a896f0": "Référencer un dossier",
+  "c241a4fd7ac169bc": "Rechercher dans les dossiers de l’espace de travail",
+  "e1b8f6526d4c6ef9": "Aucun dossier trouvé",
+  "a4666bb2c9683a5b": "Fichiers et dossiers",
+  "ebf33274ee2bbd52": "Extensions",
+  "7a709deb4103b08b": "Effort de raisonnement",
+  "7e7e33152d5176f9": "Paramètres avancés",
+  "02dafe1ec9a9f053": "Paramètres avancés"
 }

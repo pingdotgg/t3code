@@ -14,6 +14,25 @@ const REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
   "thinking",
 ]);
 
+const EFFORT_LABELS: Readonly<Record<string, string>> = {
+  minimal: msg("Minimal", { $context: "reasoning effort level" }),
+  low: msg("Low", { $context: "reasoning effort level" }),
+  medium: msg("Medium", { $context: "reasoning effort level" }),
+  high: msg("High", { $context: "reasoning effort level" }),
+  xhigh: msg("Extra high", { $context: "reasoning effort level" }),
+  max: msg("Max", { $context: "reasoning effort level" }),
+  ultra: msg("Ultra", { $context: "reasoning effort level" }),
+};
+
+export function resolveReasoningChoiceLabel(
+  id: string | null,
+  label: string,
+  resolve: MFunctionType = mFallback,
+) {
+  const message = id && Object.hasOwn(EFFORT_LABELS, id) ? EFFORT_LABELS[id] : undefined;
+  return message ? resolve(message) : label;
+}
+
 /** The model's reasoning control: a known effort id, or a select its agent marked as reasoning. */
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return (
@@ -162,23 +181,36 @@ export function buildTraitsTriggerDisplay(
         continue;
       }
     }
-    const label =
-      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
-        ? "Ultrathink"
-        : descriptor.type === "boolean"
-          ? descriptor.currentValue === true
-            ? resolve(msg("{label} On", { label: descriptor.label }))
-            : resolve(msg("{label} Off", { label: descriptor.label }))
-          : (getProviderOptionCurrentLabel(
-              descriptor,
-              input.modelSelection,
-              input.reportedModelSelection,
-            ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
+    const ultrathink =
+      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId;
+    const label = ultrathink
+      ? "Ultrathink"
+      : descriptor.type === "boolean"
+        ? descriptor.currentValue === true
+          ? resolve(msg("{label} On", { label: descriptor.label }))
+          : resolve(msg("{label} Off", { label: descriptor.label }))
+        : (getProviderOptionCurrentLabel(
+            descriptor,
+            input.modelSelection,
+            input.reportedModelSelection,
+          ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
     if (typeof label === "string" && label.length > 0) {
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;
       }
-      labels.push(label);
+      labels.push(
+        isReasoningSelect(descriptor) && !ultrathink
+          ? resolveReasoningChoiceLabel(
+              getDescriptorStringValue(
+                descriptor,
+                input.modelSelection,
+                input.reportedModelSelection,
+              ),
+              label,
+              resolve,
+            )
+          : label,
+      );
     }
   }
 

@@ -74,6 +74,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isModelPickerOpen as isAnyModelPickerOpen } from "../../modelPickerVisibility";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { flushSync } from "react-dom";
 import {
@@ -217,7 +218,6 @@ import {
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
 import {
-  ComposerAttachButton,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
   ComposerFilePreviewDialog,
@@ -273,6 +273,7 @@ import {
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  resolveComposerPlugins,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
@@ -302,6 +303,7 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -3354,7 +3356,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
-      isModelPickerOpen: () => isComposerModelPickerOpen,
+      isModelPickerOpen: () => isComposerModelPickerOpen || isAnyModelPickerOpen(),
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
@@ -3569,12 +3571,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      addComposerAttachments={addComposerAttachments}
-      focusComposer={focusComposer}
-    />
-  ) : null;
+  const composerPlugins = activePendingProgress
+    ? []
+    : resolveComposerPlugins(selectedProviderStatus, gitCwd);
+  const folderSearchCwd = isLiteralPendingAnswer || isChoiceOnlyPendingQuestion ? null : gitCwd;
+  const composerAddMenu =
+    showComposerAttachAction || folderSearchCwd || composerPlugins.length ? (
+      <ComposerAddMenu
+        composerAnchor={isMobileViewport ? undefined : composerMainSurfaceRef}
+        environmentId={environmentId}
+        cwd={folderSearchCwd}
+        plugins={composerPlugins}
+        attachFiles={showComposerAttachAction ? addComposerAttachments : null}
+        onFolder={(path) => {
+          insertComposerTextStable(`${serializeComposerFileLink(path)} `, "cursor", {
+            ensureLeadingBoundary: true,
+          });
+        }}
+        onPlugin={(plugin) => {
+          insertComposerTextStable(`${serializeComposerPluginMention(plugin)} `, "cursor", {
+            ensureLeadingBoundary: true,
+          });
+        }}
+        focusComposer={focusComposer}
+      />
+    ) : null;
   return (
     <form
       ref={composerFormRef}
@@ -4007,8 +4028,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
+                {composerAddMenu && !dictationTakesFooter ? (
+                  <div className="me-2">{composerAddMenu}</div>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"

@@ -907,6 +907,54 @@ const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
   ),
 );
 
+const PLUGIN_ICON_MIME: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+};
+// Inlined into every workspace snapshot over the WebSocket, so only small composer icons qualify.
+const PLUGIN_ICON_MAX_BYTES = 4_096;
+
+const readLocalPluginIcon = Effect.fn("CodexProvider.readLocalPluginIcon")(
+  function* (pluginRoot: string, iconPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const mime = PLUGIN_ICON_MIME[path.extname(iconPath).toLowerCase()];
+    if (!mime || !path.isAbsolute(pluginRoot) || !path.isAbsolute(iconPath)) return undefined;
+    const root = yield* fs.realPath(pluginRoot);
+    const source = yield* fs.realPath(iconPath);
+    const relative = path.relative(root, source);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      return undefined;
+    }
+    const stat = yield* fs.stat(source);
+    if (stat.type !== "File" || stat.size > BigInt(PLUGIN_ICON_MAX_BYTES)) return undefined;
+    const file = yield* fs.open(source, { flag: "r" });
+    const bytes = Option.getOrUndefined(yield* file.readAlloc(PLUGIN_ICON_MAX_BYTES + 1));
+    return bytes && bytes.length <= PLUGIN_ICON_MAX_BYTES
+      ? `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`
+      : undefined;
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => undefined),
+);
+
+function pluginHttpsIcon(url: string | null | undefined) {
+  if (!url || url.length > 2048 || !URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" && !parsed.username && !parsed.password
+    ? parsed.href
+    : undefined;
+}
+
 const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInventory")(function* (
   client: Effect.Success<ReturnType<typeof withCodexAppServerClient>>["client"],
   cwd: string,
@@ -934,12 +982,21 @@ const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInvent
       )
         continue;
       const description = plugin.interface?.shortDescription?.trim();
+      const source = plugin.source;
+      const localIcon = plugin.interface?.composerIcon ?? plugin.interface?.logo;
+      const iconUrl =
+        pluginHttpsIcon(plugin.interface?.composerIconUrl) ??
+        (source.type === "local" && localIcon
+          ? yield* readLocalPluginIcon(source.path, localIcon)
+          : undefined) ??
+        pluginHttpsIcon(plugin.interface?.logoUrl);
       enabledPlugins.set(plugin.id, {
         id: plugin.id,
         name: plugin.name,
         displayName: plugin.interface?.displayName?.trim() || plugin.name,
         marketplace: marketplace.interface?.displayName?.trim() || marketplace.name,
         ...(description ? { description } : {}),
+        ...(iconUrl ? { iconUrl } : {}),
       });
     }
   }

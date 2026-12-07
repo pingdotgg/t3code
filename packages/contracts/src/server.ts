@@ -145,6 +145,7 @@ export const ServerProviderPlugin = Schema.Struct({
   displayName: TrimmedNonEmptyString,
   marketplace: TrimmedNonEmptyString,
   description: Schema.optionalKey(Schema.String),
+  iconUrl: Schema.optionalKey(Schema.String),
 });
 export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
 

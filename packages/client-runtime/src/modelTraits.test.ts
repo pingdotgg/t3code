@@ -10,7 +10,8 @@ describe("buildTraitsTriggerDisplay", () => {
     { currentValue: "low", defaultValue: undefined, value: "low", label: "Low" },
     { currentValue: "max", defaultValue: "high", value: "max", label: "Max" },
     { id: "effort", currentValue: undefined, defaultValue: undefined, value: null, label: "" },
-  ])("labels Pi thinking without inventing a selection: $label ($value)", (input) => {
+    { id: "effort", currentValue: "high", value: "high", label: "Ultrathink", ultrathink: true },
+  ])("labels the reasoning trigger without inventing a selection: $label ($value)", (input) => {
     const descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = {
       id: input.id ?? "thinking",
       label: "Thinking",
@@ -27,7 +28,7 @@ describe("buildTraitsTriggerDisplay", () => {
       buildTraitsTriggerDisplay({
         descriptors: [descriptor],
         primarySelectDescriptorId: descriptor.id,
-        ultrathinkPromptControlled: false,
+        ultrathinkPromptControlled: input.ultrathink ?? false,
       }).label,
     ).toBe(input.label);
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);

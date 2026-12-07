@@ -73,3 +73,23 @@ export function providerSectionIsCollapsed(input: {
   }
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }
+
+/** The composer's model chip opens the reasoning panel first; the settings button opens models. */
+export function threadSettingsInitialRoute(quickSettings: boolean | undefined) {
+  return quickSettings ? ("ThreadSettingsQuick" as const) : ("ThreadSettingsModels" as const);
+}
+
+/** The reasoning step under a touch at `x` on a pill track whose thumb travels between its insets. */
+export function effortStepAt(input: {
+  readonly x: number;
+  readonly width: number;
+  readonly inset: number;
+  readonly thumb: number;
+  readonly steps: number;
+}): number {
+  const last = input.steps - 1;
+  const travel = input.width - 2 * input.inset - input.thumb;
+  if (last <= 0 || travel <= 0) return 0;
+  const step = Math.round(((input.x - input.inset - input.thumb / 2) / travel) * last);
+  return Math.min(last, Math.max(0, step));
+}

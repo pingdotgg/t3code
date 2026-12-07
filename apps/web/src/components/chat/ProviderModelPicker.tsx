@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -14,15 +15,18 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -128,10 +132,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    */
   effortColumn?: ReactNode;
   footer?: ReactNode;
+  quickSettings?: ReactNode;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const showQuickSettings = quickSettingsOpen && !isMenuOpen;
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -220,6 +227,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     popupRef.current
       ?.querySelector<HTMLButtonElement>("[data-composer-permissions-trigger]")
       ?.click();
+  };
+  const focusQuickEffort = () => {
+    popupRef.current
+      ?.querySelector<HTMLElement>("[data-composer-quick-effort]:not(:disabled)")
+      ?.focus({ preventScroll: true });
+  };
+  const openModelPickerFromQuickSettings = (target?: "permissions") => {
+    setQuickSettingsOpen(false);
+    setIsMenuOpen(true);
+    if (target) window.requestAnimationFrame(() => openTarget(target));
   };
 
   const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
@@ -334,17 +351,24 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   return (
     <Popover
-      open={isMenuOpen}
+      open={isMenuOpen || showQuickSettings}
       onOpenChange={(open) => {
-        if (props.disabled) {
+        if (!open || props.disabled) {
+          setQuickSettingsOpen(false);
           setIsMenuOpen(false);
           return;
         }
-        setIsMenuOpen(open);
+        if (props.quickSettings !== undefined && !triggerRef.current?.dataset.openToPermissions) {
+          setQuickSettingsOpen(true);
+        } else {
+          setIsMenuOpen(true);
+        }
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
-        if (open && docked && target) openTarget(target);
+        if (!open || !docked || !target) return;
+        if (showQuickSettings) focusQuickEffort();
+        else openTarget(target);
       }}
     >
       <PopoverTrigger
@@ -361,14 +385,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             data-chat-provider-model-picker="true"
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
-              if (!isMenuOpen || !docked) return;
+              if ((!isMenuOpen && !showQuickSettings) || !docked) return;
               const target = takeOpenTarget(triggerRef.current);
               if (!target) return;
               // A shortcut aimed at the open picker moves within it instead of closing it.
               (
                 event as typeof event & { preventBaseUIHandler?: () => void }
               ).preventBaseUIHandler?.();
-              openTarget(target);
+              if (!showQuickSettings) openTarget(target);
+              else if (target === "permissions") openModelPickerFromQuickSettings(target);
+              else focusQuickEffort();
             }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
@@ -449,6 +475,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         </span>
       </PopoverTrigger>
       <PopoverPopup
+        key={showQuickSettings ? "reasoning" : "models"}
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         ref={(popup) => {
           popupRef.current = popup;
@@ -458,7 +485,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={isCoarsePointer || showQuickSettings ? popupRef : searchInputRef}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
@@ -466,10 +493,42 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
           : {})}
         className="before:hidden"
-        padding="none"
+        padding={showQuickSettings ? "compact" : "none"}
+        width={showQuickSettings ? "sm" : "auto"}
         touchBackdrop
       >
-        {props.effortColumn ? (
+        {showQuickSettings ? (
+          <div className="flex flex-col gap-2">
+            <QuickSettingsVisibility />
+            {props.quickSettings}
+            <Button
+              variant="ghost"
+              className="w-full"
+              aria-label={gt("Choose model")}
+              aria-description={triggerLabel}
+              onClick={() => openModelPickerFromQuickSettings()}
+            >
+              {activeEntry ? (
+                <ProviderInstanceIcon
+                  driverKind={activeEntry.driverKind}
+                  displayName={activeEntry.displayName}
+                  accentColor={activeEntry.accentColor}
+                  acpRegistryAgentId={activeEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                  className="size-5"
+                  iconClassName="size-5"
+                />
+              ) : null}
+              <span className="flex min-w-0 flex-1 flex-col items-start">
+                <span className="text-xs text-muted-foreground">
+                  <T>Model</T>
+                </span>
+                <span className="max-w-full truncate">{triggerLabel}</span>
+              </span>
+              <ChevronRightIcon />
+            </Button>
+          </div>
+        ) : props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) flex-col">
               {/* One fixed height, so a model with more options never resizes the popup. Short
@@ -496,10 +555,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         ) : (
           picker
         )}
-        {props.selectedModels === undefined && !docked ? (
+        {!showQuickSettings && props.selectedModels === undefined && !docked ? (
           <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} />
         ) : null}
       </PopoverPopup>
     </Popover>
   );
 });
+
+function QuickSettingsVisibility() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the quick panel to global keydown handlers like the full picker
+  useLayoutEffect(() => registerModelPickerContent(), []);
+  return null;
+}

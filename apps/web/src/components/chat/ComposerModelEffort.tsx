@@ -2,13 +2,21 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   isReasoningControl,
+  resolveReasoningChoiceLabel,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  RotateCcwIcon,
+  WorkflowIcon,
+  ZapIcon,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -21,7 +29,9 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { PopoverTitle } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -88,10 +98,10 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = m,
-): { suffix: ReactNode; detail: string | null } {
-  if (!traits) return { suffix: null, detail: null };
+): { suffix: ReactNode; detail: string | null; hasReasoning: boolean } {
+  if (!traits) return { suffix: null, detail: null, hasReasoning: false };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
-  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  if (!visibility.hasAnyControls) return { suffix: null, detail: null, hasReasoning: false };
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
@@ -112,15 +122,14 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const glyph =
+  const hasReasoning = reasoning !== null && !visibility.modelIsUnavailable;
+  const reasoningValue =
     reasoning?.type === "select"
-      ? resolveEffortGlyph(
-          reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-        )
+      ? ultrathink
+        ? "ultrathink"
+        : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection)
       : null;
+  const glyph = reasoning?.type === "select" ? resolveEffortGlyph(reasoning, reasoningValue) : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -147,9 +156,10 @@ export function describeComposerEffort(
       traits.reportedModelSelection,
     );
   if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail: display.label, hasReasoning };
   return {
     detail: display.label,
+    hasReasoning,
     suffix: (
       <span
         className={cn(
@@ -160,7 +170,7 @@ export function describeComposerEffort(
       >
         {word ? (
           <span data-composer-control-label className="max-w-24 truncate">
-            {word}
+            {resolveReasoningChoiceLabel(reasoningValue, word, resolve)}
           </span>
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
@@ -314,6 +324,151 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
 
 type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 
+/** The panel's bolt: Codex's Fast service tier, or Claude's Fast mode switch. */
+function quickFastToggle(traits: TraitsSelection) {
+  const { speedSelect, fastToggle } = splitSpeed(
+    traits.selectDescriptors,
+    traits.booleanDescriptors,
+  );
+  if (speedSelect) {
+    const tiers = selectableProviderOptionChoices(speedSelect);
+    const fastTier = tiers.find((tier) => tier.label === "Fast");
+    const standardTier = tiers.find((tier) => tier.label !== "Fast" && tier.label !== "Ultrafast");
+    if (!fastTier || !standardTier) return null;
+    const value = traits.selectValue(speedSelect);
+    const on = tiers.some(
+      (tier) => tier.id === value && (tier.label === "Fast" || tier.label === "Ultrafast"),
+    );
+    return {
+      on,
+      toggle: () => traits.changeSelect(speedSelect, on ? standardTier.id : fastTier.id),
+    };
+  }
+  if (!fastToggle) return null;
+  const on = fastToggle.currentValue === true;
+  return { on, toggle: () => traits.changeBoolean(fastToggle.id, !on) };
+}
+
+export function ComposerQuickReasoningControl({ input }: { readonly input: TraitsSelectionInput }) {
+  const traits = useTraitsSelection(input);
+  const gt = useGT();
+  const resolve = useMessages();
+  const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  if (!effort || traits.modelIsUnavailable) return null;
+  const locked =
+    effort.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+  if (effort.kind === "boolean" || locked) {
+    return (
+      <div>
+        <PopoverTitle className="mb-2">
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+        <EffortRows control={effort} traits={traits} locked={locked} />
+      </div>
+    );
+  }
+  const descriptor = effort.descriptor;
+  const choices = selectableProviderOptionChoices(descriptor);
+  const selectedId = traits.selectValue(descriptor);
+  const index = choices.findIndex((choice) => choice.id === selectedId);
+  const current = choices[index];
+  if (!current || choices.length < 2) {
+    return (
+      <div>
+        <PopoverTitle className="mb-2">
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+        <EffortRows control={effort} traits={traits} locked={false} />
+      </div>
+    );
+  }
+  const label = resolveReasoningChoiceLabel(current.id, current.label, resolve);
+  const defaultChoice = choices.find((choice) => choice.isDefault) ?? null;
+  const fast = quickFastToggle(traits);
+  const last = choices.length - 1;
+  // Track positions: the 2rem thumb sits inside a 2.25rem track with a 0.125rem inset.
+  const at = (step: number) => `calc((100% - 2.25rem) * ${step / last})`;
+  return (
+    <div className="px-1 pt-1 pb-2">
+      <div className="sr-only">
+        <PopoverTitle>
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+      </div>
+      <div className="mb-3 grid grid-cols-[2rem_1fr_2rem] items-center">
+        {fast ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt("Fast", { $context: "response speed" })}
+            aria-pressed={fast.on}
+            onClick={fast.toggle}
+          >
+            <ZapIcon className={cn(fast.on && "fill-current text-primary")} />
+          </Button>
+        ) : (
+          <span />
+        )}
+        <p aria-hidden="true" className="text-center text-lg font-medium text-primary">
+          {label}
+        </p>
+        {defaultChoice ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt("Reset to default")}
+            disabled={defaultChoice.id === selectedId}
+            onClick={() => traits.changeSelect(descriptor, defaultChoice.id)}
+          >
+            <RotateCcwIcon />
+          </Button>
+        ) : null}
+      </div>
+      <div className="relative h-9">
+        <input
+          data-composer-quick-effort
+          type="range"
+          className="peer absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none opacity-0 [&::-moz-range-thumb]:size-8 [&::-webkit-slider-thumb]:size-8 [&::-webkit-slider-thumb]:appearance-none"
+          min={0}
+          max={last}
+          step={1}
+          value={index}
+          aria-label={gt("Reasoning effort")}
+          aria-valuetext={label}
+          onChange={(event) => {
+            const next = choices[event.currentTarget.valueAsNumber];
+            if (next && next.id !== selectedId) traits.changeSelect(descriptor, next.id);
+          }}
+        />
+        <div aria-hidden="true" className="absolute inset-0 rounded-full bg-muted">
+          <div
+            className="absolute inset-y-0 left-0 rounded-full bg-primary"
+            style={{ width: `calc(${at(index)} + 2.25rem)` }}
+          />
+          {choices.map((choice, step) => (
+            <span
+              key={choice.id}
+              className={cn(
+                "absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full",
+                step < index ? "bg-primary-foreground/60" : "bg-muted-foreground/50",
+              )}
+              style={{ left: `calc(${at(step)} + 1.125rem)` }}
+            />
+          ))}
+          <span
+            className="absolute top-0.5 size-8 rounded-full bg-white shadow-md ring-1 ring-black/5"
+            style={{ left: `calc(${at(index)} + 0.125rem)` }}
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-inset"
+        />
+      </div>
+    </div>
+  );
+}
+
 function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
   const gt = useGT();
   const messages = useMessages();
@@ -353,7 +508,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
       {choices.map((option, index) => (
         <ColumnRow
           key={option.id}
-          label={option.label}
+          label={resolveReasoningChoiceLabel(option.id, option.label, messages)}
           selected={option.id === value}
           tabStop={shown ? option.id === value : index === 0}
           description={option.description}

@@ -339,7 +339,11 @@ export const CodexDriver: ProviderDriver<
               cwd,
               workspaceCwd,
               environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, pathService),
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, inventory]) => ({ ...machineSnapshot, ...inventory })),
             Effect.mapError(

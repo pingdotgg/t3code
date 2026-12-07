@@ -5546,5 +5546,20 @@
   "5b2b9f7296cddea8": "Blocks",
   "980ced59ef134a1a": "No agent work on this day.",
   "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "351164a9c0df0123": "Minimal",
+  "ed14c0b2455af7a8": "Low",
+  "a79e4677c1019396": "Medium",
+  "611cecd85ce278f2": "High",
+  "f7eb064fa3c302aa": "Extra high",
+  "175a0d01f0995996": "Max",
+  "43c88ac2b4695d4a": "Ultra",
+  "b60bf50d23a896f0": "Reference a folder",
+  "c241a4fd7ac169bc": "Search workspace folders",
+  "e1b8f6526d4c6ef9": "No folders found",
+  "a4666bb2c9683a5b": "Files and folders",
+  "ebf33274ee2bbd52": "Plugins",
+  "7a709deb4103b08b": "Reasoning effort",
+  "7e7e33152d5176f9": "Advanced settings",
+  "02dafe1ec9a9f053": "Advanced settings"
 }

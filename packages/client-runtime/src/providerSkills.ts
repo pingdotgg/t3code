@@ -132,13 +132,20 @@ export function resolveProviderSkillsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
+export function resolveComposerPlugins(
+  provider: ServerProvider | null,
+  cwd: string | null,
+): ReadonlyArray<ServerProviderPlugin> {
+  if (provider?.driver !== "codex" || !provider.enabled || !provider.installed) return [];
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+}
+
 export function searchComposerPlugins(
   provider: ServerProvider | null,
   cwd: string | null,
   query: string,
 ) {
-  if (provider?.driver !== "codex" || !provider.enabled || !provider.installed) return [];
-  const plugins = resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+  const plugins = resolveComposerPlugins(provider, cwd);
   const normalizedQuery = normalizeSearchQuery(query);
   if (!normalizedQuery) return plugins.slice(0, 15);
 

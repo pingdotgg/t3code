@@ -237,6 +237,21 @@ const THREAD_SETTINGS_ROUTE = sheetRoute({
   spansRail: true,
 });
 
+// The model chip's reasoning panel opens short; its screens then fit the sheet to their content.
+const QUICK_THREAD_SETTINGS_ROUTE = sheetRoute({
+  detent: 0.25,
+  maxDetent: 1,
+  header: "none",
+  android: "card",
+  spansRail: true,
+});
+
+function threadSettingsRoute(props: {
+  readonly route: { readonly params?: { readonly quickSettings?: boolean } | undefined };
+}) {
+  return props.route.params?.quickSettings ? QUICK_THREAD_SETTINGS_ROUTE : THREAD_SETTINGS_ROUTE;
+}
+
 // Search sheets push on Android like the branch picker; a formSheet there leaves the list's
 // header peeking above it once the keyboard opens.
 const SEARCH_SHEET_ROUTE = sheetRoute({ detent: 0.75, android: "card", itemStyle: "editor" });
@@ -746,7 +761,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     NewTaskThreadSettings: createNativeStackScreen({
       screen: NewTaskThreadSettingsRouteScreen,
       linking: "new/draft/settings",
-      options: THREAD_SETTINGS_ROUTE,
+      options: threadSettingsRoute,
     }),
     ThreadTerminal: createNativeStackScreen({
       screen: ThreadTerminalRouteScreen,
@@ -804,7 +819,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadSettingsSheet: createNativeStackScreen({
       screen: ExistingThreadSettingsRouteScreen,
-      options: THREAD_SETTINGS_ROUTE,
+      options: threadSettingsRoute,
     }),
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,

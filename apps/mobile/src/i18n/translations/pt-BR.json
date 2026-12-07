@@ -5538,5 +5538,20 @@
   "5b2b9f7296cddea8": "Blocos",
   "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia.",
   "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "351164a9c0df0123": "Mínimo",
+  "ed14c0b2455af7a8": "Baixo",
+  "a79e4677c1019396": "Médio",
+  "611cecd85ce278f2": "Alto",
+  "f7eb064fa3c302aa": "Muito alto",
+  "175a0d01f0995996": "Máximo",
+  "43c88ac2b4695d4a": "Ultra",
+  "b60bf50d23a896f0": "Referenciar uma pasta",
+  "c241a4fd7ac169bc": "Buscar pastas do espaço de trabalho",
+  "e1b8f6526d4c6ef9": "Nenhuma pasta encontrada",
+  "a4666bb2c9683a5b": "Arquivos e pastas",
+  "ebf33274ee2bbd52": "Plugins",
+  "7a709deb4103b08b": "Esforço de raciocínio",
+  "7e7e33152d5176f9": "Configurações avançadas",
+  "02dafe1ec9a9f053": "Configurações avançadas"
 }

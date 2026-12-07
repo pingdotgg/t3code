@@ -5544,5 +5544,20 @@
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
-  "8e96e844c031d3e0": "Plug-in"
+  "8e96e844c031d3e0": "Plug-in",
+  "351164a9c0df0123": "Minimal",
+  "ed14c0b2455af7a8": "Niedrig",
+  "a79e4677c1019396": "Mittel",
+  "611cecd85ce278f2": "Hoch",
+  "f7eb064fa3c302aa": "Sehr hoch",
+  "175a0d01f0995996": "Maximal",
+  "43c88ac2b4695d4a": "Ultra",
+  "b60bf50d23a896f0": "Ordner referenzieren",
+  "c241a4fd7ac169bc": "Arbeitsbereichsordner durchsuchen",
+  "e1b8f6526d4c6ef9": "Keine Ordner gefunden",
+  "a4666bb2c9683a5b": "Dateien und Ordner",
+  "ebf33274ee2bbd52": "Plugins",
+  "7a709deb4103b08b": "Denkaufwand",
+  "7e7e33152d5176f9": "Erweiterte Einstellungen",
+  "02dafe1ec9a9f053": "Erweiterte Einstellungen"
 }
