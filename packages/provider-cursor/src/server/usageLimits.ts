@@ -1,9 +1,12 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -14,6 +17,18 @@ import {
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
+
+const decodeAccessTokenClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.NonEmptyString })),
+);
+function cursorAccessTokenSubject(token: string): string | undefined {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return undefined;
+  const payload = Base64Url.decodeString(parts[1]);
+  if (Result.isFailure(payload)) return undefined;
+  const subject = Option.getOrUndefined(decodeAccessTokenClaims(payload.success))?.sub;
+  return subject?.trim() ? subject : undefined;
+}
 
 const CursorUsageResponse = Schema.Struct({
   billingCycleStart: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
@@ -100,7 +115,13 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return cursorUsageResponseToLimits(body, checkedAt);
+    const limits = cursorUsageResponseToLimits(body, checkedAt);
+    const subject = limits.unavailable ? undefined : cursorAccessTokenSubject(token);
+    if (!subject) return limits;
+    const digest = yield* Digest.Digest;
+    // /v1/me can omit userEmail; hashing JWT sub lets linked environments share a Limits row.
+    const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(subject));
+    return { ...limits, credentialFingerprint: `account:${hash}` };
   }).pipe(
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() =>
