@@ -592,6 +592,7 @@ function ThreadSettingsSessionProvider(
   const appliedModel =
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
+  const displayedModel = pendingModel ?? appliedModel;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
     props.environmentId && props.cwd && model
@@ -771,7 +772,7 @@ function ThreadSettingsSessionProvider(
     void Haptics.selectionAsync();
     if (isApplied(item.option)) {
       setPendingModel(null);
-      setPendingPrompt(null);
+      setStagedPrompt(null);
       props.onUpdateOptionSelections([...item.explicitOptions], props.editingQueuedRun !== true);
     } else {
       props.onSelectModel(
