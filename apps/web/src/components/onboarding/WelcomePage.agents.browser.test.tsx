@@ -112,8 +112,7 @@ vi.mock(import("../../state/terminal"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
-  ...(await original()),
+vi.mock(import("../ThreadTerminalDrawer"), () => ({
   TerminalViewport: () => <div />,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
