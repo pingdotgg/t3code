@@ -6,6 +6,7 @@ import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { foldRefSearchText } from "@t3tools/shared/git";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -195,6 +196,9 @@ export function ScheduledTaskBranchPickerRouteScreen() {
   );
 }
 
+// Older matches come from the server search, which ignores accents.
+const foldTitle = (title: string) => foldLatinDiacritics(title).toLocaleLowerCase();
+
 const THREAD_SEARCH_PLACEHOLDER = msg("Search threads, including older ones");
 
 export function ScheduledTaskThreadPickerRouteScreen() {
@@ -230,12 +234,12 @@ export function ScheduledTaskThreadPickerRouteScreen() {
 
   if (!editor) return <MissingTaskDraft />;
 
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = foldTitle(query.trim());
   const rows = [
     ...(needle
       ? []
       : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(needle)
+    ...(threadId !== null && foldTitle(currentLabel).includes(needle)
       ? [{ key: threadId, title: currentLabel, thread: null }]
       : []),
     ...filterSearchableThreads(shells)
@@ -244,7 +248,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          foldTitle(thread.title).includes(needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((thread) => ({
