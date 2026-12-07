@@ -1441,11 +1441,37 @@ describe("SSH launch during desktop update", () => {
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {});
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.equal(result.serverAgent, "");
       assert.equal(result.now, 0);
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("marker ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
     }),
+  );
+
+  it.effect("gives a new server an agent link that outlives the launch session's socket", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-"));
+        const server = NodeNet.createServer();
+        const socket = NodePath.join(dir, "agent.1");
+        await new Promise<void>((resolve) => server.listen(socket, resolve));
+        return { dir, server, socket };
+      }),
+      ({ socket }) =>
+        Effect.gen(function* () {
+          const result = runLauncher(yield* captureLauncher, { agentSocket: socket });
+          assert.deepEqual(result.serverAgent, {
+            path: ".t3/ssh-launch/test-target/agent.sock",
+            target: socket,
+          });
+        }),
+      ({ dir, server }) =>
+        Effect.promise(async () => {
+          await new Promise((resolve) => server.close(resolve));
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+    ),
   );
 });
 

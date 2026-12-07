@@ -89,6 +89,8 @@ export function runLauncher(
     readonly allowFailure?: boolean;
     // The desktop publishes runtime and removes the marker right after the first runtime read.
     readonly publishAfterFirstRuntimeRead?: boolean;
+    // The launch session's forwarded agent socket.
+    readonly agentSocket?: string;
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -168,7 +170,10 @@ if [ -n "$TEST_CLOCK_JUMP" ] && [ ! -e "$HOME/jumped" ]; then
   touch "$HOME/jumped"
 fi`,
     );
-    executable("nohup", 'printf "%s" "$$" > "$HOME/started-server"');
+    executable(
+      "nohup",
+      'printf "%s" "${SSH_AUTH_SOCK:-}" > "$HOME/server-agent"; printf "%s" "$$" > "$HOME/started-server"',
+    );
     // The test process stands in for a recorded server; report the serve command it would run.
     executable(
       "ps",
@@ -245,6 +250,7 @@ ${script}`,
       timeout: 30_000,
       env: {
         ...process.env,
+        SSH_AUTH_SOCK: options.agentSocket ?? "",
         HOME: home,
         PATH: `${bin}:/usr/bin:/bin`,
         TEST_REAL_NODE: process.execPath,
@@ -266,8 +272,18 @@ ${script}`,
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
+    const serverAgent = NodeFS.existsSync(NodePath.join(home, "server-agent"))
+      ? NodeFS.readFileSync(NodePath.join(home, "server-agent"), "utf8")
+      : undefined;
     return {
       status: result.status,
+      serverAgent:
+        serverAgent && NodeFS.lstatSync(serverAgent, { throwIfNoEntry: false })?.isSymbolicLink()
+          ? {
+              path: NodePath.relative(home, serverAgent),
+              target: NodeFS.readlinkSync(serverAgent),
+            }
+          : serverAgent,
       stderr: result.stderr,
       output: result.status === 0 ? JSON.parse(result.stdout.trim()) : undefined,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),

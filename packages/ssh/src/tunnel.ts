@@ -1066,6 +1066,13 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
+  # sshd deletes a forwarded agent socket with its session, so the server gets a stable
+  # link that this launch and each tunnel session point at their own live socket.
+  if [ -S "\${SSH_AUTH_SOCK:-}" ] && [ "$SSH_AUTH_SOCK" != "$STATE_DIR/agent.sock" ]; then
+    ln -sf "$SSH_AUTH_SOCK" "$STATE_DIR/agent.sock.$$"
+    mv -f "$STATE_DIR/agent.sock.$$" "$STATE_DIR/agent.sock"
+    SSH_AUTH_SOCK="$STATE_DIR/agent.sock"
+  fi
   nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
@@ -1596,6 +1603,12 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         }),
     ),
   );
+  // A managed server reads the agent through a link the launcher made; a session (unlike -N)
+  // gets a forwarded agent socket when the user's config forwards one, and lives as long as the tunnel.
+  const agentRefreshCommand =
+    input.remoteServerKind === "managed"
+      ? `sh -c 'L="$HOME/.t3/ssh-launch/${yield* remoteStateKey(input.resolvedTarget)}/agent.sock"; if [ -S "\${SSH_AUTH_SOCK:-}" ] && [ -L "$L" ]; then ln -sf "$SSH_AUTH_SOCK" "$L.$$" && mv -f "$L.$$" "$L"; fi; exec cat >/dev/null'`
+      : null;
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
@@ -1612,19 +1625,25 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-    "-n",
-    "-N",
+    ...(agentRefreshCommand === null ? ["-n", "-N"] : ["-T"]),
     "-L",
     `${input.localPort}:127.0.0.1:${input.remotePort}`,
     "--",
     hostSpec,
+    ...(agentRefreshCommand === null ? [] : [agentRefreshCommand]),
   ];
   const { controlPath, scope } = input;
   // The master's own GatewayPorts would otherwise decide the bind address.
   const controlMasterForward = `127.0.0.1:${input.localPort}:127.0.0.1:${input.remotePort}`;
   const { args, stdin } =
     controlPath === null
-      ? { args: directArgs, stdin: { stream: Stream.empty, endOnDone: true } }
+      ? {
+          args: directArgs,
+          stdin:
+            agentRefreshCommand === null
+              ? { stream: Stream.empty, endOnDone: true }
+              : ("pipe" as const),
+        }
       : {
           // A mux client with -N exits once the master takes the forward, so hold a session
           // open on stdin to keep a process whose exit means the tunnel is gone.
