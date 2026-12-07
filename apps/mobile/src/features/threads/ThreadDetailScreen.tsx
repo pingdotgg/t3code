@@ -601,7 +601,9 @@ function ThreadDetailBody(
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
   useLayoutEffect(() => () => leaveReadingPosition(), []);
-  const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
+  const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
+    null,
+  );
   const feedLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
@@ -1581,19 +1583,28 @@ function ThreadDetailBody(
     feedLongPressTimerRef.current = null;
   };
 
+  // Android drops a text selection once its row scrolls away and is recycled, so a long press
+  // releases end following as a scroll would. cancelScroll alone re-arms following after a pause
+  // in output; the held anchor keeps the row still until a scroll or scroll to end releases it.
+  const releaseEndFollowForSelection = () => {
+    clearFeedLongPress();
+    const list = listRef.current;
+    list?.cancelScroll();
+    list?.anchorVisibleContent();
+  };
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
+      timestamp: event.nativeEvent.timestamp,
     };
     clearFeedLongPress();
     if (Platform.OS === "android") {
-      // Android drops a text selection once its row scrolls away and is recycled, so a long press
-      // releases end following as a scroll would; the row then holds still while output arrives.
-      feedLongPressTimerRef.current = setTimeout(() => {
-        feedLongPressTimerRef.current = null;
-        listRef.current?.cancelScroll();
-      }, ANDROID_LONG_PRESS_MS);
+      feedLongPressTimerRef.current = setTimeout(
+        releaseEndFollowForSelection,
+        ANDROID_LONG_PRESS_MS,
+      );
     }
   };
 
@@ -1610,9 +1621,18 @@ function ThreadDetailBody(
     }
   };
 
-  const handleFeedTouchEnd = () => {
+  const handleFeedTouchEnd = (event: GestureResponderEvent) => {
+    const start = feedTouchStartRef.current;
+    // A busy JS thread can deliver the release before the timer runs; native timestamps still tell.
+    if (
+      feedLongPressTimerRef.current !== null &&
+      start &&
+      event.nativeEvent.timestamp - start.timestamp >= ANDROID_LONG_PRESS_MS
+    ) {
+      releaseEndFollowForSelection();
+    }
     clearFeedLongPress();
-    if (feedTouchStartRef.current) {
+    if (start) {
       collapseComposer();
     }
     feedTouchStartRef.current = null;
