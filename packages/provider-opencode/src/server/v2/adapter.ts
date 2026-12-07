@@ -2596,8 +2596,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : { ...base, status: terminal.status, failure: null },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
-      if (window === undefined) {
-        yield* Effect.forkIn(readModels(directoryOf(turn.input.runtimePolicy.cwd)), sessionScope);
+      if (window === undefined && contextWindows.has(directory)) {
+        yield* Effect.forkIn(readModels(directory), sessionScope);
       }
     });
 
@@ -4044,6 +4044,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      contextWindows.clear();
+      modelVariants.clear();
       compactionReads.clear();
       compactionBuffers.clear();
       nativeGoalSupport = supportsNativeGoals();
@@ -5379,6 +5381,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               cause: streamFailure,
             });
           }
+          yield* readDirectoryLimitsOnce(turnInput.runtimePolicy.cwd);
           // Gate checks/setup so rollback/fork sees either no turn or the installed turn; prompt outside it.
           const started = yield* exclusive(turnInput.providerThread)(
             Effect.gen(function* () {

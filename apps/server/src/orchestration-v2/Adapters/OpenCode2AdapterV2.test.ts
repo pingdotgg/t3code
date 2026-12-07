@@ -3733,6 +3733,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
+          ...directoryModels(WORK),
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", null),
           // Idle Location eviction may have dropped an unchanged server.
@@ -4391,7 +4392,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each(["reconnect", "config update"] as const)(
-    "reloads the compaction buffer after a %s",
+    "reloads the model window and compaction buffer after a %s",
     (change) =>
       Effect.gen(function* () {
         let buffer = 8000;
@@ -4454,7 +4455,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             replyData("session.create", sessionInfo()),
             ...prompt,
             ...(change === "reconnect"
-              ? reconnected({}, "succeeded")
+              ? [...reconnected({}, "succeeded"), ...updatedModels]
               : [event("session.execution.succeeded", { sessionID: SESSION })]),
             ...prompt,
             step,
@@ -4481,7 +4482,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         yield* runtime.startTurn(turnInput(thread));
         yield* Fiber.join(terminal);
-        buffer = 0;
+        buffer = change === "reconnect" ? 16000 : 0;
         const input = turnInput(thread);
         const completeTurn = Effect.fnUntraced(function* (text = input.message.text) {
           const events = yield* runtime.events.pipe(
@@ -4505,9 +4506,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           yield* Deferred.succeed(releaseConfig, undefined);
           yield* Deferred.await(configApplied);
         } else {
-          assert.equal(threshold, 160000);
+          assert.equal(threshold, 80000);
         }
-        assert.equal(yield* completeTurn(), change === "config update" ? 96000 : 160000);
+        assert.equal(yield* completeTurn(), change === "config update" ? 96000 : 80000);
       }),
   );
 
