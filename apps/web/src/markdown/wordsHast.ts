@@ -68,6 +68,7 @@ export interface WordsHastOptions {
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
+const RAW_HEADING = /<h[12][\s/>]/i;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 const TAG =
@@ -813,10 +814,13 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);
-    } else if (/^(?:p|h[12])$/.test(tagName) && Object.keys(child.properties).length === 0) {
-      // Words writes a Markdown paragraph, and an underlined heading's lines, bare; one with
-      // attributes is raw HTML, which keeps its lines as written, as remark-breaks never touched
-      // raw HTML.
+    } else if (tagName === "p" && Object.keys(child.properties).length === 0) {
+      // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
+      // lines as written, as remark-breaks never touched raw HTML.
+      breakLines(child, walk.options.breaks);
+    } else if ((tagName === "h1" || tagName === "h2") && !RAW_HEADING.test(walk.source)) {
+      // An underlined heading can span lines. Words marks neither it nor a raw HTML heading, which
+      // keeps its lines as written, so headings break only where the source writes no raw one.
       breakLines(child, walk.options.breaks);
     } else if (tagName === "blockquote") {
       // remarkGithubAlerts
