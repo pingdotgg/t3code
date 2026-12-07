@@ -218,7 +218,7 @@ export function AssistantSelectionToolbar({
       {onCite ? (
         <Button
           type="button"
-          size="sm"
+          size="sm-pill"
           disabled={tooLong}
           aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
           onClick={cite}
