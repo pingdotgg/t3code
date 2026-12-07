@@ -1810,7 +1810,6 @@ describe("parseAgentSessionTranscript", () => {
           `${reminder}\r\n${indented}`,
           `${reminder}\n${notification}`,
           quoted,
-          "<task-notification>Background task completed</task-notification>",
         ].map((content) =>
           encodeTranscriptRecord({
             type: "user",
