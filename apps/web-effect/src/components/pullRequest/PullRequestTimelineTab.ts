@@ -41,7 +41,7 @@ import {
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 
 /** apps/web's timeline events (pullRequestDetail.logic's buildPullRequestTimeline). */
-type TimelineEvent =
+export type TimelineEvent =
   | {
       readonly kind: "lifecycle";
       readonly key: string;
@@ -133,13 +133,22 @@ function timelineEvents(loaded: PullRequestLoaded): ReadonlyArray<TimelineEvent>
 }
 
 /** A run of plain comments is one collapsed row; verdicts and conversations stand alone. */
-function timelineRows(events: ReadonlyArray<TimelineEvent>): ReadonlyArray<TimelineRow> {
+export function timelineRows(
+  events: ReadonlyArray<TimelineEvent>,
+  order: "oldest" | "newest",
+): ReadonlyArray<TimelineRow> {
   const rows: Array<TimelineRow> = [];
   for (const event of events) {
     if (event.kind === "comment" && reviewOutcomeOf(event.comment.reviewState) === null) {
       const last = rows.at(-1);
       if (last?.kind === "comments") {
-        rows[rows.length - 1] = { ...last, comments: [...last.comments, event.comment] };
+        // A new comment joins a group at its newest end; the oldest keeps an open group open.
+        const oldest = order === "newest" ? event.comment : (last.comments[0] ?? event.comment);
+        rows[rows.length - 1] = {
+          ...last,
+          key: `g:${oldest.id}`,
+          comments: [...last.comments, event.comment],
+        };
       } else {
         rows.push({ kind: "comments", key: `g:${event.comment.id}`, comments: [event.comment] });
       }
@@ -426,7 +435,7 @@ export function TimelineTab(
 ) {
   const events = timelineEvents(loaded);
   const ordered = model.timelineOrder === "newest" ? events.toReversed() : events;
-  const rows = timelineRows(ordered);
+  const rows = timelineRows(ordered, model.timelineOrder);
   const commits = loaded.activity?.commits ?? [];
   const newestCommitAt = Math.max(
     Number.NEGATIVE_INFINITY,
