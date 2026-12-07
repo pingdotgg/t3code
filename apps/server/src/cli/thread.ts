@@ -48,6 +48,8 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
 const WAKE_POLL_MS = 500;
+const STEER_REQUEUE_GRACE_MS = 30_000;
+const STEER_POLL_MS = 500;
 const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "completed",
   "failed",
@@ -144,7 +146,18 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
   }
 }
 
+export class ThreadSteerNotDeliveredError extends Schema.TaggedError<ThreadSteerNotDeliveredError>()(
+  "ThreadSteerNotDeliveredError",
+  { threadId: ThreadId },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `Thread ${this.threadId} ended its turn without reading the message. Send it again with --mode queue.`;
+  }
+}
+
 const ThreadCliError = Schema.Union([
+  ThreadSteerNotDeliveredError,
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
   ThreadToolFailedError,
@@ -495,9 +508,10 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   view: "messages" | "activity",
+  from = -1,
 ) {
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | null = -1;
+  let afterPosition: number | null = from;
   let page: OrchestratorMcpThreadReadResult;
   do {
     page = yield* tools.call(
@@ -783,6 +797,34 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
 });
 
 /**
+ * Where a steer stands once the runs it joined have ended. The server moves a
+ * steer the turn never read to a new run in its run-end reaction, which can
+ * lag the run's end (checkpoint capture), so a pending steer is polled.
+ */
+const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  messageId: OrchestratorMcpThreadSendResult["messageId"],
+  endedRunIds: ReadonlyArray<RunId | null>,
+  afterPosition: number,
+) {
+  for (let waited = 0; ; waited += STEER_POLL_MS) {
+    const { items } = yield* readTimeline(tools, threadId, "messages", afterPosition);
+    const steer = items.findLast(
+      (item) => item.type === "user_message" && item.messageId === messageId,
+    );
+    if (steer === undefined) return { type: "read" } as const;
+    if (steer.runId !== null && !endedRunIds.includes(steer.runId)) {
+      return { type: "moved", runId: steer.runId, position: steer.position } as const;
+    }
+    if (steer.status === "cancelled") return { type: "dropped" } as const;
+    if (steer.status !== "pending") return { type: "read" } as const;
+    if (waited >= STEER_REQUEUE_GRACE_MS) return { type: "dropped" } as const;
+    yield* Effect.sleep(STEER_POLL_MS);
+  }
+});
+
+/**
  * With --json the result always reaches stdout, so a script keeps the thread
  * id even when the run fails.
  */
@@ -799,23 +841,38 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
 ) {
   let waitedRunId = input.runId;
   let outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
+  let steerDropped = false;
+  let steerAfterPosition = -1;
   while (input.steerMessageId !== undefined && outcome.type === "ended") {
-    const { items } = yield* readTimeline(tools, input.threadId, "messages");
-    const holder = items.findLast(
-      (item) => item.type === "user_message" && item.messageId === input.steerMessageId,
-    )?.runId;
-    if (
-      holder === undefined ||
-      holder === null ||
-      holder === waitedRunId ||
-      holder === outcome.runId
-    )
-      break;
-    waitedRunId = holder;
+    const ended = [waitedRunId, outcome.runId];
+    const steer = yield* steerAfterRunEnd(
+      tools,
+      input.threadId,
+      input.steerMessageId,
+      ended,
+      steerAfterPosition,
+    );
+    if (steer.type === "dropped") steerDropped = true;
+    if (steer.type !== "moved") break;
+    waitedRunId = steer.runId;
+    steerAfterPosition = steer.position - 1;
     outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
   }
   const runId = outcome.type === "ended" ? (outcome.runId ?? waitedRunId) : waitedRunId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
+  if (steerDropped) {
+    const dropped = new ThreadSteerNotDeliveredError({ threadId: input.threadId });
+    if (input.json) {
+      yield* printJson({
+        threadId: input.threadId,
+        runId,
+        status,
+        reply: null,
+        error: dropped.message,
+      });
+    }
+    return yield* dropped;
+  }
   const reply =
     status === "completed"
       ? yield* runResultText(tools, input.threadId, runId, "assistant_message")

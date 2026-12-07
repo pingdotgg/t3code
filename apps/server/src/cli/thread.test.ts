@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -743,22 +744,58 @@ it.effect(
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
       };
-      // The running run read the steer, or ended first and the server moved it to a new run.
-      for (const holder of [runningRun, RunId.make("run-requeued")]) {
-        const items = [
-          item(0, { runId: runningRun, type: "assistant_message", text: "REPLY BEFORE STEER" }),
-          item(1, {
-            runId: holder,
-            type: "user_message",
-            messageId: "message-1",
-            createdBy: "user",
-            text: "Add STEERED",
-          }),
-          item(2, { runId: holder, type: "assistant_message", text: "DONE STEERED" }),
-        ];
-        const { error, calls, logs } = yield* runSend(
-          ["--mode", "steer", "--wait"],
-          (tool, args) => {
+      const requeued = RunId.make("run-requeued");
+      const before = item(0, {
+        runId: runningRun,
+        type: "assistant_message",
+        text: "REPLY BEFORE STEER",
+      });
+      const steer = (position: number, runId: RunId, status: string) =>
+        item(position, {
+          runId,
+          type: "user_message",
+          messageId: "message-1",
+          createdBy: "user",
+          status,
+          text: "Add STEERED",
+        });
+      const answer = (position: number, runId: RunId) =>
+        item(position, { runId, type: "assistant_message", text: "DONE STEERED" });
+      const movedTimeline = [
+        before,
+        steer(1, runningRun, "pending"),
+        steer(2, requeued, "completed"),
+        answer(3, requeued),
+      ];
+      // Each scenario lists the timeline the server shows on each read; the last one stays.
+      const scenarios = [
+        {
+          name: "read by the running run",
+          timelines: [[before, steer(1, runningRun, "completed"), answer(2, runningRun)]],
+          waited: [runningRun],
+        },
+        {
+          name: "moved before the first read",
+          timelines: [movedTimeline],
+          waited: [runningRun, requeued],
+        },
+        {
+          name: "still pending when the run ends, moved later",
+          timelines: [[before, steer(1, runningRun, "pending")], movedTimeline],
+          waited: [runningRun, requeued],
+        },
+        {
+          name: "dropped by Stop",
+          timelines: [[before, steer(1, runningRun, "cancelled")]],
+          waited: [runningRun],
+        },
+      ];
+      for (const scenario of scenarios) {
+        let reads = 0;
+        const pendingServed = yield* Deferred.make<void>();
+        const pollsAgain = scenario.timelines.length > 1;
+        const fiber = yield* Effect.forkChild(
+          runSend(["--mode", "steer", "--wait"], (tool, args) => {
             switch (tool) {
               case "t3_thread_send":
                 return Effect.succeed(sendResult("steered", runningRun));
@@ -771,28 +808,44 @@ it.effect(
                     timedOut: false,
                   },
                 });
-              case "t3_thread_read":
-                return Effect.succeed({
+              case "t3_thread_read": {
+                const index = reads++;
+                const served = Effect.succeed({
                   structuredContent: {
                     thread,
                     recentRuns: [],
-                    items,
+                    items: scenario.timelines[Math.min(index, scenario.timelines.length - 1)],
                     nextPosition: null,
                     hasMore: false,
                   },
                 });
+                return index === 0 && pollsAgain
+                  ? Effect.tap(served, () => Deferred.succeed(pendingServed, undefined))
+                  : served;
+              }
               default:
                 return Effect.die(`unexpected ${tool} call`);
             }
-          },
+          }),
         );
+        if (pollsAgain) {
+          yield* Deferred.await(pendingServed);
+          yield* TestClock.adjust("500 millis");
+        }
+        const { error, calls, logs } = yield* Fiber.join(fiber);
 
-        assert.strictEqual(error, undefined);
         assert.deepStrictEqual(
           calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args.runId),
-          [...new Set([runningRun, holder])],
+          scenario.waited,
+          scenario.name,
         );
-        assert.strictEqual(logs.at(-1), "DONE STEERED");
+        assert.notInclude(logs, "REPLY BEFORE STEER", scenario.name);
+        if (scenario.name === "dropped by Stop") {
+          assert.strictEqual(error?._tag, "ThreadSteerNotDeliveredError");
+        } else {
+          assert.strictEqual(error, undefined, scenario.name);
+          assert.strictEqual(logs.at(-1), "DONE STEERED", scenario.name);
+        }
       }
     }),
 );
