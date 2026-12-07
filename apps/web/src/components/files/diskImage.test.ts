@@ -32,4 +32,29 @@ describe("listDiskImage", () => {
       new TextDecoder().decode(await listing.readFile("Demo.app/Contents/MacOS/Demo", 1024)),
     ).toBe("#!/bin/sh\necho demo\n");
   });
+
+  it("keeps a slash typed in a Finder name inside that name", async () => {
+    // `hdiutil create -fs HFS+ -format UDZO` of "1:2 notes.txt" and "Notes 12:05/a.txt"; Finder
+    // shows the colon as a slash, and HFS+ stores it that way in the catalog.
+    const listing = await listDiskImage(
+      bytesSource(
+        new Uint8Array(
+          NodeFS.readFileSync(
+            new URL("../../../test/fixtures/disk-images/slash-in-name.dmg", import.meta.url),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      listing.entries
+        .map(({ path, directory }) => ({ path, directory }))
+        .toSorted((a, b) => a.path.localeCompare(b.path)),
+    ).toEqual([
+      { path: "1:2 notes.txt", directory: false },
+      { path: "Notes 12:05", directory: true },
+      { path: "Notes 12:05/a.txt", directory: false },
+    ]);
+    expect(new TextDecoder().decode(await listing.readFile("1:2 notes.txt", 1024))).toBe("half\n");
+  });
 });
