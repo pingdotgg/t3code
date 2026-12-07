@@ -2728,6 +2728,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             variant: "error",
             title: m(msg("Could not link the environment")),
             description: resolveMarkedText(outcome.error, m),
+            fullDescription: outcome.fullDescription,
           }),
         );
       },
