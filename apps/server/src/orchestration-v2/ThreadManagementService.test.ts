@@ -606,7 +606,10 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
   }),
 );
 
-it.effect("a run's delegated work does not include a message queued behind it", () =>
+it.effect.each([
+  { name: "work from a message queued behind it", followUpCompletes: false },
+  { name: "unfinished work from an earlier message", followUpCompletes: true },
+])("a run's delegated work does not include $name", ({ followUpCompletes }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-queued");
     const threadId = ThreadId.make("thread:thread-management:wait-queued");
@@ -627,7 +630,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
     // The run ended; another message was sent to the thread and waits behind it.
     let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
     let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
-    let subagents: Array<object> = [];
+    let subagents: Array<{ runId: RunId; status: "running" | "completed" }> = [];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
     const layerTest = ThreadManagementService.layer.pipe(
@@ -636,7 +639,8 @@ it.effect("a run's delegated work does not include a message queued behind it", 
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          delegatedTaskResultPending: () =>
+            Effect.sync(() => subagents.some((task) => task.status === "running")),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -676,8 +680,21 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       resultRun: { id: runId, status: "completed" },
     });
 
-    // A task the run delegated still holds it, and its wake answers, ahead of the queued send.
     subagents = [{ runId, status: "running" }];
+    if (followUpCompletes) {
+      runs = [runs[0]!, run(queuedRunId, 2, "completed", 2)];
+      const followUp = yield* service
+        .waitForThread({ ...wait, runId: queuedRunId, timeoutMs: 1_000 })
+        .pipe(Effect.forkChild);
+      yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(followUp));
+      yield* TestClock.adjust("1 second");
+      const outcome = yield* Fiber.join(followUp);
+      expect(outcome.timedOut).toBe(false);
+      expect(outcome.resultRun?.id).toBe(queuedRunId);
+      return;
+    }
+
+    // A task the run delegated still holds it, and its wake answers, ahead of the queued send.
     const fiber = yield* service.waitForThread(wait).pipe(Effect.forkChild);
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
     subagents = [{ runId, status: "completed" }];
