@@ -148,10 +148,10 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
 
 /**
  * A call to a tool of a managed MCP server, which may change anything: only a thread's own
- * provider session reaches it, never an outside client or a read-only one.
+ * live provider session reaches it, never an outside client or a read-only one.
  */
 export const managedServerCall = <A, E, R>(call: Effect.Effect<A, E, R>) =>
-  requireThreadCaller.pipe(Effect.andThen(refuseReadOnlyClient), Effect.andThen(call));
+  requireThreadCaller.pipe(Effect.andThen(writingCaller), Effect.andThen(call));
 
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(

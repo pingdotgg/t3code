@@ -1429,9 +1429,12 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const routes = yield* ManagedMcpGateway.ManagedMcpRoutes;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools
+          .filter(({ tool }) => !ManagedMcpGateway.isHiddenManagedTool(routes, tool.name))
+          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1463,7 +1466,7 @@ const layerDeferredListing = McpServer.visibility(
 export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   layerDeferredListing,
-).pipe(Layer.provide(layerToolExposure));
+).pipe(Layer.provide(layerToolExposure), Layer.provide(ManagedMcpGateway.ManagedMcpRoutes.layer));
 
 /** Tools of the user's managed MCP servers, behind the same access check as T3's own. */
 export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
@@ -1472,6 +1475,7 @@ export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
       ManagedMcpGateway.ManagedToolRegistry,
       Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
         return {
           add: Effect.fn("McpHttpServer.addManagedTool")(function* (tool, call) {
             yield* server.addTool({
@@ -1485,6 +1489,7 @@ export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
                       McpInvocationContext.McpInvocationContext,
                       Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext),
                     ),
+                    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
                     Effect.catch((failure) =>
                       Effect.succeed(ManagedMcpGateway.managedToolError(failure.message)),
                     ),
