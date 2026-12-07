@@ -84,7 +84,7 @@ describe("searchSettings", () => {
 
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(false, enabled, false).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
         "mcp",
         filterAvailableSettingsSearchItems({
@@ -99,6 +99,29 @@ describe("searchSettings", () => {
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/tools")).toBe(enabled);
       expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+    }
+  });
+
+  it("shows the context-agent page in nav and search only when an environment runs one", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
+      const searchPaths = searchSettings(
+        "planner",
+        filterAvailableSettingsSearchItems({
+          ...availability,
+          hasContextAgentEnvironment: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/context-agent")).toBe(enabled);
+      expect(searchPaths.includes("/settings/context-agent")).toBe(enabled);
     }
   });
 
