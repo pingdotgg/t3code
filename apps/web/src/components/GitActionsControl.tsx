@@ -42,6 +42,7 @@ import {
   InfoIcon,
   LockIcon,
   GlobeIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
@@ -210,6 +211,16 @@ interface InlineGitActionSuccess {
   readonly description: string | null;
   readonly expiresAtMs: number;
 }
+
+type CommitDialogAction = Extract<GitStackedAction, "commit" | "commit_push" | "commit_push_pr">;
+
+interface CommitDialogConfirm {
+  readonly action: CommitDialogAction;
+  readonly label: string;
+}
+
+const isCommitDialogAction = (action: GitStackedAction | undefined): action is CommitDialogAction =>
+  action === "commit" || action === "commit_push" || action === "commit_push_pr";
 
 const inlineSuccessExpiresAt = () => Date.now() + GIT_ACTION_SUCCESS_VISIBLE_MS;
 
@@ -1032,6 +1043,8 @@ function CheckoutGitActionsControl({
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  // The quick action opens the dialog so files can be picked, then runs its full action.
+  const [commitDialogConfirm, setCommitDialogConfirm] = useState<CommitDialogConfirm | null>(null);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
@@ -1373,13 +1386,15 @@ function CheckoutGitActionsControl({
   const runDialogAction = async (featureBranch: boolean) => {
     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
+    const action = featureBranch ? "commit" : (commitDialogConfirm?.action ?? "commit");
 
     setIsCommitDialogOpen(false);
     setDialogCommitMessage("");
     setIsEditingFiles(false);
+    setCommitDialogConfirm(null);
 
     const committed = await runGitActionWithToast({
-      action: "commit",
+      action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
       ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
@@ -1393,47 +1408,67 @@ function CheckoutGitActionsControl({
     }
   };
 
+  const runPull = async () => {
+    setInlineSuccess(null);
+    const result = await pullAction.run();
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) {
+        return false;
+      }
+      const error = squashAtomCommandFailure(result);
+      const errorToastTiming = resolveGitActionResultToastTiming("error");
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Pull failed`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          timeout: errorToastTiming.timeout,
+          ...(threadToastData !== undefined ? { data: threadToastData } : {}),
+        }),
+      );
+      return false;
+    }
+
+    const pullResult = result.value;
+    const title = pullResult.status === "pulled" ? gt`Pulled` : gt`Already up to date`;
+    const description =
+      pullResult.status === "pulled"
+        ? pullResult.upstreamRef
+          ? gt`Updated ${{ ref: pullResult.refName }} from ${{ upstream: pullResult.upstreamRef }}`
+          : gt`Updated ${{ ref: pullResult.refName }} from upstream`
+        : gt`${{ ref: pullResult.refName }} is already synchronized.`;
+    setInlineSuccess({
+      title,
+      description,
+      expiresAtMs: inlineSuccessExpiresAt(),
+    });
+    return true;
+  };
+
+  const canSync =
+    canWriteSourceControl &&
+    !isGitActionRunning &&
+    gitStatusForActions !== null &&
+    gitStatusForActions.refName !== null &&
+    gitStatusForActions.hasUpstream;
+
+  // Like VS Code's Sync: pull (which fetches) then push local commits. Pull is --ff-only,
+  // so a diverged branch fails at the pull step and never pushes.
+  const runSync = async () => {
+    if (!canSync) return;
+    const hadLocalCommits = (gitStatusForActions?.aheadCount ?? 0) > 0;
+    const pulled = await runPull();
+    if (!pulled || !hadLocalCommits) return;
+    await runGitActionWithToast({ action: "push", skipDefaultBranchPrompt: true });
+  };
+
   const runQuickAction = () => {
     if (quickAction.kind === "open_publish") {
       setIsPublishDialogOpen(true);
       return;
     }
     if (quickAction.kind === "run_pull") {
-      void (async () => {
-        setInlineSuccess(null);
-        const result = await pullAction.run();
-        if (result._tag === "Failure") {
-          if (isAtomCommandInterrupted(result)) {
-            return;
-          }
-          const error = squashAtomCommandFailure(result);
-          const errorToastTiming = resolveGitActionResultToastTiming("error");
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Pull failed`,
-              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-              timeout: errorToastTiming.timeout,
-              ...(threadToastData !== undefined ? { data: threadToastData } : {}),
-            }),
-          );
-          return;
-        }
-
-        const pullResult = result.value;
-        const title = pullResult.status === "pulled" ? gt`Pulled` : gt`Already up to date`;
-        const description =
-          pullResult.status === "pulled"
-            ? pullResult.upstreamRef
-              ? gt`Updated ${{ ref: pullResult.refName }} from ${{ upstream: pullResult.upstreamRef }}`
-              : gt`Updated ${{ ref: pullResult.refName }} from upstream`
-            : gt`${{ ref: pullResult.refName }} is already synchronized.`;
-        setInlineSuccess({
-          title,
-          description,
-          expiresAtMs: inlineSuccessExpiresAt(),
-        });
-      })();
+      void runPull();
       return;
     }
     if (quickAction.kind === "show_hint") {
@@ -1443,6 +1478,12 @@ function CheckoutGitActionsControl({
         description: quickAction.hint,
         data: threadToastData,
       });
+      return;
+    }
+    if (isCommitDialogAction(quickAction.action)) {
+      setCommitDialogConfirm({ action: quickAction.action, label: quickAction.label });
+      setIsEditingFiles(true);
+      setIsCommitDialogOpen(true);
       return;
     }
     if (quickAction.action) {
@@ -1460,7 +1501,8 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
-    setIsEditingFiles(false);
+    setCommitDialogConfirm(null);
+    setIsEditingFiles(true);
     setIsCommitDialogOpen(true);
   };
 
@@ -1573,6 +1615,14 @@ function CheckoutGitActionsControl({
           </MenuItem>
         );
       })}
+      {hasPrimaryRemote && gitStatusForActions?.hasUpstream ? (
+        <MenuItem disabled={!canSync} onClick={() => void runSync()}>
+          <RefreshCwIcon />
+          <MenuItemLabel>
+            <T context="verb, git action: pull then push">Sync</T>
+          </MenuItemLabel>
+        </MenuItem>
+      ) : null}
       {canPublishRepository ? (
         <MenuItem
           disabled={isGitActionRunning}
@@ -1834,6 +1884,7 @@ function CheckoutGitActionsControl({
             setDialogCommitMessage("");
             setExcludedFiles(new Set());
             setIsEditingFiles(false);
+            setCommitDialogConfirm(null);
           }
         }}
       >
@@ -2024,6 +2075,7 @@ function CheckoutGitActionsControl({
                 setDialogCommitMessage("");
                 setExcludedFiles(new Set());
                 setIsEditingFiles(false);
+                setCommitDialogConfirm(null);
               }}
             >
               <T>Cancel</T>
@@ -2041,7 +2093,11 @@ function CheckoutGitActionsControl({
               disabled={!canWriteSourceControl || noneSelected}
               onClick={() => void runDialogAction(false)}
             >
-              <T context="verb">Commit</T>
+              {commitDialogConfirm && commitDialogConfirm.action !== "commit" ? (
+                commitDialogConfirm.label
+              ) : (
+                <T context="verb">Commit</T>
+              )}
             </Button>
           </DialogFooter>
         </DialogPopup>
