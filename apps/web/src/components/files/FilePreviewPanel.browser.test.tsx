@@ -186,6 +186,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -413,6 +414,36 @@ describe("source file focus", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
+  });
+
+  it("quotes the commented line of a file that breaks lines with a lone CR", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const a = 1;\rconst b = 2;\rconst c = 3;\r",
+      byteLength: 39,
+      truncated: false,
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+
+    await using screen = await render(filePreview("server.ts"));
+    await vi.waitFor(() => expect(lineNumber(2)).toBeDefined());
+    await userEvent.click(lineNumber(2)!);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Check b");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments[0]?.diff,
+      ).toBe("const b = 2;"),
+    );
   });
 });
 
