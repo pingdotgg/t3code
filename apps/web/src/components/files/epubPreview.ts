@@ -717,13 +717,21 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
-    async function addStyle(css: string, base: string, query = "", depth = 0): Promise<void> {
+    // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
+    // condition under an outer query nests as @media blocks around the imported sheet.
+    async function addStyle(
+      css: string,
+      base: string,
+      query = "",
+      depth = 0,
+      nested: readonly string[] = [],
+    ): Promise<void> {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
+        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
         const target = localPath(
@@ -738,19 +746,30 @@ export async function openEpub(archive: JSZip) {
           await addStyle(
             imported,
             target,
-            query && condition ? `${query} and ${condition}` : condition || query,
+            query || condition,
             depth + 1,
+            query && condition ? [...nested, condition] : nested,
           );
           stylePaths.delete(target);
         }
       }
-      if (css.trim())
+      if (css.trim()) {
+        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        const namespaces =
+          /^(?:\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
-          css: (await cssUrls(css, base))
+          css: (
+            namespaces +
+            nested.reduceRight(
+              (inner, condition) => `@media ${condition}{${inner}}`,
+              await cssUrls(css.slice(namespaces.length), base),
+            )
+          )
             .replaceAll(/\bepub\|type\b/g, "epub\\:type")
             .replaceAll(/<(?=\/style)/gi, "\\3c "),
           media: query,
         });
+      }
     }
 
     async function attributes(node: XmlNode, attrs: readonly string[], base: string) {
