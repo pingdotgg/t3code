@@ -2035,6 +2035,82 @@ describe("watchAntigravityPromptOutcome", () => {
         },
       );
       assert.equal(wrappedMarkdownMismatch.remainingUnanchoredPriorPromptCount, 1);
+
+      // Sequence alignment caches/budgets large protobuf USER_INPUT rows so multi-MiB prompts do
+      // not block the event loop while still resolving a distinct final steer past a preceding 502.
+      const largeAlignBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const largeProtoBlob = Buffer.alloc(2_000_000, 0x41);
+      const largeProtoRows: Array<readonly [number, number, Uint8Array]> = [];
+      const largeChainEntries = [
+        {
+          needle: "Rejected steer before large rows",
+          settled: true,
+          maybeRejected: true,
+          confirmedAbsent: false,
+        },
+      ];
+      for (let i = 0; i < 7; i += 1) {
+        const promptText = `Large steer ${i}`;
+        largeChainEntries.push({
+          needle: promptText,
+          settled: true,
+          maybeRejected: false,
+          confirmedAbsent: false,
+        });
+        largeProtoRows.push([
+          USER_INPUT,
+          3,
+          Buffer.concat([
+            encodeProtoLengthDelimited(1, Buffer.from(promptText)),
+            encodeProtoLengthDelimited(2, largeProtoBlob),
+          ]),
+        ]);
+      }
+      largeChainEntries.push({
+        needle: "Final distinct steer after large rows",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      });
+      const largeChain = {
+        anchorStartIndex: undefined,
+        baseIndex: 0,
+        entries: largeChainEntries,
+      };
+      const finalLargeSteerCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        largeAlignBase,
+        {
+          priorPromptCount: largeChainEntries.length - 1,
+          promptCountBaseline: largeAlignBase,
+          promptSequence: {
+            chain: largeChain,
+            targetIndex: largeChainEntries.length - 1,
+          },
+        },
+      );
+      writeResumedEdgeSteps([
+        ...largeProtoRows,
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Final distinct steer after large rows")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const largeAlignOutcome = yield* finalLargeSteerCheck(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.isUndefined(
+        largeAlignOutcome,
+        "alignment over large protobuf rows must still isolate the final steer from a preceding 502",
+      );
+      assert.isDefined(
+        yield* finalLargeSteerCheck.ownUserInputIndex!(),
+        "alignment over over-budget protobuf rows must still resolve the final distinct steer row",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -147,6 +147,7 @@ interface StepInspection {
   readonly progressLowerBound: number;
   readonly completionLowerBound: number | undefined;
   readonly ownUserInputIndex: number | undefined;
+  readonly errorExclusionIndex: number | undefined;
 }
 
 const parseStep = (
@@ -185,7 +186,7 @@ const isValidStrictUtf8 = (bytes: Uint8Array): boolean => {
 // Avoid interpreting printable plain text (such as Markdown bullets `* ...`) as protobuf fields.
 const hasStructuralProtoEvidence = (bytes: Uint8Array): boolean =>
   bytes.byteLength > 0 &&
-  (!isPlainTextBytes(bytes) || !isValidStrictUtf8(bytes) || bytes[0] === 0x0a);
+  (bytes[0] === 0x0a || !isPlainTextBytes(bytes) || !isValidStrictUtf8(bytes));
 
 const extractUserInputCandidateStrings = (
   payload: Uint8Array,
@@ -381,34 +382,136 @@ const matchesUnanchoredUserInputRow = (
   return false;
 };
 
-const MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES = 64;
+const MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES = 128;
+const MAX_ALIGNMENT_SINGLE_ROW_BYTES = 512 * 1024;
+const MAX_ALIGNMENT_DECODED_BYTES_PER_CHECK = 1024 * 1024;
+const CLEAN_PREFIX_COMPACT_THRESHOLD = 16;
 
 const WILDCARD_SEQUENCE_ENTRY: PromptSequenceEntry = {
   needle: [],
+  settled: true,
   maybeRejected: false,
   confirmedAbsent: false,
 };
 
-const hasMaybeRejectedPromptSequence = (
-  sequence: PromptSequenceContext | undefined,
-): sequence is PromptSequenceContext =>
-  sequence !== undefined &&
-  sequence.entries.length > 0 &&
-  sequence.entries.length <= MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES &&
-  sequence.entries.some((entry) => entry.maybeRejected);
+interface PreparedSequenceEntry {
+  readonly entry: PromptSequenceEntry;
+  readonly confirmedAbsent: boolean;
+  readonly isWildcard: boolean;
+  readonly needles: ReadonlyArray<string>;
+}
+
+interface AlignmentRow {
+  readonly idx: number;
+  readonly size: number;
+  readonly candidates: ReadonlySet<string> | undefined;
+  readonly overBudget: boolean;
+}
 
 const canSkipSequenceEntry = (entry: PromptSequenceEntry): boolean =>
-  entry.confirmedAbsent || entry.maybeRejected;
+  entry.confirmedAbsent || entry.maybeRejected || !entry.settled;
 
-const canMatchSequenceEntry = (
+const pushCanonicalUserInputCandidates = (target: Set<string>, candidate: string): void => {
+  if (candidate.length === 0) return;
+  target.add(candidate);
+  const wrapped = extractWrappedUserRequest(candidate);
+  if (wrapped !== undefined && wrapped.length > 0) {
+    target.add(wrapped);
+  }
+  const stripped = stripTrailingRuntimeInfo(stripLeadingAppContextBlocks(candidate));
+  if (stripped.length > 0) {
+    target.add(stripped);
+  }
+};
+
+const prepareSequenceEntries = (
+  seq: ReadonlyArray<PromptSequenceEntry>,
+): {
+  readonly prepared: ReadonlyArray<PreparedSequenceEntry>;
+  readonly minByteLength: number;
+} => {
+  let minByteLength = Number.POSITIVE_INFINITY;
+  const prepared = seq.map((entry) => {
+    if (entry.confirmedAbsent) {
+      return { entry, confirmedAbsent: true, isWildcard: false, needles: [] as const };
+    }
+    const needles = normalizeUnanchoredPromptNeedles(entry.needle);
+    if (needles.length === 0) {
+      return { entry, confirmedAbsent: false, isWildcard: true, needles };
+    }
+    for (const expected of needles) {
+      const len = utf8Encoder.encode(expected).byteLength;
+      if (len < minByteLength) minByteLength = len;
+    }
+    return { entry, confirmedAbsent: false, isWildcard: false, needles };
+  });
+  return {
+    prepared,
+    minByteLength: Number.isFinite(minByteLength) ? minByteLength : 1,
+  };
+};
+
+const loadAlignmentRows = (
   database: NodeSqlite.DatabaseSync,
-  entry: PromptSequenceEntry,
-  row: Record<string, unknown>,
+  anchorStartIndex: number,
+  maxInclusiveIndex: number | undefined,
+  rowLimit: number,
+  minByteLength: number,
+): ReadonlyArray<AlignmentRow> => {
+  const metaRows =
+    maxInclusiveIndex === undefined
+      ? database
+          .prepare(
+            "SELECT idx, CASE typeof(step_payload) WHEN 'blob' THEN length(step_payload) ELSE length(CAST(step_payload AS BLOB)) END AS size FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
+          )
+          .all(anchorStartIndex, USER_INPUT_STEP_TYPE, rowLimit)
+      : database
+          .prepare(
+            "SELECT idx, CASE typeof(step_payload) WHEN 'blob' THEN length(step_payload) ELSE length(CAST(step_payload AS BLOB)) END AS size FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
+          )
+          .all(anchorStartIndex, maxInclusiveIndex, USER_INPUT_STEP_TYPE, rowLimit);
+  if (metaRows.length === 0) return [];
+  const selectPayload = database.prepare("SELECT step_payload AS payload FROM steps WHERE idx = ?");
+  let decodedBytes = 0;
+  const rows: Array<AlignmentRow> = [];
+  for (const meta of metaRows) {
+    if (typeof meta?.idx !== "number") continue;
+    const size = typeof meta.size === "number" ? meta.size : 0;
+    if (
+      size <= MAX_ALIGNMENT_SINGLE_ROW_BYTES &&
+      decodedBytes + size <= MAX_ALIGNMENT_DECODED_BYTES_PER_CHECK
+    ) {
+      const payloadRow = selectPayload.get(meta.idx);
+      const payload = payloadRow?.payload;
+      decodedBytes += size;
+      const candidates = new Set<string>();
+      if (typeof payload === "string") {
+        pushCanonicalUserInputCandidates(candidates, payload.trim());
+      } else if (payload instanceof Uint8Array) {
+        for (const candidate of extractUserInputCandidateStrings(payload, minByteLength)) {
+          pushCanonicalUserInputCandidates(candidates, candidate);
+        }
+      }
+      rows.push({ idx: meta.idx, size, candidates, overBudget: false });
+    } else {
+      rows.push({ idx: meta.idx, size, candidates: undefined, overBudget: true });
+    }
+  }
+  return rows;
+};
+
+const canMatchPreparedSequenceEntry = (
+  prepared: PreparedSequenceEntry,
+  row: AlignmentRow,
 ): boolean => {
-  if (entry.confirmedAbsent) return false;
-  if (normalizeUnanchoredPromptNeedles(entry.needle).length === 0) return true;
-  if (matchesUnanchoredUserInputRow(database, row, entry.needle)) return true;
-  return row.payload === null || row.payload === undefined;
+  if (prepared.confirmedAbsent) return false;
+  if (prepared.isWildcard || row.overBudget) return true;
+  const candidates = row.candidates;
+  if (candidates === undefined) return true;
+  for (const expected of prepared.needles) {
+    if (candidates.has(expected)) return true;
+  }
+  return false;
 };
 
 const buildSequenceForwardDp = (
@@ -460,30 +563,137 @@ const buildSequenceBackwardDp = (
   return bwd;
 };
 
-const alignPromptSequenceTarget = (
+const compactAlignedSequenceChain = (
+  chain: PromptSequenceChain,
+  rows: ReadonlyArray<AlignmentRow>,
+  effectiveM: number,
+  canMatch: ReadonlyArray<Uint8Array>,
+  fwd: ReadonlyArray<Uint8Array>,
+  bwd: ReadonlyArray<Uint8Array>,
+): void => {
+  const entryCount = chain.entries.length;
+  if (entryCount <= 1 || effectiveM === 0) return;
+  const resolvedJ: Array<number | undefined> = [];
+  let compactPrefixLength = 0;
+  let compactAnchorRowIndex: number | undefined = undefined;
+  for (let i = 0; i < entryCount - 1; i += 1) {
+    const entry = chain.entries[i]!;
+    if (!entry.settled && !entry.confirmedAbsent) break;
+    let canBeUnmatched = fwd[i]![effectiveM] === 1;
+    if (!canBeUnmatched && canSkipSequenceEntry(entry)) {
+      for (let j = 0; j < effectiveM; j += 1) {
+        if (fwd[i]![j] === 1 && bwd[i + 1]![j] === 1) {
+          canBeUnmatched = true;
+          break;
+        }
+      }
+    }
+    let minJ = -1;
+    let maxJ = -1;
+    for (let j = 0; j < effectiveM; j += 1) {
+      if (fwd[i]![j] === 1 && canMatch[i]![j] === 1 && bwd[i + 1]![j + 1] === 1) {
+        if (minJ === -1) minJ = j;
+        maxJ = j;
+      }
+    }
+    if (!canBeUnmatched && minJ !== -1 && minJ === maxJ) {
+      resolvedJ.push(minJ);
+      compactPrefixLength = i + 1;
+      compactAnchorRowIndex = rows[minJ]!.idx;
+    } else if (minJ === -1 && fwd[i]![effectiveM] === 0) {
+      // Entry matched zero rows in every valid alignment and is strictly before committed rows.
+      resolvedJ.push(undefined);
+    } else {
+      break;
+    }
+  }
+  if (compactPrefixLength === 0 || compactAnchorRowIndex === undefined) return;
+  for (let i = 0; i < compactPrefixLength; i += 1) {
+    const entry = chain.entries[i]!;
+    const matchedJ = resolvedJ[i];
+    if (matchedJ !== undefined) {
+      entry.resolvedRowIndex = rows[matchedJ]!.idx;
+      entry.maybeRejected = false;
+    } else {
+      entry.confirmedAbsent = true;
+      entry.maybeRejected = false;
+    }
+  }
+  chain.anchorStartIndex = compactAnchorRowIndex;
+  chain.baseIndex += compactPrefixLength;
+  chain.entries.splice(0, compactPrefixLength);
+};
+
+const compactCleanSettledPrefix = (
   database: NodeSqlite.DatabaseSync,
+  chain: PromptSequenceChain,
+  anchorStartIndex: number,
+): void => {
+  if (chain.entries.length < CLEAN_PREFIX_COMPACT_THRESHOLD) return;
+  let prefixLength = 0;
+  let activeCount = 0;
+  while (prefixLength < chain.entries.length - 1) {
+    const entry = chain.entries[prefixLength]!;
+    if (!entry.settled || entry.maybeRejected) break;
+    if (!entry.confirmedAbsent) activeCount += 1;
+    prefixLength += 1;
+  }
+  if (prefixLength === 0 || activeCount === 0) return;
+  const rows = database
+    .prepare("SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?")
+    .all(anchorStartIndex, USER_INPUT_STEP_TYPE, activeCount);
+  if (rows.length === 0) return;
+  let matchedRows = 0;
+  let compactCount = 0;
+  let lastMatchedIdx: number | undefined = undefined;
+  for (let i = 0; i < prefixLength; i += 1) {
+    const entry = chain.entries[i]!;
+    if (entry.confirmedAbsent) {
+      if (lastMatchedIdx !== undefined) compactCount = i + 1;
+      continue;
+    }
+    if (matchedRows >= rows.length) break;
+    const rowIdx = rows[matchedRows]?.idx;
+    if (typeof rowIdx !== "number") break;
+    entry.resolvedRowIndex = rowIdx;
+    lastMatchedIdx = rowIdx;
+    matchedRows += 1;
+    compactCount = i + 1;
+  }
+  if (compactCount === 0 || lastMatchedIdx === undefined) return;
+  chain.anchorStartIndex = lastMatchedIdx;
+  chain.baseIndex += compactCount;
+  chain.entries.splice(0, compactCount);
+};
+
+const alignPromptSequenceTarget = (
   seq: ReadonlyArray<PromptSequenceEntry>,
-  rows: ReadonlyArray<Record<string, unknown>>,
+  prepared: ReadonlyArray<PreparedSequenceEntry>,
+  rows: ReadonlyArray<AlignmentRow>,
   targetIndex: number,
   minTargetRowIndex: number,
+  allowTrailingExtraRows: boolean,
 ):
   | {
       readonly matched: true;
       readonly minIndex: number | undefined;
       readonly maxIndex: number | undefined;
+      readonly errorExclusionIndex: number | undefined;
+      readonly effectiveM: number;
+      readonly canMatch: ReadonlyArray<Uint8Array>;
+      readonly fwd: ReadonlyArray<Uint8Array>;
+      readonly bwd: ReadonlyArray<Uint8Array>;
     }
   | { readonly matched: false } => {
   const n = seq.length;
   const m = rows.length;
   const canMatch: Array<Uint8Array> = Array.from({ length: n }, (_, i) => {
     const matchRow = new Uint8Array(m);
-    const entry = seq[i]!;
+    const prep = prepared[i]!;
     for (let j = 0; j < m; j += 1) {
       const row = rows[j]!;
-      const rowIdx = typeof row.idx === "number" ? row.idx : undefined;
-      if (rowIdx === undefined) continue;
-      if (i >= targetIndex && rowIdx <= minTargetRowIndex) continue;
-      if (canMatchSequenceEntry(database, entry, row)) {
+      if (i >= targetIndex && row.idx <= minTargetRowIndex) continue;
+      if (canMatchPreparedSequenceEntry(prep, row)) {
         matchRow[j] = 1;
       }
     }
@@ -493,6 +703,9 @@ const alignPromptSequenceTarget = (
   let effectiveM = m;
   let bwd = buildSequenceBackwardDp(seq, effectiveM, canMatch);
   if (bwd[0]![0] === 0) {
+    if (!allowTrailingExtraRows) {
+      return { matched: false };
+    }
     let prefixM = -1;
     for (let candidate = m - 1; candidate >= 0; candidate -= 1) {
       if (fwd[n]![candidate] === 1) {
@@ -506,18 +719,17 @@ const alignPromptSequenceTarget = (
     effectiveM = prefixM;
     bwd = buildSequenceBackwardDp(seq, effectiveM, canMatch);
   }
-  let canBeUnmatched = fwd[targetIndex]![effectiveM] === 1;
-  if (!canBeUnmatched && canSkipSequenceEntry(seq[targetIndex]!)) {
+  const canBeTailUnmatched = fwd[targetIndex]![effectiveM] === 1;
+  let canBeMidSkipped = false;
+  if (canSkipSequenceEntry(seq[targetIndex]!)) {
     for (let j = 0; j < effectiveM; j += 1) {
       if (fwd[targetIndex]![j] === 1 && bwd[targetIndex + 1]![j] === 1) {
-        canBeUnmatched = true;
+        canBeMidSkipped = true;
         break;
       }
     }
   }
-  if (canBeUnmatched) {
-    return { matched: true, minIndex: undefined, maxIndex: undefined };
-  }
+  const canBeUnmatched = canBeTailUnmatched || canBeMidSkipped;
   let minIndex: number | undefined = undefined;
   let maxIndex: number | undefined = undefined;
   for (let j = 0; j < effectiveM; j += 1) {
@@ -526,12 +738,34 @@ const alignPromptSequenceTarget = (
       canMatch[targetIndex]![j] === 1 &&
       bwd[targetIndex + 1]![j + 1] === 1
     ) {
-      const rowIdx = rows[j]!.idx as number;
+      const rowIdx = rows[j]!.idx;
       if (minIndex === undefined) minIndex = rowIdx;
       maxIndex = rowIdx;
     }
   }
-  return { matched: true, minIndex, maxIndex };
+  return {
+    matched: true,
+    minIndex: canBeUnmatched ? undefined : minIndex,
+    maxIndex: canBeUnmatched ? undefined : maxIndex,
+    errorExclusionIndex: minIndex,
+    effectiveM,
+    canMatch,
+    fwd,
+    bwd,
+  };
+};
+
+const chainNeedsSequenceAlignment = (chain: PromptSequenceChain, localTarget: number): boolean => {
+  if (chain.entries.length === 0 || chain.entries.length > MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES) {
+    return false;
+  }
+  for (let i = 0; i < chain.entries.length; i += 1) {
+    const entry = chain.entries[i]!;
+    if (entry.maybeRejected || (!entry.settled && !entry.confirmedAbsent && i < localTarget)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const resolvePromptSequenceUserInputIndex = (
@@ -546,68 +780,205 @@ const resolvePromptSequenceUserInputIndex = (
   delta: number,
   minSubsequentCount: number,
   exclusiveUpper: number | undefined,
+  targetSequenceEntry?: PromptSequenceEntry,
 ):
-  | { readonly index: number | undefined; readonly completionIndex: number | undefined }
-  | undefined => {
-  let effectiveTarget = sequence.targetIndex;
-  if (delta > 0) {
-    let remaining = delta;
-    let cursor = sequence.targetIndex + 1;
-    while (cursor < sequence.entries.length && remaining > 0) {
-      if (!sequence.entries[cursor]!.confirmedAbsent) {
-        remaining -= 1;
-        if (remaining === 0) {
-          effectiveTarget = cursor;
-          break;
-        }
-      }
-      cursor += 1;
+  | {
+      readonly index: number | undefined;
+      readonly completionIndex: number | undefined;
+      readonly errorExclusionIndex: number | undefined;
     }
-    if (remaining > 0) {
-      effectiveTarget = sequence.entries.length + remaining - 1;
+  | undefined => {
+  const { chain } = sequence;
+  const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
+  const filterUpper = (idx: number | undefined): number | undefined =>
+    idx !== undefined && (exclusiveUpper === undefined || idx < exclusiveUpper) ? idx : undefined;
+  const activeTargetEntry = targetSequenceEntry ?? (delta === 0 ? sequence.targetEntry : undefined);
+  if (activeTargetEntry !== undefined) {
+    if (activeTargetEntry.confirmedAbsent) {
+      return { index: undefined, completionIndex: undefined, errorExclusionIndex: undefined };
+    }
+    if (activeTargetEntry.resolvedRowIndex !== undefined) {
+      const pinned = filterUpper(activeTargetEntry.resolvedRowIndex);
+      return { index: pinned, completionIndex: pinned, errorExclusionIndex: pinned };
     }
   }
-  const paddedLength = Math.max(sequence.entries.length, effectiveTarget + 1);
+  let effectiveTarget: number;
+  if (activeTargetEntry !== undefined) {
+    effectiveTarget = chain.entries.indexOf(activeTargetEntry);
+    if (effectiveTarget === -1) return undefined;
+  } else {
+    const rawBaseLocal = sequence.targetIndex - chain.baseIndex;
+    if (rawBaseLocal < 0) {
+      if (delta === 0) {
+        const pinned = filterUpper(sequence.targetEntry?.resolvedRowIndex);
+        return pinned === undefined
+          ? undefined
+          : { index: pinned, completionIndex: pinned, errorExclusionIndex: pinned };
+      }
+      if (sequence.targetEntry?.resolvedRowIndex !== undefined) {
+        const shifted = selectAfter(
+          sequence.targetEntry.resolvedRowIndex,
+          delta - 1,
+          exclusiveUpper,
+        );
+        return { index: shifted, completionIndex: shifted, errorExclusionIndex: shifted };
+      }
+      return undefined;
+    }
+    const baseLocal = rawBaseLocal;
+    effectiveTarget = baseLocal;
+    if (delta > 0) {
+      let remaining = delta;
+      let cursor = baseLocal + 1;
+      while (cursor < chain.entries.length && remaining > 0) {
+        if (!chain.entries[cursor]!.confirmedAbsent) {
+          remaining -= 1;
+          if (remaining === 0) {
+            effectiveTarget = cursor;
+            break;
+          }
+        }
+        cursor += 1;
+      }
+      if (remaining > 0) {
+        effectiveTarget = chain.entries.length + remaining - 1;
+      }
+    }
+  }
+  if (!chainNeedsSequenceAlignment(chain, effectiveTarget)) {
+    if (sequence.extraCompletionPromptCount === 0 && chain.frozenAtReanchor !== true) {
+      compactCleanSettledPrefix(database, chain, anchorStartIndex);
+      if (activeTargetEntry?.resolvedRowIndex !== undefined) {
+        const pinned = filterUpper(activeTargetEntry.resolvedRowIndex);
+        return { index: pinned, completionIndex: pinned, errorExclusionIndex: pinned };
+      }
+    }
+    if (chain.baseIndex === 0) {
+      return undefined;
+    }
+    const postCompactAnchor = chain.anchorStartIndex ?? anchorStartIndex;
+    let postCompactTarget: number;
+    if (activeTargetEntry !== undefined) {
+      postCompactTarget = chain.entries.indexOf(activeTargetEntry);
+    } else {
+      const postCompactBase = sequence.targetIndex - chain.baseIndex;
+      if (postCompactBase < 0) {
+        if (delta === 0) {
+          const pinned = filterUpper(sequence.targetEntry?.resolvedRowIndex);
+          return pinned === undefined
+            ? undefined
+            : { index: pinned, completionIndex: pinned, errorExclusionIndex: pinned };
+        }
+        if (sequence.targetEntry?.resolvedRowIndex !== undefined) {
+          const shifted = selectAfter(
+            sequence.targetEntry.resolvedRowIndex,
+            delta - 1,
+            exclusiveUpper,
+          );
+          return { index: shifted, completionIndex: shifted, errorExclusionIndex: shifted };
+        }
+        return undefined;
+      }
+      postCompactTarget = postCompactBase + delta;
+    }
+    if (postCompactTarget < 0) return undefined;
+    let activeOffset = 0;
+    for (let i = 0; i < postCompactTarget && i < chain.entries.length; i += 1) {
+      if (!chain.entries[i]!.confirmedAbsent) activeOffset += 1;
+    }
+    if (postCompactTarget > chain.entries.length) {
+      activeOffset += postCompactTarget - chain.entries.length;
+    }
+    const baseIdx = selectAfter(postCompactAnchor, activeOffset, exclusiveUpper);
+    if (sequence.extraCompletionPromptCount === 0) {
+      return { index: baseIdx, completionIndex: baseIdx, errorExclusionIndex: baseIdx };
+    }
+    const compOffset = activeOffset + sequence.extraCompletionPromptCount;
+    const subsequentCount = Math.max(
+      0,
+      baseline.subsequentDispatchedCount - delta,
+      minSubsequentCount,
+    );
+    const hasProof =
+      subsequentCount === 0
+        ? true
+        : selectAfter(postCompactAnchor, compOffset + subsequentCount) !== undefined;
+    const compIdx = hasProof
+      ? selectAfter(postCompactAnchor, compOffset, exclusiveUpper)
+      : undefined;
+    return {
+      index: compIdx ?? baseIdx,
+      completionIndex: compIdx,
+      errorExclusionIndex: compIdx ?? baseIdx,
+    };
+  }
+  const paddedLength = Math.max(chain.entries.length, effectiveTarget + 1);
   if (paddedLength + sequence.extraCompletionPromptCount > MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES) {
     return undefined;
   }
-  const seq: Array<PromptSequenceEntry> = [...sequence.entries];
+  const seq: Array<PromptSequenceEntry> = [...chain.entries];
   while (seq.length < paddedLength) {
     seq.push(WILDCARD_SEQUENCE_ENTRY);
   }
+  const { prepared, minByteLength } = prepareSequenceEntries(seq);
   const rowLimit = Math.max(paddedLength + sequence.extraCompletionPromptCount + 16, 64);
-  const rows = database
-    .prepare(
-      `SELECT idx, length(CAST(step_payload AS BLOB)) AS size,
-         CASE WHEN length(CAST(step_payload AS BLOB)) <= ? THEN step_payload END AS payload
-       FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?`,
-    )
-    .all(MAX_USER_INPUT_MATCH_BYTES, sequence.anchorStartIndex, USER_INPUT_STEP_TYPE, rowLimit);
+  const rows = loadAlignmentRows(database, anchorStartIndex, undefined, rowLimit, minByteLength);
   const baseAligned = alignPromptSequenceTarget(
-    database,
     seq,
+    prepared,
     rows,
     effectiveTarget,
     baseline.startIndex,
+    chain.frozenAtReanchor === true,
   );
   if (!baseAligned.matched) return undefined;
-  const filterUpper = (idx: number | undefined): number | undefined =>
-    idx !== undefined && (exclusiveUpper === undefined || idx < exclusiveUpper) ? idx : undefined;
+  if (
+    sequence.extraCompletionPromptCount === 0 &&
+    chain.frozenAtReanchor !== true &&
+    rows.length < rowLimit &&
+    baseAligned.effectiveM === rows.length &&
+    chain.entries.length === seq.length
+  ) {
+    compactAlignedSequenceChain(
+      chain,
+      rows,
+      baseAligned.effectiveM,
+      baseAligned.canMatch,
+      baseAligned.fwd,
+      baseAligned.bwd,
+    );
+  }
   const baseIndex = filterUpper(baseAligned.minIndex);
   const baseCompletionIndex = filterUpper(baseAligned.maxIndex);
+  const baseErrorExclusionIndex = filterUpper(baseAligned.errorExclusionIndex);
   if (sequence.extraCompletionPromptCount === 0) {
-    return { index: baseIndex, completionIndex: baseCompletionIndex };
+    return {
+      index: baseIndex,
+      completionIndex: baseCompletionIndex,
+      errorExclusionIndex: baseErrorExclusionIndex,
+    };
   }
-  const compSeq: Array<PromptSequenceEntry> = [
-    ...Array.from({ length: sequence.extraCompletionPromptCount }, () => WILDCARD_SEQUENCE_ENTRY),
-    ...seq,
+  const leadingWildcards = Array.from(
+    { length: sequence.extraCompletionPromptCount },
+    () => WILDCARD_SEQUENCE_ENTRY,
+  );
+  const compSeq: Array<PromptSequenceEntry> = [...leadingWildcards, ...seq];
+  const compPrepared: Array<PreparedSequenceEntry> = [
+    ...leadingWildcards.map((entry) => ({
+      entry,
+      confirmedAbsent: false,
+      isWildcard: true,
+      needles: [] as const,
+    })),
+    ...prepared,
   ];
   const compAligned = alignPromptSequenceTarget(
-    database,
     compSeq,
+    compPrepared,
     rows,
     effectiveTarget + sequence.extraCompletionPromptCount,
     baseline.startIndex,
+    chain.frozenAtReanchor === true,
   );
   if (!compAligned.matched) return undefined;
   const subsequentCount = Math.max(
@@ -621,7 +992,11 @@ const resolvePromptSequenceUserInputIndex = (
       : compAligned.maxIndex !== undefined &&
         selectAfter(compAligned.maxIndex, subsequentCount - 1) !== undefined;
   const completionIndex = hasProof ? filterUpper(compAligned.maxIndex) : undefined;
-  return { index: completionIndex ?? baseIndex, completionIndex };
+  return {
+    index: completionIndex ?? baseIndex,
+    completionIndex,
+    errorExclusionIndex: completionIndex ?? baseErrorExclusionIndex,
+  };
 };
 
 const resolveBaselineUserInputIndex = (
@@ -636,11 +1011,16 @@ const resolveBaselineUserInputIndex = (
     readonly offsetDelta?: number | undefined;
     readonly minSubsequentCount?: number | undefined;
     readonly exclusiveUpperIndex?: number | undefined;
+    readonly targetSequenceEntry?: PromptSequenceEntry | undefined;
   },
-): { readonly index: number | undefined; readonly completionIndex: number | undefined } => {
+): {
+  readonly index: number | undefined;
+  readonly completionIndex: number | undefined;
+  readonly errorExclusionIndex: number | undefined;
+} => {
   const delta = resolveOptions?.offsetDelta ?? 0;
   const exclusiveUpper = resolveOptions?.exclusiveUpperIndex;
-  if (hasMaybeRejectedPromptSequence(baseline.promptSequence)) {
+  if (baseline.promptSequence !== undefined) {
     const aligned = resolvePromptSequenceUserInputIndex(
       database,
       selectAfter,
@@ -649,6 +1029,7 @@ const resolveBaselineUserInputIndex = (
       delta,
       resolveOptions?.minSubsequentCount ?? 0,
       exclusiveUpper,
+      resolveOptions?.targetSequenceEntry,
     );
     if (aligned !== undefined) {
       return aligned;
@@ -661,13 +1042,13 @@ const resolveBaselineUserInputIndex = (
           ? baseline.resolvedBeforeLaterPrompt
           : undefined
         : selectAfter(baseline.resolvedBeforeLaterPrompt, delta - 1, exclusiveUpper);
-    return { index: pinned, completionIndex: pinned };
+    return { index: pinned, completionIndex: pinned, errorExclusionIndex: pinned };
   }
   const ownOffset = baseline.ownUserInputOffset + delta;
   const completionOffset = baseline.completionUserInputOffset + delta;
   const baseIndex = selectAfter(baseline.startIndex, ownOffset, exclusiveUpper);
   if (completionOffset === ownOffset) {
-    return { index: baseIndex, completionIndex: baseIndex };
+    return { index: baseIndex, completionIndex: baseIndex, errorExclusionIndex: baseIndex };
   }
   const subsequentCount = Math.max(
     0,
@@ -684,7 +1065,11 @@ const resolveBaselineUserInputIndex = (
   if (delta === 0 && completionIndex !== undefined) {
     baseline.resolvedBeforeLaterPrompt = completionIndex;
   }
-  return { index: completionIndex ?? baseIndex, completionIndex };
+  return {
+    index: completionIndex ?? baseIndex,
+    completionIndex,
+    errorExclusionIndex: completionIndex ?? baseIndex,
+  };
 };
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
@@ -701,6 +1086,7 @@ const inspectStepsAfter =
     boundTurnStartToOwnUserInput?: boolean,
     offsetDelta = 0,
     turnStartBaseline: PromptBaseline = selfBaseline,
+    targetSequenceEntry?: PromptSequenceEntry,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const startIndex = selfBaseline.startIndex;
@@ -756,10 +1142,12 @@ const inspectStepsAfter =
       ? resolveBaselineUserInputIndex(database, selectUserInputAfter, selfBaseline, {
           offsetDelta,
           exclusiveUpperIndex: maxExclusiveIndex,
+          targetSequenceEntry,
         })
-      : { index: undefined, completionIndex: undefined };
+      : { index: undefined, completionIndex: undefined, errorExclusionIndex: undefined };
     const ownUserInputIndex = ownResolved.index;
     const completionUserInputIndex = ownResolved.completionIndex;
+    const errorExclusionIndex = ownResolved.errorExclusionIndex;
     const isSamePromptAsTurnStart = turnStartBaseline === selfBaseline && offsetDelta === 0;
     const turnStartOwnUserInputIndex =
       boundTurnStartToOwnUserInput !== true
@@ -774,9 +1162,10 @@ const inspectStepsAfter =
       ignoreErrorAtOrBefore === undefined
         ? startIndex
         : Math.max(startIndex, ignoreErrorAtOrBefore);
+    const effectiveErrorInputBound = ownUserInputIndex ?? errorExclusionIndex;
     const errorLowerBound =
-      boundErrorToOwnUserInput === true && ownUserInputIndex !== undefined
-        ? Math.max(baseErrorLowerBound, ownUserInputIndex)
+      boundErrorToOwnUserInput === true && effectiveErrorInputBound !== undefined
+        ? Math.max(baseErrorLowerBound, effectiveErrorInputBound)
         : baseErrorLowerBound;
     const baseEffectiveTurnStartIndex =
       ignoreTurnEvidenceAtOrBefore === undefined
@@ -852,6 +1241,7 @@ const inspectStepsAfter =
       progressLowerBound,
       completionLowerBound,
       ownUserInputIndex,
+      errorExclusionIndex,
     };
   };
 
@@ -1026,8 +1416,10 @@ type PromptOutcomeCheck = ((
     readonly boundErrorToOwnUserInput?: boolean;
     readonly boundTurnStartToOwnUserInput?: boolean;
     readonly userInputOffsetDelta?: number;
+    readonly targetSequenceEntry?: PromptSequenceEntry;
     readonly onStepBound?: (stepIndex: number) => void;
     readonly onOwnUserInputIndex?: (stepIndex: number) => void;
+    readonly onErrorExclusionIndex?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
@@ -1040,12 +1432,14 @@ type PromptOutcomeCheck = ((
     options?: {
       readonly stopBeforeUserInputAfter?: () => unknown;
       readonly requireUserInputUpperBound?: boolean;
+      readonly targetSequenceEntry?: PromptSequenceEntry;
     },
   ) => Effect.Effect<number | undefined>;
   readonly noteSubsequentPrompt?: () => (() => void) | undefined;
   readonly notePriorPromptRejected?: () => void;
   readonly attachPromptSequence?: (attach: {
-    readonly entries: ReadonlyArray<PromptSequenceEntry>;
+    readonly chain: PromptSequenceChain;
+    readonly targetEntry?: PromptSequenceEntry;
     readonly targetIndex: number;
     readonly extraCompletionPromptCount?: number;
     readonly anchorAtSelfBaseline?: boolean;
@@ -1054,13 +1448,22 @@ type PromptOutcomeCheck = ((
 
 interface PromptSequenceEntry {
   readonly needle: string | ReadonlyArray<string>;
-  readonly maybeRejected: boolean;
-  readonly confirmedAbsent: boolean;
+  settled: boolean;
+  maybeRejected: boolean;
+  confirmedAbsent: boolean;
+  resolvedRowIndex?: number | undefined;
+}
+
+interface PromptSequenceChain {
+  anchorStartIndex: number | undefined;
+  baseIndex: number;
+  readonly entries: Array<PromptSequenceEntry>;
+  frozenAtReanchor?: boolean | undefined;
 }
 
 interface PromptSequenceContext {
-  readonly anchorStartIndex: number;
-  readonly entries: ReadonlyArray<PromptSequenceEntry>;
+  readonly chain: PromptSequenceChain;
+  readonly targetEntry: PromptSequenceEntry | undefined;
   readonly targetIndex: number;
   readonly extraCompletionPromptCount: number;
 }
@@ -1105,7 +1508,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     readonly extraCompletionPromptCount?: number;
     readonly freezeBaselines?: ReadonlyArray<unknown>;
     readonly promptSequence?: {
-      readonly entries: ReadonlyArray<PromptSequenceEntry>;
+      readonly chain: PromptSequenceChain;
       readonly targetIndex: number;
     };
   },
@@ -1229,7 +1632,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
               frozenBaselines.has(baseline) ||
               baseline.resolvedBeforeLaterPrompt !== undefined ||
               baseline.completionUserInputOffset === baseline.ownUserInputOffset ||
-              hasMaybeRejectedPromptSequence(baseline.promptSequence)
+              (baseline.promptSequence !== undefined &&
+                (baseline.promptSequence.chain.baseIndex > 0 ||
+                  baseline.promptSequence.chain.entries.some(
+                    (entry) => entry.maybeRejected || (!entry.settled && !entry.confirmedAbsent),
+                  )))
             ) {
               return;
             }
@@ -1273,72 +1680,120 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           }
           const matchedCountAnchor = matchesBaseline(countBaseline, currentStartIndex);
           if (matchedCountAnchor || countFromSessionStart) {
-            const anchorStartIndex = matchedCountAnchor ? countBaseline.startIndex : -1;
+            const baseAnchorStartIndex = matchedCountAnchor ? countBaseline.startIndex : -1;
             const sequenceInput = watchOptions?.promptSequence;
-            const priorSlice =
-              sequenceInput !== undefined && sequenceInput.targetIndex > 0
-                ? sequenceInput.entries.slice(0, sequenceInput.targetIndex)
-                : undefined;
-            if (
-              priorSlice !== undefined &&
-              priorSlice.length <= MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES &&
-              priorSlice.some((entry) => entry.maybeRejected)
-            ) {
-              let lastActiveIndex = -1;
-              let activePriorCount = 0;
-              for (let i = 0; i < priorSlice.length; i += 1) {
-                if (!priorSlice[i]!.confirmedAbsent) {
-                  activePriorCount += 1;
-                  lastActiveIndex = i;
-                }
+            const chain = sequenceInput?.chain;
+            if (chain !== undefined) {
+              if (chain.anchorStartIndex === undefined) {
+                chain.anchorStartIndex = baseAnchorStartIndex;
               }
-              if (lastActiveIndex === -1) {
+              const effectiveAnchorStartIndex = chain.anchorStartIndex;
+              const localPriorEnd = Math.max(
+                0,
+                Math.min(chain.entries.length, sequenceInput!.targetIndex - chain.baseIndex),
+              );
+              const priorSlice = chain.entries.slice(0, localPriorEnd);
+              const needsPriorAlignment =
+                priorSlice.length > 0 &&
+                priorSlice.length <= MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES &&
+                priorSlice.some(
+                  (entry) => entry.maybeRejected || (!entry.settled && !entry.confirmedAbsent),
+                );
+              if (needsPriorAlignment) {
+                let lastActiveIndex = -1;
+                let activePriorCount = 0;
+                for (let i = 0; i < priorSlice.length; i += 1) {
+                  if (!priorSlice[i]!.confirmedAbsent) {
+                    activePriorCount += 1;
+                    lastActiveIndex = i;
+                  }
+                }
+                if (lastActiveIndex === -1) {
+                  return {
+                    startIndex: currentStartIndex,
+                    committedPriorUserInputs: 0,
+                    sequenceOutstandingPrior: 0,
+                    remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+                  };
+                }
+                const activePrefix = priorSlice.slice(0, lastActiveIndex + 1);
+                const { prepared, minByteLength } = prepareSequenceEntries(activePrefix);
+                const rowLimit = Math.max(priorSlice.length + extraCompletionPromptCount + 16, 64);
+                const priorRows = loadAlignmentRows(
+                  database,
+                  effectiveAnchorStartIndex,
+                  currentStartIndex,
+                  rowLimit,
+                  minByteLength,
+                );
+                const m = priorRows.length;
+                const canMatch = prepared.map((prep) => {
+                  const matchRow = new Uint8Array(m);
+                  for (let j = 0; j < m; j += 1) {
+                    if (canMatchPreparedSequenceEntry(prep, priorRows[j]!)) {
+                      matchRow[j] = 1;
+                    }
+                  }
+                  return matchRow;
+                });
+                const fwd = buildSequenceForwardDp(activePrefix, m, canMatch);
+                const bwd = buildSequenceBackwardDp(activePrefix, m, canMatch);
+                if (
+                  extraCompletionPromptCount === 0 &&
+                  chain.frozenAtReanchor !== true &&
+                  bwd[0]![0] === 1 &&
+                  localPriorEnd === chain.entries.length &&
+                  activePrefix.length === chain.entries.length
+                ) {
+                  compactAlignedSequenceChain(chain, priorRows, m, canMatch, fwd, bwd);
+                }
+                const allExplained = fwd[lastActiveIndex + 1]![m] === 1;
+                const prefixExplained = fwd[lastActiveIndex]![m] === 1;
+                let hasUnsettledSkippable = false;
+                if (allExplained && !prefixExplained) {
+                  for (let i = 0; i <= lastActiveIndex; i += 1) {
+                    const entry = activePrefix[i]!;
+                    if (!entry.settled && !entry.confirmedAbsent) {
+                      for (let j = 0; j <= m; j += 1) {
+                        if (fwd[i]![j] === 1 && bwd[i + 1]![j] === 1) {
+                          hasUnsettledSkippable = true;
+                          break;
+                        }
+                      }
+                      if (hasUnsettledSkippable) break;
+                    }
+                  }
+                }
+                const sequenceOutstandingPrior = allExplained
+                  ? prefixExplained || hasUnsettledSkippable
+                    ? Math.max(1, activePriorCount - m)
+                    : 0
+                  : Math.max(0, activePriorCount - m);
                 return {
                   startIndex: currentStartIndex,
-                  committedPriorUserInputs: 0,
-                  sequenceOutstandingPrior: 0,
+                  committedPriorUserInputs: m,
+                  sequenceOutstandingPrior,
                   remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
                 };
               }
-              const rowLimit = Math.max(priorSlice.length + extraCompletionPromptCount + 16, 64);
-              const priorRows = database
-                .prepare(
-                  `SELECT idx, length(CAST(step_payload AS BLOB)) AS size,
-                     CASE WHEN length(CAST(step_payload AS BLOB)) <= ? THEN step_payload END AS payload
-                   FROM steps WHERE idx > ? AND idx <= ? AND step_type = ? ORDER BY idx ASC LIMIT ?`,
-                )
-                .all(
-                  MAX_USER_INPUT_MATCH_BYTES,
-                  anchorStartIndex,
-                  currentStartIndex,
-                  USER_INPUT_STEP_TYPE,
-                  rowLimit,
-                );
-              const m = priorRows.length;
-              const activePrefix = priorSlice.slice(0, lastActiveIndex + 1);
-              const canMatch = activePrefix.map((entry) => {
-                const matchRow = new Uint8Array(m);
-                for (let j = 0; j < m; j += 1) {
-                  if (canMatchSequenceEntry(database, entry, priorRows[j]!)) {
-                    matchRow[j] = 1;
-                  }
+              if (chain.baseIndex > 0) {
+                let activePriorCount = 0;
+                for (const entry of priorSlice) {
+                  if (!entry.confirmedAbsent) activePriorCount += 1;
                 }
-                return matchRow;
-              });
-              const fwd = buildSequenceForwardDp(activePrefix, m, canMatch);
-              const allExplained = fwd[lastActiveIndex + 1]![m] === 1;
-              const prefixExplained = fwd[lastActiveIndex]![m] === 1;
-              const sequenceOutstandingPrior = allExplained
-                ? prefixExplained
-                  ? Math.max(1, activePriorCount - m)
-                  : 0
-                : Math.max(0, activePriorCount - m);
-              return {
-                startIndex: currentStartIndex,
-                committedPriorUserInputs: m,
-                sequenceOutstandingPrior,
-                remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
-              };
+                const row = database
+                  .prepare(
+                    "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx <= ? AND step_type = ?",
+                  )
+                  .get(effectiveAnchorStartIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
+                const committedSinceCompact = typeof row?.count === "number" ? row.count : 0;
+                return {
+                  startIndex: currentStartIndex,
+                  committedPriorUserInputs: committedSinceCompact,
+                  sequenceOutstandingPrior: Math.max(0, activePriorCount - committedSinceCompact),
+                  remainingUnanchoredPriorPromptCount: unanchoredPriorPromptCount,
+                };
+              }
             }
             if (priorPromptCount + unanchoredPriorPromptCount + extraCompletionPromptCount === 0) {
               return {
@@ -1352,7 +1807,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
               .prepare(
                 "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx <= ? AND step_type = ?",
               )
-              .get(anchorStartIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
+              .get(baseAnchorStartIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
             const committedPriorUserInputs = typeof row?.count === "number" ? row.count : 0;
             return {
               startIndex: currentStartIndex,
@@ -1534,6 +1989,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           : undefined,
     } as const;
   };
+  const initialSequenceChain =
+    hasCountAnchor && watchOptions?.promptSequence !== undefined
+      ? watchOptions.promptSequence.chain
+      : undefined;
+  if (initialSequenceChain !== undefined && initialSequenceChain.anchorStartIndex === undefined) {
+    initialSequenceChain.anchorStartIndex = matchedCountBaseline ? countBaseline.startIndex : -1;
+  }
   const selfBaseline: PromptBaseline = {
     root: before.root,
     sessionId,
@@ -1544,11 +2006,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     resolvedBeforeLaterPrompt: undefined,
     subsequentDispatchedCount: 0,
     promptSequence:
-      hasCountAnchor && watchOptions?.promptSequence !== undefined
+      initialSequenceChain !== undefined
         ? {
-            anchorStartIndex: matchedCountBaseline ? countBaseline.startIndex : -1,
-            entries: watchOptions.promptSequence.entries,
-            targetIndex: watchOptions.promptSequence.targetIndex,
+            chain: initialSequenceChain,
+            targetEntry:
+              initialSequenceChain.entries[
+                watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
+              ],
+            targetIndex: watchOptions!.promptSequence!.targetIndex,
             extraCompletionPromptCount,
           }
         : undefined,
@@ -1565,6 +2030,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     options?: {
       readonly stopBeforeUserInputAfter?: () => unknown;
       readonly requireUserInputUpperBound?: boolean;
+      readonly targetSequenceEntry?: PromptSequenceEntry;
     },
   ) {
     const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
@@ -1602,6 +2068,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       const resolved = resolveBaselineUserInputIndex(database, selectAfter, selfBaseline, {
         offsetDelta,
         exclusiveUpperIndex: maxExclusiveIndex,
+        targetSequenceEntry: options?.targetSequenceEntry,
       });
       return requireCompletionOnly ? resolved.completionIndex : resolved.index;
     }).pipe(Effect.orElseSucceed(() => undefined));
@@ -1611,6 +2078,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     options?: {
       readonly stopBeforeUserInputAfter?: () => unknown;
       readonly requireUserInputUpperBound?: boolean;
+      readonly targetSequenceEntry?: PromptSequenceEntry;
     },
   ) {
     return yield* readUserInputIndexAtDelta(
@@ -1649,12 +2117,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     selfBaseline.completionUserInputOffset = Math.max(0, rawCompletionOffset);
   };
   const attachPromptSequence = (attach: {
-    readonly entries: ReadonlyArray<PromptSequenceEntry>;
+    readonly chain: PromptSequenceChain;
+    readonly targetEntry?: PromptSequenceEntry;
     readonly targetIndex: number;
     readonly extraCompletionPromptCount?: number;
     readonly anchorAtSelfBaseline?: boolean;
   }) => {
-    const anchorStartIndex =
+    const resolvedAnchor =
       attach.anchorAtSelfBaseline === true
         ? selfBaseline.startIndex
         : hasCountAnchor
@@ -1662,9 +2131,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             ? countBaseline.startIndex
             : -1
           : selfBaseline.startIndex;
+    if (attach.chain.anchorStartIndex === undefined || attach.anchorAtSelfBaseline === true) {
+      attach.chain.anchorStartIndex = resolvedAnchor;
+    }
     selfBaseline.promptSequence = {
-      anchorStartIndex,
-      entries: attach.entries,
+      chain: attach.chain,
+      targetEntry: attach.targetEntry,
       targetIndex: attach.targetIndex,
       extraCompletionPromptCount: attach.extraCompletionPromptCount ?? extraCompletionPromptCount,
     };
@@ -1683,8 +2155,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         readonly boundErrorToOwnUserInput?: boolean;
         readonly boundTurnStartToOwnUserInput?: boolean;
         readonly userInputOffsetDelta?: number;
+        readonly targetSequenceEntry?: PromptSequenceEntry;
         readonly onStepBound?: (stepIndex: number) => void;
         readonly onOwnUserInputIndex?: (stepIndex: number) => void;
+        readonly onErrorExclusionIndex?: (stepIndex: number) => void;
       },
     ) {
       const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
@@ -1714,6 +2188,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 options?.boundTurnStartToOwnUserInput,
                 offsetDelta,
                 effectiveTurnStartBaseline,
+                options?.targetSequenceEntry,
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -1730,6 +2205,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         options?.onStepBound?.(inspection.newest.index);
         if (inspection.ownUserInputIndex !== undefined) {
           options?.onOwnUserInputIndex?.(inspection.ownUserInputIndex);
+        }
+        if (inspection.errorExclusionIndex !== undefined) {
+          options?.onErrorExclusionIndex?.(inspection.errorExclusionIndex);
         }
       }
       // A retired prompt's check runs long after the error, so a relative delay has no anchor.
