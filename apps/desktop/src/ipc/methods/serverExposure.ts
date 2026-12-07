@@ -14,6 +14,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 const SetTailscaleServeEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
   port: Schema.optionalKey(Schema.Number),
+  retry: Schema.optionalKey(Schema.Boolean),
 });
 
 export const getServerExposureState = DesktopIpc.makeIpcMethod({

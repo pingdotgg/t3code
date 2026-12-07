@@ -198,15 +198,24 @@ Mobile keeps its manual environment selection.
 
 ### Tailscale HTTPS
 
-Join both devices to the same tailnet. In the desktop app, enable **Tailscale
-HTTPS** in **Settings → Sharing & access**. Turn it off there to remove that route.
+Join both devices to the same tailnet and enable MagicDNS and
+[HTTPS certificates in Tailscale](https://tailscale.com/docs/how-to/set-up-https-certificates).
+On the PC you want to reach, go to **Settings → Environments → Share this PC**,
+open **Tailscale HTTPS**, and choose **Set up Tailscale**. After T3 Code restarts,
+return to **Sharing & access** and choose **Create pairing link** in the
+**Tailscale HTTPS** row. Open that one-time link on the other PC, or paste it
+into **Settings → Environments → Add environment**.
 
-Your tailnet needs MagicDNS and HTTPS certificates enabled; see
-[Tailscale's HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
+The link lets the other PC view and operate threads. To choose other permissions,
+create a link under **Authorized clients**. Set up and pair the other PC in the
+same way to operate threads in both directions. To remove the route, select
+**Disable** in the **Tailscale HTTPS** row.
+
 On Linux, T3 Code also needs permission to manage Tailscale; see
 [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
 for non-root users. If any of these is missing, T3 Code still starts but can't
-add the HTTPS route.
+add the HTTPS route. After correcting the Tailscale setup, choose **Retry setup**
+in the **Tailscale HTTPS** row to restart T3 Code and create the route.
 
 To start a command-line server with Tailscale HTTPS:
 
