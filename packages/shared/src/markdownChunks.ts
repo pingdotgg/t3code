@@ -27,6 +27,8 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
+// A closing `$$` followed by non-whitespace ends multiline inline math in a paragraph, not display math.
+const INLINE_MATH_CLOSE = /(?:^|[^\\])(?:\\\\)*\${2,}(?!\$)[ \t]*[^ \t\r\n]/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -989,6 +991,7 @@ function splitMarkdownBlocks(
   let chunkStartLine = 0;
   let first = true;
   let closes: ((line: string) => boolean) | null = null;
+  let displayMathStart = -1;
   let ambiguousHtml = false;
   let blockIndent = 0;
   let afterBlankLine = false;
@@ -1187,6 +1190,7 @@ function splitMarkdownBlocks(
       : line;
     if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
+      displayMathStart = -1;
       blockIndent = 0;
       afterHeading = true;
       resetFlow(lineIndex);
@@ -1217,9 +1221,18 @@ function splitMarkdownBlocks(
 
     if (closes !== null) {
       if (closes(continued)) {
+        if (displayMathStart >= 0 && isBodyLine !== null && INLINE_MATH_CLOSE.test(continued)) {
+          for (let i = displayMathStart; i <= lineIndex; i++) {
+            const candidate = sourceLines[i]!;
+            if (!BLANK_LINE.test(candidate)) {
+              isBodyLine[i] = ATX_HEADING.test(candidate) ? 2 : 1;
+            }
+          }
+        }
         // A fence closed inside a list item leaves the item open.
         const itemIndent = blockIndent;
         closes = null;
+        displayMathStart = -1;
         blockIndent = 0;
         closedBlock = true;
         resetFlow(lineIndex + 1, itemIndent === 0);
@@ -1523,6 +1536,10 @@ function splitMarkdownBlocks(
             (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
             SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
           closes = closer ?? null;
+          displayMathStart =
+            !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
+              ? lineIndex
+              : -1;
           closedBlock = closer === null;
           if (
             closer === null ||
