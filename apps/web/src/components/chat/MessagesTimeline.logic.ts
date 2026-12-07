@@ -1617,7 +1617,6 @@ function deriveMainTurnFolds(input: {
     steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
   }
   const groupsByRunId = new Map<RunId, TurnGroup>();
-  const runlessFailedKeys = new Set<RunId>();
 
   // Key runless responses per prompt to prevent V2 runs unfolding imported turns.
   let runlessKey: RunId | null = null;
@@ -1655,9 +1654,6 @@ function deriveMainTurnFolds(input: {
       responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
         ? responseKey
         : ownRunId;
-    if (runId === runlessKey && timelineEntryFailedItem(entry) !== null) {
-      runlessFailedKeys.add(runId);
-    }
     let group = groupsByRunId.get(runId);
     if (!group) {
       group = {
@@ -1690,7 +1686,6 @@ function deriveMainTurnFolds(input: {
       // A stopped run stays itemized only until a newer run starts.
       (interruptedRunIds.has(runId) &&
         (input.latestRun === null || input.latestRun.runId === runId)) ||
-      runlessFailedKeys.has(runId) ||
       (input.runlessWorkActive && runId === runlessKey)
     ) {
       continue;
@@ -1722,9 +1717,7 @@ function deriveMainTurnFolds(input: {
       }
       const isCompaction = timelineEntryIsCompaction(entry);
       const isFoldableTrailingActivity =
-        entry.kind === "work" &&
-        entry.entry.toolLifecycleStatus !== "inProgress" &&
-        !workEntryDisplayIndicatesToolFailure(entry.entry);
+        entry.kind === "work" && workEntryIsFoldableTrailingActivity(entry.entry);
       if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
         continue;
       }
@@ -1736,6 +1729,7 @@ function deriveMainTurnFolds(input: {
       ) {
         continue;
       }
+      if (timelineEntryFailedItem(entry) !== null) continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
       hiddenEntryIds.add(entry.id);
@@ -2711,7 +2705,7 @@ function deriveTimelineTurnFolds(
       timelineEntries,
       terminalAssistantMessageIds,
       latestRun: input.latestRun ?? null,
-      unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+      unfoldedRunIds: activeVisualResponseRunIds,
       runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
       liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries, input.childApprovalThreadIds),
       retainedAssistantReplyEntryIds: new Set([
@@ -2853,7 +2847,7 @@ export function deriveMessagesTimelineRows(
             timelineEntries: timelineEntries,
             terminalAssistantMessageIds,
             latestRun: input.latestRun ?? null,
-            unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+            unfoldedRunIds: activeVisualResponseRunIds,
             runlessWorkActive,
             liveSubagentEntryIds,
             retainedAssistantReplyEntryIds: foldRetainedReplyIds,
