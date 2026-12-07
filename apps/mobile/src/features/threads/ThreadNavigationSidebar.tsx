@@ -17,7 +17,7 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { use, useMemo, useRef, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -179,6 +179,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const environmentLabelsById = useSavedEnvironmentLabels();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const sidebarScrollGesture = useNativeGesture();
+  // iOS scrolls the threads list from HomeScreen; only the Android sidebar answers here.
+  const onScrollToTopRequest =
+    Platform.OS === "android" ? workspace?.onScrollToTopRequest : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to tab bar re-taps, which arrive outside React
+  useEffect(
+    () =>
+      onScrollToTopRequest?.("threads", () => {
+        void listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }),
+    [onScrollToTopRequest],
+  );
   const {
     archiveThread,
     confirmDeleteThread,
