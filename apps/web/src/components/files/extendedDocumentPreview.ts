@@ -76,6 +76,8 @@ let markupBytes = 0;
 const odfNotes: string[] = [];
 // Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
+// Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
+let odfHiddenLayers = new Set<string>();
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -253,7 +255,8 @@ async function odfHtml(
     ].includes(node.name) ||
     (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
     // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
-    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "") ||
+    odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
   )
     return "";
   const childImageAlt =
@@ -559,10 +562,20 @@ export async function openDocument(
   const listStyles = new Map<string, XmlNode>();
   // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
+  odfHiddenLayers = new Set();
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
-    if (styles?.length)
-      named = find(parseXml(officeXmlDecoder(styles).decode(styles)), "office:styles");
+    if (styles?.length) {
+      const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
+      named = find(stylesRoot, "office:styles");
+      if (kind === "odp")
+        for (const layer of find(stylesRoot, "draw:layer"))
+          if (
+            layer.attrs["draw:name"] &&
+            ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+          )
+            odfHiddenLayers.add(layer.attrs["draw:name"]);
+    }
   } catch (cause) {
     if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }

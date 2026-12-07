@@ -476,6 +476,7 @@ export type Wire10 = {
   readonly autoSettleDisabledAt?: string | null | undefined;
   readonly pinOrderKey?: string | null | undefined;
   readonly activeOrderKey?: string | null | undefined;
+  readonly activeOrderAt?: string | null | undefined;
   readonly tags?: Wire43;
   readonly toolOverrides?: Wire44;
   readonly lastVisitedAt?: string | null | undefined;
@@ -2066,6 +2067,7 @@ export type ThreadSnapshot = {
       readonly autoSettleDisabledAt?: string | null | undefined;
       readonly pinOrderKey?: string | null | undefined;
       readonly activeOrderKey?: string | null | undefined;
+      readonly activeOrderAt?: string | null | undefined;
       readonly tags?: Wire43;
       readonly toolOverrides?: Wire44;
       readonly lastVisitedAt?: string | null | undefined;
