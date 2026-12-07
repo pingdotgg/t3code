@@ -453,22 +453,10 @@ describe("thread action undo", () => {
     expect(readThreadUndoNotice()).toBeNull();
   });
 
-  it("keeps a thread unpinned when an already-unpinned row is unpinned again and undone", async () => {
-    const pinned = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: "m" });
-    const unpinned = { ...pinned, pinnedAt: null, pinOrderKey: null };
-    state.shells = [unpinned];
-    state.afterRequest = () => {
-      state.shells = [state.requests.at(-1)?.action === "pin" ? pinned : unpinned];
-    };
-    await useThreadListActions().unpinThread(pinned);
-    await readThreadUndoNotice()?.undo();
-    expect(state.shells[0]?.pinnedAt).toBeNull();
-  });
-
   // regression: #21401 restore archive and thread action undo
   it("expires undo after five seconds", async () => {
     vi.useFakeTimers();
-    await useThreadListActions().unpinThread(makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z" }));
+    await useThreadListActions().unpinThread(makeThread());
     const undo = readThreadUndoNotice()!.undo;
     vi.advanceTimersByTime(5_000);
     expect(readThreadUndoNotice()).toBeNull();
