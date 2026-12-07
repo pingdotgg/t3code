@@ -445,7 +445,7 @@ export function useSharedTooltip(
       anchorRef.current = trigger;
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
       api.hover(trigger, content, () =>
-        scrollTracker?.hover(trigger, api, () => api.dismiss(trigger)),
+        scrollTracker?.hover(trigger, trigger, () => api.dismiss(trigger)),
       );
     },
     onPointerLeave: (event) =>
@@ -461,12 +461,20 @@ export function useSharedTooltip(
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
       if (enabled && focused.matches(":focus-visible")) {
-        anchorRef.current = event.currentTarget;
-        api.show(event.currentTarget, content, true);
+        const trigger = event.currentTarget;
+        anchorRef.current = trigger;
+        api.show(trigger, content, true);
+        scrollTracker?.focus(trigger, trigger, () => api.dismiss(trigger));
       }
     },
-    onBlur: (event) => api.hide(event.currentTarget),
-    onPointerDown: (event) => api.dismiss(event.currentTarget),
+    onBlur: (event) => {
+      scrollTracker?.blur(event.currentTarget);
+      api.hide(event.currentTarget);
+    },
+    onPointerDown: (event) => {
+      scrollTracker?.release(event.currentTarget);
+      api.dismiss(event.currentTarget);
+    },
   };
 }
 
