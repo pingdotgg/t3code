@@ -228,12 +228,14 @@ export const UsageEnvironmentChoice = Schema.Struct({
   label: Schema.String,
   /** Pinned on this device: first in the picker, under a separator from the rest. */
   pinned: Schema.optional(Schema.Boolean),
+  /** Saved but not connected: listed, as apps/web's, and never read. */
+  offline: Schema.optional(Schema.Boolean),
 });
 
 export const UsageProps = Schema.Struct({
   /** The page's own environment, whose usage shows while no environments are listed. */
   primaryEnvironmentId: EnvironmentId,
-  /** The connected environments; the picker lists each one. */
+  /** The saved environments, offline ones too; the picker lists each one. */
   environments: Schema.optional(Schema.Array(UsageEnvironmentChoice)),
   /** The environments whose usage is added up; null is all of them. */
   selectedEnvironmentIds: Schema.optional(Schema.NullOr(Schema.Array(EnvironmentId))),
@@ -248,4 +250,12 @@ export const selectedKeys = (props: UsageProps): ReadonlyArray<EnvironmentId> =>
     return all.length === 0 ? [props.primaryEnvironmentId] : all;
   }
   return chosen.filter((key) => all.includes(key));
+};
+
+/** The selected environments that are connected, the only ones a read can reach. */
+export const connectedSelectedKeys = (props: UsageProps): ReadonlyArray<EnvironmentId> => {
+  const offline = new Set(
+    (props.environments ?? []).flatMap((env) => (env.offline === true ? [env.environmentId] : [])),
+  );
+  return selectedKeys(props).filter((key) => !offline.has(key));
 };

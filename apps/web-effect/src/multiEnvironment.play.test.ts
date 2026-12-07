@@ -408,6 +408,24 @@ it.effect(
     }).pipe(Effect.provide(gatewayOnBuildBox)),
 );
 
+it.effect("Sharing & access and Usage list an offline environment, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "access" } }));
+    yield* play.expect(Locator.text("Showing access for")).toExist();
+    yield* play.click(HtmlLocator.label("Environment"));
+    yield* play
+      .expect(HtmlLocator.role("option", { name: /^Build box/ }))
+      .toHaveText(/Build box\s*Offline/);
+
+    yield* router.push(AppRoute.Usage());
+    yield* play.click(HtmlLocator.role("button", { name: /environments/ }));
+    yield* play.expect(HtmlLocator.role("menuitemcheckbox", { name: /^Build box/ })).toExist();
+  }).pipe(Effect.provide(offlineMachine)),
+);
+
 // Two servers on one host, both called Build box: only their full addresses tell them apart.
 const twinBoxes = LayersFixtures.makeTest({
   url: "/",

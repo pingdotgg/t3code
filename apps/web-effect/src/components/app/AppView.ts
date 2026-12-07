@@ -309,13 +309,12 @@ export function AppView(
       ),
       (env) => env.pinned === true,
     );
-  const catalogOrderedEnvironments = catalogOrdered(
-    model.environments.filter((env) => env.primary || env.phase === "connected"),
-  );
-  const usageEnvironments = catalogOrderedEnvironments.map((env) => ({
+  // apps/web's Usage lists every saved environment; offline ones say they are not connected.
+  const usageEnvironments = catalogOrdered(model.environments).map((env) => ({
     environmentId: env.environmentId,
     label: env.label,
     ...(env.pinned === true ? { pinned: true } : {}),
+    ...(env.primary || env.phase === "connected" ? {} : { offline: true }),
   }));
   // The new-thread picker tells two same-named environments apart by their address.
   const draftEnvironments = model.environments
@@ -926,7 +925,9 @@ interface PageContext {
     readonly label: string;
   }>;
   /** The Usage page's environments, in apps/web's order. */
-  readonly usageEnvironments: PageContext["connectedEnvironments"];
+  readonly usageEnvironments: ReadonlyArray<
+    PageContext["connectedEnvironments"][number] & { readonly offline?: boolean }
+  >;
   /** The settings scope's environments, in the same order. */
   readonly settingsEnvironments: ReadonlyArray<EnvironmentEntry>;
   readonly draftEnvironments: ReadonlyArray<{
@@ -1008,6 +1009,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           address: env.address,
           ...(env.pinned === true ? { pinned: true } : {}),
           ...(env.phase === "connected" ? {} : { offline: true }),
+          ...(env.enabled === false ? { enabled: false } : {}),
         })),
       },
       onEmit: (event) => {

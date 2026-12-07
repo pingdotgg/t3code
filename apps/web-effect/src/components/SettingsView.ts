@@ -140,6 +140,8 @@ export const SettingsProps = Schema.Struct({
         pinned: Schema.optional(Schema.Boolean),
         /** Saved but not connected: the scope picker lists it, and no page reads it. */
         offline: Schema.optional(Schema.Boolean),
+        /** Switched off on this device: Sharing & access lists it only while it is chosen. */
+        enabled: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -175,6 +177,24 @@ const connectedEnvironmentsOf = (props: SettingsProps) =>
 function offlineScopeOf(props: SettingsProps) {
   return (props.environments ?? []).find(
     (env) => env.environmentId === props.scope && env.offline === true,
+  );
+}
+
+/**
+ * apps/web's resolveAccessEnvironmentId: the requested environment when listed, else the
+ * primary, else the first connected one, else the first.
+ */
+function resolveAccessEnvironmentId(
+  candidates: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly connected: boolean }>,
+  requested: EnvironmentId | null,
+  primary: EnvironmentId | null,
+): EnvironmentId | null {
+  const isListed = (id: EnvironmentId | null) =>
+    candidates.some((candidate) => candidate.environmentId === id);
+  if (isListed(requested)) return requested;
+  if (isListed(primary)) return primary;
+  return (
+    (candidates.find((candidate) => candidate.connected) ?? candidates[0])?.environmentId ?? null
   );
 }
 
@@ -1133,15 +1153,22 @@ const SettingsViewBase = SettingsDef.make({
       pinned: env.pinned === true,
     }));
     const connectedScopeEnvironments = scopeEnvironments.filter((env) => env.offline !== true);
-    const accessCandidates = connectedScopeEnvironments.map((env) => ({
-      environmentId: env.environmentId,
-      label: env.label,
-      machine: env.machine,
-      address: env.address,
-      // The shell lists only the primary and connected environments.
-      connected: true,
-    }));
-    const accessEnvironment = scopedEnvironmentOf(h.props);
+    // apps/web's useAccessEnvironment: the primary, the requested one and every enabled one,
+    // offline or not.
+    const accessCandidates = scopeEnvironments
+      .filter((env) => env.primary || env.environmentId === h.props.scope || env.enabled !== false)
+      .map((env) => ({
+        environmentId: env.environmentId,
+        label: env.label,
+        machine: env.machine,
+        address: env.address,
+        connected: env.offline !== true,
+      }));
+    const accessEnvironment = resolveAccessEnvironmentId(
+      accessCandidates,
+      h.props.scope ?? null,
+      scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
+    );
     const accessPicker =
       activeSection === "access" && accessCandidates.length > 1 && accessEnvironment !== null
         ? AccessEnvironmentPicker(h, m, {
@@ -1196,7 +1223,8 @@ const SettingsViewBase = SettingsDef.make({
         checkoutScope: model.checkoutScope,
         searchTarget: model.scrollTarget,
         machine,
-        environmentId: scopedEnvironmentOf(h.props),
+        environmentId:
+          activeSection === "access" ? accessEnvironment : scopedEnvironmentOf(h.props),
         instanceId: h.props.instanceId ?? null,
       },
       formProps,

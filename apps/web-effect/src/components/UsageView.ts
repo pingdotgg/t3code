@@ -65,6 +65,7 @@ import { limitPresentations, ResetCreditDialog, UsageLimits } from "./usage/Usag
 import {
   DEFAULT_USAGE_PREFERENCES,
   selectedKeys,
+  connectedSelectedKeys,
   usagePreferences,
   UsageEvents,
   UsageMessage,
@@ -544,12 +545,12 @@ const UsageViewBase = Html.component({
     // client-runtime's resolveUsageAccess: only sessions with diagnostics access read usage.
     diagnostics: {
       queryMany: GetUsageDiagnosticsAccess,
-      args: ({ props }) => selectedKeys(props).map((environmentId) => ({ environmentId })),
+      args: ({ props }) => connectedSelectedKeys(props).map((environmentId) => ({ environmentId })),
     },
     summaries: {
       queryMany: LiveUsageSummary,
       args: ({ props, model, queries }) =>
-        readableKeys(selectedKeys(props), queries.diagnostics).map((environmentId) => ({
+        readableKeys(connectedSelectedKeys(props), queries.diagnostics).map((environmentId) => ({
           environmentId,
           days: model.days,
           fresh: model.refreshed,
@@ -559,7 +560,7 @@ const UsageViewBase = Html.component({
       queryMany: LiveUsageLimits,
       args: ({ props, model }) =>
         model.metric === "limits"
-          ? selectedKeys(props).map((environmentId) => ({
+          ? connectedSelectedKeys(props).map((environmentId) => ({
               environmentId,
               refresh: model.limitsRefreshed,
             }))
@@ -567,7 +568,7 @@ const UsageViewBase = Html.component({
     },
     access: {
       queryMany: LiveUsageAccess,
-      args: ({ props }) => selectedKeys(props).map((environmentId) => ({ environmentId })),
+      args: ({ props }) => connectedSelectedKeys(props).map((environmentId) => ({ environmentId })),
     },
   },
   restore: (model) => ({
@@ -710,12 +711,12 @@ const UsageViewBase = Html.component({
       PressedRefresh: ($) =>
         $.model.metric === "limits"
           ? $.evolve({ limitsRefreshed: true }).run(
-              RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) }),
+              RefreshUsageLimits.make({ environmentIds: connectedSelectedKeys($.props) }),
             )
           : $.model.refreshed
             ? $.run(
                 RefreshUsageSummaries.make({
-                  environmentIds: selectedKeys($.props),
+                  environmentIds: connectedSelectedKeys($.props),
                   days: $.model.days,
                 }),
               )
@@ -944,7 +945,7 @@ const UsageViewBase = Html.component({
           ...($.model.refreshed
             ? [
                 RefreshUsageSummaries.make({
-                  environmentIds: selectedKeys($.props),
+                  environmentIds: connectedSelectedKeys($.props),
                   days: $.model.days,
                 }),
               ]
@@ -995,7 +996,7 @@ const UsageViewBase = Html.component({
       CompletedRedeemCredit: ($, { account, status }) =>
         $.evolve({ creditStatus: { account, text: status }, limitsRefreshed: true }).run(
           ...($.model.limitsRefreshed
-            ? [RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) })]
+            ? [RefreshUsageLimits.make({ environmentIds: connectedSelectedKeys($.props) })]
             : []),
         ),
       ToggledAccess: ($, { key, checked }) =>
@@ -1034,7 +1035,7 @@ const UsageViewBase = Html.component({
           ...($.model.refreshed
             ? [
                 RefreshUsageSummaries.make({
-                  environmentIds: selectedKeys($.props),
+                  environmentIds: connectedSelectedKeys($.props),
                   days: $.model.days,
                 }),
               ]
@@ -1105,7 +1106,26 @@ const UsageViewBase = Html.component({
       const access = new Map(
         h.queries.diagnostics.map(({ args, result }) => [args.environmentId, result] as const),
       );
+      const offline = new Set(
+        (h.props.environments ?? []).flatMap((env) =>
+          env.offline === true ? [env.environmentId] : [],
+        ),
+      );
       const statusOf = (key: EnvironmentId): EnvironmentUsageStatus => {
+        // client-runtime's resolveUsageAccess: an offline environment can't check its session.
+        if (offline.has(key)) {
+          return {
+            environmentId: key,
+            label: labelOf(key),
+            pinned: false,
+            isPending: false,
+            canReadDiagnostics: false,
+            accessRequests: [],
+            isConnected: false,
+            error: m(msg("This environment is not connected.")),
+            summary: null,
+          };
+        }
         const answer = data.answers[key] ?? { summary: null, loading: true, error: null };
         const grant = access.get(key);
         const canRead =
@@ -1150,7 +1170,7 @@ const UsageViewBase = Html.component({
         ? mergeAnsweredUsage(statuses, (bucket) => !hidden.has(bucket.provider))
         : null;
       const isPartial = statuses.length > 1 && statuses.some((status) => status.isPending);
-      const limitAnswers = keys.map((key) => data.limits[key]);
+      const limitAnswers = connectedSelectedKeys(h.props).map((key) => data.limits[key]);
       const busy = showingLimits
         ? limitAnswers.some((answer) => answer === undefined || answer.loading)
         : statuses.some((status) => status.isPending);
