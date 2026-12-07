@@ -12,25 +12,34 @@ export interface UsageDailyChartProps {
   readonly height: number;
 }
 
+// Plain styles: a 90-day window mounts hundreds of these, and className styling costs per view.
+const ROW_STYLE = { flexDirection: "row", alignItems: "flex-end", gap: 1 } as const;
+const BAR_STYLE = {
+  flex: 1,
+  flexDirection: "column-reverse",
+  overflow: "hidden",
+  borderTopLeftRadius: 2,
+  borderTopRightRadius: 2,
+} as const;
+
 export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
   const colors = useProviderColors();
   const chartDays = buildChartDays(days, daily, metric);
   const max = chartDays.reduce((peak, day) => Math.max(peak, day.total), 0);
 
   return (
-    <View style={{ height }} className="flex-row items-end gap-px">
+    <View style={[ROW_STYLE, { height }]}>
       {/* Use column-reverse: provider values are bottom-first and Hermes lacks toReversed. */}
       {chartDays.map((day) => (
         <View
           key={day.day}
-          style={{ height: max === 0 ? 0 : (day.total / max) * height }}
-          className="flex-1 flex-col-reverse overflow-hidden rounded-t-sm"
+          style={[BAR_STYLE, { height: max === 0 ? 0 : (day.total / max) * height }]}
         >
           {day.values.map((entry) => (
             <View
               key={entry.provider}
               style={{
-                height: max === 0 ? 0 : (entry.value / max) * height,
+                height: (entry.value / max) * height,
                 backgroundColor: colors[entry.provider],
               }}
             />

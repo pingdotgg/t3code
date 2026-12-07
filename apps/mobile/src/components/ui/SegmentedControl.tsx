@@ -46,7 +46,9 @@ export function SegmentedControl<Value extends string | number>(
         appearance={colorScheme}
         onSelectionChange={({ nativeEvent }) => {
           const option = props.options[nativeEvent.index];
-          if (option) props.onSelect(option.value);
+          if (!option) return;
+          props.selection?.set(nativeEvent.index);
+          props.onSelect(option.value);
         }}
         style={{ height: props.size === "compact" ? 32 : 36 }}
       />
