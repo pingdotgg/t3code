@@ -16,6 +16,7 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -26,7 +27,7 @@ import { followEngineChanges } from "../engineEvents.ts";
 import { normalizeAppUrl } from "../status.ts";
 import {
   type ContextAgentAppSettingsPart,
-  readContextAgentGoalSettings,
+  contextAgentAppSettingsReaders as readers,
 } from "./engineSettings.ts";
 
 /** Long enough to gather the changes one settings change announces. */
@@ -34,11 +35,20 @@ const DEBOUNCE = Duration.millis(150);
 /** Leaving the settings page and coming back keeps the stream instead of reconnecting. */
 const IDLE_TIME_TO_LIVE = Duration.seconds(5);
 
-/** The app's change topics each part is read again on; `all` reads every part. */
+/**
+ * The app's change topics each part is read again on; `all` reads every part. The app announces
+ * no change of the conversation and recall settings, so only `all` and T3's own commands read them.
+ */
 const PART_TOPICS: { readonly [Part in ContextAgentAppSettingsPart]: ReadonlySet<string> } = {
   goals: new Set(["kanban", "skillRouter", "improvementModel", "projects"]),
+  conversation: new Set(),
+  recall: new Set(),
+  embedding: new Set(["embedding", "downloads"]),
+  modelDownloads: new Set(["downloads"]),
+  interpretation: new Set(["interpretation"]),
+  imports: new Set(["imports"]),
 };
-const ALL_PARTS: ReadonlySet<ContextAgentAppSettingsPart> = new Set(["goals"]);
+const ALL_PARTS: ReadonlySet<ContextAgentAppSettingsPart> = new Set(Record.keys(PART_TOPICS));
 
 const partsOnTopic = (topic: string): ReadonlySet<ContextAgentAppSettingsPart> =>
   topic === "all"
@@ -71,16 +81,22 @@ const readSettings = (
   wanted: ReadonlySet<ContextAgentAppSettingsPart>,
   known: Option.Option<ContextAgentAppSettings>,
 ): Effect.Effect<ContextAgentAppSettings, ContextAgentAppSettingsError> => {
-  const part = <Part extends ContextAgentAppSettingsPart, E>(
-    name: Part,
-    read: Effect.Effect<ContextAgentAppSettings[Part], E>,
-  ) =>
+  const part = <Part extends ContextAgentAppSettingsPart>(name: Part) =>
     Option.match(known, {
-      onNone: () => read,
-      onSome: (settings) => (wanted.has(name) ? read : Effect.succeed(settings[name])),
+      onNone: () => readers[name](httpClient, appUrl),
+      onSome: (settings) =>
+        wanted.has(name) ? readers[name](httpClient, appUrl) : Effect.succeed(settings[name]),
     });
   return Effect.all(
-    { goals: part("goals", readContextAgentGoalSettings(httpClient, appUrl)) },
+    {
+      goals: part("goals"),
+      conversation: part("conversation"),
+      recall: part("recall"),
+      embedding: part("embedding"),
+      modelDownloads: part("modelDownloads"),
+      interpretation: part("interpretation"),
+      imports: part("imports"),
+    },
     { concurrency: "unbounded" },
   );
 };

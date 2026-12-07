@@ -15,6 +15,7 @@ import recorded from "./fixtures/appSettings.json" with { type: "json" };
 
 const APP_URL = "http://127.0.0.1:5173/";
 const KANBAN = "/api/settings/kanban";
+const IMPORTS = "/api/settings/imports";
 
 interface EventStream {
   readonly send: (frame: string) => void;
@@ -27,7 +28,7 @@ const changed = (topic: string) =>
 /** The app as the fixture recorded it, with its card concurrency and its running state. */
 const makeApp = Effect.gen(function* () {
   const state = { running: true, concurrency: 2 };
-  const reads = yield* Ref.make(0);
+  const reads = yield* Ref.make<Readonly<Record<string, number>>>({});
   const streams = yield* Queue.unbounded<EventStream>();
   const encoder = new TextEncoder();
   const client = HttpClient.make((request) =>
@@ -47,7 +48,7 @@ const makeApp = Effect.gen(function* () {
         });
         return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
       }
-      if (path === KANBAN) yield* Ref.update(reads, (count) => count + 1);
+      yield* Ref.update(reads, (counts) => ({ ...counts, [path]: (counts[path] ?? 0) + 1 }));
       const answer: { readonly status: number; readonly body: object } | undefined =
         path === KANBAN
           ? {
@@ -67,7 +68,8 @@ const makeApp = Effect.gen(function* () {
       );
     }),
   );
-  return { client, state, reads: Ref.get(reads), streams };
+  const readsOf = (path: string) => Effect.map(Ref.get(reads), (counts) => counts[path] ?? 0);
+  return { client, state, readsOf, streams };
 });
 
 /** A view whose updates arrive on a queue until its scope closes. */
@@ -84,9 +86,11 @@ const watch = (subscribe: Stream.Stream<ContextAgentAppSettingsUpdate>, scope: S
 const concurrency = (update: ContextAgentAppSettingsUpdate) =>
   update._tag === "Available" ? update.settings.goals.concurrency : update._tag;
 
-/** Lets the feed's fibers run until the app has answered `count` reads of its Goal settings. */
-const untilReads = (app: Effect.Success<typeof makeApp>, count: number) =>
-  Effect.andThen(Effect.yieldNow, app.reads).pipe(Effect.repeat({ until: (n) => n === count }));
+/** Lets the feed's fibers run until the app has answered `count` reads of `path`. */
+const untilReads = (app: Effect.Success<typeof makeApp>, count: number, path = KANBAN) =>
+  Effect.andThen(Effect.yieldNow, app.readsOf(path)).pipe(
+    Effect.repeat({ until: (n) => n === count }),
+  );
 
 const options = { debounce: 0, idleTimeToLive: 0 };
 
@@ -102,7 +106,10 @@ describe("context-agent app settings feed", () => {
       assert.strictEqual(concurrency(yield* Queue.take(second)), 2);
       const stream = yield* Queue.take(app.streams);
 
-      // A change elsewhere in the app reads nothing; `ready` reads every part again.
+      // A change to another part reads that part alone; `ready` reads every part again.
+      stream.send(changed("imports"));
+      yield* untilReads(app, 2, IMPORTS);
+      assert.strictEqual(yield* app.readsOf(KANBAN), 1);
       stream.send(changed("embedding"));
       stream.send(READY);
       yield* untilReads(app, 2);
@@ -110,7 +117,7 @@ describe("context-agent app settings feed", () => {
       stream.send(changed("kanban"));
       assert.strictEqual(concurrency(yield* Queue.take(first)), 4);
       assert.strictEqual(concurrency(yield* Queue.take(second)), 4);
-      assert.strictEqual(yield* app.reads, 3);
+      assert.strictEqual(yield* app.readsOf(KANBAN), 3);
       yield* Scope.close(scope, Exit.void);
     }),
   );
@@ -140,7 +147,7 @@ describe("context-agent app settings feed", () => {
         const app = yield* makeApp;
         const feeds = yield* makeContextAgentAppSettingsFeeds(app.client, options);
         yield* feeds.refresh(APP_URL, "goals");
-        assert.strictEqual(yield* app.reads, 0);
+        assert.strictEqual(yield* app.readsOf(KANBAN), 0);
         const scope = yield* Scope.make();
         const view = yield* watch(feeds.subscribe(APP_URL), scope);
         yield* Queue.take(view);

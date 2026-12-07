@@ -267,9 +267,228 @@ export const ContextAgentGoalSettings = Schema.Struct({
 });
 export type ContextAgentGoalSettings = typeof ContextAgentGoalSettings.Type;
 
-/** The app's own settings, which apply to every project and client. */
+/** How a long conversation is sent to the model. */
+export const ContextAgentConversationSettings = Schema.Struct({
+  /**
+   * How full the model's context gets, in percent from 0 to 50, before earlier turns are sent as
+   * a summary. The full text stays in memory for the model to read again.
+   */
+  summaryStartPercent: Schema.Int,
+});
+export type ContextAgentConversationSettings = typeof ContextAgentConversationSettings.Type;
+
+/** Where a conversation's memory search may look. */
+export const ContextAgentRecallSettings = Schema.Struct({
+  /** Search also finds other projects' conversations, except projects that opted out. */
+  crossProjectRecall: Schema.Boolean,
+});
+export type ContextAgentRecallSettings = typeof ContextAgentRecallSettings.Type;
+
+/** Where the app makes the vectors memory search finds by meaning with; `auto` is `gpu`. */
+export const ContextAgentEmbeddingMode = Schema.Literals(["auto", "cpu", "gpu"]);
+export type ContextAgentEmbeddingMode = typeof ContextAgentEmbeddingMode.Type;
+
+/**
+ * What makes the vectors now. `Local`: the app's own model in `mode`, on `device` once loaded
+ * (a `gpu` model on the CPU when WebGPU is missing). `Other`: an embedder the app does not run.
+ */
+export const ContextAgentEmbeddingRunner = Schema.TaggedUnion({
+  Local: {
+    mode: Schema.Literals(["cpu", "gpu"]),
+    device: Schema.NullOr(Schema.Literals(["cpu", "webgpu"])),
+  },
+  Other: {},
+});
+export type ContextAgentEmbeddingRunner = typeof ContextAgentEmbeddingRunner.Type;
+
+/** Why WebGPU could not run the embedding model; `other` for a cause the app did not name. */
+export const ContextAgentWebGpuFailure = Schema.Literals([
+  "noDevice",
+  "workerLoadFailed",
+  "workerRunFailed",
+  "workerLost",
+  "testFailed",
+  "other",
+]);
+export type ContextAgentWebGpuFailure = typeof ContextAgentWebGpuFailure.Type;
+
+/** The app's last check whether WebGPU runs the embedding model. Times are ISO 8601. */
+export const ContextAgentWebGpuCheck = Schema.TaggedUnion({
+  Unchecked: {},
+  Checking: {},
+  Available: { checkedAt: Schema.String },
+  Unavailable: { checkedAt: Schema.String, failure: ContextAgentWebGpuFailure },
+});
+export type ContextAgentWebGpuCheck = typeof ContextAgentWebGpuCheck.Type;
+
+/** The app's automatic check of memory links that earlier versions left wrong. */
+export const ContextAgentMemoryRepair = Schema.Struct({
+  status: Schema.Literals(["pending", "running", "completed", "failed"]),
+  repairedEdges: Schema.Int,
+  suppressedEdges: Schema.Int,
+  retiredTopics: Schema.Int,
+  /** The app's words for a failed check. */
+  error: Schema.NullOr(Schema.String),
+});
+export type ContextAgentMemoryRepair = typeof ContextAgentMemoryRepair.Type;
+
+/** How the app makes memory's vectors. */
+export const ContextAgentEmbeddingSettings = Schema.Struct({
+  mode: ContextAgentEmbeddingMode,
+  runner: ContextAgentEmbeddingRunner,
+  /** The mode the app runs in after its next start. */
+  nextMode: Schema.Literals(["cpu", "gpu"]),
+  webGpu: ContextAgentWebGpuCheck,
+  /** Statements that have no vector yet. */
+  unindexed: Schema.Int,
+  repair: ContextAgentMemoryRepair,
+});
+export type ContextAgentEmbeddingSettings = typeof ContextAgentEmbeddingSettings.Type;
+
+/** What a model the app downloads is for. */
+export const ContextAgentModelPurpose = Schema.Literals(["embedding", "rerank", "gpuCheck"]);
+export type ContextAgentModelPurpose = typeof ContextAgentModelPurpose.Type;
+
+/**
+ * A model the app is downloading or failed to. `totalBytes` is 0 while the sizes are unknown;
+ * `loadedBytes` reaching it means the files are in and the model is loading.
+ */
+export const ContextAgentModelDownload = Schema.TaggedUnion({
+  Downloading: {
+    purpose: ContextAgentModelPurpose,
+    model: Schema.String,
+    loadedBytes: Schema.Number,
+    totalBytes: Schema.Number,
+    secondsLeft: Schema.NullOr(Schema.Number),
+  },
+  Failed: { purpose: ContextAgentModelPurpose, model: Schema.String },
+});
+export type ContextAgentModelDownload = typeof ContextAgentModelDownload.Type;
+
+/** Statements the model could not give topics and corrections, so search may show stale ones. */
+export const ContextAgentInterpretationSettings = Schema.Struct({ failed: Schema.Int });
+export type ContextAgentInterpretationSettings = typeof ContextAgentInterpretationSettings.Type;
+
+/** A coding agent whose conversations on this computer the app imports into memory. */
+export const ContextAgentImportSource = Schema.Literals(["claudeCode", "codex"]);
+export type ContextAgentImportSource = typeof ContextAgentImportSource.Type;
+
+export const ContextAgentImportedSource = Schema.Struct({
+  source: ContextAgentImportSource,
+  /** The folder its conversations are read from. */
+  root: Schema.String,
+  transcripts: Schema.Int,
+  migrated: Schema.Int,
+  /** Memory nodes the import wrote. */
+  nodes: Schema.Int,
+  failed: Schema.Int,
+});
+export type ContextAgentImportedSource = typeof ContextAgentImportedSource.Type;
+
+/** Why the conversations of a folder were not imported: the folder cannot be a project. */
+export const ContextAgentUnplacedReason = Schema.Literals([
+  "missing",
+  "notFolder",
+  // The folder holds the app's storage folder, or sits inside it.
+  "overlapsAppStorage",
+  "unknownConversation",
+  "noProject",
+  "other",
+]);
+export type ContextAgentUnplacedReason = typeof ContextAgentUnplacedReason.Type;
+
+export const ContextAgentUnplacedFolder = Schema.Struct({
+  folder: Schema.String,
+  reason: ContextAgentUnplacedReason,
+  transcripts: Schema.Int,
+});
+export type ContextAgentUnplacedFolder = typeof ContextAgentUnplacedFolder.Type;
+
+/** Why a conversation file could not be imported; the next import tries again. */
+export const ContextAgentImportFailureReason = Schema.Literals([
+  "unreadable",
+  "notFound",
+  "permissionDenied",
+  "badFormat",
+  "decompressFailed",
+  "storeFailed",
+  "unexpected",
+  "interrupted",
+  "other",
+]);
+export type ContextAgentImportFailureReason = typeof ContextAgentImportFailureReason.Type;
+
+export const ContextAgentImportFailure = Schema.Struct({
+  source: ContextAgentImportSource,
+  path: Schema.String,
+  reasons: Schema.Array(ContextAgentImportFailureReason),
+});
+export type ContextAgentImportFailure = typeof ContextAgentImportFailure.Type;
+
+/** The last import pass. Times are ISO 8601. */
+export const ContextAgentImportActivity = Schema.TaggedUnion({
+  Running: {
+    checked: Schema.Int,
+    total: Schema.Int,
+    written: Schema.Int,
+    failed: Schema.Int,
+    startedAt: Schema.String,
+  },
+  Finished: {
+    checked: Schema.Int,
+    total: Schema.Int,
+    written: Schema.Int,
+    failed: Schema.Int,
+    startedAt: Schema.String,
+    finishedAt: Schema.String,
+  },
+  /** `reason`: the pass did not start, could not count, failed reading, or was lost. */
+  Crashed: {
+    startedAt: Schema.String,
+    finishedAt: Schema.String,
+    reason: Schema.Literals(["start", "count", "pass", "lost"]),
+  },
+});
+export type ContextAgentImportActivity = typeof ContextAgentImportActivity.Type;
+
+/**
+ * The health of the import that runs every five minutes. `Exhausted` stopped retrying after the
+ * same failure; it and `Defected` start again only when asked.
+ */
+export const ContextAgentImportWatch = Schema.TaggedUnion({
+  Healthy: {},
+  Retrying: { attempt: Schema.Int, of: Schema.Int },
+  Exhausted: { error: Schema.String },
+  Defected: {},
+});
+export type ContextAgentImportWatch = typeof ContextAgentImportWatch.Type;
+
+/** How the app imports Claude Code's and Codex CLI's conversations on this computer. */
+export const ContextAgentImportSettings = Schema.Struct({
+  /** New conversations are imported every five minutes. */
+  watching: Schema.Boolean,
+  /** Imported statements are interpreted like the app's own. */
+  interpret: Schema.Boolean,
+  sources: Schema.Array(ContextAgentImportedSource),
+  unplaced: Schema.Array(ContextAgentUnplacedFolder),
+  failures: Schema.Array(ContextAgentImportFailure),
+  /** Imported statements not searchable by meaning yet. */
+  unindexed: Schema.Int,
+  activity: Schema.NullOr(ContextAgentImportActivity),
+  /** Null while not watching or before the first pass. */
+  watch: Schema.NullOr(ContextAgentImportWatch),
+});
+export type ContextAgentImportSettings = typeof ContextAgentImportSettings.Type;
+
+/** The app's own settings, which apply to every project and client; each key is read on its own. */
 export const ContextAgentAppSettings = Schema.Struct({
   goals: ContextAgentGoalSettings,
+  conversation: ContextAgentConversationSettings,
+  recall: ContextAgentRecallSettings,
+  embedding: ContextAgentEmbeddingSettings,
+  modelDownloads: Schema.Array(ContextAgentModelDownload),
+  interpretation: ContextAgentInterpretationSettings,
+  imports: ContextAgentImportSettings,
 });
 export type ContextAgentAppSettings = typeof ContextAgentAppSettings.Type;
 
@@ -299,6 +518,22 @@ export const ContextAgentAppSettingsCommand = Schema.TaggedUnion({
   SetSkillRouterModel: { selection: Schema.NullOr(ContextAgentModelSelection) },
   /** Null reads improvements with the app's default model. */
   SetImprovementModel: { selection: Schema.NullOr(ContextAgentModelSelection) },
+  /** From 0 to 50; applies from the next answer. */
+  SetSummaryStart: { percent: Schema.Int },
+  SetCrossProjectRecall: { enabled: Schema.Boolean },
+  /** Applies when the app next starts. */
+  SetEmbeddingMode: { mode: ContextAgentEmbeddingMode },
+  CheckWebGpu: {},
+  /** Downloads the model again when its download failed. */
+  RetryModelDownload: { purpose: ContextAgentModelPurpose },
+  /** Interprets the failed statements again, a few after each answer. */
+  RetryInterpretation: {},
+  /** Starts an import pass; the settings follow its progress. */
+  RunImport: {},
+  /** Turning it on also imports what is there now. */
+  SetImportWatch: { enabled: Schema.Boolean },
+  RestartImportWatch: {},
+  SetImportInterpret: { interpret: Schema.Boolean },
 });
 export type ContextAgentAppSettingsCommand = typeof ContextAgentAppSettingsCommand.Type;
 
