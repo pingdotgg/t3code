@@ -3945,10 +3945,36 @@ describe("watchAntigravityPromptOutcome", () => {
         [USER_INPUT, 3, Buffer.from("cmp16-c")],
         [ERROR_MESSAGE, 3, serviceUnavailableError],
         ...Array.from(
-          { length: 13 },
+          { length: 12 },
           (_, idx) => [USER_INPUT, 3, Buffer.from(`cmp16-e-${idx}`)] as [number, number, Buffer],
         ),
       ]);
+      assert.isUndefined(
+        yield* compactProofWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => compactProofBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "first strict wake read with only 12/13 trailing rows must stay conservative",
+      );
+      assert.equal(
+        compactProofChain.baseIndex,
+        0,
+        "incomplete proof must not compact the chain prematurely",
+      );
+      assert.isUndefined(
+        yield* compactProofWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => compactProofBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "repeat strict wake read with only 12/13 trailing rows must stay identical (undefined)",
+      );
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("cmp16-e-12")]]);
       const compactProofFirstRead = yield* compactProofWakeBase(
         { stopReason: "end_turn" },
         {
@@ -3959,12 +3985,12 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.equal(
         failureOf(compactProofFirstRead)?.failure.code,
         "502 Bad Gateway",
-        "first strict wake read must prove D skipped before compacting and return A's 502 immediately",
+        "first strict wake read once 13/13 trailing rows arrive must prove D skipped before compacting and return A's 502 immediately",
       );
       assert.isAbove(
         compactProofChain.baseIndex,
         0,
-        "first strict wake read must still compact the 16-entry proven prefix",
+        "proven 16-entry strict wake read must still compact the proven prefix",
       );
       const compactProofRepeatRead = yield* compactProofWakeBase(
         { stopReason: "end_turn" },
@@ -3977,6 +4003,239 @@ describe("watchAntigravityPromptOutcome", () => {
         failureOf(compactProofRepeatRead)?.failure.code,
         "502 Bad Gateway",
         "repeat strict wake read after compaction must return the same 502 Bad Gateway",
+      );
+
+      // P1: Bounding an uninserted fallback steer C before next ordinary prompt D must preserve
+      // predecessor B's pinned row as C's errorExclusionIndex instead of reopening A's 502.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const pinnedBoundedFallbackBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const pinnedBoundedFallbackChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const pinnedBoundedFallbackBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        pinnedBoundedFallbackBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: pinnedBoundedFallbackBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: pinnedBoundedFallbackChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+      ]);
+      const pinnedBoundedBIdx = yield* pinnedBoundedFallbackBCheck.ownUserInputIndex!();
+      assert.isDefined(pinnedBoundedBIdx, "B must pin its own row before C and D");
+      const pinnedBoundedEntryC = {
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      pinnedBoundedFallbackChain.entries.push(pinnedBoundedEntryC);
+      pinnedBoundedFallbackBCheck.noteSubsequentPrompt!();
+      const pinnedBoundedDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const pinnedBoundedDChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      pinnedBoundedDCheck.attachPromptSequence!({
+        chain: pinnedBoundedDChain,
+        targetEntry: pinnedBoundedDChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      pinnedBoundedFallbackBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("continue")]]);
+      assert.equal(
+        yield* pinnedBoundedFallbackBCheck.errorExclusionIndex!(1, {
+          targetSequenceEntry: pinnedBoundedEntryC,
+          stopBeforeUserInputAfter: () => pinnedBoundedDCheck,
+        }),
+        pinnedBoundedBIdx,
+        "bounded fallback steer C must preserve predecessor B's pinned row as errorExclusionIndex after D removes row 5",
+      );
+      assert.isUndefined(
+        yield* pinnedBoundedFallbackBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: pinnedBoundedEntryC,
+            stopBeforeUserInputAfter: () => pinnedBoundedDCheck,
+          },
+        ),
+        "bounding uninserted fallback steer C before D must not report delayed A's 502",
+      );
+
+      // P1: A frozen chain with a skipped duplicate must not claim reanchored turn C's duplicate
+      // input, preserving B's earlier boundary for both prior wakes and bounded checks on B.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const frozenDupWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenDupChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        frozenAtReanchor: true,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const frozenDupBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        frozenDupWakeBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: frozenDupWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: frozenDupChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-x-frozen-dup")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+      ]);
+      const frozenDupCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenDupCChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      frozenDupCCheck.attachPromptSequence!({
+        chain: frozenDupCChain,
+        targetEntry: frozenDupCChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      frozenDupBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("continue")]]);
+      const frozenDupBIdx = yield* frozenDupBCheck.ownUserInputIndex!();
+      const frozenDupCIdx = yield* frozenDupCCheck.ownUserInputIndex!();
+      assert.isDefined(frozenDupBIdx, "frozen B must resolve its own earlier row");
+      assert.isDefined(frozenDupCIdx, "reanchored C must resolve its own row");
+      assert.isBelow(
+        frozenDupBIdx!,
+        frozenDupCIdx!,
+        "frozen B must not claim reanchored C's duplicate row",
+      );
+      assert.equal(
+        failureOf(
+          yield* frozenDupWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => frozenDupBCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake bounded by frozen B must stop at B's earlier row and return X's 502 instead of B's 503",
+      );
+      assert.equal(
+        failureOf(
+          yield* frozenDupWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => frozenDupBCheck,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "non-strict wake bounded by frozen B must also stop at B's earlier row and return X's 502 instead of B's 503",
+      );
+
+      // Successful-B twin: bounding successful frozen B before reanchored C must exclude X's 502
+      // and report B completed.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const frozenDupOkBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenDupOkChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        frozenAtReanchor: true,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const frozenDupOkBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        frozenDupOkBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: frozenDupOkBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: frozenDupOkChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-x-frozen-dup-ok")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const frozenDupOkCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenDupOkCChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      frozenDupOkCCheck.attachPromptSequence!({
+        chain: frozenDupOkCChain,
+        targetEntry: frozenDupOkCChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      frozenDupOkBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("continue")]]);
+      assert.equal(
+        yield* frozenDupOkBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+            stopBeforeUserInputAfter: () => frozenDupOkCCheck,
+          },
+        ),
+        "completed",
+        "bounding successful frozen B before reanchored C must exclude X's 502 and complete cleanly",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

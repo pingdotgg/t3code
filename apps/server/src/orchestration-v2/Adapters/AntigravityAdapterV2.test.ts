@@ -5755,6 +5755,104 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "marks a superseded refusal steer as maybeRejected so the next steer still recovers silently",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-concurrent-steer-refusal-offset-",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRefusalHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        let settledCallbacks = 0;
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptCallback: () => {
+              settledCallbacks += 1;
+              return settledCallbacks >= 2
+                ? Deferred.succeed(steerBRefusalHandled, undefined).pipe(Effect.asVoid)
+                : Effect.void;
+            },
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              return Deferred.succeed(steerCStarted, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-concurrent-refusal-steer-b"),
+            text: "Steer B refused without insertion",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-concurrent-refusal-steer-c"),
+            text: "Steer C after refused steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer C after refused steer")],
+          [15, 3, Buffer.from("Steer C finished cleanly.")],
+        ]);
+        yield* Deferred.succeed(steerBGate, { stopReason: "refusal" });
+        yield* Deferred.await(steerBRefusalHandled);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* TestClock.adjust("15 minutes");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+          "marking superseded refusal Steer B as maybeRejected must let Steer C complete on the inactivity watchdog",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "preserves a bounded pre-intervening-turn wake failure when a detached usage_update runs before continuation attach",
     () =>
       Effect.gen(function* () {

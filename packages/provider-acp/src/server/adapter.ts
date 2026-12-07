@@ -18616,7 +18616,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         context,
                         settle.promptDispatchTrack.abortedBeforeSend,
                       );
-                    } else if (result.stopReason === "cancelled") {
+                    } else if (
+                      result.stopReason === "cancelled" ||
+                      result.stopReason === "refusal" ||
+                      result.stopReason === "error"
+                    ) {
                       yield* syncDispatchedPromptCounts(context);
                       markPromptCountCommitMaybeRejected(
                         context,
