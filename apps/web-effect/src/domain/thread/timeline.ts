@@ -202,6 +202,8 @@ export const WorkEntry = Schema.Struct({
   createdThread: Schema.optional(
     Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
   ),
+  /** The MCP server its tool came from, when the provider sent no icon: T3's icon for it shows. */
+  mcpServer: Schema.optional(Schema.String),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -405,6 +407,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     live: Schema.Boolean,
     /** What the entries have in common, for the header's icon: a `ToolGroupSummaryKind`. */
     kind: Schema.String,
+    /** The MCP server of the group's main tool source, when no entry brought an icon. */
+    mcpServer: Schema.optional(Schema.String),
     entries: Schema.Array(WorkEntry),
     /**
      * apps/web's live row with `active` false: the turn runs on but its last step stopped or was
@@ -1412,6 +1416,19 @@ function questionAnswerHistory(answer: UserInputAttachmentAnswerPayload) {
   }));
 }
 
+/**
+ * apps/web useMcpServerIcon: a tool from an MCP server T3 knows (source key `mcp:<name>`) shows
+ * T3's icon for that server when the provider sent none.
+ */
+function mcpServerOf(
+  icon: unknown,
+  sourceKey: string | undefined,
+): { readonly mcpServer?: string } {
+  return icon === undefined && sourceKey?.startsWith("mcp:") === true
+    ? { mcpServer: sourceKey.slice(4) }
+    : {};
+}
+
 function workEntryFor(
   item: OrchestrationV2TurnItem,
   presentation: WorkLogPresentationEntry,
@@ -1441,6 +1458,10 @@ function workEntryFor(
     fetch: turnItemNeedsDetailFetch(item)
       ? { ...source, revision: turnItemDetailRevision(item) }
       : null,
+    ...mcpServerOf(
+      presentation.toolIcon ?? presentation.toolSource?.icon,
+      presentation.toolSource?.key,
+    ),
   };
   switch (item.type) {
     case "reasoning":
@@ -1595,6 +1616,13 @@ function workGroupRow(
   }
   const presentations = pending.map((p) => p.presentation);
   const { summary, hasFailure } = summarizeToolGroup(presentations);
+  // apps/web's work-toggle row: the group's first tool source names its icon.
+  const primarySource = presentations.find((p) => p.toolSource !== undefined)?.toolSource;
+  const groupIcon =
+    (primarySource === undefined
+      ? undefined
+      : (presentations.find((p) => p.toolSource?.key === primarySource.key && p.toolIcon)
+          ?.toolIcon ?? primarySource.icon)) ?? presentations.findLast((p) => p.toolIcon)?.toolIcon;
   const viewedImages = workEntriesViewedImages(presentations);
   const row = ThreadRow.WorkGroup({
     id: `group:${first.id}`,
@@ -1603,6 +1631,7 @@ function workGroupRow(
     hasFailure,
     live: liveness !== "none",
     kind: toolGroupSummaryKind(presentations),
+    ...mcpServerOf(groupIcon, primarySource?.key),
     entries,
     ...(liveness === "idle" ? { idle: true } : {}),
     ...(viewedImages.length > 0 ? { viewedImages } : {}),

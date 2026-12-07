@@ -200,6 +200,7 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { copyWithContext } from "../../services/SidebarApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
+import { LiveMcpServerIcons } from "../../queries/LiveMcpServerIcons.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
 import type { MarkdownContextChip } from "../../lib/markdown/contextChips.ts";
 
@@ -430,6 +431,8 @@ type Model = typeof TimelineRowModel.Type & {
   readonly viewedImageUrls: Readonly<Record<string, string | null>>;
   /** A subagent row's provider branding, by member id, from its machine's providers. */
   readonly subagentBrands: Readonly<Record<string, SubagentBrand>>;
+  /** The environment's MCP server icons by lowercased name, for tools whose provider sent none. */
+  readonly mcpIcons: Readonly<Record<string, string>>;
 };
 
 const TimelineRowModel = Schema.Struct({
@@ -1460,7 +1463,27 @@ function renderAssistantMessage(
     );
 }
 
-function entryIcon(h: H, entry: WorkEntry) {
+/** apps/web ToolActivityImageIcon, muted, for a tool's MCP server icon: a data URL. */
+const mcpServerIcon = (h: H, src: string) =>
+  h.span
+    .class("inline-block size-4 shrink-0 overflow-hidden rounded-xs bg-background dark:opacity-70")
+    .children(
+      h.img
+        .attr("src", src)
+        .attr("alt", "")
+        .attr("aria-hidden", "true")
+        .attr("decoding", "async")
+        .attr("referrerpolicy", "no-referrer")
+        .class("block size-full object-contain light:brightness-70"),
+    );
+
+/** The icon T3 holds for the MCP server `server` names, when it serves one. */
+const mcpIconOf = (model: Pick<Model, "mcpIcons">, server: string | undefined) =>
+  server === undefined ? undefined : model.mcpIcons[server];
+
+function entryIcon(h: H, entry: WorkEntry, model: Pick<Model, "mcpIcons">) {
+  const serverIcon = mcpIconOf(model, entry.mcpServer);
+  if (serverIcon !== undefined) return mcpServerIcon(h, serverIcon);
   if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
   if (entry.itemType === "user_input_request" || entry.itemType === "approval_request") {
     return LucideIcon(h, MessageCircle, { size: 16 });
@@ -1777,10 +1800,10 @@ function renderEntry(
     h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
   const content = [
     entry.failed
-      ? workIcon(h, entryIcon(h, entry), true)
+      ? workIcon(h, entryIcon(h, entry, model), true)
           .attr("role", "img")
           .attr("aria-label", m(msg("Tool call failed")))
-      : workIcon(h, entryIcon(h, entry)),
+      : workIcon(h, entryIcon(h, entry, model)),
     answer ? label.class("flex-none max-w-[60%]") : label,
     answer,
     additions,
@@ -1997,6 +2020,7 @@ function renderWorkGroupBody(
   }
   const state = toggle(model, "group", false);
   const open = state.open;
+  const headerIcon = mcpIconOf(model, row.mcpServer);
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")
@@ -2016,7 +2040,10 @@ function renderWorkGroupBody(
           h.span
             .class(WORK_LINE)
             .children(
-              workIcon(h, groupIcon(h, row.kind)),
+              workIcon(
+                h,
+                headerIcon === undefined ? groupIcon(h, row.kind) : mcpServerIcon(h, headerIcon),
+              ),
               h.span
                 .class("min-w-0 flex-1 truncate text-secondary-label")
                 .children(workGroupSummary(row, m)),
@@ -2161,7 +2188,7 @@ function renderLiveWorkGroup(
                 h.span.class("line-clamp-4 min-w-0 text-secondary-label").children(thoughtLine),
               ),
           liveActivityRow(h, {
-            icon: () => entryIcon(h, latest),
+            icon: () => entryIcon(h, latest, model),
             label,
             active,
             shimmer: false,
@@ -3900,6 +3927,15 @@ export const TimelineRow = Html.component({
       restore: false,
     },
     // apps/web useScheduledTaskTitle: only an automation's message reads its task's title.
+    // apps/web McpServerIconsProvider: one read per environment, only for rows that need it.
+    mcpIcons: {
+      query: LiveMcpServerIcons,
+      args: ({ props }) =>
+        props.environmentId !== undefined && namesMcpServer(props.row)
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
     taskTitles: {
       query: LiveScheduledTaskTitles,
       args: ({ props }) =>
@@ -4270,6 +4306,7 @@ export const TimelineRow = Html.component({
           threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
           viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
           subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
+          mcpIcons: Option.getOrElse(AsyncResult.value(h.queries.mcpIcons), () => NO_MCP_ICONS),
         },
         h.reads.i18n.locale,
       ) ?? h.div,
@@ -4278,6 +4315,7 @@ export const TimelineRow = Html.component({
     Component.provide([
       GetEntryDetail.layer,
       LiveScheduledTaskTitles.layer,
+      LiveMcpServerIcons.layer,
       GetTaskFolderProjectIsWorktree.layer,
       LiveThreadTitle.layer,
       LiveServerConfig.layer,
@@ -4298,6 +4336,12 @@ function subagentProviderEnvironments(props: TimelineRowProps): ReadonlyArray<En
     ...new Set(props.row.members.map((member) => member.remote?.environmentId ?? environmentId)),
   ];
 }
+
+const NO_MCP_ICONS: Readonly<Record<string, string>> = {};
+
+const namesMcpServer = (row: ThreadRow) =>
+  row._tag === "WorkGroup" &&
+  (row.mcpServer !== undefined || row.entries.some((entry) => entry.mcpServer !== undefined));
 
 function subagentBrandsOf(
   props: TimelineRowProps,

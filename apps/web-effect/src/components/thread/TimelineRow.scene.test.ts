@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { projectThreadSnapshot, ThreadRow } from "../../domain/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
 import type { TurnItemFields } from "../../services/ThreadProjection.test-fixtures.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
@@ -568,6 +568,57 @@ describe("TimelineRow", () => {
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
         .toExist();
+    }),
+  );
+
+  it.effect("shows T3's icon for an MCP server's tools whose provider sent none, as apps/web", () =>
+    Effect.gen(function* () {
+      const icon = "data:image/png;base64,AA==";
+      const call = (id: string): WorkEntry => ({
+        id,
+        createdAt: "",
+        itemType: "mcp_tool_call",
+        label: `Query ${id}`,
+        detail: "",
+        command: "",
+        status: "completed",
+        failed: false,
+        action: "",
+        output: "",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "",
+        qa: [],
+        links: [],
+        fetch: null,
+        mcpServer: "axiom",
+      });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row: ThreadRow.WorkGroup({
+          id: "group:a",
+          foldId: null,
+          summary: "Called 2 tools",
+          hasFailure: false,
+          live: false,
+          kind: "other",
+          mcpServer: "axiom",
+          entries: [call("a"), call("b")],
+        }),
+      });
+      s.loaded("mcpIcons", { axiom: icon })
+        .expect(Locator.and(Locator.tag("img"), Locator.attr("src", icon)))
+        .toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: "Called 2 tools" }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.and(Locator.tag("img"), Locator.attr("src", icon)))
+        .toHaveCount(3);
     }),
   );
 });
