@@ -1943,11 +1943,11 @@ export default function ChatView(props: ChatViewProps) {
       !threadRuntimeIsActive(serverThreadShell?.runtime),
     mutationId: workspaceMutationId,
   });
-  // Per thread: opening a thread with workspace changes reads a cached status again.
+  // Keyed by environment and checkout so threads sharing a checkout do not resubscribe status.
   const gitStatusRevision =
-    workspaceRevision.revision === null
+    workspaceRevision.revision === null || gitStatusCwd === null
       ? undefined
-      : `${activeThreadKey ?? ""}\u0000${workspaceRevision.revision}`;
+      : `${environmentId}\u0000${gitStatusCwd}\u0000${workspaceRevision.revision}`;
   const gitStatusQuery = {
     data: useAtomValue(
       gitStatusAtom
@@ -2266,8 +2266,9 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
+  const detailsCardThread = embedded ? null : activeThreadRef;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, activeThreadRef, "inline"),
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
@@ -2277,7 +2278,7 @@ export default function ChatView(props: ChatViewProps) {
       resolveChatCanvasModel({
         measurements: selectCanvasMeasurements(state, rightPanelOpen),
         detailsCardMeasurement: state.detailsCardMeasurement,
-        threadRef: activeThreadRef,
+        threadRef: detailsCardThread,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
       }).detailsCardMode,
@@ -2712,6 +2713,7 @@ export default function ChatView(props: ChatViewProps) {
     createBrowserSurface,
     createBrowserSurfaceStable,
     duplicateBrowserSurfaceStable,
+    keepFileSurfaceStable,
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
@@ -3879,7 +3881,11 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
-              activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              activeThreadLinkOrigin={
+                activeThreadShell?.linkOrigin == null
+                  ? null
+                  : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
+              }
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
@@ -3898,12 +3904,14 @@ export default function ChatView(props: ChatViewProps) {
             findOptions={{
               skills: timelineSkills,
               progressive: serverConfig?.threadFindProgressive === true,
+              serverSkills: serverConfig?.threadFindServerSkills === true,
+              providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
-            threadRef={activeThreadRef}
+            threadRef={detailsCardThread}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
@@ -4568,6 +4576,7 @@ export default function ChatView(props: ChatViewProps) {
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
           terminalLabelsById={activeTerminalLabelsById}
           onActivate={activateRightPanelSurfaceStable}
+          onKeepFile={keepFileSurfaceStable}
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}
