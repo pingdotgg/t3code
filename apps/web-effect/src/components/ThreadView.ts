@@ -53,6 +53,7 @@ import {
 } from "@t3tools/contracts";
 import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { PullRequestRefArgs } from "./pullRequest/pullRequestRef.ts";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
@@ -491,7 +492,11 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** The view took App's `request`. */
   HandledRequest: { seq: Schema.Number },
   /** The right panel's pull request actions, routed as the pull request page's. */
-  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
   /** "Continue on another machine…" and a failed move's "Try again": App's handoff dialog. */
   RequestedThreadHandoff: {},
@@ -1964,8 +1969,7 @@ const ThreadViewBase = Html.component({
             liveThreadSnapshotArgs($.props, snapshotView($.model, $.queries.settings)),
           ),
         ),
-      ForwardedLaunchThread: ($, { project, prompt }) =>
-        $.emit(ThreadViewEvents.RequestedLaunchThread({ project, prompt })),
+      ForwardedLaunchThread: ($, event) => $.emit(ThreadViewEvents.RequestedLaunchThread(event)),
       ForwardedOpenThread: ($, { thread }) =>
         $.emit(ThreadViewEvents.RequestedOpenThreadRef({ thread })),
       ForwardedCheckoutThread: ($, { project, branch, worktreePath, prompt }) =>

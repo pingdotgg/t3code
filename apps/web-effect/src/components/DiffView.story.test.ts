@@ -335,3 +335,27 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
     );
   assert.strictEqual(s.current.model.activeId, "browser:opener");
 });
+
+it("a pull request opened on Guide keeps the tab it was left on, as apps/web's detailTab", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.RequestedOpenPullRequest({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 142,
+        detailTab: "guide",
+      }),
+    );
+  const tabOf = () => {
+    const surface = s.current.model.surfaces.find((entry) => entry.id === "pull-request");
+    return surface?.kind === "pull-request" ? surface.detailTab : undefined;
+  };
+  assert.strictEqual(tabOf(), "guide");
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ChangedPullRequestTab({ id: "pull-request", tab: "summary" }));
+  assert.strictEqual(tabOf(), "summary");
+});

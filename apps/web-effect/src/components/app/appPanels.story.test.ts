@@ -1,13 +1,15 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { AppRoute } from "../../routes.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
+import { ThreadAsk } from "../thread/messages.ts";
 import { CheckAuth, RightPanelStore, TerminalStore } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore } from "./appState.ts";
@@ -94,6 +96,51 @@ describe("App panel stores", () => {
       s.send(AppMessage.RequestedOpenTerminal())
         .expectExact(opened)
         .resolve(opened, Component.noop);
+    }),
+  );
+
+  it.effect("a thread asked from a pull request's Guide opens with that Guide beside it", () =>
+    Effect.gen(function* () {
+      const created = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-2") };
+      const s = yield* appStory({
+        rightPanel: emptyStore("rightPanel"),
+        terminal: emptyStore("terminal"),
+      });
+      s.send(
+        AppMessage.SucceededCreateThread({
+          thread: created,
+          keepGuide: {
+            environmentId: memoryEnvironmentId,
+            projectId: ProjectId.make("proj-1"),
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 142,
+          },
+        }),
+      );
+      assert.deepInclude(s.model.request?.ask, {
+        _tag: "Thread",
+        threadKey: scopedThreadKey(created),
+        ask: ThreadAsk.Panel({
+          ask: PanelAsk.OpenPullRequest({
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 142,
+            projectId: ProjectId.make("proj-1"),
+            detailTab: "guide",
+          }),
+        }),
+      });
+      s.resolve(
+        RightPanelStore.set({
+          state: {
+            threadPanelVisibilityByThreadKey: {},
+            byThreadKey: { [scopedThreadKey(created)]: { isOpen: true } },
+          },
+          version: 16,
+        }),
+        Component.noop,
+      ).resolve(Router.Push, "navigated");
     }),
   );
 });

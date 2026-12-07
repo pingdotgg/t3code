@@ -17,15 +17,12 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { PullRequestRefArgs } from "./pullRequestRef.ts";
+import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
 import {
   PullRequestDataCases,
   ReviewThreadId,
   type PullRequestLoaded,
 } from "./pullRequestWrites.ts";
-
-export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"]);
-export type DetailTab = typeof DetailTab.Type;
 
 export const PullRequestDetailPanelProps = Schema.Struct({
   /** False while its thread stays mounted but hidden: it takes no document keys. */
@@ -34,6 +31,8 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(PullRequestListEntry)),
+  /** apps/web's initialTab: the tab the panel opens on; Summary by default. */
+  initialTab: Schema.optional(DetailTab),
 });
 export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
 
@@ -66,6 +65,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   /** A head the server reported that the shown detail predates. */
   unseenHeadSha: Schema.NullOr(Schema.String),
   tab: DetailTab,
+  /** A tab that shows the activity has been open, so its read stays; Guide alone never reads it. */
+  activityWanted: Schema.Boolean,
   notice: Schema.NullOr(Schema.String),
   writeError: Schema.NullOr(Schema.String),
   pending: Schema.NullOr(Schema.String),
@@ -232,8 +233,15 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;
 
 export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
-  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    /** apps/web's keepGuide: the new thread opens this pull request beside it, on its Guide. */
+    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** The user picked another tab, which a reopened panel starts on, as apps/web's onTabChange. */
+  ChangedTab: { tab: DetailTab },
   /** A layer of this pull request's stack, in the same repository. */
   RequestedSelectPullRequest: { number: Schema.Number },
   /** The pull request is checked out; a thread should open on that branch and worktree. */

@@ -65,6 +65,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
+import type { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
 
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
@@ -335,6 +336,21 @@ export function AppView(
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
+  const launchMessage = (
+    project: ScopedProjectRef,
+    prompt: string,
+    keepGuide?: PullRequestRefArgs,
+  ) => {
+    const proj = projectOf(project);
+    const fallbackOpt = model.modelOptions[0];
+    return AppMessage.RequestedLaunchThread({
+      project,
+      provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
+      model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
+      prompt,
+      ...(keepGuide === undefined ? {} : { keepGuide }),
+    });
+  };
 
   // The shown thread first, then the recent ones App keeps bound.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
@@ -406,16 +422,8 @@ export function AppView(
           worktreePath: event.worktreePath,
           prompt: event.prompt,
         });
-      case "RequestedLaunchThread": {
-        const proj = projectOf(event.project);
-        const fallbackOpt = model.modelOptions[0];
-        return AppMessage.RequestedLaunchThread({
-          project: event.project,
-          provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-          model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-          prompt: event.prompt,
-        });
-      }
+      case "RequestedLaunchThread":
+        return launchMessage(event.project, event.prompt, event.keepGuide);
       case "HandledRequest":
         return AppMessage.HandledRequest({ seq: event.seq });
       case "RequestedToggleDiffPanel":
@@ -489,16 +497,7 @@ export function AppView(
     listFind,
     keybindings: model.keybindings,
     workflowsEnvironmentOf,
-    launchMessage: (project, prompt) => {
-      const proj = projectOf(project);
-      const fallbackOpt = model.modelOptions[0];
-      return AppMessage.RequestedLaunchThread({
-        project,
-        provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-        model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-        prompt,
-      });
-    },
+    launchMessage,
   };
 
   return h.div
@@ -909,7 +908,11 @@ interface PageContext {
   readonly workflowsEnvironmentOf: (
     environmentId: EnvironmentId | undefined,
   ) => EnvironmentId | null;
-  readonly launchMessage: (project: ScopedProjectRef, prompt: string) => AppMessage;
+  readonly launchMessage: (
+    project: ScopedProjectRef,
+    prompt: string,
+    keepGuide?: PullRequestRefArgs,
+  ) => AppMessage;
 }
 
 /** While a page's chunk loads, and if it fails to. */
@@ -1120,7 +1123,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
                 prompt: event.prompt,
               });
             default:
-              return page.launchMessage(event.project, event.prompt);
+              return page.launchMessage(event.project, event.prompt, event.keepGuide);
           }
         },
       }),

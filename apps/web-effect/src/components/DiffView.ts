@@ -73,6 +73,7 @@ import {
 import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { DetailTab, PullRequestRefArgs } from "./pullRequest/pullRequestRef.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -203,6 +204,8 @@ const Surface = Schema.Union([
     attachment: Schema.optional(AttachmentTarget),
     /** A file tab opened by browsing: the next file browsed to replaces it until it is kept. */
     tabMode: Schema.optional(Schema.Literal("preview")),
+    /** A pull request tab's own tab, which the panel reopens on, as apps/web's detailTab. */
+    detailTab: Schema.optional(DetailTab),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -405,12 +408,18 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     repository: Schema.String,
     number: Schema.Number,
     projectId: Schema.optional(ProjectId),
+    detailTab: Schema.optional(DetailTab),
   },
+  ChangedPullRequestTab: { id: Schema.String, tab: DetailTab },
   RequestedOpenIssue: { issue: IssueTarget },
   PressedBackToLinkedItems: { id: Schema.String },
   RequestedLinkPullRequest: {},
   ClosedLinkDialog: {},
-  RequestedLaunchThreadFromPullRequest: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThreadFromPullRequest: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
   RequestedOpenThreadFromPullRequest: { thread: ScopedThreadRef },
   RequestedCheckoutThreadFromPullRequest: {
     project: ScopedProjectRef,
@@ -435,7 +444,11 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   /** The panel acted on `request`. */
   HandledRequest: { seq: Schema.Number },
   /** The Pull request tab's thread actions, which the app routes as the pull request page's. */
-  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
   RequestedOpenThread: { thread: ScopedThreadRef },
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
@@ -1100,12 +1113,13 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
     ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
-    OpenPullRequest: ({ host, repository, number, projectId }) =>
+    OpenPullRequest: ({ host, repository, number, projectId, detailTab }) =>
       DiffViewMessage.RequestedOpenPullRequest({
         host,
         repository,
         number,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(detailTab === undefined ? {} : { detailTab }),
       }),
     OpenIssue: ({ projectId, tracker, host, scope, key }) =>
       DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
@@ -1326,7 +1340,11 @@ export const DiffViewNoDeps = Html.component({
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
     // apps/web opens a linked pull request in the list's own tab, with a Back to the list.
     RequestedOpenPullRequest: ($, link) => {
-      const next: Surface = { ...PULL_REQUEST_SURFACE, path: pullRequestPath(link) };
+      const next: Surface = {
+        ...PULL_REQUEST_SURFACE,
+        path: pullRequestPath(link),
+        ...(link.detailTab === undefined ? {} : { detailTab: link.detailTab }),
+      };
       const withoutPullRequest = $.model.surfaces.filter(
         (surface) => surface.id !== PULL_REQUEST_SURFACE.id,
       );
@@ -1342,6 +1360,14 @@ export const DiffViewNoDeps = Html.component({
         persistPanel($.props, { ...$.model, surfaces, activeId }),
         ...focusChanged($.model.activeId, activeId),
       );
+    },
+    ChangedPullRequestTab: ($, { id, tab }) => {
+      const surfaces = $.model.surfaces.map((surface) =>
+        surface.id === id && surface.kind === "pull-request"
+          ? { ...surface, detailTab: tab }
+          : surface,
+      );
+      return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
     },
     RequestedOpenIssue: ($, { issue }) => {
       const next = issueSurface(issue);
@@ -2555,13 +2581,18 @@ export const DiffViewNoDeps = Html.component({
                 reference,
                 theme: props.theme,
                 ...(props.onScreen === false ? { onScreen: false } : {}),
+                ...(surface.kind === "pull-request" && surface.detailTab !== undefined
+                  ? { initialTab: surface.detailTab }
+                  : {}),
               },
               onEmit: (event) => {
                 switch (event._tag) {
                   case "RequestedLaunchThread":
-                    return DiffViewMessage.RequestedLaunchThreadFromPullRequest({
-                      project: event.project,
-                      prompt: event.prompt,
+                    return DiffViewMessage.RequestedLaunchThreadFromPullRequest(event);
+                  case "ChangedTab":
+                    return DiffViewMessage.ChangedPullRequestTab({
+                      id: surface.id,
+                      tab: event.tab,
                     });
                   case "RequestedOpenThread":
                     return DiffViewMessage.RequestedOpenThreadFromPullRequest({

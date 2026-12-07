@@ -815,7 +815,7 @@ export const AppNoDeps = Html.component({
       },
       RequestedLaunchThread: (
         $,
-        { project, provider, model, interactionMode, runtimeMode, prompt },
+        { project, provider, model, interactionMode, runtimeMode, prompt, keepGuide },
       ) =>
         $.evolve({ error: null }).run(
           CreateThread.make({
@@ -830,6 +830,7 @@ export const AppNoDeps = Html.component({
             ...(interactionMode ? { interactionMode } : {}),
             ...(runtimeMode ? { runtimeMode } : {}),
             ...(prompt.length > 0 ? { initialPrompt: prompt } : {}),
+            ...(keepGuide === undefined ? {} : { keepGuide }),
           }),
         ),
       RequestedSettleThread: ($, { thread, nextThread }) => {
@@ -1449,8 +1450,29 @@ export const AppNoDeps = Html.component({
           Router.replace(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop),
         ),
       RequestedCloseAppModal: ($) => $.run(CloseAppModal.make({})),
-      SucceededCreateThread: ($, { thread }) =>
-        $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
+      SucceededCreateThread: ($, { thread, keepGuide }) => {
+        const open = Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop);
+        if (keepGuide === undefined) return $.run(open);
+        // apps/web's keepGuide: the asked-about pull request stays beside the thread, on Guide.
+        const key = scopedThreadKey(thread);
+        return $.evolve(
+          ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: key,
+              ask: ThreadAsk.Panel({
+                ask: PanelAsk.OpenPullRequest({
+                  host: keepGuide.host,
+                  repository: keepGuide.repository,
+                  number: keepGuide.number,
+                  projectId: keepGuide.projectId,
+                  detailTab: "guide",
+                }),
+              }),
+            }),
+          ),
+        ).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)), open);
+      },
       FailedCommand: ($, { message }) => $.evolve({ error: message }),
     },
     subscriptions: ({ model: plain, queries }) => {

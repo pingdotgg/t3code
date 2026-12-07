@@ -31,6 +31,7 @@ import { AppRoute } from "../../routes.ts";
 import { forgetThreadDetailsExpanded } from "../thread/threadDetailsExpanded.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
+import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   args: {},
@@ -78,6 +79,7 @@ export class CreateThread extends Command.Service<CreateThread>()("t3/CreateThre
     interactionMode: Schema.optional(Schema.Literals(["default", "plan"])),
     runtimeMode: Schema.optional(Schema.Literals(["full-access", "auto", "approval-required"])),
     initialPrompt: Schema.optional(Schema.String),
+    keepGuide: Schema.optional(PullRequestRefArgs),
   },
   success: AppMessage,
 }) {
@@ -112,6 +114,7 @@ export class CreateThread extends Command.Service<CreateThread>()("t3/CreateThre
                 onSuccess: (threadId) =>
                   AppMessage.SucceededCreateThread({
                     thread: { environmentId: args.environmentId, threadId },
+                    ...(args.keepGuide === undefined ? {} : { keepGuide: args.keepGuide }),
                   }),
                 onFailure: (error) =>
                   AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),

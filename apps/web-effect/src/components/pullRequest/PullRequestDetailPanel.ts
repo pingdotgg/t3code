@@ -4,7 +4,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { pullRequestRefKey } from "./pullRequestRef.ts";
+import { type DetailTab, pullRequestRefKey } from "./pullRequestRef.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
@@ -55,7 +55,6 @@ import {
   PullRequestDetailPanelModel,
   PullRequestDetailPanelProps,
   type DetailState,
-  type DetailTab,
 } from "./pullRequestDetailSchema.ts";
 import {
   CheckOutPullRequest,
@@ -227,11 +226,6 @@ export const PullRequestDetailPanel = Html.component({
       // What arrived goes up to the list, and a Check out picked while it loaded runs.
       onChange: (result) => (result.waiting ? undefined : Msg.ReceivedPullRequestDetail()),
     },
-    // Every tab but Guide shows it, and the panel opens on Summary, as apps/web's mounted tabs.
-    activity: {
-      query: GetPullRequestActivity,
-      args: ({ props }) => ({ reference: props.reference }),
-    },
     stack: { query: GetPullRequestStack, args: ({ props }) => ({ reference: props.reference }) },
     linked: {
       query: GetPullRequestLinkedThreads,
@@ -240,6 +234,18 @@ export const PullRequestDetailPanel = Html.component({
     guides: {
       query: GetReviewGuidesEnabled,
       args: ({ props }) => projectOf(props.reference, props.reference),
+    },
+    // apps/web's mounted tabs: every tab but Guide shows it, so a panel opened on Guide reads it
+    // only once another tab opens, or once Guide turns out to be off and Summary stands in.
+    activity: {
+      query: GetPullRequestActivity,
+      args: ({ props, model, queries }) =>
+        model.activityWanted ||
+        // A failed guide-setting read counts as off, as `loadedOf` shows it.
+        (!AsyncResult.isInitial(queries.guides) &&
+          !AsyncResult.getOrElse(queries.guides, () => false))
+          ? { reference: props.reference }
+          : undefined,
     },
     config: {
       query: LiveServerConfig,
@@ -253,7 +259,8 @@ export const PullRequestDetailPanel = Html.component({
       $.set({
         threadPicker: null,
         unseenHeadSha: null,
-        tab: "summary",
+        tab: $.props.initialTab ?? "summary",
+        activityWanted: ($.props.initialTab ?? "summary") !== "guide",
         notice: null,
         writeError: null,
         pending: null,
@@ -603,13 +610,23 @@ export const PullRequestDetailPanel = Html.component({
               }),
             );
       },
-      SelectedTab: ($, { tab }) => $.evolve({ tab, codeCommit: null }),
+      SelectedTab: ($, { tab }) => {
+        const step = $.evolve({
+          tab,
+          codeCommit: null,
+          activityWanted: (wanted) => wanted || tab !== "guide",
+        });
+        return tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab }));
+      },
       ToggledTimelineGroup: ($, { key }) =>
         $.evolve({
           openTimelineGroups: (open) =>
             open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key],
         }),
-      PressedOpenCommit: ($, { oid }) => $.evolve({ tab: "code", codeCommit: oid }),
+      PressedOpenCommit: ($, { oid }) => {
+        const step = $.evolve({ tab: "code", codeCommit: oid, activityWanted: true });
+        return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
+      },
       PressedRefresh: ($) =>
         $.evolve({ notice: null, writeError: null, unseenHeadSha: null, replies: {} }).run(
           reload($.props.reference, true),
@@ -878,6 +895,7 @@ export const PullRequestDetailPanel = Html.component({
               Events.RequestedLaunchThread({
                 project: projectOf($.props.reference, detail),
                 prompt,
+                keepGuide: $.props.reference,
               }),
             )
           : $;

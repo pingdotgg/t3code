@@ -17,6 +17,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
 
 import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
@@ -195,7 +196,11 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
-  ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  ForwardedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
   ForwardedOpenThread: { thread: ScopedThreadRef },
   ForwardedCheckoutThread: {
     project: ScopedProjectRef,
