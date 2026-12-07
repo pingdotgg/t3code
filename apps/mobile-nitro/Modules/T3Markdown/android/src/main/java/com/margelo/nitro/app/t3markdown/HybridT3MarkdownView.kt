@@ -2153,24 +2153,23 @@ internal class TaskCheckboxSpan(
       Character.getDirectionality(text[end]).let {
         it == Character.DIRECTIONALITY_RIGHT_TO_LEFT || it == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
       }
-    @Suppress("NAME_SHADOWING")
-    val x = if (rtl) x + (TASK_MARKER_DP - TASK_BOX_DP) * density else x
+    val left = if (rtl) x + (TASK_MARKER_DP - TASK_BOX_DP) * density else x
     if (!checked) {
       boxPaint.style = Paint.Style.STROKE
       boxPaint.strokeWidth = stroke
       boxPaint.color = borderColor
-      box.set(x + stroke / 2f, boxTop + stroke / 2f, x + size - stroke / 2f, boxTop + size - stroke / 2f)
+      box.set(left + stroke / 2f, boxTop + stroke / 2f, left + size - stroke / 2f, boxTop + size - stroke / 2f)
       canvas.drawRoundRect(box, radius, radius, boxPaint)
       return
     }
     boxPaint.style = Paint.Style.FILL
     boxPaint.color = checkedColor
-    box.set(x, boxTop, x + size, boxTop + size)
+    box.set(left, boxTop, left + size, boxTop + size)
     canvas.drawRoundRect(box, radius, radius, boxPaint)
     checkmark.rewind()
-    checkmark.moveTo(x + size * 0.25f, boxTop + size * 0.52f)
-    checkmark.lineTo(x + size * 0.43f, boxTop + size * 0.70f)
-    checkmark.lineTo(x + size * 0.76f, boxTop + size * 0.32f)
+    checkmark.moveTo(left + size * 0.25f, boxTop + size * 0.52f)
+    checkmark.lineTo(left + size * 0.43f, boxTop + size * 0.70f)
+    checkmark.lineTo(left + size * 0.76f, boxTop + size * 0.32f)
     boxPaint.style = Paint.Style.STROKE
     boxPaint.strokeWidth = stroke
     boxPaint.strokeCap = Paint.Cap.ROUND
