@@ -15,6 +15,7 @@ import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-out
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
+  deleteConfirmation: null as (() => void) | null,
   cleanups: [] as Array<() => void>,
   delivery: null as {
     readonly drain: () => void;
@@ -62,6 +63,18 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useCallback: (callback: unknown) => callback,
+}));
+vi.mock("../components/ui/Dialog", () => ({
+  alert: (_title: string, _message: string, buttons?: { onPress?: () => void }[]) => {
+    state.deleteConfirmation = buttons?.at(-1)?.onPress ?? null;
+  },
+  confirm: (dialog: { onConfirm: () => void }) => {
+    state.deleteConfirmation = dialog.onConfirm;
+  },
+}));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
@@ -146,17 +159,20 @@ vi.mock("./thread-outbox", async () => {
   };
 });
 vi.mock("./thread-outbox-removal", () => ({
-  removeThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
-    state.manager.remove(message, revision),
+  removeThreadOutboxMessage: async (
+    message: QueuedThreadMessage,
+    revision?: number,
+    canRemove?: () => boolean,
+  ) => (await state.manager.remove(message, revision, canRemove)) !== null,
 }));
-vi.mock("./use-thread-outbox", async () => {
+vi.mock("./shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentShell: { stateValueAtom: Atom.family(() => Atom.make({ status: "live" })) } };
+});
+vi.mock("./use-thread-outbox", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   return {
-    editingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
-    dispatchingQueuedMessageIdsAtom: Atom.make<Readonly<Record<MessageId, true>>>({}).pipe(
-      Atom.keepAlive,
-    ),
-    retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
+    ...(await importOriginal<typeof import("./use-thread-outbox")>()),
     threadOutboxShellStatusesAtom: Atom.make(new Map([["secondary", "live"]])),
   };
 });
@@ -179,7 +195,10 @@ vi.mock("./use-composer-drafts", async () => {
   };
 });
 
+import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
+import { buildPendingNewTasks } from "./pending-new-tasks-model";
+import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
@@ -199,6 +218,9 @@ const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMess
 });
 const remaining = () =>
   Object.values(appAtomRegistry.get(state.manager.queuedMessagesByThreadKeyAtom)).flat();
+const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
+  ReadonlyArray<{ environmentId: string; connectionState: string }>
+>;
 
 function setOperateGrant(environmentId: string, granted: boolean): void {
   // The mocked session atom holds the grant itself (see the ./session mock).
@@ -230,6 +252,8 @@ function startDelivery(): void {
 }
 
 beforeEach(() => {
+  state.deleteConfirmation = null;
+  appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
@@ -368,7 +392,7 @@ describe("queued task operation access", () => {
   });
 });
 
-describe("queued task whose launch reply is lost", () => {
+describe("queued task launches", () => {
   const queuedTask = (creation: Partial<NonNullable<QueuedThreadMessage["creation"]>> = {}) =>
     message({
       threadId: ThreadId.make("new-thread"),
@@ -383,6 +407,57 @@ describe("queued task whose launch reply is lost", () => {
         ...creation,
       },
     });
+
+  it("deletes an unsent task when the host reconnects while confirmation is open", async () => {
+    const queued = queuedTask();
+    const environment = {
+      environmentId: queued.environmentId,
+      connectionState: "connected",
+    } as const;
+    appAtomRegistry.set(environments, [{ ...environment, connectionState: "reconnecting" }]);
+    state.cleanups.push(() => appAtomRegistry.set(environments, [environment]));
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queued);
+    const [row] = buildPendingNewTasks({
+      queuedMessages: remaining(),
+      drafts: {},
+      sendGate: {
+        connectedEnvironmentIds: new Set(),
+        operableEnvironmentIds: new Set([queued.environmentId]),
+        shellStatuses: new Map([[queued.environmentId, "live"]]),
+        retryingMessageIds: {},
+      },
+    });
+    usePendingTaskListActions(() => {}).confirmDeletePendingTask(row!);
+    const confirm = state.deleteConfirmation!;
+
+    // A second queued message lets us wait for the real delivery drain even if the task is held.
+    await state.manager.enqueue(
+      message({
+        messageId: MessageId.make("control"),
+        commandId: CommandId.make("control"),
+      }),
+    );
+    startDelivery();
+    const drained = runDrain();
+    appAtomRegistry.set(environments, [environment]);
+    await drained;
+
+    const deleted = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(
+      state.manager.queuedMessagesByThreadKeyAtom,
+      () => {
+        if (!remaining().includes(queued)) deleted.resolve();
+      },
+      { immediate: true },
+    );
+    confirm();
+    await deleted.promise.finally(unsubscribe);
+
+    expect(
+      appAtomRegistry.get(pendingThreadCreationOutcomesAtom)["secondary:new-thread"]?.kind,
+    ).toBeUndefined();
+  });
 
   /** The server creates the thread, but the launch reply is lost; the thread then shows up. */
   async function loseLaunchReply(queued: QueuedThreadMessage, edit?: string): Promise<void> {
@@ -557,9 +632,6 @@ describe("queued delivery timing", () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     state.cleanups.push(() => vi.useRealTimers());
-    const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
-      ReadonlyArray<{ environmentId: string; connectionState: string }>
-    >;
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     await state.manager.enqueue(message());
