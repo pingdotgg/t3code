@@ -1155,6 +1155,23 @@ it.effect("an offered prompt suggestion shows a Tab key that puts it in the prom
   }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
 );
 
+it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified (#49818)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const prompt = HtmlLocator.label("Message");
+    const use = Locator.text("⇥ Tab");
+    yield* play.expect(use).toExist();
+    for (const modifier of [{ shift: true }, { alt: true }, { ctrl: true }, { meta: true }]) {
+      yield* play.keydown(prompt, "ArrowRight", modifier);
+      yield* play.expectIgnored();
+      yield* play.expect(use).toExist();
+    }
+    yield* play.keydown(prompt, "ArrowRight");
+    yield* play.expect(use).toBeAbsent();
+    yield* play.expect(Locator.text("Run the tests")).toExist();
+  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+);
+
 it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);

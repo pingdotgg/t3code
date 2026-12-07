@@ -8424,7 +8424,13 @@ export const ComposerNoDeps = ComposerDef.make({
         if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
         return undefined;
       }
-      if (p.key === "Tab" && !p.shift && !modKey && suggestion !== null) {
+      if (
+        (p.key === "Tab" || p.key === "ArrowRight") &&
+        !p.shift &&
+        !p.alt &&
+        !modKey &&
+        suggestion !== null
+      ) {
         return ComposerMessage.AcceptedPromptSuggestion();
       }
       if (isSoftwareKeyboardEnter(p)) return undefined;
