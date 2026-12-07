@@ -46,17 +46,60 @@ describe("captureGuestPage", () => {
       const original = page.capturePage;
       page.capturePage = vi.fn(() => pending.promise);
       const nudge = captureNativePage(page, false);
-      await expect(captureGuestPage(page, unavailableDebugger, {})).rejects.toThrow(
-        "native capture is still in progress",
-      );
+      const screenshot = captureGuestPage(page, unavailableDebugger, {});
+      const result = expect(screenshot).resolves.toBeDefined();
       expect(page.capturePage).toHaveBeenCalledTimes(1);
+      page.capturePage = original;
       if (settlement === "resolve") pending.resolve(await original());
       else pending.reject(new Error("nudge failed"));
       await nudge.catch(() => {});
-      page.capturePage = original;
-      await expect(captureGuestPage(page, unavailableDebugger, {})).resolves.toBeDefined();
+      await result;
     },
   );
+
+  it("allows a native nudge to complete a CDP-only screenshot", async () => {
+    const page = nativePage();
+    const captured = Promise.withResolvers<unknown>();
+    const sent = Promise.withResolvers<void>();
+    const params = { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } };
+    const debuggee = {
+      sendCommand: () => {
+        sent.resolve();
+        return captured.promise;
+      },
+    } as unknown as Electron.Debugger;
+    const screenshot = captureGuestPage(page, debuggee, params);
+    await sent.promise;
+    try {
+      expect(hasPendingGuestCapture(page)).toBe(false);
+      await captureNativePage(page, false);
+    } finally {
+      captured.resolve({ data: "cdp pixels" });
+    }
+    await expect(screenshot).resolves.toEqual({ data: "cdp pixels" });
+  });
+
+  it("bounds waiting for a stuck nudge without allowing overlapping native copies", async () => {
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const page = nativePage();
+    const pending = Promise.withResolvers<Electron.NativeImage>();
+    const original = page.capturePage;
+    page.capturePage = vi.fn(() => pending.promise);
+    const nudge = captureNativePage(page, false);
+    const failed = expect(captureGuestPage(page, unavailableDebugger, {})).rejects.toThrow(
+      "native paint nudge timed out",
+    );
+    await vi.advanceTimersByTimeAsync(2500);
+    await failed;
+    expect(hasPendingGuestCapture(page)).toBe(true);
+    expect(page.capturePage).toHaveBeenCalledTimes(1);
+    expect(() => captureNativePage(page, false)).toThrow("native capture is still in progress");
+    page.capturePage = original;
+    pending.resolve(await original());
+    await nudge;
+    await expect(captureGuestPage(page, unavailableDebugger, {})).resolves.toBeDefined();
+  });
 
   it("retains admission between warmup settlement and paint confirmation", async () => {
     const page = nativePage();
