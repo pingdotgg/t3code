@@ -590,6 +590,220 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
   }),
 );
 
+/** Runs `t3 thread send <args>` against a live-looking server whose tools answer through `call`. */
+const runSend = (
+  args: ReadonlyArray<string>,
+  call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<{
+      readonly tool: string;
+      readonly args: Readonly<Record<string, unknown>>;
+    }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, input) => {
+          calls.push({ tool, args: input });
+          return call(tool, input);
+        },
+      }),
+    );
+    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "Add STEERED",
+      ...args,
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      Effect.flip,
+      Effect.orElseSucceed(() => undefined),
+    );
+    return {
+      error,
+      calls,
+      logs: yield* TestConsole.logLines,
+      errors: yield* TestConsole.errorLines,
+    };
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  );
+
+const sendResult = (delivery: string, sentRunId: RunId = runId) => ({
+  structuredContent: {
+    threadId,
+    messageId: "message-1",
+    runId: sentRunId,
+    status: delivery === "queued" ? "queued" : "running",
+    delivery,
+  },
+});
+
+it.effect("send passes --mode to the server, defaults to queue, and prints the delivery", () =>
+  Effect.gen(function* () {
+    for (const [args, mode, delivery, text] of [
+      [[], "queue", "queued", "Queued."],
+      [["--mode", "queue"], "queue", "queued", "Queued."],
+      [["--mode", "auto"], "auto", "started", "Started."],
+      [["--mode", "steer"], "steer", "steered", "Steered."],
+      [["--mode", "restart"], "restart", "restarted", "Restarted."],
+    ] as const) {
+      const { error, calls, logs } = yield* runSend(args, () =>
+        Effect.succeed(sendResult(delivery)),
+      );
+      assert.strictEqual(error, undefined, mode);
+      assert.deepStrictEqual(calls, [
+        { tool: "t3_thread_send", args: { threadId, message: "Add STEERED", mode } },
+      ]);
+      assert.strictEqual(logs.at(-1), text);
+    }
+  }),
+);
+
+it.effect("send refuses --output-schema with --mode steer or restart before any call", () =>
+  Effect.gen(function* () {
+    for (const mode of ["steer", "restart"]) {
+      const { error, calls } = yield* runSend([
+        "--mode",
+        mode,
+        "--output-schema",
+        "missing-schema.json",
+      ]);
+      assert.strictEqual(error?._tag, "ThreadUsageError");
+      assert.include(error?.message, `--mode ${mode}`);
+      assert.deepStrictEqual(calls, []);
+    }
+  }),
+);
+
+it.effect("send --mode steer --wait waits for the running run it joined and prints its reply", () =>
+  Effect.gen(function* () {
+    const runningRun = RunId.make("run-running");
+    const reply = {
+      position: 3,
+      visibility: "local",
+      sourceThreadId: threadId,
+      itemId: "item-3",
+      runId: runningRun,
+      messageId: null,
+      createdBy: "agent",
+      creationSource: null,
+      type: "assistant_message",
+      status: "completed",
+      title: null,
+      text: "DONE STEERED",
+      textTruncated: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const thread = {
+      threadId,
+      projectId: "project-1",
+      title: "Thread",
+      createdBy: "user",
+      creationSource: "web",
+      status: "completed",
+      latestRunId: runningRun,
+      activeRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      titleRegeneration: null,
+      branch: null,
+      worktreePath: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      runCount: 1,
+      itemCount: 4,
+      pendingRequestCount: 0,
+      archived: false,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const { error, calls, logs } = yield* runSend(["--mode", "steer", "--wait"], (tool) => {
+      switch (tool) {
+        case "t3_thread_send":
+          return Effect.succeed(sendResult("steered", runningRun));
+        case "t3_thread_wait":
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              runId: runningRun,
+              status: "completed",
+              timedOut: false,
+            },
+          });
+        case "t3_thread_read":
+          return Effect.succeed({
+            structuredContent: {
+              thread,
+              recentRuns: [],
+              items: [reply],
+              nextPosition: null,
+              hasMore: false,
+            },
+          });
+        default:
+          return Effect.die(`unexpected ${tool} call`);
+      }
+    });
+
+    assert.strictEqual(error, undefined);
+    assert.deepStrictEqual(
+      calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args),
+      [{ threadId, runId: runningRun, timeoutMs: 15_000 }],
+    );
+    assert.strictEqual(logs.at(-1), "DONE STEERED");
+  }),
+);
+
+it.effect("send --mode steer on an idle thread fails with the server's one-line reason", () =>
+  Effect.gen(function* () {
+    const reason = `Thread ${threadId} has no running turn that can be steered.`;
+    const { error, errors } = yield* runSend(["--mode", "steer"], () =>
+      Effect.succeed({
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              _tag: "OrchestratorMcpFailure",
+              code: "thread_not_sendable",
+              message: reason,
+            }),
+          },
+        ],
+      }),
+    );
+
+    assert.strictEqual(error?._tag, "ThreadToolFailedError");
+    assert.deepStrictEqual(errors, [reason]);
+  }),
+);
+
 it.effect("start sends each --option as a typed model option", () =>
   Effect.gen(function* () {
     const selection = yield* launchModelSelection({
