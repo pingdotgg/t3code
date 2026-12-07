@@ -959,7 +959,7 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? gt`Theme name` : gt`e.g. Aurora`}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Rosewood`}
         value={name}
       />
     </label>
