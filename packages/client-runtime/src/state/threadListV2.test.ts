@@ -63,4 +63,58 @@ describe("buildThreadListV2Items", () => {
       settledOpen!.id,
     ]);
   });
+
+  it("keeps a working thread in created_at order inside project folders when threadSortOrder is created_at", () => {
+    const projectRef = {
+      environmentId: active!.environmentId,
+      projectId: active!.projectId,
+    };
+    const olderWorking = {
+      ...working!,
+      projectId: projectRef.projectId,
+      createdAt: "2026-06-01T10:00:00.000Z",
+      updatedAt: "2026-06-01T12:00:00.000Z",
+      latestUserMessageAt: "2026-06-01T12:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-06-01T12:00:00.000Z",
+    };
+    const newerIdle = {
+      ...active!,
+      projectId: projectRef.projectId,
+      createdAt: "2026-06-01T11:00:00.000Z",
+      updatedAt: "2026-06-01T11:00:00.000Z",
+      latestUserMessageAt: "2026-06-01T11:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-06-01T11:00:00.000Z",
+    };
+    const projectFolders = {
+      groups: [{ key: "project-1", memberProjectRefs: [projectRef] }],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+
+    const createdOrder = buildThreadListV2Items({
+      threads: [olderWorking, newerIdle],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders,
+      threadSortOrder: "created_at",
+    });
+    expect(createdOrder.items.map((item) => item.thread.id)).toEqual([
+      newerIdle.id,
+      olderWorking.id,
+    ]);
+
+    const updatedOrder = buildThreadListV2Items({
+      threads: [olderWorking, newerIdle],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders,
+      threadSortOrder: "updated_at",
+    });
+    expect(updatedOrder.items.map((item) => item.thread.id)).toEqual([
+      olderWorking.id,
+      newerIdle.id,
+    ]);
+  });
 });
