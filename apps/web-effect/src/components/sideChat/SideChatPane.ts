@@ -23,6 +23,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import {
   keybindingsOf,
   resolveShortcutCommand,
+  shortcutForCommand,
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -995,7 +996,7 @@ const SideChatPaneBase = Html.component({
                       workspaceMissing: false,
                       showAll: model.showAllQueued,
                       editingRunId: model.editingQueuedRunId,
-                      steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+                      steerShortcut: shortcutForCommand("thread.steerQueuedMessage", {
                         keybindings: keybindingsOf(h.queries.config),
                         context: { terminalFocus: false },
                       }),

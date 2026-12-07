@@ -226,23 +226,36 @@ export function formatShortcutKeyLabel(key: string): string {
   return key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = currentPlatform()) {
+/** apps/web's formatShortcutKeyParts: one key cap per modifier, then the key. */
+export function formatShortcutKeyParts(
+  shortcut: KeybindingShortcut,
+  platform = currentPlatform(),
+): ReadonlyArray<string> {
   const mac = isMacPlatform(platform);
   const meta = shortcut.metaKey || (shortcut.modKey && mac);
   const ctrl = shortcut.ctrlKey || (shortcut.modKey && !mac);
   const key = formatShortcutKeyLabel(shortcut.key);
   if (mac) {
-    return `${ctrl ? "⌃" : ""}${shortcut.altKey ? "⌥" : ""}${shortcut.shiftKey ? "⇧" : ""}${meta ? "⌘" : ""}${key}`;
+    return [
+      ...(ctrl ? ["⌃"] : []),
+      ...(shortcut.altKey ? ["⌥"] : []),
+      ...(shortcut.shiftKey ? ["⇧"] : []),
+      ...(meta ? ["⌘"] : []),
+      key,
+    ];
   }
   return [
-    ctrl ? "Ctrl" : null,
-    meta ? "Meta" : null,
-    shortcut.altKey ? "Alt" : null,
-    shortcut.shiftKey ? "Shift" : null,
+    ...(ctrl ? ["Ctrl"] : []),
+    ...(meta ? ["Meta"] : []),
+    ...(shortcut.altKey ? ["Alt"] : []),
+    ...(shortcut.shiftKey ? ["Shift"] : []),
     key,
-  ]
-    .filter((part) => part !== null)
-    .join("+");
+  ];
+}
+
+export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = currentPlatform()) {
+  const parts = formatShortcutKeyParts(shortcut, platform);
+  return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
 export function shortcutLabelForCommand(

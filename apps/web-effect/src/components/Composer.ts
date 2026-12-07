@@ -105,11 +105,13 @@ import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
+  currentPlatform,
   DEFAULT_RESOLVED_KEYBINDINGS,
   type KeyPressLike,
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { asText, localeOf, messagesFor, storedMessages } from "../i18n/messages.ts";
 import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
@@ -2007,7 +2009,18 @@ const questionOptionForKey = (
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
   press: KeyPressLike,
-  model: Pick<ComposerView, "catalog" | "panel">,
+  model: Pick<
+    ComposerView,
+    | "catalog"
+    | "panel"
+    | "draft"
+    | "attachments"
+    | "pending"
+    | "annotations"
+    | "uploading"
+    | "replacing"
+    | "voice"
+  >,
   props: ComposerProps,
   composerFocus: boolean,
 ) =>
@@ -2015,12 +2028,31 @@ const resolveComposerCommand = (
     keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     context: {
       composerFocus,
+      // apps/web: a queued edit, a question's answer, dictation or an attachment owns the composer.
+      composerEmpty:
+        model.replacing === null &&
+        props.pendingQuestion == null &&
+        model.attachments.length === 0 &&
+        model.pending.length === 0 &&
+        model.annotations.length === 0 &&
+        model.uploading === 0 &&
+        model.voice === "idle" &&
+        model.draft.trim().length === 0,
       turnRunning: props.isRunning,
       draftThreadRoute: props.threadId === undefined,
       modelPickerOpen: model.panel === "model",
       terminalFocus: activeElementMatches("[data-terminal-owner]"),
     },
   });
+
+/** Ctrl+Enter alone off a Mac, which apps/web gives to the queue before a migrated Mod+Enter. */
+const isPlainCtrlEnter = (press: KeyPressLike) =>
+  press.key === "Enter" &&
+  press.ctrl &&
+  !press.meta &&
+  !press.shift &&
+  !press.alt &&
+  !isMacPlatform(currentPlatform());
 
 /** Whether the composer acts on `command` now; others keep the browser's default. */
 const handlesDocumentCommand = (
@@ -7450,6 +7482,7 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     RepeatedRestoreKey: ($) => $.model,
+    RepeatedQueueKey: ($) => $.model,
     ReleasedRestoreKey: ($) => $.evolve({ holdingRestoreKey: false }),
     BlurredWindow: ($, { at }) => {
       const press = $.model.voicePress;
@@ -8174,6 +8207,14 @@ export const ComposerNoDeps = ComposerDef.make({
             const command = resolveComposerCommand(press, model, props, focused);
             if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
             if (!handlesDocumentCommand(command, model, props)) return undefined;
+            // apps/web: dictation blurs the prompt, and off a Mac its Ctrl+Enter submits it.
+            if (
+              command === "thread.steerQueuedMessage" &&
+              model.voice !== "idle" &&
+              isPlainCtrlEnter(press)
+            ) {
+              return undefined;
+            }
             // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
             // message still cancels the browser's save dialog.
             if (command === "composer.stash" && press.modal) {
@@ -8439,7 +8480,29 @@ export const ComposerNoDeps = ComposerDef.make({
       if (isSoftwareKeyboardEnter(p)) return undefined;
       if (p.key === "Enter" || p.meta || p.ctrl || p.alt) {
         const command = resolveComposerCommand(p, model, props, true);
+        // apps/web: a migrated non-Mac keymap keeps Mod+Enter after Ctrl+Enter, so Ctrl+Enter
+        // in an empty composer still sends the first queued message.
+        const steers =
+          props.hasQueuedMessages === true &&
+          (command === "thread.steerQueuedMessage" ||
+            (command === "composer.sendAlternate" &&
+              isPlainCtrlEnter(p) &&
+              model.draft.trim().length === 0 &&
+              model.attachments.length === 0 &&
+              model.pending.length === 0 &&
+              model.replacing === null));
+        if (steers) {
+          return p.repeat
+            ? ComposerMessage.RepeatedQueueKey()
+            : ComposerMessage.PressedShortcut({ command: "thread.steerQueuedMessage" });
+        }
         switch (command) {
+          // With no queued message, the queue's Ctrl+Enter sends as Enter does.
+          case "thread.steerQueuedMessage":
+            if (p.key === "Enter" && !p.shift && !p.alt) {
+              return ComposerMessage.PressedSendKey({ alternate: false });
+            }
+            break;
           case "composer.sendAlternate":
             return ComposerMessage.PressedSendKey({ alternate: true });
           case "composer.sendBackground":

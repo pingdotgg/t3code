@@ -961,6 +961,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedStashShortcutBehindModal: {},
   RestoredStash: { id: Schema.String },
   RepeatedRestoreKey: {},
+  /** A held send-queued key's repeat, which neither sends again nor types a line break. */
+  RepeatedQueueKey: {},
   ReleasedRestoreKey: {},
   DeletedStash: { id: Schema.String },
   StoredStash: { entries: Schema.Array(StashEntry) },

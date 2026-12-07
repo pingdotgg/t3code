@@ -307,6 +307,30 @@ it.effect("a phone's resting composer shows an offered prompt suggestion (#49796
   ),
 );
 
+it.effect(
+  "Ctrl+Enter sends the first queued message, and sends the draft with none queued (#49707)",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const ctrlEnter = { ctrl: true, code: "Enter" } as const;
+      const queued = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        hasQueuedMessages: true,
+      });
+      yield* queued.mounted(MountPromptEditor, edited("Ship"));
+      yield* queued.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
+      yield* queued.mounted(MountPromptEditor, submitRequested(1, "Ship"));
+      assert.strictEqual(sent.length, 0);
+
+      const empty = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* empty.mounted(MountPromptEditor, edited("Ship"));
+      yield* empty.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
+      yield* empty.mounted(MountPromptEditor, submitRequested(1, "Ship"));
+      assert.strictEqual(sent.length, 1);
+    }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+  },
+);
+
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {

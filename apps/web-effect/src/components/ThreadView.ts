@@ -215,6 +215,7 @@ import {
 import {
   keybindingsOf,
   resolveShortcutCommand,
+  shortcutForCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { openEscapeLayer, openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
@@ -3081,7 +3082,7 @@ const ThreadViewBase = Html.component({
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,
-            steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+            steerShortcut: shortcutForCommand("thread.steerQueuedMessage", {
               keybindings: keybindingsOf(h.queries.config),
               context: { terminalFocus: false },
             }),
