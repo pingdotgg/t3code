@@ -63,6 +63,9 @@ const writeRaw = (key: string, value: string | null, area: Area = "local"): bool
   }
 };
 
+/** A key's raw text in localStorage, or null; for reading another app's saved state. */
+export const readStoredText = (key: string): string | null => readRaw(key);
+
 export const PersistStoredValue = Command.make(
   "PersistStoredValue",
   {
