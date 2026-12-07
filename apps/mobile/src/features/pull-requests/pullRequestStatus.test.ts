@@ -35,6 +35,16 @@ describe("mobile overview review status", () => {
     );
     expect(result.title).toBe("Changes requested");
     expect(result.reviews).toHaveLength(1);
+    const unknown = review("CHANGES_REQUESTED", "");
+    const approved = review("APPROVED", "2026-10-10T09:00:00Z");
+    for (const history of [
+      [unknown, approved],
+      [approved, unknown],
+    ]) {
+      expect(pullRequestReviewSummary({ reviewers: [] }, activity(history)).title).toBe(
+        "Approved by julius",
+      );
+    }
   });
 
   it("does not claim a dismissed approval or an approval preceding the latest commit", () => {
@@ -51,6 +61,7 @@ describe("mobile overview review status", () => {
         comments: [approved],
         commits: [
           { oid: "abc123", messageHeadline: "Update", committedDate: "2026-10-10T10:00:00Z" },
+          { oid: "def456", messageHeadline: "Unknown", committedDate: "" },
         ],
       },
     );

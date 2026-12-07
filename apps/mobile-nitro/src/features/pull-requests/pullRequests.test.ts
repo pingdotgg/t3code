@@ -271,10 +271,26 @@ describe("pullRequestReviewSummary", () => {
     expect(
       pullRequestReviewSummary(
         { reviewers },
-        activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
+        activity({
+          comments: [approval],
+          commits: [commit("late", "2026-11-01T02:00:00Z"), commit("unknown", "")],
+        }),
         mFallback,
       ).title,
     ).toBe("Awaiting review");
+    const unknown = comment("reviewer", "", {
+      id: "unknown",
+      kind: "review",
+      reviewState: "changes_requested",
+    });
+    for (const comments of [
+      [unknown, approval],
+      [approval, unknown],
+    ]) {
+      expect(pullRequestReviewSummary({ reviewers }, activity({ comments }), mFallback).title).toBe(
+        "Approved by reviewer",
+      );
+    }
   });
 });
 

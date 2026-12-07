@@ -231,6 +231,9 @@ export function normalizedReviewState(reviewState: string | null) {
   return reviewState?.toUpperCase().replaceAll("-", "_");
 }
 
+// Unparsable host times (and Cursor's epoch placeholder) sort before every real one.
+const knownTime = (iso: string) => Date.parse(iso) || -Infinity;
+
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
   activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
@@ -244,18 +247,18 @@ export function pullRequestReviewSummary(
     const key = review.author?.login ?? review.id;
     if (state === "COMMENTED") {
       const previous = comments.get(key);
-      if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
+      if (!previous || knownTime(review.createdAt) >= knownTime(previous.createdAt))
         comments.set(key, { ...review, reviewState: state });
       continue;
     }
     if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
     const previous = latest.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
+    if (!previous || knownTime(review.createdAt) >= knownTime(previous.createdAt))
       latest.set(key, { ...review, reviewState: state });
   }
   const newestCommit = Math.max(
     0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
+    ...(activity?.commits.map((commit) => knownTime(commit.committedDate)) ?? []),
   );
   const reviews = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),

@@ -187,6 +187,9 @@ export function pullRequestChecksSummary(
 export const normalizedReviewState = (state: string | null) =>
   state?.toUpperCase().replaceAll("-", "_");
 
+// Unparsable host times (and Cursor's epoch placeholder) sort before every real one.
+const knownTime = (iso: string) => Date.parse(iso) || -Infinity;
+
 export type ReviewEntry = PullRequestComment & { readonly outdated: boolean };
 
 /**
@@ -208,12 +211,12 @@ export function pullRequestReviewSummary(
     const into = state === "COMMENTED" ? comments : latest;
     const key = review.author?.login ?? review.id;
     const previous = into.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
+    if (!previous || knownTime(review.createdAt) >= knownTime(previous.createdAt))
       into.set(key, { ...review, reviewState: state });
   }
   const newestCommit = Math.max(
     0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
+    ...(activity?.commits.map((commit) => knownTime(commit.committedDate)) ?? []),
   );
   const reviews: ReadonlyArray<ReviewEntry> = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
