@@ -109,6 +109,8 @@ export interface ProviderChangeRequest {
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  /** Review threads still to resolve, where the host counts them. */
+  readonly unresolvedThreads?: number | undefined;
   /** Absent where the host has no private change requests or names no visibility. */
   readonly visibility?: PullRequestVisibility;
 }
@@ -130,6 +132,8 @@ export interface ProviderChangeRequestSummary {
   readonly changedFiles?: number | undefined;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  /** Review threads still to resolve, where the host counts them. */
+  readonly unresolvedThreads?: number | undefined;
   readonly mergeability?: PullRequestMergeability | undefined;
   readonly rebaseRequired?: boolean | undefined;
   /** Null means no stack; absent means not requested. */

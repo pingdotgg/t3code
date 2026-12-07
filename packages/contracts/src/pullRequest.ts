@@ -541,6 +541,8 @@ export const PullRequestSummary = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  /** Review threads still to resolve, where the host counts them. */
+  unresolvedThreads: Schema.optional(NonNegativeInt),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Null when the host says the pull request is in no stack; absent when the read did not ask. */

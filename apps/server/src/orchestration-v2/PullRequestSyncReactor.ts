@@ -375,6 +375,9 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     ...(summary.changedFiles === undefined ? {} : { changedFiles: summary.changedFiles }),
     ...(summary.reviewDecision === undefined ? {} : { reviewDecision: summary.reviewDecision }),
     ...(summary.checksState === undefined ? {} : { checksState: summary.checksState }),
+    ...(summary.unresolvedThreads === undefined
+      ? {}
+      : { unresolvedThreads: summary.unresolvedThreads }),
     ...(summary.mergeability === undefined ? {} : { mergeability: summary.mergeability }),
     ...(summary.rebaseRequired === undefined ? {} : { rebaseRequired: summary.rebaseRequired }),
   };
@@ -425,6 +428,7 @@ function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boole
     left.changedFiles === right.changedFiles &&
     (left.reviewDecision ?? null) === (right.reviewDecision ?? null) &&
     (left.checksState ?? null) === (right.checksState ?? null) &&
+    left.unresolvedThreads === right.unresolvedThreads &&
     left.mergeability === right.mergeability &&
     left.rebaseRequired === right.rebaseRequired
   );

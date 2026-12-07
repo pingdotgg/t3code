@@ -82,13 +82,19 @@ export function hasUnseenKanbanReply(
   );
 }
 
-/** A drag holds until the thread finishes a newer run; then its state places the card again. */
+/**
+ * A drag holds until the thread finishes a newer run or its merge request merges after it; then
+ * its state places the card again.
+ */
 function overrideStillHolds(override: KanbanCardOverride, thread: KanbanThread | null): boolean {
-  const completedAt = thread?.latestRun?.completedAt;
-  if (!completedAt) return true;
   // Drags saved before placedAt existed keep holding.
-  if (override.placedAt === undefined) return true;
-  return Date.parse(completedAt) <= Date.parse(override.placedAt);
+  if (override.placedAt === undefined || thread === null) return true;
+  const placedAt = Date.parse(override.placedAt);
+  const completedAt = thread.latestRun?.completedAt;
+  if (completedAt && Date.parse(completedAt) > placedAt) return false;
+  const mergedAt = thread.pullRequests.find((link) => link.snapshot?.state === "merged")?.snapshot
+    ?.mergedAt;
+  return !mergedAt || Date.parse(mergedAt) <= placedAt;
 }
 
 /**

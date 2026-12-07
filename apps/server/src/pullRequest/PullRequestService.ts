@@ -2122,6 +2122,9 @@ export const make = Effect.gen(function* () {
       ? {}
       : { reviewDecision: changeRequest.reviewDecision }),
     ...(changeRequest.checksState === undefined ? {} : { checksState: changeRequest.checksState }),
+    ...(changeRequest.unresolvedThreads === undefined
+      ? {}
+      : { unresolvedThreads: changeRequest.unresolvedThreads }),
     ...(changeRequest.mergeability === undefined
       ? {}
       : { mergeability: changeRequest.mergeability }),

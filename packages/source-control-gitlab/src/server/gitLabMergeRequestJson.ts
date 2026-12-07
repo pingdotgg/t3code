@@ -1595,6 +1595,7 @@ export function decodeMergeMessagesJson(
 
 /** What a listed merge request needs beyond REST: its approval, reviewer and pipeline state. */
 const LIST_STATE_GRAPHQL_FIELDS = `iid approved approvedBy(first: 1) { nodes { username } }
+  resolvableDiscussionsCount resolvedDiscussionsCount
   reviewers(first: 20) { nodes { username mergeRequestInteraction { reviewState } } }
   headPipeline { status }`;
 
@@ -1613,6 +1614,8 @@ const RawMetadataSchema = Schema.optional(
 
 const RawListStateFields = {
   iid: Schema.String,
+  resolvableDiscussionsCount: Schema.optional(Schema.NullOr(Schema.Number)),
+  resolvedDiscussionsCount: Schema.optional(Schema.NullOr(Schema.Number)),
   approved: Schema.optional(Schema.NullOr(Schema.Boolean)),
   approvedBy: Schema.optional(
     Schema.NullOr(
@@ -1671,6 +1674,7 @@ export interface GitLabMergeRequestListState {
   /** Absent when the approval state can't be judged. */
   readonly reviewDecision?: PullRequestReviewDecision | null;
   readonly checksState: PullRequestChecksState | null;
+  readonly unresolvedThreads?: number;
 }
 
 function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
@@ -1698,13 +1702,16 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
+  const unresolvedThreads = unresolvedThreadsOf(node);
   const checksState = toChecksState(node.headPipeline?.status);
+  const withThreads = (state: GitLabMergeRequestListState): GitLabMergeRequestListState =>
+    unresolvedThreads === undefined ? state : { ...state, unresolvedThreads };
   if (
     node.reviewers?.nodes?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
     )
   ) {
-    return { reviewDecision: "changes-requested", checksState };
+    return withThreads({ reviewDecision: "changes-requested", checksState });
   }
   const approvals = node.approvedBy?.nodes?.length;
   if (
@@ -1712,9 +1719,9 @@ function toListState(
     approvals === undefined ||
     (node.approved === false && approvals === 0 && enterprise == null)
   ) {
-    return { checksState };
+    return withThreads({ checksState });
   }
-  return {
+  return withThreads({
     reviewDecision:
       node.approved === false && (enterprise || approvals > 0)
         ? "review-required"
@@ -1722,7 +1729,14 @@ function toListState(
           ? "approved"
           : null,
     checksState,
-  };
+  });
+}
+
+function unresolvedThreadsOf(node: typeof RawListStateNodeSchema.Type): number | undefined {
+  const resolvable = node.resolvableDiscussionsCount;
+  const resolved = node.resolvedDiscussionsCount;
+  if (typeof resolvable !== "number" || typeof resolved !== "number") return undefined;
+  return Math.max(0, resolvable - resolved);
 }
 
 export function decodeListStatesJson(

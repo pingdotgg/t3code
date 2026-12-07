@@ -138,6 +138,35 @@ describe("buildKanbanBoard", () => {
     ]);
   });
 
+  it("sends a dragged card to Done once its merge request merges, unless dragged after", () => {
+    const merged = thread({
+      pullRequests: [
+        {
+          ...openPr,
+          snapshot: {
+            state: "merged",
+            mergedAt: "2026-12-06T11:00:00.000Z",
+            syncedAt: "2026-12-06T11:05:00.000Z",
+          },
+        },
+      ],
+    } as unknown as Partial<Thread>);
+    const layout = (placedAt: string) =>
+      buildKanbanBoard({
+        threads: [merged],
+        threadKeyOf: (entry) => entry.key,
+        cards: [],
+        overrides: { "thread:env:t1": { column: "need_review", placedAt } },
+        now: NOW,
+      });
+    expect(layout("2026-12-06T10:30:00.000Z").columns.done.map((entry) => entry.key)).toEqual([
+      "thread:env:t1",
+    ]);
+    expect(
+      layout("2026-12-06T11:30:00.000Z").columns.need_review.map((entry) => entry.key),
+    ).toEqual(["thread:env:t1"]);
+  });
+
   it("shows a thread started from a card once, on the card", () => {
     const board = buildKanbanBoard({
       threads: [thread({ hasPendingApprovals: true })],

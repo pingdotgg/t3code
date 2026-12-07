@@ -468,6 +468,14 @@ describe("decodeListStatesJson", () => {
       ]).toEqual([[7, { reviewDecision: null, checksState }]]);
     },
   );
+
+  it("counts the review threads still to resolve", () => {
+    expect([
+      ...statesOf(false, [
+        { iid: "7", resolvableDiscussionsCount: 5, resolvedDiscussionsCount: 2 },
+      ]),
+    ]).toEqual([[7, { checksState: null, unresolvedThreads: 3 }]]);
+  });
 });
 
 describe("decodeReferenceCandidatesJson", () => {

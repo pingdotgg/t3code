@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef, ThreadPullRequestSnapshot } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { cn } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -208,6 +209,7 @@ export function ThreadFacts(props: {
             {pr.snapshot ? ` · ${pr.snapshot.state}` : ""}
           </a>
         ) : null}
+        {pr?.snapshot?.state === "open" ? <MergeRequestPills snapshot={pr.snapshot} /> : null}
         <ThreadServerChips
           threadRef={scopeThreadRef(thread.environmentId, thread.id)}
           servers={servers}
@@ -220,6 +222,51 @@ export function ThreadFacts(props: {
         />
       </span>
     </div>
+  );
+}
+
+const PILL = "rounded-sm px-1 text-3xs leading-4";
+
+/** Pipeline, approval and unresolved threads of an open merge request, when the host says. */
+function MergeRequestPills(props: { readonly snapshot: ThreadPullRequestSnapshot }) {
+  const gt = useGT();
+  const { checksState, reviewDecision, unresolvedThreads } = props.snapshot;
+  return (
+    <>
+      {checksState === "passing" ? (
+        <span className={cn(PILL, "bg-success/10 text-success")}>
+          <T>Pipeline passed</T>
+        </span>
+      ) : checksState === "failing" ? (
+        <span className={cn(PILL, "bg-destructive/10 text-destructive")}>
+          <T>Pipeline failed</T>
+        </span>
+      ) : checksState === "pending" ? (
+        <span className={cn(PILL, "bg-muted")}>
+          <T>Pipeline running</T>
+        </span>
+      ) : null}
+      {reviewDecision === "approved" ? (
+        <span className={cn(PILL, "bg-success/10 text-success")}>
+          <T>Approved</T>
+        </span>
+      ) : reviewDecision === "changes-requested" ? (
+        <span className={cn(PILL, "bg-warning/10 text-warning")}>
+          <T>Changes requested</T>
+        </span>
+      ) : reviewDecision === "review-required" ? (
+        <span className={cn(PILL, "bg-muted")}>
+          <T>Needs approval</T>
+        </span>
+      ) : null}
+      {unresolvedThreads !== undefined && unresolvedThreads > 0 ? (
+        <span className={cn(PILL, "bg-warning/10 text-warning")}>
+          {unresolvedThreads === 1
+            ? gt`1 unresolved comment`
+            : gt`${{ count: unresolvedThreads }} unresolved comments`}
+        </span>
+      ) : null}
+    </>
   );
 }
 
