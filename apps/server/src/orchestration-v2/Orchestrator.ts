@@ -3810,9 +3810,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
     );
     if (unread.length === 0) return;
-    const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
-      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
-    });
+    const projection = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "contextHandoffs"],
+      {
+        messageIds: unread.flatMap((item) =>
+          item.type === "user_message" ? [item.messageId] : [],
+        ),
+      },
+    );
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
@@ -3828,6 +3834,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isActiveRun(run) ||
         (yield* awaitsCheckpointCapture(run))
       ) {
+        continue;
+      }
+      // A provider switch mid-run hands the steers it still held to the new provider.
+      if (
+        projection.contextHandoffs.some(
+          (handoff) =>
+            handoff.targetRunId === run.id &&
+            handoff.delivery !== undefined &&
+            handoff.delivery.status !== "pending" &&
+            handoff.delivery.itemIds.includes(item.id),
+        )
+      ) {
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
+          },
+        ]);
         continue;
       }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.

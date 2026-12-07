@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
@@ -892,6 +893,38 @@ it.live.each(accountSwitchModes)(
           });
           yield* worker.drain();
         }
+        const heldMessageId = MessageId.make(`${name}:held`);
+        if (mode === "active-separate-home") {
+          // A steer the provider still holds when the switch hands its context away.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:held`),
+            threadId,
+            messageId: heldMessageId,
+            text: "held steer",
+            attachments: [],
+            modelSelection: selection,
+            dispatchMode: { type: "steer_active", targetRunId: first.runs[0]!.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const steered = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === heldMessageId,
+          )!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${name}:held-pending`),
+                type: "turn-item.updated",
+                threadId,
+                runId: first.runs[0]!.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...steered, status: "pending", completedAt: null },
+              },
+            ],
+          });
+        }
         const second = yield* dispatch(
           "second",
           targetSelection,
@@ -900,6 +933,36 @@ it.live.each(accountSwitchModes)(
         const targetThread = second.providerThreads.find(
           (thread) => thread.id === second.thread.activeProviderThreadId,
         )!;
+        if (mode === "active-separate-home") {
+          assert.include(messages[1], "held steer");
+          // The next send places the ended run's unread steers first.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:after`),
+            threadId,
+            messageId: MessageId.make(`${name}:after`),
+            text: "after",
+            attachments: [],
+            modelSelection: targetSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          // The handoff carried the held steer, so the run's end must not send it again.
+          assert.deepEqual(
+            after.runs.filter((run) => run.userMessageId === heldMessageId),
+            [],
+          );
+          assert.equal(after.thread.providerInstanceId, targetId);
+          assert.equal(
+            after.turnItems.find(
+              (item) => item.type === "user_message" && item.messageId === heldMessageId,
+            )?.status,
+            "completed",
+          );
+        }
         if (separateHome) {
           assert.notEqual(targetThread.id, originalThread.id);
           assert.lengthOf(second.contextHandoffs, 1);
