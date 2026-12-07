@@ -21,6 +21,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -945,5 +946,105 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+
+  it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const workingWithSubagents = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-working-subagents"),
+      projectId: proj.id,
+      title: "J: Three-Tier Telemetry Privacy Audit",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-active"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-06-20T00:05:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-active"),
+        status: "running",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      pendingBackgroundTasks: [],
+      runningSubagentCount: 4,
+    });
+    const workingWithoutSubagents = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-working-solo"),
+      projectId: proj.id,
+      title: "Solo working thread",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-solo"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-06-20T00:05:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-solo"),
+        status: "running",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      pendingBackgroundTasks: [],
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      workingWithSubagents,
+      workingWithoutSubagents,
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
+    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(workingToggle);
+    }
+
+    await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
+    await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
+
+    const withBadgeRow = screen.container.querySelector<HTMLElement>(
+      '[data-thread-item$="thread-working-subagents"]',
+    )!;
+    const withoutBadgeRow = screen.container.querySelector<HTMLElement>(
+      '[data-thread-item$="thread-working-solo"]',
+    )!;
+
+    const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe("4");
+    expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
 });

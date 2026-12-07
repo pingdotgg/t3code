@@ -152,6 +152,18 @@ export function WorkspaceToolbar(props: {
       separateBackground
     />
   ) : null;
+  const headerComposeButton =
+    compose !== null &&
+    !isDuoDevice(deviceType) &&
+    !(deviceType === "pad" && layout.usesSplitView) &&
+    sidebarTabs !== "picker" &&
+    !floatingTabs ? (
+      <Toolbar.Button
+        accessibilityLabel={compose.label}
+        icon="square.and.pencil"
+        onPress={compose.onPress}
+      />
+    ) : null;
   const searchButton = foldedSearch ? (
     <Toolbar.Button
       identifier="workspace-search"
@@ -212,7 +224,12 @@ export function WorkspaceToolbar(props: {
       />
       {/* UIKit lays trailing items out from the edge inward. */}
       {workspace.settingsOpen ? (
-        <SettingsToolbar searchButton={searchButton} />
+        <SettingsToolbar
+          searchButton={searchButton}
+          spaced={nativeToolbarCompose && foldedSearch}
+          composeButton={composeButton}
+          headerComposeButton={headerComposeButton}
+        />
       ) : (
         <Toolbar placement="right">
           {searchButton}
@@ -221,17 +238,7 @@ export function WorkspaceToolbar(props: {
             ? createNativeHeaderMenu(searchHistory.menu)
             : null}
           {composeButton}
-          {compose === null ||
-          isDuoDevice(deviceType) ||
-          (deviceType === "pad" && layout.usesSplitView) ||
-          sidebarTabs === "picker" ||
-          floatingTabs ? null : (
-            <Toolbar.Button
-              accessibilityLabel={compose.label}
-              icon="square.and.pencil"
-              onPress={compose.onPress}
-            />
-          )}
+          {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
             <Toolbar.Button
               accessibilityLabel={searchLabel}
@@ -250,12 +257,20 @@ export function WorkspaceToolbar(props: {
 }
 
 // Its own component so list tabs don't subscribe to the environments and projects it lists.
-function SettingsToolbar(props: { readonly searchButton: ReactNode }) {
+function SettingsToolbar(props: {
+  readonly searchButton: ReactNode;
+  readonly spaced: boolean;
+  readonly composeButton: ReactNode;
+  readonly headerComposeButton: ReactNode;
+}) {
   const settingsMenu = useSettingsEnvironmentMenu();
   return (
     <Toolbar placement="right">
       {props.searchButton}
+      {props.spaced ? <Toolbar.Spacer width={8} /> : null}
       {createNativeHeaderMenu(settingsMenu)}
+      {props.composeButton}
+      {props.headerComposeButton}
     </Toolbar>
   );
 }

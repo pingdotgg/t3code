@@ -1,11 +1,11 @@
 import { useGT } from "gt-react-native";
+import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
 import {
   WorkspaceColumnsRendererContext,
   WorkspacePresentationHostContext,
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
   WorkspacePaneStateContext,
@@ -78,7 +78,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useEnabledNavigationTabs } from "./workspace/navigation-tabs";
-import { FLOATING_TABS, floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
+import { floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
 import {
   AndroidWorkspaceNavigation,
   FloatingWorkspaceTabs,
@@ -123,9 +123,11 @@ import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvide
 import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
 import {
   currentWorkspaceSelections,
+  markWorkspaceThreadReopened,
   workspaceSelectionCheck,
 } from "./workspace/workspace-selection-store";
 import {
+  threadReopenedByTab,
   workspaceTabColumns,
   workspaceTabNavigationState,
 } from "./workspace/workspace-tab-navigation";
@@ -293,7 +295,6 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceUsesColumns(state.selectedTab),
   );
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
-  const safeAreaInsets = useSafeAreaInsets();
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -580,6 +581,10 @@ function AdaptiveWorkspaceLayoutContent(
         seedPullRequest: withKnownPullRequestSummary,
       },
     );
+    if (tab === "threads") {
+      const reopened = threadReopenedByTab(workspace, next.routes, currentWorkspaceSelections());
+      if (reopened !== "unchanged") markWorkspaceThreadReopened(reopened);
+    }
     if (layout.variant === "medium") {
       const opened = next.routes.at(-1 - overlays.length)?.key ?? null;
       setOverlaySidebar((current) => ({ ...current, visible: true, keepOpenFor: opened }));
@@ -596,6 +601,8 @@ function AdaptiveWorkspaceLayoutContent(
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
       workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      // A chat the user selects is theirs, also when the app had reopened that same chat.
+      if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
       startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });
@@ -1112,27 +1119,20 @@ function AdaptiveWorkspaceLayoutContent(
             <WorkspaceSettledContentWidthContext
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
-              {/* A workspace page keeps the floating tabs over its content. */}
-              <SafeAreaInsetsContext
-                value={
-                  floatingTabsEnabled && layout.usesSplitView && workspacePage
-                    ? {
-                        ...safeAreaInsets,
-                        bottom:
-                          safeAreaInsets.bottom +
-                          FLOATING_TABS.bottom +
-                          FLOATING_TABS.edge +
-                          floatingTabs.height,
-                      }
-                    : safeAreaInsets
-                }
+              {/* A workspace page keeps the floating tabs and compose over its content. */}
+              <AndroidHomeFabLayout
+                disabled={!workspacePage}
+                sidebar={layout.usesSplitView}
+                paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
+                reserveSafeAreaBottom={workspacePage}
+                onStartNewTask={handleStartNewTask}
               >
                 <View className="flex-1">
                   <PaneContext value="content">
                     <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
                   </PaneContext>
                 </View>
-              </SafeAreaInsetsContext>
+              </AndroidHomeFabLayout>
               {floatingTabsEnabled && layout.usesSplitView && workspacePage ? (
                 <FloatingWorkspaceTabs
                   paneWidth={layout.listPaneWidth ?? undefined}

@@ -24,17 +24,18 @@ const threadDevicePreviewCountAtom = Atom.family((key: string) => {
   });
 });
 
-const NO_DEVICE_PREVIEWS_ATOM = Atom.make(0);
+const noDevicePreviewsAtom = Atom.make(0);
 
-/** How many device previews belong to the thread; none without one. */
-export function useThreadDevicePreviewCount(
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-) {
+/** How many device previews belong to the thread. */
+export function useThreadDevicePreviewCount(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled: boolean;
+}) {
   return useAtomValue(
-    threadId === null
-      ? NO_DEVICE_PREVIEWS_ATOM
-      : threadDevicePreviewCountAtom(JSON.stringify([environmentId, threadId])),
+    input.enabled
+      ? threadDevicePreviewCountAtom(JSON.stringify([input.environmentId, input.threadId]))
+      : noDevicePreviewsAtom,
   );
 }
 

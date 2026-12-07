@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
@@ -19,7 +20,7 @@ import { IssuesScreen } from "../../issues/IssuesScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
-import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
+import { FLOATING_TABS } from "./floating-workspace-tabs";
 import {
   WorkspaceTabsContext,
   useWorkspaceTabControls,
@@ -55,62 +56,23 @@ function WorkspaceRoot() {
   // Panes over the bottom navigation ignore the bottom inset; following it would rebuild every
   // pane's context and re-render the hidden tabs.
   const bottom = layout.usesSplitView || floatingTabsEnabled ? safeBottom : 0;
-  const { fabClearance, fabSize, scale } = useAndroidControlSizing();
+  const { fabClearance, fabSize } = useAndroidControlSizing();
   const root = useAndroidWorkspaceRoot();
   // Without columns, Settings is a pane over the tab panes and their shared bar, so leaving it
   // keeps its list mounted. With columns it stays a route beside the sidebar.
   const settingsShown = !layout.usesSplitView && root?.settingsRoute !== undefined;
   const [settingsVisited, setSettingsVisited] = useState(settingsShown);
   if (settingsShown && !settingsVisited) setSettingsVisited(true);
-  const settingsInsets = {
-    top,
-    right,
-    left,
-    bottom: floatingTabsEnabled
-      ? bottom +
-        FLOATING_TABS.bottom +
-        FLOATING_TABS.edge +
-        floatingTabsMetrics(enabled.length + 1, scale, fabSize).height
-      : 0,
-  };
-  // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
-  // and hidden panes do not re-render.
-  const panes = useMemo(() => {
-    const insets = { top, right, bottom, left };
-    const paneFor = (paneTab: WorkspaceTab) => {
-      const bottomClearance = layout.usesSplitView
-        ? controls.bottomClearance
-        : floatingTabsEnabled
-          ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-          : paneTab === "threads"
-            ? fabClearance + 16
-            : 16;
-      return {
-        context: { ...controls, bottomClearance },
-        insets: layout.usesSplitView
-          ? insets
-          : floatingTabsEnabled
-            ? !workspaceUsesColumns(paneTab)
-              ? { ...insets, bottom: bottomClearance }
-              : insets
-            : { ...insets, bottom: 0 },
-      };
-    };
-    return Object.fromEntries(TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
-      WorkspaceTab,
-      ReturnType<typeof paneFor>
-    >;
-  }, [
-    controls,
-    layout.usesSplitView,
-    floatingTabsEnabled,
-    top,
-    right,
-    bottom,
-    left,
-    fabClearance,
-    fabSize,
-  ]);
+  const paneInsets = useMemo(() => ({ top, right, bottom, left }), [top, right, bottom, left]);
+  // Keep context references stable across tab switches so hidden panes do not re-render.
+  const paneContext = useMemo(() => {
+    const bottomClearance = layout.usesSplitView
+      ? controls.bottomClearance
+      : floatingTabsEnabled
+        ? bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+        : fabClearance + 16;
+    return { ...controls, bottomClearance };
+  }, [controls, layout.usesSplitView, floatingTabsEnabled, bottom, fabClearance, fabSize]);
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
@@ -165,10 +127,14 @@ function WorkspaceRoot() {
   // Declared apart from the JSX below, which the compiler rebuilds whenever the selection changes,
   // so every pane keeps getting the same function and a hidden one keeps its element.
   const renderTab = (paneTab: WorkspaceTab) => (
-    <WorkspaceTabsContext value={panes[paneTab].context}>
-      <SafeAreaInsetsContext value={panes[paneTab].insets}>
+    <WorkspaceTabsContext value={paneContext}>
+      <AndroidHomeFabLayout
+        disabled={layout.usesSplitView}
+        reserveSafeAreaBottom={!workspaceUsesColumns(paneTab)}
+        onStartNewTask={startNewTask}
+      >
         {renderPane(paneTab)}
-      </SafeAreaInsetsContext>
+      </AndroidHomeFabLayout>
     </WorkspaceTabsContext>
   );
 
@@ -177,29 +143,31 @@ function WorkspaceRoot() {
   const settingsListOnTop = root?.settingsPage === null;
   const renderSettings = () =>
     rootKey === undefined ? null : (
-      <SafeAreaInsetsContext value={settingsInsets}>
-        <WorkspaceSettingsPane stateKey={rootKey} listOnTop={settingsListOnTop} />
+      <SafeAreaInsetsContext value={paneInsets}>
+        <AndroidHomeFabLayout reserveSafeAreaBottom onStartNewTask={startNewTask}>
+          <WorkspaceSettingsPane stateKey={rootKey} listOnTop={settingsListOnTop} />
+        </AndroidHomeFabLayout>
       </SafeAreaInsetsContext>
     );
 
-  // Only the panes get their tab's context. One around them all would change on every switch, and
-  // React re-runs every reader below a changed provider, hidden panes included.
   return (
     <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
       {!layout.usesSplitView ? <NativeStackScreenOptions options={{ headerShown: false }} /> : null}
       <View className="flex-1">
         {enabled.length === 0 ? (
-          <SafeAreaInsetsContext value={panes[tab].insets}>
+          <SafeAreaInsetsContext value={paneInsets}>
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
           <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
-            <WorkspaceTabPanes
-              tabs={TABS}
-              selected={settingsShown ? null : tab}
-              home="threads"
-              renderTab={renderTab}
-            />
+            <SafeAreaInsetsContext value={paneInsets}>
+              <WorkspaceTabPanes
+                tabs={TABS}
+                selected={settingsShown ? null : tab}
+                home="threads"
+                renderTab={renderTab}
+              />
+            </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}
         {settingsVisited && !layout.usesSplitView ? (

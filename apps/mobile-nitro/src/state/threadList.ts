@@ -12,6 +12,7 @@ import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
@@ -94,6 +95,7 @@ export const threadShellSyncAtom = Atom.make((get) => {
 const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
+  leftOutEnvironmentIdsAtom: workspaceConnections.leftOutEnvironmentIdsAtom,
 });
 
 // A disconnected environment's retries also leave its shell synchronizing.
@@ -128,6 +130,7 @@ const threadSearch = createThreadSearchResultsAtomFamily({
 });
 
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
+const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const NO_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
 const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: NO_MATCHES,
@@ -158,18 +161,32 @@ export function useThreadSearch(
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
+  /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
+  readonly isSettled: boolean;
   readonly failed: boolean;
 } {
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
-  const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
+  const projectIdsByEnvironment = scope.projectIdsByEnvironment;
+  // An environment with none of the scoped projects is never asked.
+  const scopedEnvironmentCount =
+    projectIdsByEnvironment === undefined
+      ? environmentIds.length
+      : environmentIds.filter(
+          (environmentId) => (projectIdsByEnvironment[environmentId]?.length ?? 0) > 0,
+        ).length;
+  const debouncedQuery = useDebouncedValue(
+    normalizedQuery,
+    scopedEnvironmentCount > 1 ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS : THREAD_SEARCH_DEBOUNCE_MS,
+  );
   // Messages need a word of three or more letters.
   const canSearch =
-    environmentIds.length > 0 && messageSearchTokens(normalizedQuery).long.length > 0;
+    scopedEnvironmentCount > 0 && messageSearchTokens(normalizedQuery).long.length > 0;
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+  const searchKeyOf = (searchQuery: string) =>
+    makeThreadSearchKey(environmentIds, searchQuery, scope);
+  const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
   const result = useAtomValue(
-    settledQuery === null
-      ? EMPTY_SEARCH_ATOM
-      : threadSearch.results(makeThreadSearchKey(environmentIds, settledQuery, scope)),
+    searchKey === null ? EMPTY_SEARCH_ATOM : threadSearch.results(searchKey),
   );
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
@@ -182,7 +199,28 @@ export function useThreadSearch(
   const visible = canSearch
     ? visibleThreadSearch(normalizedQuery, ready, previous)
     : { query: "", matches: NO_MATCHES };
-  return { matches: visible.matches, query: visible.query, isPending, failed };
+  const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  if (settledKey !== null && settledKey !== shownKey) setSettledKey(null);
+  // The lock lags one macrotask behind the last answer, so that answer still ranks unlocked.
+  const settleDelayMs =
+    shownKey === null || shownKey !== searchKey || settledKey === shownKey
+      ? null
+      : result.isLoading
+        ? THREAD_SEARCH_SETTLE_MS
+        : 0;
+  useEffect(() => {
+    if (settleDelayMs === null || shownKey === null) return;
+    const timer = setTimeout(() => setSettledKey(shownKey), settleDelayMs);
+    return () => clearTimeout(timer);
+  }, [settleDelayMs, shownKey]);
+  return {
+    matches: visible.matches,
+    query: visible.query,
+    isPending,
+    isSettled: shownKey !== null && settledKey === shownKey,
+    failed,
+  };
 }
 
 /** Re-renders once when `deadlineMs` (epoch ms) is reached; `null` never passes. */

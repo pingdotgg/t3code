@@ -29,7 +29,7 @@ export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   /** Saved environments' labels; search shows them only when there is more than one. */
-  readonly environmentLabels: ReadonlyMap<EnvironmentId, string>;
+  readonly environmentLabelsById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -40,7 +40,7 @@ export function useThreadListSearchMatches(input: {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const environmentLabelById =
-    input.environmentLabels.size > 1 ? input.environmentLabels : undefined;
+    input.environmentLabelsById.size > 1 ? input.environmentLabelsById : undefined;
   const projectTitleByKey = useMemo(
     () =>
       new Map(

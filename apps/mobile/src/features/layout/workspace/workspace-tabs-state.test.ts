@@ -1,9 +1,10 @@
+import * as NodeModule from "node:module";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   act,
   createElement,
-  createContext,
   use,
+  useContext,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -11,8 +12,17 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
 import { HIDDEN_TAB_LIVE_MS, WorkspaceTabPanes } from "./WorkspaceTabPanes";
+import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
+import {
+  FLOATING_TABS,
+  floatingTabsBarWidth,
+  floatingTabsComposePosition,
+  floatingTabsMetrics,
+} from "./floating-workspace-tabs";
 import {
   initialWorkspaceTabsState,
   pinnedWorkspaceTabsAtom,
@@ -73,11 +83,13 @@ describe("workspace root navigation", () => {
 const mocks = vi.hoisted(() => ({
   split: false,
   floating: false,
+  keyboardShowing: false,
   state: undefined as WorkspaceTabsState | undefined,
   stateListeners: new Set<() => void>(),
-  controls: { dispatch: () => undefined },
+  controls: { dispatch: () => undefined, bottomClearance: 16 },
   homeRenders: 0,
   openWorkspaceTab: (_tab: string) => {},
+  startNewTask: () => undefined,
   backListeners: new Set<() => boolean>(),
   /** The root stack as `useAndroidWorkspaceRoot` reports it: Settings is open while it has a route. */
   root: null as {
@@ -86,15 +98,66 @@ const mocks = vi.hoisted(() => ({
     readonly settingsPage: string | null;
   } | null,
   settingsList: [] as string[],
+  renderedViews: [] as Array<{
+    readonly className?: string;
+    readonly style: Record<string, unknown>;
+  }>,
+  renderedPressables: [] as Array<{
+    readonly accessibilityLabel?: string;
+    readonly style: Record<string, unknown>;
+  }>,
 }));
 
 // The app's provider keeps `gt` stable; without one it changes on every render.
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
-  return { ...gt, useGT: () => gt.mFallback };
+  const { useRef } = await import("react");
+  return { ...gt, useGT: () => useRef(gt.useGT()).current };
 });
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (Array.isArray(style)) {
+    return Object.assign({}, ...style.map((entry) => flattenStyle(entry)));
+  }
+  return typeof style === "object" ? { ...(style as Record<string, unknown>) } : {};
+}
+
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
+  useAppearancePreferences: () => ({
+    appearance: { baseFontSize: 16 },
+    themeVariables: {
+      "--color-primary": "#1b4ed8",
+      "--color-primary-foreground": "#ffffff",
+    },
+  }),
+}));
+vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
+  useSoftKeyboardShowing: () => mocks.keyboardShowing,
+}));
+vi.mock("@expo/ui/jetpack-compose", () => {
+  const Slot = ({ children }: { readonly children?: ReactNode }) =>
+    createElement("div", null, children);
+  return {
+    Box: Slot,
+    ExtendedFloatingActionButton: Object.assign(Slot, { Icon: Slot, Text: Slot }),
+    Icon: () => null,
+    Text: Slot,
+  };
+});
+vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
+  defaultMinSize: () => null,
+  fillMaxWidth: () => null,
+  height: () => null,
+  onSizeChanged: () => null,
+  size: () => null,
+}));
+vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
+  NativeThemeHost: ({ children }: { readonly children?: ReactNode }) =>
+    createElement("div", null, children),
+}));
+vi.mock("../../../state/workspace", () => ({
+  useWorkspaceState: () => ({ state: { hasConnections: true } }),
 }));
 vi.mock("react-native", () => ({
   BackHandler: {
@@ -103,21 +166,47 @@ vi.mock("react-native", () => ({
       return { remove: () => mocks.backListeners.delete(listener) };
     },
   },
+  I18nManager: { isRTL: false },
   Keyboard: { dismiss: () => undefined },
+  Pressable: (props: {
+    readonly accessibilityLabel?: string;
+    readonly style?: unknown;
+    readonly children?: ReactNode;
+  }) => {
+    mocks.renderedPressables.push({
+      accessibilityLabel: props.accessibilityLabel,
+      style: flattenStyle(props.style),
+    });
+    return createElement("button", null, props.children);
+  },
   StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
-  useWindowDimensions: () => ({ width: 400, height: 800 }),
-  View: ({ children }: { children: ReactNode }) => createElement("div", null, children),
-}));
-vi.mock("react-native-safe-area-context", () => ({
-  SafeAreaInsetsContext: createContext({ top: 0, right: 0, bottom: 24, left: 0 }),
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
+  useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
+  View: (props: {
+    readonly className?: string;
+    readonly style?: unknown;
+    readonly children?: ReactNode;
+  }) => {
+    mocks.renderedViews.push({
+      className: props.className,
+      style: flattenStyle(props.style),
+    });
+    return createElement("div", null, props.children);
+  },
 }));
 // Like the app's memoized layout, a new value only when the split changes.
 const layouts = { true: { usesSplitView: true }, false: { usesSplitView: false } } as const;
+vi.mock("react-native-safe-area-context", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
+  return {
+    SafeAreaInsetsContext: Context,
+    useSafeAreaInsets: () => useContext(Context),
+  };
+});
 vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: layouts[`${mocks.split}`],
-    startNewTask: () => undefined,
+    startNewTask: mocks.startNewTask,
   }),
 }));
 vi.mock("@react-navigation/native", () => ({
@@ -130,21 +219,28 @@ vi.mock("../adaptive-workspace-context", () => ({
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
-vi.mock("./WorkspaceTabsContext", () => ({
-  WorkspaceTabsContext: createContext(null),
-  useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
-  useWorkspaceTabControls: () => mocks.controls,
-  useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) => {
-    const state = useSyncExternalStore(
-      (onChange) => {
-        mocks.stateListeners.add(onChange);
-        return () => mocks.stateListeners.delete(onChange);
-      },
-      () => mocks.state,
-    );
-    return state ? select(state) : undefined;
-  },
-}));
+vi.mock("./WorkspaceTabsContext", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext<{
+    readonly dispatch: () => undefined;
+    readonly bottomClearance?: number;
+  } | null>(null);
+  return {
+    WorkspaceTabsContext: Context,
+    useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
+    useWorkspaceTabControls: () => useContext(Context) ?? mocks.controls,
+    useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) => {
+      const state = useSyncExternalStore(
+        (onChange) => {
+          mocks.stateListeners.add(onChange);
+          return () => mocks.stateListeners.delete(onChange);
+        },
+        () => mocks.state,
+      );
+      return state ? select(state) : undefined;
+    },
+  };
+});
 vi.mock("./WorkspaceExtraTab", () => ({
   WorkspaceExtraTab: function UsageProbe() {
     const [tab, setTab] = useState("Limits");
@@ -158,7 +254,7 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
-  useAndroidControlSizing: () => ({ fabClearance: 64, scale: 1, fabSize: 56 }),
+  useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
 vi.mock("../../home/HomeRouteScreen", async () => {
   const { WorkspaceTabsContext } = await import("./WorkspaceTabsContext");
@@ -212,13 +308,30 @@ vi.mock("./WorkspaceSettingsPane.android", () => ({
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.split = split;
   mocks.floating = floating;
+  mocks.keyboardShowing = false;
   mocks.state = state;
   mocks.root = null;
   mocks.settingsList = [];
   mocks.openWorkspaceTab = () => undefined;
   mocks.backListeners.clear();
+  mocks.renderedViews.length = 0;
+  mocks.renderedPressables.length = 0;
+  const nodeRequire = NodeModule.createRequire(import.meta.url);
+  const previousXmlExtension = nodeRequire.extensions[".xml"];
+  nodeRequire.extensions[".xml"] = (module) => {
+    module.exports = 1;
+  };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  return {
+    [Symbol.dispose]: () => {
+      if (previousXmlExtension) {
+        nodeRequire.extensions[".xml"] = previousXmlExtension;
+      } else {
+        delete nodeRequire.extensions[".xml"];
+      }
+      vi.unstubAllGlobals();
+    },
+  };
 }
 
 function selected(tab: WorkspaceTab) {
@@ -349,4 +462,111 @@ it("a hidden tab other than home freezes after a while and keeps its state", asy
 
   await act(async () => vi.advanceTimersByTime(HIDDEN_TAB_LIVE_MS * 2));
   expect([...live].sort()).toEqual(["threads", "usage"]);
+});
+
+it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
+  using _actEnvironment = setup(true, true, selected("usage"));
+
+  const paneWidth = 300;
+  const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
+  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedPosition = floatingTabsComposePosition(24, expectedMetrics.height, paneWidth);
+
+  let observedClearance: number | undefined;
+  let observedBottomInset: number | undefined;
+  function Probe() {
+    observedClearance = useContext(WorkspaceTabsContext)?.bottomClearance;
+    observedBottomInset = useContext(SafeAreaInsetsContext)?.bottom;
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        AndroidHomeFabLayout,
+        {
+          sidebar: true,
+          paneWidth,
+          reserveSafeAreaBottom: true,
+          onStartNewTask: () => undefined,
+        },
+        createElement(
+          AndroidHomeFabLayout,
+          {
+            disabled: true,
+            reserveSafeAreaBottom: true,
+            onStartNewTask: () => undefined,
+          },
+          createElement(Probe),
+        ),
+      ),
+    ),
+  );
+
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
+  const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
+  expect(fabContainer?.style).toEqual({
+    ...expectedPosition,
+    left: 0,
+    width: paneWidth - FLOATING_TABS.edge,
+    bottom: 24 + FLOATING_TABS.bottom,
+    height: expectedMetrics.height,
+  });
+  expect(fabContainer?.style.right).toBeUndefined();
+  expect(mocks.renderedPressables).toContainEqual(
+    expect.objectContaining({
+      accessibilityLabel: "New thread",
+      style: expect.objectContaining({ right: 0, width: expectedMetrics.height }),
+    }),
+  );
+  // Narrow split panes still keep enough outer width for the unscaled 56dp native FAB.
+  expect(floatingTabsComposePosition(24, 48, 60)).toEqual({
+    left: 0,
+    width: 56,
+    bottom: 24 + FLOATING_TABS.bottom,
+  });
+  expect(observedClearance).toBe(expectedClearance);
+  expect(observedBottomInset).toBe(expectedClearance);
+});
+
+it("hides the Android compose FAB while the soft keyboard is visible without dropping bottom clearance", async () => {
+  using _actEnvironment = setup(true, true, selected("usage"));
+  mocks.keyboardShowing = true;
+
+  const paneWidth = 300;
+  const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
+  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
+
+  let observedClearance: number | undefined;
+  let observedBottomInset: number | undefined;
+  function Probe() {
+    observedClearance = useContext(WorkspaceTabsContext)?.bottomClearance;
+    observedBottomInset = useContext(SafeAreaInsetsContext)?.bottom;
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        AndroidHomeFabLayout,
+        {
+          sidebar: true,
+          paneWidth,
+          reserveSafeAreaBottom: true,
+          onStartNewTask: () => undefined,
+        },
+        createElement(Probe),
+      ),
+    ),
+  );
+
+  expect(mocks.renderedViews.find((view) => view.className === "absolute")).toBeUndefined();
+  expect(mocks.renderedPressables).toHaveLength(0);
+  expect(observedClearance).toBe(expectedClearance);
+  expect(observedBottomInset).toBe(expectedClearance);
 });

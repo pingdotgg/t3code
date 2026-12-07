@@ -632,6 +632,30 @@ const WORD_BINARY_PARTS = new Set([
   "signature",
 ]);
 
+function isExternalWordTarget(targetMode: string, target: string) {
+  return (
+    targetMode.toLowerCase() === "external" ||
+    /^(?:[a-z][a-z\d+.-]*:|\/\/|\\\\)/i.test(target.trim())
+  );
+}
+
+// Match @betteroffice/docx's OPC resolver: literal paths on `/` or `\`, plus `%2e`-encoded `..`.
+function resolveWordTarget(folder: string, target: string) {
+  if (!target || target.includes("\0") || (target.charCodeAt(0) < 128 && target[1] === ":"))
+    return "";
+  const normalized = target.replaceAll("\\", "/");
+  const segments = normalized.startsWith("/") ? [] : folder.split("/").filter(Boolean);
+  for (const segment of normalized.split("/")) {
+    if (/^(?:\.|%2e){2}$/i.test(segment)) {
+      if (segments.length === 0) return "";
+      segments.pop();
+    } else if (segment && segment !== ".") {
+      segments.push(segment);
+    }
+  }
+  return segments.join("/");
+}
+
 function wordPartTypes() {
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
@@ -677,6 +701,11 @@ function wordPartTypes() {
       const parser = xmlParser();
       const removed: { start: number; end: number }[] = [];
       let start = -1;
+      const isRels = path.endsWith(".rels");
+      const folder =
+        !isRels || path === "_rels/.rels" ? "" : path.replace(/_rels\/[^/]+\.rels$/, "");
+      const owner =
+        !isRels || path === "_rels/.rels" ? "" : path.replace(/_rels\/([^/]+)\.rels$/, "$1");
       parser.on("opentag", (tag) => {
         const attr = (name: string) => tag.attributes[name]?.value ?? "";
         if (path === "[Content_Types].xml") {
@@ -685,19 +714,13 @@ function wordPartTypes() {
           if (tag.local === "Override")
             overrides.set(attr("PartName").replace(/^\//, ""), attr("ContentType"));
         }
-        if (tag.local !== "Relationship" || !path.endsWith(".rels")) return;
+        if (tag.local !== "Relationship" || !isRels) return;
         const type = attr("Type");
         const role = type.slice(type.lastIndexOf("/") + 1);
-        const external =
-          attr("TargetMode").toLowerCase() === "external" ||
-          /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(attr("Target"));
-        if (!external) {
-          const folder = path === "_rels/.rels" ? "" : path.replace(/_rels\/[^/]+\.rels$/, "");
-          // Preserve archive URL resolution, including literal query/fragment
-          // characters in ZIP names rather than silently classifying another file.
-          const target = new URL(attr("Target"), `https://docx.invalid/${folder}`)
-            .toString()
-            .slice("https://docx.invalid/".length);
+        const rawTarget = attr("Target");
+        const external = isExternalWordTarget(attr("TargetMode"), rawTarget);
+        const target = external ? "" : resolveWordTarget(folder, rawTarget);
+        if (target) {
           if (
             !WORD_BINARY_PARTS.has(role) &&
             role !== "hyperlink" &&
@@ -709,17 +732,20 @@ function wordPartTypes() {
           const types = roles.get(target) ?? new Set<string>();
           types.add(role);
           roles.set(target, types);
-          const owner = path === "_rels/.rels" ? "" : path.replace(/_rels\/([^/]+)\.rels$/, "$1");
           const refs = relationships.get(owner) ?? new Map<string, string>();
           if (!refs.has(attr("Id"))) refs.set(attr("Id"), target);
           relationships.set(owner, refs);
           if (target === "word/document.xml" && role !== "officeDocument")
             throw new PreviewError({ code: "word-limited-aliased-part" });
-          if (type === WORD_RELATIONSHIP + "officeDocument" && target !== "word/document.xml")
-            throw new PreviewError({ code: "word-limited-relationship" });
         }
         if (
-          (external && !(role === "hyperlink" && externalUrl(attr("Target")))) ||
+          !external &&
+          type === WORD_RELATIONSHIP + "officeDocument" &&
+          target !== "word/document.xml"
+        )
+          throw new PreviewError({ code: "word-limited-relationship" });
+        if (
+          (external && !(role === "hyperlink" && externalUrl(rawTarget))) ||
           WORD_DISABLED_PARTS.has(role)
         ) {
           start = xml.lastIndexOf("<", parser.position - 1);
@@ -1312,10 +1338,11 @@ export async function prepareOffice(
     const relationships = xmlParser();
     relationships.on("opentag", (tag) => {
       if (tag.local !== "Relationship") return;
-      const type = tag.attributes.Type?.value ?? "";
       const target = tag.attributes.Target?.value ?? "";
-      const path = new URL(target, "https://docx.invalid/word/").pathname.slice(1);
-      if (result.archive.file(path))
+      if (isExternalWordTarget(tag.attributes.TargetMode?.value ?? "", target)) return;
+      const type = tag.attributes.Type?.value ?? "";
+      const path = resolveWordTarget("word/", target);
+      if (path && result.archive.file(path))
         references.set(tag.attributes.Id?.value ?? "", type.slice(type.lastIndexOf("/") + 1));
     });
     const relationshipXml = await result.archive
