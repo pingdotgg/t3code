@@ -545,6 +545,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         readonly triggerLabel?: string | undefined;
         readonly showOptions: boolean;
         readonly models?: ReadonlyArray<SettingsDataApi.DataModelOption>;
+        readonly offerSetup?: "agents" | "textGeneration";
       },
     ) => {
       const selection = slotSelection(model, settings, slot, projectScopeMembers(h.props));
@@ -562,6 +563,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
           models: options.models ?? model.models,
           optionValues: selectionOptions(selection),
           showOptions: options.showOptions,
+          ...(options.offerSetup === undefined ? {} : { offerSetup: options.offerSetup }),
           optionsLabel: m(
             msg`${{ model: options.label }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
           ),
@@ -662,7 +664,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                     onPress: change({ defaultModelSelection: null }),
                   })
                 : null,
-            control: picker("default", { label: m(msg("Default model")), showOptions: true }),
+            control: picker("default", {
+              label: m(msg("Default model")),
+              showOptions: true,
+              offerSetup: "agents",
+            }),
           }),
           projectScoped
             ? null
@@ -972,6 +978,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
               label: m(msg("Text generation model")),
               showOptions: true,
               models: textModels(model, settings, projectScopeMembers(h.props)),
+              offerSetup: "textGeneration",
             }),
           }),
           // apps/web keeps these behind an Advanced fold.

@@ -1951,6 +1951,7 @@ const ModelPicker = (
             }),
             optionValues: value.options ?? [],
             showOptions: true,
+            ...(field === "writer" ? { offerSetup: "textGeneration" as const } : {}),
             optionsLabel: m(
               msg`${{ model: label }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
             ),

@@ -30,6 +30,7 @@ import {
   DataStorageReport,
   type DataProjectUpdate,
   DataModelOption,
+  DataProviderSetup,
   SettingsDataApi,
 } from "./SettingsDataApi.ts";
 
@@ -45,6 +46,7 @@ export interface SettingsDataMemorySeed {
   readonly archivedThreads?: ReadonlyArray<Omit<ArchivedThreadRow, "environmentId">>;
   readonly scheduledTasks?: ReadonlyArray<ScheduledTask>;
   readonly models?: ReadonlyArray<DataModelOption>;
+  readonly providerSetups?: ReadonlyArray<DataProviderSetup>;
   readonly threads?: ReadonlyArray<Omit<DataThreadHit, "environmentId">>;
   readonly layoutCommands?: ReadonlyArray<WorktreeLayoutCommand>;
   readonly storageCleanupReport?: StorageCleanupReport;
@@ -166,6 +168,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
       return {
         settings: SubscriptionRef.changes(settingsRef),
         providerModels: Effect.succeed(seed?.models ?? MEMORY_MODELS),
+        providerSetups: Stream.make(seed?.providerSetups ?? []),
         updateSettings: (patch) =>
           SubscriptionRef.updateAndGet(settingsRef, (current) =>
             applyDataSettingsPatch(current, patch),

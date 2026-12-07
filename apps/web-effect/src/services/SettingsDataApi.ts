@@ -50,6 +50,7 @@ import * as DataResourceMonitorApi from "./settings/DataResourceMonitorApi.ts";
 import * as DataProjectFoldersApi from "./settings/DataProjectFoldersApi.ts";
 import type * as Environments from "./Environments.ts";
 import { ClientError } from "./Environments.ts";
+import { catalogProviderFromServer } from "./ComposerApi.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
@@ -409,6 +410,50 @@ export const DataModelOption = Schema.Struct({
 });
 export type DataModelOption = typeof DataModelOption.Type;
 
+/** A provider instance a settings model picker offers to set up, as apps/web's shouldOfferModelPickerSetup. */
+export const DataProviderSetup = Schema.Struct({
+  environmentId: EnvironmentId,
+  provider: ProviderInstanceId,
+  providerLabel: Schema.String,
+  driver: Schema.String,
+  /** apps/web's getProviderStatusMessage, left marked for the view's locale. */
+  statusMessage: Schema.String,
+  supportsTextGeneration: Schema.Boolean,
+});
+export type DataProviderSetup = typeof DataProviderSetup.Type;
+
+const sameSetups = (a: ReadonlyArray<DataProviderSetup>, b: ReadonlyArray<DataProviderSetup>) =>
+  a.length === b.length &&
+  a.every(
+    (setup, i) =>
+      b[i] !== undefined &&
+      setup.provider === b[i].provider &&
+      setup.providerLabel === b[i].providerLabel &&
+      setup.statusMessage === b[i].statusMessage &&
+      setup.supportsTextGeneration === b[i].supportsTextGeneration,
+  );
+
+function dataProviderSetups(
+  environmentId: EnvironmentId,
+  config: ServerConfigValue,
+): ReadonlyArray<DataProviderSetup> {
+  return config.providers.flatMap((provider) => {
+    const entry = catalogProviderFromServer(provider);
+    return entry.offersSetup
+      ? [
+          {
+            environmentId,
+            provider: entry.instanceId,
+            providerLabel: entry.displayName,
+            driver: entry.driver,
+            statusMessage: entry.statusMessage,
+            supportsTextGeneration: provider.supportsTextGeneration !== false,
+          },
+        ]
+      : [];
+  });
+}
+
 // apps/web shows these as a toast title with the server's detail beneath; one line here joins them.
 const REQUEST_TEXT = {
   updateSettings: (detail: string) => asText(msg`Could not save settings: ${{ detail }}`),
@@ -539,6 +584,8 @@ export class SettingsDataApi extends Context.Service<
       readonly settings: Stream.Stream<DataServerSettings>;
       /** Enabled provider models, read once from a server config snapshot. */
       readonly providerModels: Effect.Effect<ReadonlyArray<DataModelOption>>;
+      /** Provider instances that need installing or signing in, kept current. */
+      readonly providerSetups: Stream.Stream<ReadonlyArray<DataProviderSetup>>;
       readonly updateSettings: (
         patch: DataSettingsPatch,
       ) => Effect.Effect<DataServerSettings, DataError>;
@@ -819,6 +866,15 @@ const make = Effect.gen(function* () {
   const providerModels = configState.pipe(
     Stream.runHead,
     Effect.map(Option.match({ onNone: () => [], onSome: dataModelOptions })),
+  );
+
+  const providerSetups = Stream.unwrap(
+    Effect.map(rpc.environmentId, (environmentId) =>
+      configState.pipe(
+        Stream.map((config) => dataProviderSetups(environmentId, config)),
+        Stream.changesWith(sameSetups),
+      ),
+    ),
   );
 
   const updateSettings = Effect.fn("SettingsDataApi.updateSettings")(function* (
@@ -1470,6 +1526,7 @@ const make = Effect.gen(function* () {
   return {
     settings,
     providerModels,
+    providerSetups,
     updateSettings,
     archiveSnapshot,
     unarchiveThread: dispatchThread("thread.unarchive", "unarchiveThread"),
