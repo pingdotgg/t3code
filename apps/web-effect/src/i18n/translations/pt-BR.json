@@ -10043,6 +10043,19 @@
   "407cf5c07f44ac11": "Ativar merge automático",
   "4b05f8685065bf28": "Atualizar",
   "353cf4b9aaab5043": "Fazer uma pergunta",
+  "84deec4023218146": [
+    "Adiciona ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "a solicitação de alteração",
+        "mr": "o merge request",
+        "other": "o pull request"
+      }
+    ],
+    " ao editor de mensagens desta thread."
+  ],
   "a08197c08bd1a19a": [
     "Abre uma thread que sabe de qual ",
     [
@@ -10195,9 +10208,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Pergunta sobre este pull request",
-  "576f89ce7eeb0f56": "Pergunte qualquer coisa sobre esta alteração",
-  "956fd16b4fe91245": "Perguntar em uma thread",
   "a6881a37378baf12": [
     "Novos commits foram enviados. Um merge ou uma revisão ainda se aplica a ",
     ["sha"],
@@ -10206,6 +10216,20 @@
   "1643933e3ad3ea2c": "Carregar novos commits",
   "0601ad90a768bd4f": ["Removido da fila de merge: ", ["reason"]],
   "d3550c0a728e6d2d": "Removido da fila de merge.",
+  "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
+  "54d4caf4c95350ce": "A pergunta está no editor de mensagens. Revise e envie.",
+  "2de95dc15df69b31": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "A solicitação de alteração está",
+        "mr": "O merge request está",
+        "other": "O pull request está"
+      }
+    ],
+    " no editor de mensagens. Digite sua pergunta e envie."
+  ],
   "3cd3193f5c545013": "Resumo",
   "024ec064a9f0b185": "Guia",
   "74e3163daa24f352": "Linha do tempo",

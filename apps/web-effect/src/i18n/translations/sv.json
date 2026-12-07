@@ -9964,6 +9964,19 @@
   "407cf5c07f44ac11": "Aktivera automatisk merge",
   "4b05f8685065bf28": "Uppdatera",
   "353cf4b9aaab5043": "Ställ en fråga",
+  "84deec4023218146": [
+    "Lägger till ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ],
+    " i trådens inmatningsfält."
+  ],
   "a08197c08bd1a19a": [
     "Öppnar en tråd som vet vilken ",
     [
@@ -10114,9 +10127,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Fråga om den här pull requesten",
-  "576f89ce7eeb0f56": "Fråga vad som helst om den här ändringen",
-  "956fd16b4fe91245": "Fråga i en tråd",
   "a6881a37378baf12": [
     "Nya commits har pushats. En merge eller granskning gäller fortfarande ",
     ["sha"],
@@ -10125,6 +10135,20 @@
   "1643933e3ad3ea2c": "Läs in nya commits",
   "0601ad90a768bd4f": ["Borttagen från sammanslagningskön: ", ["reason"]],
   "d3550c0a728e6d2d": "Borttagen från sammanslagningskön.",
+  "f3e7ef7251a8e6f4": "Tillagd i inmatningsfältet",
+  "54d4caf4c95350ce": "Frågan finns i inmatningsfältet. Läs igenom den och skicka sedan.",
+  "2de95dc15df69b31": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Ändringsbegäran",
+        "mr": "Merge requesten",
+        "other": "Pull requesten"
+      }
+    ],
+    " finns i inmatningsfältet. Skriv din fråga och skicka."
+  ],
   "3cd3193f5c545013": "Sammanfattning",
   "024ec064a9f0b185": "Guide",
   "74e3163daa24f352": "Tidslinje",

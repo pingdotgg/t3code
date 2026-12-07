@@ -13,6 +13,7 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   getAppBranding: unfaked("getAppBranding"),
   getRelayTelemetryEnabled: unfaked("getRelayTelemetryEnabled"),
   getPathForFile: unfaked("getPathForFile"),
+  writeClipboardPng: unfaked("writeClipboardPng"),
   getClientPlatform: unfaked("getClientPlatform"),
   setNotificationBadge: unfaked("setNotificationBadge"),
   onNotificationBadgeClear: unfaked("onNotificationBadgeClear"),

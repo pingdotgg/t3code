@@ -10058,6 +10058,19 @@
   "407cf5c07f44ac11": "Activar la fusión automática",
   "4b05f8685065bf28": "Actualizar",
   "353cf4b9aaab5043": "Hacer una pregunta",
+  "84deec4023218146": [
+    "Añade la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " al cuadro de mensaje de este hilo."
+  ],
   "a08197c08bd1a19a": [
     "Abre un hilo que sabe a qué ",
     [
@@ -10211,9 +10224,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Pregunta sobre esta pull request",
-  "576f89ce7eeb0f56": "Pregunta lo que quieras sobre este cambio",
-  "956fd16b4fe91245": "Preguntar en un hilo",
   "a6881a37378baf12": [
     "Se enviaron nuevos commits. Una fusión o revisión sigue aplicándose a ",
     ["sha"],
@@ -10222,6 +10232,21 @@
   "1643933e3ad3ea2c": "Cargar nuevos commits",
   "0601ad90a768bd4f": ["Se quitó de la cola de fusión: ", ["reason"]],
   "d3550c0a728e6d2d": "Se quitó de la cola de fusión.",
+  "f3e7ef7251a8e6f4": "Añadido al cuadro de mensaje",
+  "54d4caf4c95350ce": "La pregunta está en el cuadro de mensaje. Revísala y envíala.",
+  "2de95dc15df69b31": [
+    "La ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " está en el cuadro de mensaje. Escribe tu pregunta y envíala."
+  ],
   "3cd3193f5c545013": "Resumen",
   "024ec064a9f0b185": "Guía",
   "74e3163daa24f352": "Cronología",

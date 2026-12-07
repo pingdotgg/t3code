@@ -9752,6 +9752,19 @@
   "407cf5c07f44ac11": "Enable auto-merge",
   "4b05f8685065bf28": "Refresh",
   "353cf4b9aaab5043": "Ask a question",
+  "84deec4023218146": [
+    "Adds the ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " to this thread's composer."
+  ],
   "a08197c08bd1a19a": [
     "Opens a thread that knows which ",
     [
@@ -9920,9 +9933,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Question about this pull request",
-  "576f89ce7eeb0f56": "Ask anything about this change",
-  "956fd16b4fe91245": "Ask in a thread",
   "a6881a37378baf12": [
     "New commits were pushed. A merge or review still applies to ",
     ["sha"],
@@ -9931,6 +9941,21 @@
   "1643933e3ad3ea2c": "Load new commits",
   "0601ad90a768bd4f": ["Removed from the merge queue: ", ["reason"]],
   "d3550c0a728e6d2d": "Removed from the merge queue.",
+  "f3e7ef7251a8e6f4": "Added to the composer",
+  "54d4caf4c95350ce": "The question is in the composer. Read it over, then send.",
+  "2de95dc15df69b31": [
+    "The ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " is in the composer. Type your question, then send."
+  ],
   "3cd3193f5c545013": "Summary",
   "024ec064a9f0b185": "Guide",
   "74e3163daa24f352": "Timeline",

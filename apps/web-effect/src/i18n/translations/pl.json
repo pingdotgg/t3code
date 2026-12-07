@@ -10998,6 +10998,19 @@
   "407cf5c07f44ac11": "Włącz automatyczne scalanie",
   "4b05f8685065bf28": "Odśwież",
   "353cf4b9aaab5043": "Zadaj pytanie",
+  "84deec4023218146": [
+    "Dodaje ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " do edytora tego wątku."
+  ],
   "a08197c08bd1a19a": [
     "Otwiera wątek, który wie, o który ",
     [
@@ -11176,9 +11189,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Pytanie o ten pull request",
-  "576f89ce7eeb0f56": "Zapytaj o cokolwiek w tej zmianie",
-  "956fd16b4fe91245": "Zapytaj w wątku",
   "a6881a37378baf12": [
     "Nowe commity zostały wypchnięte. Scalanie lub przegląd nadal dotyczy ",
     ["sha"],
@@ -11187,6 +11197,20 @@
   "1643933e3ad3ea2c": "Wczytaj nowe commity",
   "0601ad90a768bd4f": ["Usunięto z kolejki scalania: ", ["reason"]],
   "d3550c0a728e6d2d": "Usunięto z kolejki scalania.",
+  "f3e7ef7251a8e6f4": "Dodano do kompozytora",
+  "54d4caf4c95350ce": "Pytanie jest w edytorze. Przeczytaj je, a następnie wyślij.",
+  "2de95dc15df69b31": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " jest w edytorze. Wpisz swoje pytanie, a następnie wyślij."
+  ],
   "3cd3193f5c545013": "Podsumowanie",
   "024ec064a9f0b185": "Przewodnik",
   "74e3163daa24f352": "Oś czasu",

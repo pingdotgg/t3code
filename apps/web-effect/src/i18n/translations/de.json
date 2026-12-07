@@ -10122,6 +10122,17 @@
   "407cf5c07f44ac11": "Auto-Merge aktivieren",
   "4b05f8685065bf28": "Aktualisieren",
   "353cf4b9aaab5043": "Eine Frage stellen",
+  "84deec4023218146": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Fügt die Änderungsanfrage dem Eingabefeld dieses Threads hinzu.",
+        "mr": "Fügt den Merge Request dem Eingabefeld dieses Threads hinzu.",
+        "other": "Fügt den Pull Request dem Eingabefeld dieses Threads hinzu."
+      }
+    ]
+  ],
   "a08197c08bd1a19a": [
     [
       "term",
@@ -10263,9 +10274,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Frage zu diesem Pull Request",
-  "576f89ce7eeb0f56": "Frag alles zu dieser Änderung",
-  "956fd16b4fe91245": "In einem Thread fragen",
   "a6881a37378baf12": [
     "Neue Commits wurden gepusht. Ein Merge oder Review gilt weiterhin für ",
     ["sha"],
@@ -10274,6 +10282,19 @@
   "1643933e3ad3ea2c": "Neue Commits laden",
   "0601ad90a768bd4f": ["Aus der Merge-Queue entfernt: ", ["reason"]],
   "d3550c0a728e6d2d": "Aus der Merge-Queue entfernt.",
+  "f3e7ef7251a8e6f4": "Zum Eingabefeld hinzugefügt",
+  "54d4caf4c95350ce": "Die Frage steht im Eingabefeld. Lies sie durch und sende sie dann.",
+  "2de95dc15df69b31": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Die Änderungsanfrage ist im Eingabefeld. Gib deine Frage ein und sende sie.",
+        "mr": "Der Merge Request ist im Eingabefeld. Gib deine Frage ein und sende sie.",
+        "other": "Der Pull Request ist im Eingabefeld. Gib deine Frage ein und sende sie."
+      }
+    ]
+  ],
   "3cd3193f5c545013": "Übersicht",
   "024ec064a9f0b185": "Leitfaden",
   "74e3163daa24f352": "Zeitleiste",

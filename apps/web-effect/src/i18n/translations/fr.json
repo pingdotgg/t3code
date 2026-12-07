@@ -10109,6 +10109,19 @@
   "407cf5c07f44ac11": "Activer la fusion automatique",
   "4b05f8685065bf28": "Actualiser",
   "353cf4b9aaab5043": "Poser une question",
+  "84deec4023218146": [
+    "Ajoute la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " à la zone de saisie de ce fil."
+  ],
   "a08197c08bd1a19a": [
     "Ouvre un fil qui sait de quelle ",
     [
@@ -10262,9 +10275,6 @@
       }
     ]
   ],
-  "ffdb1406475520b2": "Question sur cette pull request",
-  "576f89ce7eeb0f56": "Posez n’importe quelle question sur cette modification",
-  "956fd16b4fe91245": "Demander dans un fil",
   "a6881a37378baf12": [
     "De nouveaux commits ont été poussés. Une fusion ou une revue s’applique toujours à ",
     ["sha"],
@@ -10273,6 +10283,21 @@
   "1643933e3ad3ea2c": "Charger les nouveaux commits",
   "0601ad90a768bd4f": ["Retirée de la file de fusion : ", ["reason"]],
   "d3550c0a728e6d2d": "Retirée de la file de fusion.",
+  "f3e7ef7251a8e6f4": "Ajouté à la zone de saisie",
+  "54d4caf4c95350ce": "La question est dans la zone de saisie. Relisez-la, puis envoyez.",
+  "2de95dc15df69b31": [
+    "La ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " est dans la zone de saisie. Tapez votre question, puis envoyez."
+  ],
   "3cd3193f5c545013": "Résumé",
   "024ec064a9f0b185": "Guide",
   "74e3163daa24f352": "Chronologie",
