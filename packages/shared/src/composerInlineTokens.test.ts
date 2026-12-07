@@ -96,6 +96,55 @@ describe("collectComposerInlineTokens", () => {
     },
   );
 
+  it("drops trailing sentence punctuation from unquoted file mentions", () => {
+    expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("see @AGENTS.md, please")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 4,
+        end: 14,
+      },
+    ]);
+    expect(collectComposerInlineTokens("(see @AGENTS.md). Next")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Check @dir/file(1). Next")).toEqual([
+      {
+        type: "mention",
+        value: "dir/file(1)",
+        source: "@dir/file(1)",
+        start: 6,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens('Read @"AGENTS.md." Thanks')).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md.",
+        source: '@"AGENTS.md."',
+        start: 5,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),

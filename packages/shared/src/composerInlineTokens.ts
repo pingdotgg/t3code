@@ -47,6 +47,22 @@ const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
 
+function stripTrailingMentionPunctuation(path: string): string {
+  let end = path.length;
+  let extraCloseParens = 0;
+  for (const char of path) {
+    if (char === ")") extraCloseParens += 1;
+    else if (char === "(") extraCloseParens -= 1;
+  }
+  while (end > 0) {
+    const char = path[end - 1] ?? "";
+    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
+    else if (!/[.,!?;:]/.test(char)) break;
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
+
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
@@ -87,8 +103,11 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const quotedPath = match[2];
+    const rawPath = match[3] ?? "";
     const path =
-      quotedPath !== undefined ? quotedPath.replace(/\\(["\\])/g, "$1") : (match[3] ?? "");
+      quotedPath !== undefined
+        ? quotedPath.replace(/\\(["\\])/g, "$1")
+        : stripTrailingMentionPunctuation(rawPath);
     if (
       !path ||
       (quotedPath === undefined &&
@@ -97,7 +116,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
       continue;
     }
     const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+    const end = start + fullMatch.length - prefix.length - trimmed;
     matches.push({
       type: "mention",
       value: path,
