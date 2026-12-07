@@ -1,5 +1,5 @@
 import { Command, Component, Subscription } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   type ClientSettingsPatch,
   DesktopSnapShotSetupAction,
@@ -32,6 +32,7 @@ import {
   managedShortcut,
   Message,
   Model,
+  pollingPermissions,
   type SetupFailure,
   shortcutChanged,
   shortcutStatusText,
@@ -435,11 +436,11 @@ const PERMISSION_POLL = "1500 millis";
 /**
  * apps/web's usePermissionStatus: while setup's Access step waits on macOS, the capture state is
  * re-read now and every poll, so a permission granted in System Settings shows up. A hidden
- * window skips its polls.
+ * window skips its polls; regaining focus or visibility checks at once (RecheckPermissions).
  */
 const permissionPolls = Stream.unwrap(
   Effect.map(SnapShots.SnapShots, (snapShots) =>
-    Stream.concat(Stream.succeed(0), Stream.tick(PERMISSION_POLL)).pipe(
+    Stream.tick(PERMISSION_POLL).pipe(
       Stream.filter(() => typeof document === "undefined" || document.visibilityState !== "hidden"),
       Stream.mapEffect(() =>
         snapShots.read.pipe(
@@ -452,6 +453,24 @@ const permissionPolls = Stream.unwrap(
     ),
   ),
 );
+
+export class RecheckPermissions extends Command.Service<RecheckPermissions>()(
+  "t3/snapShot/RecheckPermissions",
+  { args: {}, success: Message, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const snapShots = yield* SnapShots.SnapShots;
+      return () =>
+        snapShots.read.pipe(
+          Effect.match({
+            onSuccess: (state) => Message.PolledPermissions({ state }),
+            onFailure: () => Message.PolledPermissions({ state: null }),
+          }),
+        );
+    }),
+  );
+}
 
 type Update = Component.Update<Model, Message, never, Record<string, never>>;
 
@@ -522,6 +541,7 @@ export const SnapShotDesktopSettings = Html.component({
       heldCodes: [],
       check: null,
       config: CLOSED_CONFIG,
+      pageVisible: true,
       appearance: "light",
       bindingCopied: false,
       wizard: null,
@@ -851,6 +871,17 @@ export const SnapShotDesktopSettings = Html.component({
             : { wizard: { ...wizard, checking: false, checked: state !== null } }),
         });
       },
+      ChangedPageVisibility: ($, { visible }) => {
+        if (visible === $.model.pageVisible) return $.model;
+        const seen = $.evolve({ pageVisible: visible });
+        return visible && pollingPermissions($.model)
+          ? seen.run(RecheckPermissions.make({}))
+          : seen;
+      },
+      FocusedWindow: ($) =>
+        $.model.pageVisible && pollingPermissions($.model)
+          ? $.run(RecheckPermissions.make({}))
+          : $.model,
       PolledPermissions: ($, { state }) => {
         const wizard = $.model.wizard;
         if (wizard === null) return state === null ? $.model : $.evolve({ state });
@@ -914,10 +945,10 @@ export const SnapShotDesktopSettings = Html.component({
     },
     subscriptions: ({ model }) => [
       model.recording !== null && Subscription.make("snap-shot-hold-shortcut", holdShortcut),
-      model.wizard?.step === "access" &&
-        model.state?.macPermissions !== undefined &&
-        !wizardBusy(model) &&
-        Subscription.make("snap-shot-permissions", permissionPolls),
+      pollingPermissions(model) && Subscription.make("snap-shot-permissions", permissionPolls),
+      pollingPermissions(model) &&
+        HtmlSubscription.onVisibility((visible) => Message.ChangedPageVisibility({ visible })),
+      pollingPermissions(model) && HtmlSubscription.onWindow("focus", Message.FocusedWindow()),
       Subscription.make(
         "snap-shot-settings",
         Stream.unwrap(
@@ -1218,6 +1249,7 @@ export const SnapShotDesktopSettings = Html.component({
         RunSetup.layer,
         PrepareSetup.layer,
         CheckSetupAccess.layer,
+        RecheckPermissions.layer,
         EnableForSetup.layer,
         CheckShortcut.layer,
         ConfigCommands.layer,

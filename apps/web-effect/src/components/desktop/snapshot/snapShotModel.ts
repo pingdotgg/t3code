@@ -152,6 +152,8 @@ export const Message = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String),
   },
   PolledPermissions: { state: Schema.NullOr(DesktopSnapShotState) },
+  ChangedPageVisibility: { visible: Schema.Boolean },
+  FocusedWindow: {},
   PressedSetupContinue: {},
   EnabledForSetup: { state: DesktopSnapShotState, verified: Schema.Boolean },
   PressedSetupFinish: {},
@@ -191,6 +193,8 @@ export const Model = Schema.Struct({
     }),
   ),
   config: ConfigPanel,
+  /** Whether the page was last seen visible, so only a change rechecks permissions. */
+  pageVisible: Schema.Boolean,
   /** The app's light or dark appearance, for the config review's diff. */
   appearance: Schema.Literals(["light", "dark"]),
   /** The manual binding was just copied, so its button says so for a moment. */
@@ -230,6 +234,15 @@ export function canSaveShortcut(model: Model): boolean {
     shortcutChanged(model) &&
     candidateConflict(model) === null &&
     model.check?.availability?.available === true
+  );
+}
+
+/** apps/web's usePermissionStatus `enabled`: setup waits on macOS permissions at Access. */
+export function pollingPermissions(model: Model): boolean {
+  return (
+    model.wizard?.step === "access" &&
+    model.state?.macPermissions !== undefined &&
+    !wizardBusy(model)
   );
 }
 

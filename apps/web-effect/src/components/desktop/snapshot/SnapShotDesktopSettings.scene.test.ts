@@ -17,6 +17,7 @@ import {
   CopyBinding,
   EnableForSetup,
   PrepareSetup,
+  RecheckPermissions,
   RunSetup,
   SaveSettings,
   SnapShotDesktopSettings,
@@ -170,6 +171,32 @@ describe("SnapShot setup on macOS", () => {
         .expect(button("Back"))
         .toExist();
       assert.notInclude(s.subscriptions, "snap-shot-permissions");
+    }),
+  );
+
+  it.effect("Access rechecks macOS when the window is seen or focused again", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(mac, access());
+      // Seeing the window it already saw changes nothing; hiding it skips the check.
+      s.visibility(true).expectNone().visibility(false).expectNone();
+      s.visibility(true).expectExact(RecheckPermissions);
+      s.resolve(
+        RecheckPermissions,
+        Message.PolledPermissions({
+          state: { ...mac, macPermissions: { screenRecording: true, accessibility: false } },
+        }),
+      )
+        .expect(button("Allow"))
+        .toExist()
+        .fireWindow("focus")
+        .expectExact(RecheckPermissions)
+        .resolve(RecheckPermissions, Message.PolledPermissions({ state: null }))
+        .expect(text("Could not check permissions. We'll try again automatically."))
+        .toExist();
+
+      // Off the Access step nothing listens.
+      const shortcut = yield* scene(mac, { ...access(), step: "shortcut" });
+      assert.notInclude(shortcut.subscriptions, "effect/ui/html/visibility");
     }),
   );
 
