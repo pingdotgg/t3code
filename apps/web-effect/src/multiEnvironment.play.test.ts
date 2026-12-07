@@ -284,6 +284,48 @@ it.effect("the settings environment scope picker shows each row's host, as apps/
   }).pipe(Effect.provide(twoMachines)),
 );
 
+// A repository opened at its root and at a package inside it, the package listed first.
+const nestedProject = (id: string, workspaceRoot: string, title: string) => ({
+  ...shellOn(memoryEnvironmentId, id, title, `${title} thread`).projects[0]!,
+  workspaceRoot,
+  repositoryIdentity: { ...repository, rootPath: "/workspace/t3code" },
+});
+const rootAndPackage = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  server: {
+    shell: {
+      ...shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread"),
+      projects: [
+        nestedProject("proj-server", "/workspace/t3code/apps/server", "server"),
+        nestedProject("proj-root", "/workspace/t3code", "t3code"),
+      ],
+    },
+  },
+});
+
+it.effect("the settings project scope shows a repository by its root checkout, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "threads" } }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Project scope: / }));
+    const row = HtmlLocator.role("menuitem", { name: /t3code/ });
+    yield* play.expect(row).toHaveText(/\/workspace\/t3code$/);
+  }).pipe(Effect.provide(rootAndPackage)),
+);
+
 // A saved machine that is not connected, as apps/web's settings scope still lists it.
 const offlineMachine = LayersFixtures.makeTest({
   url: "/",

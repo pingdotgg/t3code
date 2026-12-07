@@ -6,6 +6,7 @@ import type { M } from "gt-i18n";
 import {
   deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
+  selectGroupDefaultProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import type {
@@ -131,8 +132,19 @@ export function scopeProjectChoices(
   }
   return [...groups]
     .map(([value, members]) => {
-      const representative =
-        members.find((member) => member.environmentId === primaryEnvironmentId) ?? members[0]!;
+      // client-runtime's buildProjectGroups: an open checkout, the primary's first, and the
+      // repository root over a project nested in it.
+      const open = members.filter((member) => member.archived !== true);
+      const candidates = (open.length > 0 ? open : members).map((member) => ({
+        member,
+        workspaceRoot: member.workspaceRoot,
+        repositoryIdentity: member.repositoryIdentity ?? null,
+      }));
+      const representative = (
+        selectGroupDefaultProject(
+          candidates.filter(({ member }) => member.environmentId === primaryEnvironmentId),
+        ) ?? selectGroupDefaultProject(candidates)!
+      ).member;
       return {
         value,
         representative,

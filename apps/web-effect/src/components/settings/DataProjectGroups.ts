@@ -88,10 +88,13 @@ export function buildDataProjectGroups(input: {
       repositoryIdentity: item?.repositoryIdentity ?? null,
     });
     const groupable = entries.map(asGroupable);
+    // An archived checkout leads the group only when every member is archived.
+    const open = groupable.filter(({ member }) => !member.archived);
+    const candidates = open.length > 0 ? open : groupable;
     const representative =
       selectGroupDefaultProject(
-        groupable.filter(({ member }) => member.environmentId === input.defaultEnvironmentId),
-      ) ?? selectGroupDefaultProject(groupable)!;
+        candidates.filter(({ member }) => member.environmentId === input.defaultEnvironmentId),
+      ) ?? selectGroupDefaultProject(candidates)!;
     const members = entries.map(({ member }) => member);
     return {
       projectKey,
