@@ -1046,14 +1046,15 @@ function KeybindingHoverRowMenu(props: {
 }
 
 /**
- * Fixed subgrid tracks prevent column shifts while editing. Extra row actions share the tail;
- * narrow containers move Command above Keys and When and hide the header visually.
+ * Fixed subgrid tracks prevent column shifts while editing. Row actions live in their own auto
+ * track so When expressions have room to read cleanly and the inline add row stays single-line;
+ * narrow containers move Command above Keys, When, and Actions and hide the header visually.
  */
 const KEYBINDING_TABLE_GRID =
-  "grid grid-cols-[minmax(0,1fr)_150px_140px] items-center gap-x-4 @max-lg/keybindings:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]";
+  "grid grid-cols-[minmax(0,1.2fr)_140px_minmax(0,1fr)_auto] items-center gap-x-4 @max-lg/keybindings:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]";
 const KEYBINDING_TABLE_ROW = "col-span-full grid grid-cols-subgrid items-center gap-y-1 px-4";
 const KEYBINDING_TABLE_COMMAND = "min-w-0 @max-lg/keybindings:col-span-full";
-const KEYBINDING_TABLE_TAIL = "flex min-w-0 items-center gap-1";
+const KEYBINDING_TABLE_ACTIONS = "flex shrink-0 items-center justify-end gap-1";
 
 function KeybindingTableHead() {
   const gt = useGT();
@@ -1072,6 +1073,9 @@ function KeybindingTableHead() {
         <T context="keybindings table column">Keys</T>
       </span>
       <span role="columnheader">{gt({ context: "heading for keybinding conditions" })`When`}</span>
+      <span role="columnheader">
+        <span className="sr-only">{gt`Actions`}</span>
+      </span>
     </div>
   );
 }
@@ -1130,55 +1134,53 @@ function KeybindingSettingsRow(props: KeybindingRowProps & { activate: boolean }
           unassignedLabel
         )}
       </span>
-      <div role="presentation" className={KEYBINDING_TABLE_TAIL}>
-        <span role="cell" className="-ml-1.5 flex min-w-0 flex-1 items-center">
-          {row.isUnassigned ? (
-            <span className="text-meta text-muted-foreground">
-              <T>No keyboard shortcut assigned. Click Unassigned to set one.</T>
-            </span>
-          ) : active ? (
-            <Button
-              variant={row.when ? "ghost" : "ghost-muted"}
-              size="micro"
-              className="min-w-0 shrink"
-              aria-label={gt`Edit when clause for ${{ command: label }}`}
-              onClick={() => setEditing("when")}
-            >
-              <span className="truncate font-mono text-meta">{row.when || gt`Always`}</span>
-              <ChevronDownIcon className="size-3.5 shrink-0 opacity-0 group-focus-within/row:opacity-60 group-hover/row:opacity-60 pointer-coarse:opacity-60" />
-            </Button>
-          ) : (
-            <span className="truncate font-mono text-meta text-muted-foreground">
-              {row.when || gt`Always`}
-            </span>
-          )}
-        </span>
-        <span role="cell" className="flex shrink-0 items-center gap-1">
-          {active ? (
-            <>
-              <KeybindingConflictWarning
-                labels={keybindingConflictLabels(
-                  allRows,
-                  {
-                    rowId: row.id,
-                    key: row.key,
-                    when: row.when,
-                  },
-                  navigator.platform,
-                  m,
-                )}
-              />
-              <KeybindingHoverRowMenu
-                row={row}
-                isSaving={isSaving}
-                onReset={onReset}
-                onUnassign={onUnassign}
-                onRemove={onRemove}
-              />
-            </>
-          ) : null}
-        </span>
-      </div>
+      <span role="cell" className="-ml-1.5 flex min-w-0 items-center">
+        {row.isUnassigned ? (
+          <span className="text-meta text-muted-foreground">
+            <T>No keyboard shortcut assigned. Click Unassigned to set one.</T>
+          </span>
+        ) : active ? (
+          <Button
+            variant={row.when ? "ghost" : "ghost-muted"}
+            size="micro"
+            className="min-w-0 max-w-full shrink"
+            aria-label={gt`Edit when clause for ${{ command: label }}`}
+            onClick={() => setEditing("when")}
+          >
+            <span className="truncate font-mono text-meta">{row.when || gt`Always`}</span>
+            <ChevronDownIcon className="size-3.5 shrink-0 opacity-0 group-focus-within/row:opacity-60 group-hover/row:opacity-60 pointer-coarse:opacity-60" />
+          </Button>
+        ) : (
+          <span className="truncate font-mono text-meta text-muted-foreground">
+            {row.when || gt`Always`}
+          </span>
+        )}
+      </span>
+      <span role="cell" className={KEYBINDING_TABLE_ACTIONS}>
+        {active ? (
+          <>
+            <KeybindingConflictWarning
+              labels={keybindingConflictLabels(
+                allRows,
+                {
+                  rowId: row.id,
+                  key: row.key,
+                  when: row.when,
+                },
+                navigator.platform,
+                m,
+              )}
+            />
+            <KeybindingHoverRowMenu
+              row={row}
+              isSaving={isSaving}
+              onReset={onReset}
+              onUnassign={onUnassign}
+              onRemove={onRemove}
+            />
+          </>
+        ) : null}
+      </span>
     </SettingsSearchTarget>
   );
 }
@@ -1209,44 +1211,42 @@ function EditableKeybindingSettingsRow(
       <span role="cell" className="flex min-w-0 items-center">
         <KeybindingKeyControl row={row} editor={editor} />
       </span>
-      <div role="presentation" className={KEYBINDING_TABLE_TAIL}>
-        <span role="cell" className="-ml-1.5 flex min-w-0 flex-1 items-center">
-          {row.isUnassigned && !editor.isDirty ? (
-            <span className="text-meta text-muted-foreground">
-              <T>No keyboard shortcut assigned. Click Unassigned to set one.</T>
-            </span>
-          ) : (
-            <WhenClauseControl
-              defaultOpen={props.initialEditor === "when"}
-              editLabel={gt`Edit when clause for ${{ command: commandLabel(row.command, m) }}`}
-              expression={editor.whenDraftExpression}
-              value={editor.whenDraft}
-              variables={variables}
-              onChange={(whenDraft) => editor.setDraft({ whenDraft })}
-              onValidityChange={(isWhenDraftValid) => editor.setDraft({ isWhenDraftValid })}
-            />
-          )}
-        </span>
-        <span role="cell" className="flex shrink-0 items-center gap-1">
-          <KeybindingConflictWarning labels={editor.conflictLabels} />
-          {editor.isDirty ? (
-            <Button
-              size="xs"
-              disabled={isSaving || editor.keyDraft.trim().length === 0 || !editor.isWhenDraftValid}
-              onClick={editor.save}
-            >
-              {isSaving ? gt`Saving` : gt({ context: "verb" })`Save`}
-            </Button>
-          ) : null}
-          <KeybindingHoverRowMenu
-            row={row}
-            isSaving={isSaving}
-            onReset={onReset}
-            onUnassign={onUnassign}
-            onRemove={onRemove}
+      <span role="cell" className="-ml-1.5 flex min-w-0 items-center">
+        {row.isUnassigned && !editor.isDirty ? (
+          <span className="text-meta text-muted-foreground">
+            <T>No keyboard shortcut assigned. Click Unassigned to set one.</T>
+          </span>
+        ) : (
+          <WhenClauseControl
+            defaultOpen={props.initialEditor === "when"}
+            editLabel={gt`Edit when clause for ${{ command: commandLabel(row.command, m) }}`}
+            expression={editor.whenDraftExpression}
+            value={editor.whenDraft}
+            variables={variables}
+            onChange={(whenDraft) => editor.setDraft({ whenDraft })}
+            onValidityChange={(isWhenDraftValid) => editor.setDraft({ isWhenDraftValid })}
           />
-        </span>
-      </div>
+        )}
+      </span>
+      <span role="cell" className={KEYBINDING_TABLE_ACTIONS}>
+        <KeybindingConflictWarning labels={editor.conflictLabels} />
+        {editor.isDirty ? (
+          <Button
+            size="xs"
+            disabled={isSaving || editor.keyDraft.trim().length === 0 || !editor.isWhenDraftValid}
+            onClick={editor.save}
+          >
+            {isSaving ? gt`Saving` : gt({ context: "verb" })`Save`}
+          </Button>
+        ) : null}
+        <KeybindingHoverRowMenu
+          row={row}
+          isSaving={isSaving}
+          onReset={onReset}
+          onUnassign={onUnassign}
+          onRemove={onRemove}
+        />
+      </span>
     </SettingsSearchTarget>
   );
 }
@@ -1566,18 +1566,16 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
       <span role="cell" className="min-w-0">
         <NewKeybindingKeyInput draft={draft} />
       </span>
-      <div role="presentation" className={cn(KEYBINDING_TABLE_TAIL, "flex-wrap")}>
-        <span role="cell" className="-ml-1.5 flex min-w-20 flex-1 items-center">
-          <NewKeybindingWhen draft={draft} variables={variables} />
-        </span>
-        <span role="cell" className="flex shrink-0 items-center gap-1">
-          <KeybindingConflictWarning labels={draft.conflictLabels} />
-          <Button size="xs" disabled={isSaving || !draft.canSave} onClick={draft.save}>
-            {isSaving ? gt`Saving` : gt({ context: "verb" })`Save`}
-          </Button>
-          <NewKeybindingCancelIcon isSaving={isSaving} onCancel={onCancel} />
-        </span>
-      </div>
+      <span role="cell" className="-ml-1.5 flex min-w-0 items-center">
+        <NewKeybindingWhen draft={draft} variables={variables} />
+      </span>
+      <span role="cell" className={KEYBINDING_TABLE_ACTIONS}>
+        <KeybindingConflictWarning labels={draft.conflictLabels} />
+        <Button size="xs" disabled={isSaving || !draft.canSave} onClick={draft.save}>
+          {isSaving ? gt`Saving` : gt({ context: "verb" })`Save`}
+        </Button>
+        <NewKeybindingCancelIcon isSaving={isSaving} onCancel={onCancel} />
+      </span>
     </div>
   );
 }
@@ -1940,7 +1938,8 @@ export function KeybindingsSettingsPanel() {
         <Button
           type="button"
           ref={addButtonRef}
-          size="standard"
+          size="sm"
+          variant="secondary"
           disabled={isAddingBinding || !canWriteSettings}
           onClick={() => setIsAddingBinding(true)}
         >

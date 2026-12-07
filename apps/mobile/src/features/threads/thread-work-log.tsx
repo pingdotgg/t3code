@@ -62,6 +62,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
@@ -71,6 +72,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Sheet } from "../../components/ui/Sheet";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -80,8 +82,11 @@ import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../.
 import {
   formatItemFullDetail,
   type ThreadFeedActivity,
+  type ThreadFeedWorkingWarning,
+  type WorkRowCopyRequest,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   isJsonToolText,
   threadReadTarget,
@@ -494,7 +499,7 @@ interface ThreadWorkLogProps {
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
-  readonly onCopyRow: (rowId: string, value: string) => void;
+  readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
@@ -503,6 +508,21 @@ interface ThreadWorkLogProps {
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
+  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
+    reportFailure: false,
+  });
+  const handleCopyRow = (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => {
+    props.onCopyRow({
+      ...request,
+      fetchTurnItem: async (input, signal) => {
+        const result = await fetchTurnItem(
+          { environmentId: props.environmentId, input },
+          { signal },
+        );
+        return result._tag === "Success" ? result.value.item : null;
+      },
+    });
+  };
   const renderRow = (row: ThreadFeedActivity) => (
     <ThreadWorkLogRow
       key={row.id}
@@ -512,7 +532,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
       iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={props.onCopyRow}
+      onCopyRow={handleCopyRow}
       onToggleRow={props.onToggleRow}
       renderImage={props.renderImage}
       renderReasoning={props.renderReasoning}
@@ -549,6 +569,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       <WorkLogBlock continues={props.continuesWorkLog}>
         <ThreadReasoningGroup
           activities={props.activities}
+          environmentId={props.environmentId}
           edgeFadeColor={props.edgeFadeColor}
           renderReasoning={props.renderReasoning}
         />
@@ -575,8 +596,44 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   );
 }
 
+function ThreadReasoningGroupEntry(props: {
+  readonly row: ThreadFeedActivity;
+  readonly environmentId: EnvironmentId;
+  readonly renderReasoning: (text: string) => ReactNode;
+}) {
+  const gt = useGT();
+  const fetchedDetail = useTurnItemDetail(
+    props.row.fetchesDetail
+      ? { environmentId: props.environmentId, row: props.row.projectedItem }
+      : null,
+  );
+  const fetchedItem = fetchedDetail.data?.item;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const text =
+    fetchedReasoning !== null ? fetchedReasoning.text : (props.row.workEntry.detail ?? "");
+  const status =
+    !props.row.fetchesDetail || fetchedReasoning !== null
+      ? null
+      : fetchedDetail.error
+        ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+        : fetchedDetail.data
+          ? gt`Output is no longer available.`
+          : gt`Loading output…`;
+  return (
+    <View>
+      {text ? props.renderReasoning(text) : null}
+      {status ? (
+        <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+          {status}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
+  readonly environmentId: EnvironmentId;
   readonly edgeFadeColor: string;
   readonly renderReasoning: (text: string) => ReactNode;
 }) {
@@ -610,7 +667,12 @@ function ThreadReasoningGroup(props: {
         }}
       >
         {props.activities.map((row) => (
-          <View key={row.id}>{props.renderReasoning(row.workEntry.detail ?? "")}</View>
+          <ThreadReasoningGroupEntry
+            key={row.id}
+            row={row}
+            environmentId={props.environmentId}
+            renderReasoning={props.renderReasoning}
+          />
         ))}
       </Animated.ScrollView>
       <Animated.View
@@ -944,12 +1006,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     | "copiedRowId"
     | "edgeFadeColor"
     | "expandedRows"
+    | "onCopyRow"
     | "rowSizing"
     | "scrollPositions"
   > & {
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;
     readonly expanded: boolean;
+    readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
   },
 ) {
   const { row, expanded } = props;
@@ -1031,7 +1095,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
         }
         accessibilityHint={gt`Long press to copy.`}
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
       >
         <View className="flex-1 py-1">
           <View className="flex-row items-center gap-1.5">
@@ -1123,6 +1187,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const fetchedItem = fetchedDetail.data?.item ?? null;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const reasoningText = reasoning
+    ? fetchedReasoning !== null
+      ? fetchedReasoning.text
+      : reasoning.text
+    : null;
+  const reasoningStatus =
+    !expanded || reasoning === null || !row.fetchesDetail || fetchedReasoning !== null
+      ? null
+      : fetchedDetail.error
+        ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+        : fetchedDetail.data
+          ? gt`Output is no longer available.`
+          : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
   const call =
@@ -1152,7 +1230,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const fetchedOutput =
-    !expanded || streamsOutput
+    !expanded || streamsOutput || reasoning !== null
       ? null
       : shownItem.type === "file_search" || shownItem.type === "web_search"
         ? turnItemOutputText(shownItem)
@@ -1160,7 +1238,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ? (turnItemOutputText(fetchedItem) ??
             (fetchedItem.type === "notification"
               ? fetchedItem.summary
-              : outputImages.length > 0 || viewedImagePath
+              : fullDetail || outputImages.length > 0 || viewedImagePath
                 ? null
                 : gt`No output.`))
           : fetchedDetail.error
@@ -1276,7 +1354,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
           }
         }}
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
       >
         {row.live && !expanded ? (
           <ShimmeringWorkContent
@@ -1444,8 +1522,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             className="max-h-60"
             contentContainerStyle={{ paddingRight: 8 }}
           >
-            {reasoning ? (
-              props.renderReasoning(reasoning.text)
+            {reasoningText !== null ? (
+              <>
+                {reasoningText ? props.renderReasoning(reasoningText) : null}
+                {reasoningStatus ? (
+                  <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                    {reasoningStatus}
+                  </Text>
+                ) : null}
+              </>
             ) : call ? (
               [
                 call.command ? (
@@ -1668,6 +1753,121 @@ export function ThreadWorkGroupToggle(props: {
         </View>
       </View>
     </WorkLogBlock>
+  );
+}
+
+export function WorkingFoldWarningsChip({
+  warnings,
+}: {
+  readonly warnings: ReadonlyArray<ThreadFeedWorkingWarning>;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const [open, setOpen] = useState(false);
+  const first = warnings[0];
+  if (!first) return null;
+  const label =
+    warnings.length === 1
+      ? (first.title ??
+        (first.repeatCount !== undefined && first.repeatCount > 1
+          ? gt`Warning ×${{ count: first.repeatCount }}`
+          : gt`Warning`))
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`${{ count: warnings.length }} warning`,
+            other: part`${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  const accessibilityLabel =
+    warnings.length === 1
+      ? gt`Show warning: ${{ label: first.title ?? first.message }}`
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`Show ${{ count: warnings.length }} warning`,
+            other: part`Show ${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ expanded: open }}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setOpen(true);
+        }}
+        hitSlop={8}
+        className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full border border-warning-foreground/25 bg-warning px-2 py-1 active:opacity-70"
+      >
+        <SymbolView
+          name="exclamationmark.circle"
+          size={12}
+          tintColorClassName="accent-warning-foreground"
+        />
+        <Text numberOfLines={1} className="shrink text-2xs text-warning-foreground">
+          {label}
+        </Text>
+      </Pressable>
+      {open ? (
+        <Sheet
+          title={
+            warnings.length === 1
+              ? gt({ context: "heading of working warnings sheet" })`Warning`
+              : gt({ context: "heading of working warnings sheet" })`Warnings`
+          }
+          onClose={() => setOpen(false)}
+        >
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            bounces={false}
+            contentContainerStyle={{
+              paddingHorizontal: 20,
+              paddingTop: 12,
+              paddingBottom: Math.max(20, insets.bottom),
+            }}
+          >
+            {warnings.map((warning, index) => (
+              <View
+                key={warning.id}
+                className={cn(
+                  "flex-row items-start gap-2.5 py-2.5",
+                  index > 0 && "border-t border-border-subtle",
+                )}
+              >
+                <View className="pt-0.5">
+                  <SymbolView
+                    name="exclamationmark.circle"
+                    size={14}
+                    tintColorClassName="accent-warning-foreground"
+                  />
+                </View>
+                <View className="min-w-0 flex-1 gap-0.5">
+                  {warning.title ? (
+                    <Text className="font-t3-medium text-sm text-warning-foreground">
+                      {warning.title}
+                    </Text>
+                  ) : null}
+                  <Text selectable className="text-sm leading-5 text-foreground">
+                    {warning.message}
+                  </Text>
+                </View>
+                {warning.repeatCount !== undefined && warning.repeatCount > 1 ? (
+                  <Text
+                    accessibilityLabel={gt`Repeated ${{ count: warning.repeatCount }} times`}
+                    className="text-2xs tabular-nums text-foreground-muted"
+                  >
+                    ×{warning.repeatCount}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
+        </Sheet>
+      ) : null}
+    </>
   );
 }
 

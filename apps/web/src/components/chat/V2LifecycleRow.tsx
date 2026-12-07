@@ -22,9 +22,6 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 import {
-  resolveHandoffEndpoints,
-  type HandoffEndpoints,
-  type HandoffTimelineRun,
   switchNoteDetails,
   type SwitchNote as SwitchNotePresentation,
 } from "@t3tools/client-runtime/handoff";
@@ -51,7 +48,6 @@ import {
   CheckIcon,
   CircleStopIcon,
   XIcon,
-  ArrowRightLeftIcon,
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
@@ -67,11 +63,10 @@ import {
   deriveProviderInstanceEntries,
   hasInstanceBadge,
   shouldShowInstanceBadge,
-  type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
-import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
@@ -83,13 +78,10 @@ import { T3Wordmark } from "../T3Wordmark";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 
-export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
-
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
   readonly environmentId: EnvironmentId;
   readonly resourceSummary?: boolean | undefined;
-  readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onRetryWorkspacePreparation?: (() => void) | undefined;
   readonly onOpenThread: (
     threadId: ThreadId,
@@ -118,15 +110,6 @@ export function V2LifecycleRow(props: {
           </div>
         ) : null}
       </>
-    );
-  }
-  if (item.type === "handoff") {
-    return (
-      <EnvironmentHandoffRow
-        environmentId={props.environmentId}
-        endpoints={resolveHandoffEndpoints(item, props.runs)}
-        failed={item.status === "failed"}
-      />
     );
   }
   if (item.type === "fork") {
@@ -762,19 +745,6 @@ function SubagentTimelineTooltip(
   );
 }
 
-function EnvironmentHandoffRow({
-  environmentId,
-  ...props
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly endpoints: HandoffEndpoints;
-  readonly failed: boolean;
-}) {
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
-  return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
-}
-
 /** Marks where `/clear` or an automation started a new provider session in this thread. */
 export function FreshSessionRow() {
   const gt = useGT();
@@ -863,112 +833,7 @@ export function SwitchNote({
   );
 }
 
-function HandoffRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly endpoints: HandoffEndpoints;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly failed?: boolean;
-}) {
-  const gt = useGT();
-  const { from: fromEndpoints, to } = props.endpoints;
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
-  const derived = deriveProviderInstanceEntries(props.providers);
-  const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
-  return (
-    <TimelineSystemDivider
-      label={gt`Context handoff`}
-      icon={ArrowRightLeftIcon}
-      tone={props.failed ? "danger" : "neutral"}
-      detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-          {fromEndpoints.map((endpoint, index) => (
-            <span
-              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-              className="inline-flex min-w-0 items-center"
-            >
-              <HandoffEndpoint
-                entries={entries}
-                instanceId={endpoint.instanceId}
-                model={endpoint.model}
-              />
-              {index < fromEndpoints.length - 1 ? (
-                <span aria-hidden="true" className="ml-0.5">
-                  ,
-                </span>
-              ) : null}
-            </span>
-          ))}
-          {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : null}
-          <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
-        </span>
-      }
-    />
-  );
-}
-
-function HandoffEndpoint(props: {
-  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly instanceId: ProviderInstanceId;
-  readonly model?: string | undefined;
-}) {
-  const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
-  const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
-  const model = props.model?.trim();
-  const providerModel =
-    model === undefined || model.length === 0
-      ? undefined
-      : entry?.models.find((candidate) => candidate.slug === model);
-  const label =
-    providerModel !== undefined
-      ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
-      : model !== undefined && model.length > 0
-        ? model
-        : (entry?.displayName ?? props.instanceId);
-  const labelColor = providerTextColor(
-    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
-  );
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <ProviderInstanceIcon
-            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
-            displayName={entry?.displayName ?? props.instanceId}
-            accentColor={entry?.accentColor}
-            acpRegistryAgentId={entry?.acpRegistryAgentId}
-            acpRegistryIconUrl={entry?.acpRegistryIconUrl}
-            showBadge={showBadge}
-            size="compact"
-            iconClassName={cn(showBadge && "opacity-60")}
-            indicatorBackground="var(--background)"
-          />
-          <span
-            className={cn("truncate text-label", labelColor.className)}
-            style={labelColor.style}
-          >
-            {label}
-          </span>
-        </span>
-      }
-      label={
-        <>
-          <span className="block">{entry?.displayName ?? props.instanceId}</span>
-          <span className="block">{label}</span>
-        </>
-      }
-    />
-  );
-}
-
-/**
- * Where a thread that moved from another machine picks up; what is above it happened there.
- * Drawn as a context handoff is, with the two machines in place of the two models.
- */
+/** Where a thread that moved from another machine picks up; what is above it happened there. */
 export function ThreadMoveRow(props: {
   readonly fromEnvironmentId: EnvironmentId | null;
   readonly toEnvironmentId: EnvironmentId;

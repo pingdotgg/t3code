@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { Platform } from "react-native";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -11,7 +12,8 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -23,6 +25,10 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+
+function menuSymbolName(icon: AppSymbolName): string {
+  return typeof icon === "string" ? icon : Platform.OS === "android" ? icon.android : icon.ios;
+}
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -39,7 +45,7 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
@@ -48,7 +54,7 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
+  const primaryActions: AppBarAction[] = props.hasThreadCwd
     ? [
         {
           accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -60,9 +66,10 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
-  if (props.activityAction) actions.push(props.activityAction);
+  if (props.activityAction) primaryActions.push(props.activityAction);
+  const overflowActions: AppBarAction[] = [];
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
+    overflowActions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
       subtitle: serverConfig.environment.label,
@@ -81,7 +88,40 @@ export function ThreadHeader(props: {
       },
     });
   }
+  const actions = [...primaryActions, ...overflowActions];
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  // On compact/phone widths, collapse thread tools into one top-right menu so the thread title
+  // gets horizontal breathing room instead of competing with a 4-icon capsule.
+  const collapseCompactTools = !layout.usesSplitView && actions.length + menus.length > 1;
+  const toMenuActionItem = (action: AppBarAction, keyPrefix: string): AppBarMenuItem => ({
+    id: `${keyPrefix}:${action.accessibilityLabel}`,
+    title: action.accessibilityLabel,
+    icon: menuSymbolName(action.icon),
+    subtitle: action.subtitle,
+    disabled: action.disabled || action.loading,
+    selected: action.selected,
+    destructive: action.destructive,
+    onPress: action.onPress,
+  });
+  const barActions = collapseCompactTools ? [] : actions;
+  const barMenus: ReadonlyArray<AppBarMenu> = collapseCompactTools
+    ? [
+        {
+          title: gt`More actions`,
+          icon: props.activityAction?.icon === "bell.badge" ? "bell.badge" : "ellipsis",
+          items: [
+            ...primaryActions.map((action) => toMenuActionItem(action, "tool")),
+            ...menus.map((menu) => ({
+              id: `menu:${menu.title}`,
+              title: menu.title,
+              icon: menuSymbolName(menu.icon),
+              items: menu.items,
+            })),
+            ...overflowActions.map((action) => toMenuActionItem(action, "overflow")),
+          ],
+        },
+      ]
+    : menus;
 
   return (
     <AppBar
@@ -98,8 +138,8 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={barActions}
+      menus={barMenus}
       hideBottomBorder
     />
   );

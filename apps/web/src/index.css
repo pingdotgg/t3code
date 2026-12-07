@@ -1809,6 +1809,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
+   The tokens carry the theme because a highlight selector cannot take the dark variant. */
+::highlight(t3-read-aloud-block) {
+  background-color: var(--read-aloud-block);
+}
+
+::highlight(t3-read-aloud-word) {
+  background-color: var(--read-aloud-word);
+}
+
+/* Formulas take the read-aloud tint whole; a text highlight through their SVG hides glyphs. */
+[data-read-aloud="block"] {
+  background-color: var(--read-aloud-block);
+}
+[data-read-aloud="word"] {
+  background-color: var(--read-aloud-word);
+}
+
+/* The word a click reads from while a reply is read aloud. */
+::highlight(t3-read-aloud-hover) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--read-aloud-word);
+}
+
 /* The modal scrim: flat black, no blur. */
 @utility dialog-backdrop {
   background: var(--scrim);
@@ -2818,6 +2843,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --ring: #8aa4ff;
   --info: #8aa4ff;
   --info-foreground: #002dcc;
+  /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
+  --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   --success: #3fb950;
   --success-foreground: #349842;
   --warning: #d29922;
@@ -2986,6 +3014,8 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --border: #ffffff14;
   --input: #ffffff19;
   --info-foreground: #8aa4ff;
+  --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
   --guest-foreground: var(--color-fuchsia-300);
   --success-foreground: #3fb950;
   --warning-foreground: #d29922;
@@ -4426,11 +4456,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-rim: var(--ss-none) !important;
   --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.122) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.015) c h),
-    oklch(from var(--ss-background) calc(l + 0.015) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
   ) !important;
   --tray-stroke: rgb(0 0 0 / 0.031) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082) !important;
 }
 
@@ -4486,11 +4517,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-rim: var(--ss-none) !important;
   --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.6) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.026) c h),
-    oklch(from var(--ss-background) calc(l + 0.026) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
   ) !important;
   --tray-stroke: rgb(255 255 255 / 0.051) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4) !important;
 }
 
@@ -4550,11 +4582,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-foreground: rgb(255 255 255) !important;
   --pill-icon: rgb(255 255 255) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.015) c h),
-    oklch(from var(--ss-background) calc(l + 0.015) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
   ) !important;
   --tray-stroke: rgb(0 0 0 / 0.031) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082) !important;
 }
 
@@ -4614,11 +4647,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --pill-foreground: rgb(255 255 255) !important;
   --pill-icon: rgb(255 255 255) !important;
   --tray-fill: linear-gradient(
-    oklch(from var(--ss-background) calc(l + 0.026) c h),
-    oklch(from var(--ss-background) calc(l + 0.026) c h)
+    180deg in srgb,
+    oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+    oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
   ) !important;
   --tray-stroke: rgb(255 255 255 / 0.051) !important;
-  --tray-shadow: none !important;
+  --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06) !important;
   --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4) !important;
 }
 
@@ -5185,9 +5219,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --thumb-shadow: 0 0 #0000;
   --well-switch-fill: var(--raised-fill) !important;
-  --well-fill: var(--raised-fill) !important;
-  --bubble-fill: var(--well-fill) !important;
-  --composer-fill: var(--well-fill) !important;
+  --bubble-fill: var(--style-container-fill) !important;
+  --composer-fill: var(--style-container-fill) !important;
   --kbd-on-destructive-foreground: #fff !important;
   --popover-rim: var(--ss-none) !important;
   --card-rim: var(--ss-none) !important;
@@ -5238,9 +5271,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --thumb-shadow: 0 0 #0000;
   --well-switch-fill: var(--raised-fill) !important;
-  --well-fill: var(--raised-fill) !important;
-  --bubble-fill: var(--well-fill) !important;
-  --composer-fill: var(--well-fill) !important;
+  --bubble-fill: var(--style-container-fill) !important;
+  --composer-fill: var(--style-container-fill) !important;
   --kbd-on-destructive-foreground: #fff !important;
   --kbd-lit-foreground: #fff !important;
   --kbd-lit-fill: #00000026 !important;
@@ -5274,7 +5306,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --sidebar-row-selected-rim: transparent !important;
 }
 
-/* The hard split belongs to controls; containers carry a quieter two-stop face. */
+/* The hard split belongs to single-line controls; multi-row containers and wells carry a smooth vertical sheen with a soft top rim. */
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"]) > body,
 [data-surface-preview="aqua-gloss-full"],
 [data-surface-preview="aqua-blue"],
@@ -5300,6 +5332,45 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --command-footer-fill: var(--style-container-fill);
   --table-header-fill: var(--style-container-fill);
   --bubble-fill: var(--style-container-fill) !important;
+  --composer-banner-fill: var(--style-container-fill) !important;
+  --well-fill: linear-gradient(
+    180deg in srgb,
+    light-dark(
+        oklch(from var(--ss-background) calc(l - 0.012) c h),
+        oklch(from var(--ss-background) calc(l + 0.048) c h)
+      )
+      0%,
+    light-dark(
+        oklch(from var(--ss-background) calc(l - 0.032) c h),
+        oklch(from var(--ss-background) calc(l + 0.024) c h)
+      )
+      100%
+  ) !important;
+  --well-rim: linear-gradient(
+    180deg in srgb,
+    light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09)),
+    light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.04))
+  ) !important;
+  --well-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.65), rgb(255 255 255 / 0.07)), var(--raised-shadow) !important;
+}
+
+/* Single-line picker triggers keep the Aqua split while multi-row wells and inputs stay smooth. */
+:root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well:not([data-surface-preview] *),
+:is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well {
+  --well-fill: var(--raised-fill);
+  --well-rim: var(--raised-rim);
+  --well-shadow: var(--raised-shadow);
 }
 
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
@@ -5331,7 +5402,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --composer-fill: var(--ss-default-composer-fill) !important;
 }
 
-/* On the near-black sidebar the well's split sits close to the chrome, or its top half glares. */
+/* On the near-black sidebar the well keeps a gentle vertical sheen instead of glaring. */
 /* The sidebar is a [data-chrome-scope], so the dark variant also covers light, black chrome. */
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
   [data-app-sidebar] {
@@ -5340,9 +5411,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     --well-fill: linear-gradient(
       180deg in srgb,
       oklch(from var(--ss-background) calc(l + 0.045) c h) 0%,
-      oklch(from var(--ss-background) calc(l + 0.03) c h) 50%,
-      oklch(from var(--ss-background) calc(l - 0.01) c h) 50%,
-      oklch(from var(--ss-background) calc(l + 0.005) c h) 100%
+      oklch(from var(--ss-background) calc(l + 0.015) c h) 100%
     ) !important;
   }
 }
@@ -6887,6 +6956,14 @@ body {
 }
 
 @layer components {
+  .chat-composer-backdrop {
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--background) min(28%, 2.25rem),
+      var(--background) 100%
+    );
+  }
   .chat-composer-lane {
     padding-inline-start: calc(
       env(safe-area-inset-left) + 0.75rem + var(--chat-lane-inset-start, 0px)

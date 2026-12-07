@@ -26,6 +26,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -321,6 +322,7 @@ export function ThreadDetailsContext({
     true,
     Schema.Boolean,
   );
+  const formattingLocale = useFormattingLocale();
   if (!usage) {
     return (
       <ThreadDetailsSection title={gt`Context window`} variant="usage">
@@ -335,8 +337,9 @@ export function ThreadDetailsContext({
   }
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used = maxTokens !== null ? Math.max(0, Math.min(100, usage.usedPercentage ?? 0)) : null;
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
-  const maxTokensFormatted = maxTokens !== null ? formatContextWindowTokens(maxTokens) : null;
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, formattingLocale);
+  const maxTokensFormatted =
+    maxTokens !== null ? formatContextWindowTokens(maxTokens, formattingLocale) : null;
   const contextLabel =
     maxTokensFormatted !== null
       ? used !== null

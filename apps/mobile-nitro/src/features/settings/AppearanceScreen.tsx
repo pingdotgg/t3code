@@ -1,8 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { SURFACE_STYLES, type ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  SURFACE_STYLES,
+  type SurfaceStyle,
+  type ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import {
   MOBILE_SURFACE_STYLE_LABEL,
   MOBILE_SURFACE_STYLE_LABELS,
+  resolveMobileSurfaceStyleTokens,
 } from "@t3tools/shared/mobileSurfaceStyle";
 import {
   getMobileThemePreviewColors,
@@ -45,6 +50,7 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
@@ -53,10 +59,6 @@ const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: strin
   { id: "light", label: msg({ context: "light appearance" })`Light` },
   { id: "dark", label: msg({ context: "dark appearance" })`Dark` },
 ];
-const SURFACE_STYLE_CHOICES = SURFACE_STYLES.map((id) => ({
-  id,
-  label: MOBILE_SURFACE_STYLE_LABELS[id],
-}));
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
   grove: msg({ context: "color theme name" })`Grove`,
@@ -180,16 +182,8 @@ function ModeCard(props: {
   const theme = useTheme();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
-  return (
-    <Pressable
-      onPress={() => void savePreferences({ theme: props.mode })}
-      layout={{ flex: 1, gap: 8, padding: 8, borderWidth: props.selected ? 2 : 1 }}
-      style={{
-        background: props.selected ? theme.subtle : theme.groupedCard,
-        borderColor: props.selected ? theme.primary : theme.border,
-        cornerRadius: 24,
-      }}
-    >
+  const inner = (
+    <>
       <View
         layout={{ width: 56, height: 96, alignSelf: "center", padding: 3, borderWidth: 1.5 }}
         style={{ borderColor: theme.border, cornerRadius: 16, background: theme.sheet }}
@@ -214,6 +208,174 @@ function ModeCard(props: {
       >
         {props.label}
       </Text>
+    </>
+  );
+  return (
+    <Pressable
+      onPress={() => void savePreferences({ theme: props.mode })}
+      layout={{ flex: 1, gap: 8, padding: 8, borderWidth: props.selected ? 2 : 1 }}
+      style={{
+        background: props.selected ? theme.subtle : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.border,
+        cornerRadius: 24,
+      }}
+    >
+      {inner}
+    </Pressable>
+  );
+}
+
+function SurfaceStyleCard(props: {
+  readonly styleId: SurfaceStyle;
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}) {
+  const theme = useTheme();
+  const preview = resolveMobileSurfaceStyleTokens(
+    props.styleId,
+    theme.variables,
+    theme.appearance === "dark",
+  );
+  const headerBackground =
+    preview.table.headerOverlay === "transparent" ? undefined : preview.table.headerOverlay;
+  const inner = (
+    <>
+      <View
+        layout={{ gap: 6, padding: 8, borderWidth: 0.5 }}
+        style={{ background: theme.screen, borderColor: theme.borderSubtle, cornerRadius: 12 }}
+      >
+        <View layout={{ flexDirection: "row", gap: 6 }}>
+          <SurfaceFrame
+            tokens={preview.lit}
+            cornerRadius={9}
+            layout={{ flex: 1 }}
+            contentLayout={{
+              height: 18,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingLeft: 6,
+              paddingRight: 6,
+            }}
+          >
+            <View
+              layout={{ width: "58%", height: 3 }}
+              style={{ background: preview.litForegroundColor, cornerRadius: 1.5, opacity: 0.9 }}
+            />
+          </SurfaceFrame>
+          <SurfaceFrame
+            tokens={preview.raised}
+            cornerRadius={9}
+            layout={{ flex: 1 }}
+            contentLayout={{
+              height: 18,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingLeft: 6,
+              paddingRight: 6,
+            }}
+          >
+            <View
+              layout={{ width: "58%", height: 3 }}
+              style={{
+                background: preview.raisedForegroundColor,
+                cornerRadius: 1.5,
+                opacity: 0.75,
+              }}
+            />
+          </SurfaceFrame>
+        </View>
+        <SurfaceFrame tokens={preview.tableSurface} cornerRadius={7}>
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              height: 11,
+              paddingLeft: 6,
+              paddingRight: 6,
+            }}
+            style={headerBackground === undefined ? undefined : { background: headerBackground }}
+          >
+            <View
+              layout={{ flex: 1, height: 2.5 }}
+              style={{
+                background: theme.secondary,
+                cornerRadius: 1.25,
+                opacity: preview.table.headerBold ? 0.85 : 0.55,
+              }}
+            />
+            {preview.table.columnRules ? (
+              <View
+                layout={{ width: 0.5, alignSelf: "stretch" }}
+                style={{ background: preview.table.hairline }}
+              />
+            ) : null}
+            <View
+              layout={{ flex: 1, height: 2.5 }}
+              style={{
+                background: theme.secondary,
+                cornerRadius: 1.25,
+                opacity: preview.table.headerBold ? 0.85 : 0.55,
+              }}
+            />
+          </View>
+          <View layout={{ height: 0.5 }} style={{ background: preview.table.border }} />
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              height: 11,
+              paddingLeft: 6,
+              paddingRight: 6,
+            }}
+          >
+            <View
+              layout={{ flex: 1, height: 2.5 }}
+              style={{ background: theme.tertiary, cornerRadius: 1.25, opacity: 0.6 }}
+            />
+            {preview.table.columnRules ? (
+              <View
+                layout={{ width: 0.5, alignSelf: "stretch" }}
+                style={{ background: preview.table.hairline }}
+              />
+            ) : null}
+            <View
+              layout={{ flex: 1, height: 2.5 }}
+              style={{ background: theme.tertiary, cornerRadius: 1.25, opacity: 0.6 }}
+            />
+          </View>
+        </SurfaceFrame>
+      </View>
+      <Text
+        fontSize={15}
+        fontWeight={props.selected ? "bold" : "medium"}
+        color={props.selected ? theme.foreground : theme.secondary}
+        textAlign="center"
+        numberOfLines={1}
+        ellipsizeMode="tail"
+      >
+        {props.label}
+      </Text>
+    </>
+  );
+  return (
+    <Pressable
+      onPress={props.onSelect}
+      layout={{
+        flex: 1,
+        gap: 8,
+        padding: props.selected ? 9 : 10,
+        borderWidth: props.selected ? 2 : 1,
+      }}
+      style={{
+        background: props.selected ? theme.subtle : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.border,
+        cornerRadius: 20,
+      }}
+    >
+      {inner}
     </Pressable>
   );
 }
@@ -315,11 +477,7 @@ function ThemeCard(props: {
         paddingRight: 8,
         borderWidth: 1,
       }}
-      style={{
-        background: theme.surfaceTokens.card.backgroundColor,
-        borderColor: theme.surfaceTokens.card.borderColor,
-        cornerRadius: 24,
-      }}
+      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 24 }}
     >
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
         <Orb
@@ -569,6 +727,9 @@ export function AppearanceScreen() {
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
+  const surfaceStyleRows = Array.from({ length: Math.ceil(SURFACE_STYLES.length / 2) }, (_, row) =>
+    SURFACE_STYLES.slice(row * 2, row * 2 + 2),
+  );
   const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>
     availableThemes.slice(row * 2, row * 2 + 2),
   );
@@ -602,15 +763,22 @@ export function AppearanceScreen() {
         </View>
       </View>
 
-      <GroupedSection key="style">
-        <FontMenuRow
-          icon="slider.horizontal.3"
-          label={m(MOBILE_SURFACE_STYLE_LABEL)}
-          choices={SURFACE_STYLE_CHOICES}
-          selected={preferences.surfaceStyle}
-          onSelect={(surfaceStyle) => void savePreferences({ surfaceStyle })}
-        />
-      </GroupedSection>
+      <View key="style" layout={{ gap: 10 }}>
+        <SectionLabel>{m(MOBILE_SURFACE_STYLE_LABEL)}</SectionLabel>
+        {surfaceStyleRows.map((row) => (
+          <View key={row[0]} layout={{ flexDirection: "row", gap: 10 }}>
+            {row.map((styleId) => (
+              <SurfaceStyleCard
+                key={styleId}
+                styleId={styleId}
+                label={m(MOBILE_SURFACE_STYLE_LABELS[styleId])}
+                selected={preferences.surfaceStyle === styleId}
+                onSelect={() => void savePreferences({ surfaceStyle: styleId })}
+              />
+            ))}
+          </View>
+        ))}
+      </View>
 
       <View key="themes" layout={{ gap: 12 }}>
         <SectionLabel>{m(msg("Themes"))}</SectionLabel>

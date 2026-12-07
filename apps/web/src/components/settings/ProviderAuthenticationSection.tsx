@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
   ProviderInstanceId,
@@ -34,6 +35,7 @@ import { Text } from "../ui/text";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { providerClients } from "./providerDriverMeta";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 import { SettingsRow } from "./settingsLayout";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
@@ -139,7 +141,7 @@ export function ProviderAuthenticationSection({
           : gt`Checking your account…`
         : interaction?.type === "terminal"
           ? gt`Complete sign-in in the terminal.`
-          : interaction?.type === "credentials"
+          : interaction?.type === "credentials" && !url
             ? gt`Enter your credentials to continue.`
             : gt`Finish signing in in your browser.`
     : signedIn
@@ -194,6 +196,7 @@ export function ProviderAuthenticationSection({
         environmentId,
         input: {
           instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
           ...(selectedMethodId ? { methodId: selectedMethodId } : {}),
         },
       }),
@@ -353,6 +356,33 @@ export function ProviderAuthenticationSection({
     </div>
   ) : null;
 
+  const hasCredentialValue =
+    interaction?.type === "credentials" &&
+    interaction.fields.some((field) => Boolean(values[field.name]?.trim()));
+  const signInUrlActions = url ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant={hasCredentialValue ? "secondary" : "default"}
+        disabled={disabled}
+        onClick={() => void openBrowser()}
+      >
+        <ExternalLinkIcon aria-hidden />
+        <T>Open browser</T>
+      </Button>
+      <Button
+        aria-label={gt`Copy sign-in link`}
+        size="sm"
+        variant="secondary"
+        disabled={disabled}
+        onClick={copySignInLink}
+      >
+        <CopyIcon aria-hidden />
+        <T>Copy link</T>
+      </Button>
+    </div>
+  ) : null;
+
   const flowBody = (
     <div className="space-y-3">
       {showSignedInConfirmation ? (
@@ -425,6 +455,7 @@ export function ProviderAuthenticationSection({
           <p role="status" className="text-meta text-muted-foreground">
             <T>Complete sign-in in the terminal below.</T>
           </p>
+          {signInUrlActions}
           <Suspense
             fallback={
               <p className="text-meta text-muted-foreground">
@@ -476,9 +507,26 @@ export function ProviderAuthenticationSection({
           </Suspense>
         </div>
       ) : active && interaction?.type === "credentials" ? (
-        <div className="rounded-card surface-card p-4">
+        <div className="space-y-4 rounded-card surface-card p-4">
+          {url ? (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Text variant="label" tone="strong" render={<p role="status" />}>
+                  {gt`Finish signing in in your browser.`}
+                </Text>
+                <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">
+                  {auth.message ? (
+                    auth.message
+                  ) : (
+                    <T>Approve access in your browser, then return here to continue.</T>
+                  )}
+                </p>
+              </div>
+              {signInUrlActions}
+            </div>
+          ) : null}
           <form
-            className="grid gap-3"
+            className={url ? "grid gap-3 border-t border-divider pt-4" : "grid gap-3"}
             onSubmit={(event) => {
               event.preventDefault();
               void send({ type: "credentials", values }).then((sent) => {
@@ -486,9 +534,11 @@ export function ProviderAuthenticationSection({
               });
             }}
           >
-            <p role="status" className="text-meta text-muted-foreground">
-              <T>Enter your credentials below.</T>
-            </p>
+            {!url ? (
+              <p role="status" className="text-meta text-muted-foreground [overflow-wrap:anywhere]">
+                {auth.message ? auth.message : <T>Enter your credentials below.</T>}
+              </p>
+            ) : null}
             {interaction.fields.map((field) => (
               <label key={field.name} className="grid gap-1.5 text-label text-foreground">
                 {field.label}
@@ -504,7 +554,12 @@ export function ProviderAuthenticationSection({
               </label>
             ))}
             <div className="flex justify-end pt-1">
-              <Button type="submit" size="sm" disabled={disabled}>
+              <Button
+                type="submit"
+                size="sm"
+                variant={url && !hasCredentialValue ? "secondary" : "default"}
+                disabled={disabled}
+              >
                 <T>Connect</T>
               </Button>
             </div>
@@ -529,24 +584,7 @@ export function ProviderAuthenticationSection({
               <T>Copy code</T>
             </Button>
           </div>
-          {url ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
-                <ExternalLinkIcon aria-hidden />
-                <T>Open browser</T>
-              </Button>
-              <Button
-                aria-label={gt`Copy sign-in link`}
-                size="sm"
-                variant="secondary"
-                disabled={disabled}
-                onClick={copySignInLink}
-              >
-                <CopyIcon aria-hidden />
-                <T>Copy link</T>
-              </Button>
-            </div>
-          ) : null}
+          {signInUrlActions}
         </div>
       ) : active && url ? (
         <div className="space-y-4 rounded-card surface-card p-4">
@@ -558,22 +596,7 @@ export function ProviderAuthenticationSection({
               <T>Approve access in your browser, then return here to continue.</T>
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
-              <ExternalLinkIcon aria-hidden />
-              <T>Open browser</T>
-            </Button>
-            <Button
-              aria-label={gt`Copy sign-in link`}
-              size="sm"
-              variant="secondary"
-              disabled={disabled}
-              onClick={copySignInLink}
-            >
-              <CopyIcon aria-hidden />
-              <T>Copy link</T>
-            </Button>
-          </div>
+          {signInUrlActions}
           {acceptsCallback ? (
             <form
               id={callbackFormId}
@@ -587,17 +610,24 @@ export function ProviderAuthenticationSection({
                 htmlFor={`provider-callback-${instanceId}`}
                 className="text-meta text-muted-foreground"
               >
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
               </label>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
                   className="min-w-0 flex-1"
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="http://127.0.0.1:..."
+                  placeholder={
+                    provider.driver === "claudeAgent" ? undefined : "http://127.0.0.1:..."
+                  }
                   value={values.callback ?? ""}
                   disabled={disabled}
                   maxLength={16_384}
@@ -786,7 +816,7 @@ export function ProviderAuthenticationSection({
                   : gt`Sign in on ${{ environment: environmentLabel }}.`
               }
             />
-            <WizardPanel className="min-h-0 overflow-y-auto">{flowBody}</WizardPanel>
+            <WizardPanel>{flowBody}</WizardPanel>
             <WizardFooter
               leading={
                 active && auth?.flowId ? (
@@ -848,5 +878,56 @@ export function ProviderAuthenticationSection({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credentials" }>;
+
+/**
+ * The fields a provider asks for to sign in, such as an API key. Mount it with a key per
+ * interaction so a new request starts empty. `onSubmit` resolves true once the provider took
+ * the values, which clears the form.
+ */
+export function ProviderAuthCredentialsForm({
+  fields,
+  disabled,
+  submitLabel,
+  onSubmit,
+}: {
+  readonly fields: CredentialsInteraction["fields"];
+  readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
+  readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <form
+      className="grid gap-2 py-2 text-body leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(values).then((sent) => {
+          if (sent) setValues({});
+        });
+      }}
+    >
+      {fields.map((field) => (
+        <label key={field.name} className="grid gap-1">
+          {field.label}
+          <Input
+            size="sm"
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
+            value={values[field.name] ?? ""}
+            disabled={disabled}
+            maxLength={16_384}
+            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="secondary" className="w-fit" disabled={disabled}>
+        {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
   );
 }

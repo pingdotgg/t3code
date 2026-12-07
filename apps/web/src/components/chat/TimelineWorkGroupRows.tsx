@@ -47,6 +47,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
@@ -74,6 +75,7 @@ import {
   ActivityIcon,
   TerminalIcon,
   UsersIcon,
+  CircleAlertIcon,
   CircleXIcon,
   MessageCircleQuestionMarkIcon,
   RefreshCwIcon,
@@ -82,6 +84,7 @@ import {
   CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
@@ -270,7 +273,7 @@ function ExpandedWorkGroupEntries({
     viewedImages,
     onToggleEntry: () => onToggleWorkEntry(anchorKey),
   };
-  const updateScrollFades = () => {
+  const updateScrollFades = useStableCallback(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
@@ -284,7 +287,7 @@ function ExpandedWorkGroupEntries({
         ? previous
         : { top, bottom, viewportHeight },
     );
-  };
+  });
 
   const handleScroll = () => {
     const state = listRef.current?.getState();
@@ -323,13 +326,15 @@ function ExpandedWorkGroupEntries({
       const overflow = element.scrollHeight - element.clientHeight;
       // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
       // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+      setFitsWithAllowance(
+        (previous) => overflow <= (previous ? 1 : workGroupOverflowAllowance - 1),
+      );
       updateScrollFades();
     };
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [fitsWithAllowance, updateScrollFades]);
+  }, [updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-7">
@@ -423,6 +428,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (
     window?.compactCommand &&
     window.items.length === 0 &&
+    window.warnings.length === 0 &&
     !window.stopping &&
     !pendingRequest &&
     !setupTurn
@@ -1461,9 +1467,93 @@ const WORKING_HISTORY_BATCH = 50;
 const transitionsSettled = (element: HTMLElement | null) =>
   Promise.allSettled(element?.getAnimations().map((animation) => animation.finished) ?? []);
 
+function WorkingBarWarnings({ warnings }: { readonly warnings: WorkingWindow["warnings"] }) {
+  const gt = useGT();
+  const first = warnings[0];
+  if (!first) return null;
+  const triggerLabel =
+    warnings.length === 1
+      ? (first.title ??
+        (first.repeatCount !== undefined && first.repeatCount > 1
+          ? gt`Warning ×${{ count: first.repeatCount }}`
+          : gt`Warning`))
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`${{ count: warnings.length }} warning`,
+            other: part`${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  const ariaLabel =
+    warnings.length === 1
+      ? gt`Show warning: ${{ label: first.title ?? first.message }}`
+      : gt`${plural(
+          { count: warnings.length },
+          {
+            one: part`Show ${{ count: warnings.length }} warning`,
+            other: part`Show ${{ count: warnings.length }} warnings`,
+          },
+        )}`;
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <WorkingBarControl
+            variant="chip"
+            tone="warning"
+            aria-label={ariaLabel}
+            data-working-bar-warnings={warnings.length}
+          />
+        }
+      >
+        <CircleAlertIcon aria-hidden />
+        <span className="min-w-0 max-w-44 truncate">{triggerLabel}</span>
+      </PopoverTrigger>
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        width="md"
+        padding="compact"
+        aria-label={
+          warnings.length === 1
+            ? gt({ context: "heading of working warnings popover" })`Warning`
+            : gt({ context: "heading of working warnings popover" })`Warnings`
+        }
+      >
+        <div className="flex max-h-60 flex-col divide-y divide-divider overflow-y-auto">
+          {warnings.map((warning) => (
+            <div key={warning.id} className="flex items-start gap-2 py-2 first:pt-0.5 last:pb-0.5">
+              <CircleAlertIcon
+                aria-hidden
+                className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+              />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {warning.title ? (
+                  <p className="text-label text-warning-foreground">{warning.title}</p>
+                ) : null}
+                <p className="whitespace-pre-wrap break-words text-body text-foreground">
+                  {warning.message}
+                </p>
+              </div>
+              {warning.repeatCount !== undefined && warning.repeatCount > 1 ? (
+                <span
+                  data-work-entry-repeat-count={warning.repeatCount}
+                  className="shrink-0 text-caption text-dim-foreground tabular-nums"
+                >
+                  ×{warning.repeatCount}
+                </span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 /**
- * One item, most important first: needs you, reconnecting, failed tests,
- * then the diff. Empty until there is something to show.
+ * Trailing status on the Working header: non-fatal warnings plus one primary status
+ * (needs you, reconnecting, failed tests, setup failed, or diff).
  */
 function WorkingBarSlot({
   window,
@@ -1477,6 +1567,9 @@ function WorkingBarSlot({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const warningsControl =
+    window.warnings.length > 0 ? <WorkingBarWarnings warnings={window.warnings} /> : null;
+  let statusSlot: ReactNode = null;
   if (pendingRequest) {
     const Icon =
       pendingRequest.kind === "approval" ? ShieldQuestionMarkIcon : MessageCircleQuestionMarkIcon;
@@ -1505,7 +1598,7 @@ function WorkingBarSlot({
         : "text-info-foreground",
       (focusComposer || scrollToApproval) && "cursor-pointer",
     );
-    return (
+    statusSlot = (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1532,9 +1625,8 @@ function WorkingBarSlot({
         </TooltipPopup>
       </Tooltip>
     );
-  }
-  if (window.retryAttempt !== null) {
-    return (
+  } else if (window.retryAttempt !== null) {
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-warning-foreground">
         <RefreshCwIcon aria-hidden className="size-3" />
         <span>
@@ -1542,10 +1634,9 @@ function WorkingBarSlot({
         </span>
       </span>
     );
-  }
-  if (window.failedTests) {
+  } else if (window.failedTests) {
     const count = window.failedTests.count;
-    return (
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
         <CircleXIcon aria-hidden className="size-3" />
         {count === null
@@ -1559,9 +1650,8 @@ function WorkingBarSlot({
             )}`}
       </span>
     );
-  }
-  if (setupFailed) {
-    return (
+  } else if (setupFailed) {
+    statusSlot = (
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
         <CircleXIcon aria-hidden className="size-3" />
         <span>
@@ -1569,10 +1659,18 @@ function WorkingBarSlot({
         </span>
       </span>
     );
+  } else if (window.diff) {
+    statusSlot = (
+      <DiffStatBlocks additions={window.diff.additions} deletions={window.diff.deletions} />
+    );
   }
-  return window.diff ? (
-    <DiffStatBlocks additions={window.diff.additions} deletions={window.diff.deletions} />
-  ) : null;
+  if (!warningsControl && !statusSlot) return null;
+  return (
+    <>
+      {warningsControl}
+      {statusSlot}
+    </>
+  );
 }
 
 function subagentItemIsLive(status: OrchestrationV2TurnItem["status"]): boolean {
@@ -1608,34 +1706,49 @@ export function SlashCommandTimelineRow({
   } = presentSlashCommand(command, command.state, command.result, messages);
   const skill = command.skill ? ctx.skills.find((entry) => entry.name === command.name) : undefined;
   const compacting = command.name === "compact" && !command.skill && command.state === "running";
+  const wrapFailureDetail = command.state === "failed" && target !== null;
   return (
     <WorkLogRow
+      wrapLabel={wrapFailureDetail}
       icon={
         <Icon
           aria-hidden="true"
           className={cn(
             "size-3.5",
-            command.state === "failed" ? "text-muted-foreground" : "text-dim-foreground",
+            command.state === "failed" ? "text-error-foreground" : "text-dim-foreground",
           )}
         />
       }
       label={
-        <span className="flex min-w-0 items-center gap-1.5">
-          <WorkLogVerb
-            tone={
-              command.state === "failed" ? "error" : command.state === "done" ? "default" : "muted"
-            }
-          >
-            {compacting && activeTurnStartedAt ? (
-              <T>
-                Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
-              </T>
-            ) : (
-              verb
-            )}
-          </WorkLogVerb>
-          {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
-        </span>
+        wrapFailureDetail ? (
+          <span className="block min-w-0 wrap-break-word">
+            <WorkLogVerb tone="error">{verb}</WorkLogVerb>{" "}
+            <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
+              {target}
+            </span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <WorkLogVerb
+              tone={
+                command.state === "failed"
+                  ? "error"
+                  : command.state === "done"
+                    ? "default"
+                    : "muted"
+              }
+            >
+              {compacting && activeTurnStartedAt ? (
+                <T>
+                  Compacting for <WorkingTimer createdAt={activeTurnStartedAt} />
+                </T>
+              ) : (
+                verb
+              )}
+            </WorkLogVerb>
+            {target ? <WorkLogTarget>{target}</WorkLogTarget> : null}
+          </span>
+        )
       }
       trailing={
         <span className="relative flex shrink-0 items-center">

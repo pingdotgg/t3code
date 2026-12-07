@@ -1532,6 +1532,7 @@ const FleetScene = memo(function FleetScene({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const direction = ARROW_ROVE[event.key];
     const from = (event.target as HTMLElement).closest<HTMLElement>("[data-fleet-node]");
     if (event.key === "" && from !== null && tickable(from.dataset.fleetNode ?? "")) {

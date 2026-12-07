@@ -41,6 +41,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
@@ -716,23 +717,28 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const hasLimits = pools.length > 0 || externalLinks.length > 0 || quotaSources.length > 0;
   return (
     <div className="flex flex-col gap-7">
-      {pools.length === 0 &&
-      notices.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
-        <Empty size="compact">
-          <GaugeIcon aria-hidden className="size-5.5 text-dim-foreground" />
-          <EmptyHeader>
-            <EmptyTitle>
-              <T>No limits to show</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>No provider on the selected environments reports subscription limits.</T>
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+      {!hasLimits ? (
+        <>
+          <LimitNotices notices={notices} />
+          <Empty size="compact">
+            <GaugeIcon aria-hidden className="size-5.5 text-dim-foreground" />
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>No limits to show</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                {notices.length > 0 ? (
+                  <T>Sign in to a supported provider to view subscription limits here.</T>
+                ) : (
+                  <T>No provider on the selected environments reports subscription limits.</T>
+                )}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
@@ -815,7 +821,7 @@ export function UsageLimitsPooled({
           </Button>
         </section>
       ))}
-      <LimitNotices notices={notices} />
+      {hasLimits ? <LimitNotices notices={notices} /> : null}
     </div>
   );
 }
@@ -827,7 +833,7 @@ function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
       <AlertTriangleIcon />
       {notices.map((notice) => (
         <AlertTitle key={notice} className="break-words">
-          {notice}
+          <InlineCodeText text={notice} />
         </AlertTitle>
       ))}
     </Alert>

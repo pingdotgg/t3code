@@ -53,13 +53,15 @@ const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Objec
 /**
  * Changes when the agent may have changed the workspace, so file views and host images refresh.
  * File tools are explicit; commands, MCP or dynamic tools and subagents are included because
- * they can mutate the workspace without reporting the paths they touched.
+ * they can mutate the workspace without reporting the paths they touched. Tools still running
+ * before the latest settled one are counted, so a background tool that finishes late changes it.
  */
 export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   latestCheckpointCompletedAt: string | null,
 ) {
   let itemId: string | null = null;
+  let unsettledBefore = 0;
   for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
     const item = visibleTurnItems[index]?.item;
     if (!item) continue;
@@ -72,14 +74,17 @@ export function deriveWorkspaceMutationId(
       continue;
     }
     if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
+      if (itemId !== null) unsettledBefore += 1;
       continue;
     }
-    itemId = item.id;
-    break;
+    itemId ??= item.id;
   }
-  return itemId === null && latestCheckpointCompletedAt === null
-    ? null
-    : JSON.stringify([itemId, latestCheckpointCompletedAt]);
+  if (itemId === null && latestCheckpointCompletedAt === null) return null;
+  return JSON.stringify(
+    unsettledBefore === 0
+      ? [itemId, latestCheckpointCompletedAt]
+      : [itemId, latestCheckpointCompletedAt, unsettledBefore],
+  );
 }
 
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];

@@ -22,7 +22,11 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  availableServerVoiceOptionsAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -226,7 +230,7 @@ class GlobalVoiceSession {
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;
-        return getNativeVoice().isAppleSpeechAvailable() ? appleTranscriber : null;
+        return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
       requestPermission: async () => {
         const voice = getNativeVoice();
@@ -352,29 +356,82 @@ class GlobalVoiceSession {
 
 export const globalVoiceSession = new GlobalVoiceSession();
 
-let cachedAppleSpeechAvailable: boolean | undefined;
-export function isLocalAppleSpeechAvailable(): boolean {
-  if (cachedAppleSpeechAvailable === undefined) {
-    try {
-      cachedAppleSpeechAvailable = getNativeVoice().isAppleSpeechAvailable();
-    } catch {
-      cachedAppleSpeechAvailable = false;
-    }
+// apps/mobile's localVoiceTranscriberAtom: on Android unavailable until the first probe settles,
+// and probed again on foreground because a language model can install while the app is away.
+let localSpeechAvailable = false;
+let localSpeechProbed = false;
+let localSpeechProbeGeneration = 0;
+const localSpeechListeners = new Set<() => void>();
+
+function probeLocalSpeech(): void {
+  const generation = ++localSpeechProbeGeneration;
+  void Promise.resolve()
+    .then(() => getNativeVoice().hasOnDeviceSpeech())
+    .catch(() => false)
+    .then((available) => {
+      if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
+      localSpeechAvailable = available;
+      for (const listener of localSpeechListeners) listener();
+    });
+}
+
+let stopLocalSpeechAppState: (() => void) | null = null;
+
+function subscribeLocalSpeech(listener: () => void): () => void {
+  localSpeechListeners.add(listener);
+  if (stopLocalSpeechAppState === null) {
+    // Nothing watched the foreground while no one was subscribed.
+    if (localSpeechProbed) probeLocalSpeech();
+    stopLocalSpeechAppState = onAppStateChange((state) => {
+      if (state === "active") probeLocalSpeech();
+    });
   }
-  return cachedAppleSpeechAvailable;
+  return () => {
+    localSpeechListeners.delete(listener);
+    if (localSpeechListeners.size > 0) return;
+    stopLocalSpeechAppState?.();
+    stopLocalSpeechAppState = null;
+  };
+}
+
+export function isLocalAppleSpeechAvailable(): boolean {
+  if (!localSpeechProbed) {
+    localSpeechProbed = true;
+    // Apple's answer is immediate, so the mic is there on the composer's first frame.
+    if (Platform.OS === "ios") {
+      try {
+        localSpeechAvailable = getNativeVoice().isAppleSpeechAvailable();
+      } catch {
+        localSpeechAvailable = false;
+      }
+    } else probeLocalSpeech();
+  }
+  return localSpeechAvailable;
+}
+
+export function useLocalSpeechAvailable(): boolean {
+  return useSyncExternalStore(
+    subscribeLocalSpeech,
+    isLocalAppleSpeechAvailable,
+    isLocalAppleSpeechAvailable,
+  );
 }
 
 export function useGlobalVoiceInput() {
   const route = useAtomValue(voiceRouteAtom);
+  const serverVoiceOptions = useAtomValue(availableServerVoiceOptionsAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
-  const isAvailable = route !== null ? route.transcriber !== null : isLocalAppleSpeechAvailable();
+  const localSpeech = useLocalSpeechAvailable();
+  const isTranscriberAvailable = route !== null ? route.transcriber !== null : localSpeech;
   return {
     ...snapshot,
-    isAvailable,
+    isTranscriberAvailable,
+    serverVoiceOptions,
+    isAvailable: isTranscriberAvailable || serverVoiceOptions.length > 0,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

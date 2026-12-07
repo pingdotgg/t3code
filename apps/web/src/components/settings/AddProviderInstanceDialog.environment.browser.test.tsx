@@ -292,4 +292,28 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Finish Antigravity setup");
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("pins WizardHeader and WizardFooter while scrolling only WizardPanel on tall steps", async () => {
+    setup();
+    await page.viewport(1024, 600);
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+
+    const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!;
+    const viewport = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-popup"] [data-slot="scroll-area-viewport"]',
+    )!;
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    const next = page.getByRole("button", { name: "Next" });
+
+    await expect.element(cancel).toBeVisible();
+    await expect.element(next).toBeVisible();
+    expect(header.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+    expect(viewport.contains(header)).toBe(false);
+    expect(viewport.contains(footer)).toBe(false);
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight));
+  });
 });

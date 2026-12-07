@@ -17,13 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
-import {
-  CalendarClockIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -36,6 +30,7 @@ import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -70,122 +65,92 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   });
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
-  // One notice however many machines are strained, so the sidebar never fills with warnings.
+  // One icon in the footer utility row, so warnings never shift the thread list above.
   const fullTitle =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
-  const compactLabel =
-    only === null ? compactMachinesLabel(gt, strained) : compactKindLabel(gt, only.kinds[0]!);
-  const compactDetail =
-    only === null
-      ? gt`${plural(
-          { count: strained.length },
-          {
-            one: part`${{ count: strained.length }} machine`,
-            other: part`${{ count: strained.length }} machines`,
-          },
-        )}`
-      : configs.size > 1
-        ? only.label
-        : null;
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
-    <Popover>
-      <div className="group/host-pressure relative flex shrink-0">
+    <SidebarMenuItem data-sidebar-footer-trailing="" className="ml-auto shrink-0">
+      <Popover>
         <SharedTooltipTrigger
           render={
             <PopoverTrigger
               render={
-                <Button
-                  variant="ghost-muted"
-                  size="compact"
+                <SidebarMenuButton
+                  size="icon"
+                  type="button"
+                  aria-label={fullTitle}
                   data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-                  className="w-full justify-start"
                 />
               }
             />
           }
           label={fullTitle}
-          align="start"
         >
-          <TriangleAlertIcon className="text-warning-foreground" />
-          <span className="me-5 flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="shrink-0">{compactLabel}</span>
-            {compactDetail !== null ? (
-              <span className="min-w-0 truncate text-dim-foreground">{compactDetail}</span>
-            ) : null}
+          <span className="inline-flex text-warning-foreground">
+            <TriangleAlertIcon className="size-4" />
           </span>
         </SharedTooltipTrigger>
-        {/* Same default as mobile's swipe; the popover still offers every duration. */}
-        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
-          <Button
-            variant="bare"
-            size="icon-micro"
-            aria-label={gt`Dismiss notice`}
-            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+        <PopoverPopup side="top" align="end" padding="compact" width="md">
+          {only === null ? (
+            <MachinesDetails strained={strained} />
+          ) : (
+            <>
+              <KindExplanations
+                kinds={only.kinds}
+                pressure={only.pressure}
+                machineName={only.label}
+              />
+              <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+            </>
+          )}
+          <div
+            role="group"
+            aria-labelledby={dismissLabelId}
+            className="mt-3 border-t border-divider pt-2"
           >
-            <XIcon />
-          </Button>
-        </span>
-      </div>
-      <PopoverPopup side="top" align="start" padding="compact" width="md">
-        {only === null ? (
-          <MachinesDetails strained={strained} />
-        ) : (
-          <>
-            <KindExplanations
-              kinds={only.kinds}
-              pressure={only.pressure}
-              machineName={only.label}
-            />
-            <AgentList environmentId={only.environmentId} pressure={only.pressure} />
-          </>
-        )}
-        <div
-          role="group"
-          aria-labelledby={dismissLabelId}
-          className="mt-3 border-t border-divider pt-2"
-        >
-          <p id={dismissLabelId} className="text-meta text-muted-foreground">
-            <T>Dismiss notice</T>
-          </p>
-          {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
-          <div className="-mx-2 mt-1 flex flex-col">
-            {canHideUntilClear ? (
+            <p id={dismissLabelId} className="text-meta text-muted-foreground">
+              <T>Dismiss notice</T>
+            </p>
+            {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
+            <div className="-mx-2 mt-1 flex flex-col">
+              {canHideUntilClear ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="w-full justify-start"
+                  onClick={() => hide("untilClear")}
+                >
+                  <CircleCheckIcon />
+                  <T>Until it clears</T>
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="compact"
                 className="w-full justify-start"
-                onClick={() => hide("untilClear")}
+                onClick={() => hide("hour")}
               >
-                <CircleCheckIcon />
-                <T>Until it clears</T>
+                <ClockIcon />
+                <T>For 1 hour</T>
               </Button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="compact"
-              className="w-full justify-start"
-              onClick={() => hide("hour")}
-            >
-              <ClockIcon />
-              <T>For 1 hour</T>
-            </Button>
-            <Button
-              variant="ghost"
-              size="compact"
-              className="w-full justify-start"
-              onClick={() => hide("tomorrow")}
-            >
-              <CalendarClockIcon />
-              <T>Until tomorrow</T>
-            </Button>
+              <Button
+                variant="ghost"
+                size="compact"
+                className="w-full justify-start"
+                onClick={() => hide("tomorrow")}
+              >
+                <CalendarClockIcon />
+                <T>Until tomorrow</T>
+              </Button>
+            </div>
           </div>
-        </div>
-      </PopoverPopup>
-    </Popover>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
   );
 });
 
@@ -194,31 +159,13 @@ const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
   index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
-function compactKindLabel(gt: GT, kind: HostPressureKind): string {
-  switch (kind) {
-    case "memory":
-      return gt`High memory`;
-    case "disk":
-      return gt`Low disk space`;
-    case "cpu":
-    case "io":
-      return gt`High load`;
-  }
-}
-
-function compactMachinesLabel(gt: GT, strained: ReadonlyArray<Strained>): string {
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt`System pressure`;
-  return compactKindLabel(gt, strained[0]!.kinds[0]!);
-}
-
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
   if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt`Memory is slowing agents on ${{ count }} machines`;
+      return gt`${{ count }} machines are low on memory`;
     case "disk":
       return gt`${{ count }} machines are almost out of disk space`;
     default:
@@ -229,9 +176,7 @@ function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt`Memory is slowing agents down`
-        : gt`Memory is slowing agents on ${{ name }}`;
+      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
     case "disk":
       return name === null
         ? gt`Almost out of disk space`

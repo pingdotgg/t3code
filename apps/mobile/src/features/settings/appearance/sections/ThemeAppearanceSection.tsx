@@ -5,15 +5,16 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
 import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
-import { SURFACE_STYLES } from "@t3tools/contracts/settings";
+import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts/settings";
 import {
   MOBILE_SURFACE_STYLE_LABEL,
   MOBILE_SURFACE_STYLE_LABELS,
+  resolveMobileSurfaceStyleTokens,
 } from "@t3tools/shared/mobileSurfaceStyle";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
-import { Menu } from "../../../../components/ui/Menu";
+import { SurfaceFrame } from "../../../../components/ui/SurfaceFrame";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -25,8 +26,6 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
-import { SettingsRow } from "../../components/SettingsRow";
-import { SettingsSection } from "../../components/SettingsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
@@ -148,7 +147,6 @@ function ThemeCard(props: {
   readonly themeId: MobileThemeId;
 }) {
   const gt = useGT();
-  const { surfaceTokens } = useAppearancePreferences();
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
       accessibilityHint={
@@ -186,10 +184,7 @@ function ThemeCard(props: {
   );
 
   return (
-    <View
-      className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border px-2 py-4"
-      style={surfaceTokens.card}
-    >
+    <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
       <Pressable
         accessibilityHint={gt`Sets both light and dark appearances`}
         accessibilityLabel={gt`${{ theme: props.label }} theme`}
@@ -291,7 +286,6 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
-  const { surfaceTokens } = useAppearancePreferences();
   return (
     <Pressable
       accessibilityLabel={gt`${{ mode: props.label }} appearance`}
@@ -299,13 +293,10 @@ function ModeCard(props: {
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       className={cn(
         "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected ? "border-2 border-primary bg-subtle" : "border",
-      )}
-      style={
         props.selected
-          ? surfaceTokens.selectionFill && { backgroundColor: surfaceTokens.selectionFill }
-          : surfaceTokens.card
-      }
+          ? "border-2 border-primary bg-subtle"
+          : "border border-border bg-grouped-card",
+      )}
       disabled={props.disabled}
       onPress={props.onPress}
     >
@@ -315,6 +306,114 @@ function ModeCard(props: {
           props.selected
             ? "text-center text-base font-t3-bold text-foreground"
             : "text-center text-base text-foreground-muted"
+        }
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const SURFACE_STYLE_ROWS: ReadonlyArray<ReadonlyArray<SurfaceStyle>> = [
+  SURFACE_STYLES.slice(0, 3),
+  SURFACE_STYLES.slice(3, 6),
+];
+
+function SurfaceStylePreview(props: { readonly styleId: SurfaceStyle }) {
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const previewTokens = resolveMobileSurfaceStyleTokens(
+    props.styleId,
+    themeVariables,
+    themeAppearance === "dark",
+  );
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="h-[56px] w-full items-center justify-center gap-2 rounded-[14px] border-continuous bg-screen/70 px-1.5"
+    >
+      <View className="w-[78px] max-w-full flex-row items-center justify-center gap-1.5">
+        <SurfaceFrame
+          tokens={previewTokens.lit}
+          borderRadius={999}
+          className="flex-1"
+          contentStyle={{
+            height: 18,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <View
+            style={{
+              width: 14,
+              height: 3,
+              borderRadius: 999,
+              backgroundColor: previewTokens.litForegroundColor,
+              opacity: 0.9,
+            }}
+          />
+        </SurfaceFrame>
+        <SurfaceFrame
+          tokens={previewTokens.raised}
+          borderRadius={999}
+          className="flex-1"
+          contentStyle={{
+            height: 18,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <View
+            style={{
+              width: 14,
+              height: 3,
+              borderRadius: 999,
+              backgroundColor: previewTokens.raisedForegroundColor,
+              opacity: 0.72,
+            }}
+          />
+        </SurfaceFrame>
+      </View>
+      <SurfaceFrame
+        tokens={previewTokens.tableSurface}
+        borderRadius={4}
+        className="w-[78px] max-w-full"
+        contentStyle={{ height: 10 }}
+      />
+    </View>
+  );
+}
+
+function SurfaceStyleCard(props: {
+  readonly disabled: boolean;
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly selected: boolean;
+  readonly styleId: SurfaceStyle;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={props.label}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      className={cn(
+        "min-w-0 flex-1 gap-1.5 rounded-[20px] border-continuous p-1.5 pb-2 active:scale-[0.97]",
+        props.selected
+          ? "border-2 border-primary bg-subtle"
+          : "border border-border bg-grouped-card",
+      )}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    >
+      <SurfaceStylePreview styleId={props.styleId} />
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.85}
+        numberOfLines={1}
+        className={
+          props.selected
+            ? "px-0.5 text-center text-sm font-t3-bold text-foreground"
+            : "px-0.5 text-center text-sm text-foreground-muted"
         }
       >
         {props.label}
@@ -362,29 +461,25 @@ export function ThemeAppearanceSection() {
         </View>
       </View>
 
-      <SettingsSection>
-        <Menu
-          title={styleLabel}
-          actions={SURFACE_STYLES.map((id) => ({
-            id,
-            title: m(MOBILE_SURFACE_STYLE_LABELS[id]),
-            state: id === surfaceStyle ? ("on" as const) : ("off" as const),
-            attributes: { disabled: !isReady },
-          }))}
-          onPressAction={({ nativeEvent }) => {
-            const style = SURFACE_STYLES.find((id) => id === nativeEvent.event);
-            if (isReady && style !== undefined) setSurfaceStyle(style);
-          }}
-        >
-          <SettingsRow
-            disabled={!isReady}
-            icon="slider.horizontal.3"
-            label={styleLabel}
-            valuePosition="trailing"
-            value={m(MOBILE_SURFACE_STYLE_LABELS[surfaceStyle])}
-          />
-        </Menu>
-      </SettingsSection>
+      <View className="gap-2">
+        <SectionLabel>{styleLabel}</SectionLabel>
+        <View accessibilityLabel={styleLabel} accessibilityRole="radiogroup" className="gap-2">
+          {SURFACE_STYLE_ROWS.map((row) => (
+            <View key={row.join(":")} className="flex-row gap-2">
+              {row.map((id) => (
+                <SurfaceStyleCard
+                  disabled={!isReady}
+                  key={id}
+                  label={m(MOBILE_SURFACE_STYLE_LABELS[id])}
+                  onPress={() => setSurfaceStyle(id)}
+                  selected={id === surfaceStyle}
+                  styleId={id}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+      </View>
 
       <View className="gap-3">
         <SectionLabel>{gt`Themes`}</SectionLabel>

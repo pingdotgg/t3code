@@ -287,7 +287,7 @@ function YourLayoutHeader({
       className="flex min-h-7 items-center justify-between gap-4 outline-none"
     >
       <div className="flex min-w-0 items-center gap-2">
-        <h2 className="text-label text-dim-foreground">{title}</h2>
+        <h2 className="text-title text-dim-foreground">{title}</h2>
       </div>
       {/* Ghost buttons hang by their 8px inline inset so the last label ends on the card edge. */}
       <div className="-me-2 flex shrink-0 items-center gap-1">

@@ -33,12 +33,12 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
           <>
             {!expanded ? (
               steps.length <= MAX_SEGMENTED_TASK_BARS ? (
-                <span className="me-2 flex w-20 items-center gap-1 sm:w-28" aria-hidden>
+                <span className="me-2 flex max-w-28 items-center gap-1 sm:max-w-44" aria-hidden>
                   {steps.map((step) => (
                     <span
                       key={step.id}
                       className={cn(
-                        "h-1.5 min-w-1 flex-1 rounded-full",
+                        "h-1 w-5 min-w-2 shrink rounded-full",
                         step.status === "completed"
                           ? "bg-muted-foreground/75"
                           : step.status === "running"
@@ -50,7 +50,7 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
                 </span>
               ) : (
                 <span
-                  className="me-2 flex h-1.5 w-20 overflow-hidden rounded-full bg-muted-foreground/15 sm:w-28"
+                  className="me-2 flex h-1 w-28 overflow-hidden rounded-full bg-muted-foreground/15 sm:w-44"
                   aria-hidden
                 >
                   {completedPercent > 0 ? (

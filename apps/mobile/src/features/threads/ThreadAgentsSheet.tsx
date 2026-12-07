@@ -19,7 +19,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
+import { part, plural, T, useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -55,7 +55,10 @@ function useThreadActivity(target: AgentsTarget) {
   const { environmentId, threadId } = target;
   const ref = useMemo(() => ({ environmentId, threadId }), [environmentId, threadId]);
   const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
-  const deviceCount = useThreadDevicePreviewCount(target.environmentId, target.threadId);
+  const deviceCount = useThreadDevicePreviewCount({
+    ...target,
+    enabled: config?.settings.enableDeviceSupport === true,
+  });
   const browserCount = useThreadServerBrowserTabCount({
     ...target,
     enabled: config?.environment.capabilities.serverBrowser === true,
@@ -75,19 +78,61 @@ export function useThreadActivityAction(target: AgentsTarget): AppBarAction | nu
   const navigation = useNavigation();
   const activity = useThreadActivity(target);
   const needsAttention = activity.childRequests.length > 0;
+  const subagentCount = activity.turn?.subagents.length ?? 0;
+  const liveCount = activity.turn?.liveCount ?? 0;
+  const sideChatCount = activity.sideChats.length;
+  const previewCount = activity.deviceCount + activity.browserCount;
   if (
     !needsAttention &&
-    !activity.turn?.subagents.length &&
-    !activity.sideChats.length &&
+    subagentCount === 0 &&
+    sideChatCount === 0 &&
     !activity.guestShare &&
-    activity.deviceCount === 0 &&
-    activity.browserCount === 0
+    previewCount === 0
   ) {
     return null;
+  }
+  const summaryParts: string[] = [];
+  if (needsAttention) {
+    summaryParts.push(gt`Needs attention`);
+  } else if (liveCount > 0) {
+    summaryParts.push(gt`${{ count: liveCount }} working`);
+  } else if (subagentCount > 0) {
+    summaryParts.push(
+      gt`${plural(
+        { count: subagentCount },
+        {
+          one: part`${{ count: subagentCount }} subagent`,
+          other: part`${{ count: subagentCount }} subagents`,
+        },
+      )}`,
+    );
+  }
+  if (sideChatCount > 0 && summaryParts.length < 2) {
+    summaryParts.push(
+      gt`${plural(
+        { count: sideChatCount },
+        {
+          one: part`${{ count: sideChatCount }} side chat`,
+          other: part`${{ count: sideChatCount }} side chats`,
+        },
+      )}`,
+    );
+  }
+  if (previewCount > 0 && summaryParts.length < 2) {
+    summaryParts.push(
+      gt`${plural(
+        { count: previewCount },
+        {
+          one: part`${{ count: previewCount }} preview`,
+          other: part`${{ count: previewCount }} previews`,
+        },
+      )}`,
+    );
   }
   return {
     accessibilityLabel: needsAttention ? gt`Thread activity, needs attention` : gt`Thread activity`,
     icon: needsAttention ? "bell.badge" : "person.2",
+    subtitle: summaryParts.length > 0 ? summaryParts.join(" · ") : undefined,
     separateBackground: false,
     onPress: () => {
       Keyboard.dismiss();
