@@ -16,6 +16,8 @@ export interface BoardCardKey {
 export const boardPathKey = (thread: ScopedThreadRef | null) =>
   thread === null ? "page" : `thread:${scopedThreadKey(thread)}`;
 
+export type BoardViewTab = "today" | "board" | "timeline" | "decisions";
+
 /**
  * Board view state shared by the page and every thread's panel, so switching threads keeps the
  * chosen day and the filter. It lasts for the session only.
@@ -26,6 +28,8 @@ interface BoardUiState {
    * before; from the first, back to the board. A panel with none yet starts from `fallback`.
    */
   readonly cardPaths: Readonly<Record<string, ReadonlyArray<BoardCardKey>>>;
+  /** The tab each thread's panel shows, by `boardPathKey`; one never chosen shows the columns. */
+  readonly panelViews: Readonly<Record<string, BoardViewTab>>;
   readonly selectedDay: string | null;
   /** A project key ("environmentId:projectId"), "none" for unfiled cards, or null for all. */
   readonly projectFilter: string | null;
@@ -53,6 +57,7 @@ interface BoardUiState {
     exists: (key: BoardCardKey) => boolean,
     fallback?: ReadonlyArray<BoardCardKey>,
   ) => void;
+  setPanelView: (pathKey: string, view: BoardViewTab) => void;
   selectDay: (day: string | null) => void;
   setProjectFilter: (filter: string | null) => void;
   setModuleFilter: (filter: string | null) => void;
@@ -67,6 +72,7 @@ interface BoardUiState {
 
 export const useBoardUiStore = create<BoardUiState>((set) => ({
   cardPaths: {},
+  panelViews: {},
   selectedDay: null,
   projectFilter: null,
   moduleFilter: null,
@@ -90,6 +96,8 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
         [pathKey]: (state.cardPaths[pathKey] ?? fallback).filter(exists).slice(0, -1),
       },
     })),
+  setPanelView: (pathKey, view) =>
+    set((state) => ({ panelViews: { ...state.panelViews, [pathKey]: view } })),
   selectDay: (day) => set({ selectedDay: day }),
   setProjectFilter: (filter) => set({ projectFilter: filter }),
   setModuleFilter: (filter) => set({ moduleFilter: filter }),

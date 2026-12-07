@@ -53,4 +53,13 @@ describe("each thread's panel", () => {
     expect(paths["thread:c"]).toEqual([]);
     expect(names(paths["thread:d"] ?? [])).toEqual(["pay", "form"]);
   });
+
+  it("keeps its own tab, so switching threads does not change another's", () => {
+    useBoardUiStore.getState().setPanelView("thread:e", "timeline");
+    useBoardUiStore.getState().setPanelView("thread:f", "today");
+    const views = useBoardUiStore.getState().panelViews;
+    expect(views["thread:e"]).toBe("timeline");
+    expect(views["thread:f"]).toBe("today");
+    expect(views["thread:g"]).toBeUndefined();
+  });
 });

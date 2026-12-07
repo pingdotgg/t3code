@@ -75,7 +75,13 @@ import { BoardSuggestions } from "./BoardSuggestions";
 import { BoardTodayView } from "./BoardTodayView";
 import { tasksOf } from "./boardTasks.logic";
 import { dropThreadsOnBoardColumn } from "./boardThreadDrop";
-import { boardPathKey, cardKeyString, sameCardKey, useBoardUiStore } from "./boardUiStore";
+import {
+  type BoardViewTab,
+  boardPathKey,
+  cardKeyString,
+  sameCardKey,
+  useBoardUiStore,
+} from "./boardUiStore";
 import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const projectKey = (environmentId: string, projectId: string) => `${environmentId}:${projectId}`;
@@ -194,14 +200,11 @@ export function BoardView({
     "today",
     BoardPageViewSchema,
   );
-  // The panel beside a thread keeps its own tab, so the page and the panel can differ.
-  const [panelView, setPanelView] = useLocalStorage(
-    "t3code:board:panel-view",
-    "board",
-    BoardPageViewSchema,
-  );
-  const view = layout === "page" ? pageView : panelView;
-  const setView = layout === "page" ? setPageView : setPanelView;
+  const pathKey = boardPathKey(layout === "panel" ? thread : null);
+  // Each thread's panel keeps its own tab, apart from the page and from other threads.
+  const view = layout === "page" ? pageView : (ui.panelViews[pathKey] ?? "board");
+  const setView =
+    layout === "page" ? setPageView : (next: BoardViewTab) => ui.setPanelView(pathKey, next);
   const [quickTitle, setQuickTitle] = useState("");
   const [docsOpen, setDocsOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
@@ -390,7 +393,6 @@ export function BoardView({
     environmentId: card.environmentId,
     cardId: card.id,
   });
-  const pathKey = boardPathKey(layout === "panel" ? thread : null);
   // A plan that waits for the user opens like any card, so it reads as the tasks it will be.
   const known = [...board.cards, ...board.drafts];
   // A thread's panel opens on the card the thread works on, until the user opens another or
