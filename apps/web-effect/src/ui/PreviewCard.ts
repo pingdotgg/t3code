@@ -33,41 +33,54 @@ const fromHoverIntent = (intent: HoverIntent) =>
       : RootMessage.LeftSafePolygon({ over: intent.over });
 
 /**
- * ui-kit's `PreviewCard` with apps/web's hover intent: while the pointer crosses the safe polygon
- * from the trigger toward the open card (`traveling`), another trigger it passes over doesn't take
- * the card and the kit's hover closes wait. Leaving the polygon hands the card to the trigger the
- * pointer is on, or closes it.
+ * ui-kit's `PreviewCard` with apps/web's hover intent: once the pointer leaves the card's trigger
+ * (`onTrigger`), TrackHoverIntent's verdict decides. On its way (`traveling`), crossed triggers
+ * and the kit's hover closes wait; leaving the polygon hands the card over or closes it.
  */
 export const Root = Html.component({
   name: "HoverIntentPreviewCard",
   props: PreviewCardProps,
-  model: Schema.Struct({ traveling: Schema.Boolean }),
+  model: Schema.Struct({ onTrigger: Schema.Boolean, traveling: Schema.Boolean }),
   message: RootMessage,
   events: PreviewCardEvents,
   restore: false,
 }).make({
-  init: () => ({ traveling: false }),
+  init: () => ({ onTrigger: false, traveling: false }),
   update: {
+    // A hover that switches triggers arrives in the same pointer event that leaves the old one,
+    // before the verdict on that leave: the verdict hands the card over instead.
     RequestedOpenCard: ($, { triggerId, reason }) =>
-      $.props.open && $.model.traveling && reason === "trigger-hover"
+      $.props.open &&
+      reason === "trigger-hover" &&
+      triggerId !== ($.props.triggerId ?? null) &&
+      ($.model.onTrigger || $.model.traveling)
         ? $.model
-        : $.evolve({ traveling: false }).emit(
+        : $.evolve({ onTrigger: reason === "trigger-hover", traveling: false }).emit(
             PreviewCardEvents.RequestedOpen({ triggerId, reason }),
           ),
     RequestedCloseCard: ($, { reason }) =>
-      $.props.open && $.model.traveling && reason === "trigger-hover"
+      $.props.open && ($.model.onTrigger || $.model.traveling) && reason === "trigger-hover"
         ? $.model
-        : $.evolve({ traveling: false }).emit(PreviewCardEvents.RequestedClose({ reason })),
+        : $.evolve({ onTrigger: false, traveling: false }).emit(
+            PreviewCardEvents.RequestedClose({ reason }),
+          ),
     SettledCard: ($, { open }) =>
-      $.evolve(open ? {} : { traveling: false }).emit(PreviewCardEvents.Settled({ open })),
-    DepartedTrigger: ($) => ($.props.open ? $.evolve({ traveling: true }) : $.model),
-    ReachedPopup: ($) => $.evolve({ traveling: false }),
+      $.evolve(open ? {} : { onTrigger: false, traveling: false }).emit(
+        PreviewCardEvents.Settled({ open }),
+      ),
+    DepartedTrigger: ($) =>
+      $.props.open ? $.evolve({ onTrigger: false, traveling: true }) : $.model,
+    ReachedPopup: ($) => $.evolve({ onTrigger: false, traveling: false }),
     LeftSafePolygon: ($, { over }) => {
-      if (!$.model.traveling) return $.model;
-      const left = $.evolve({ traveling: false });
+      if (!$.props.open || !($.model.onTrigger || $.model.traveling)) return $.model;
+      const left = $.evolve({ onTrigger: over !== null, traveling: false });
       return over === null
         ? left.emit(PreviewCardEvents.RequestedClose({ reason: "trigger-hover" }))
-        : left.emit(PreviewCardEvents.RequestedOpen({ triggerId: over, reason: "trigger-hover" }));
+        : over === ($.props.triggerId ?? null)
+          ? left
+          : left.emit(
+              PreviewCardEvents.RequestedOpen({ triggerId: over, reason: "trigger-hover" }),
+            );
     },
   },
   parts: (p) => {

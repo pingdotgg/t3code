@@ -33,9 +33,9 @@ const sideOf = (popup: HTMLElement, reference: HTMLElement): SafePolygonSide => 
 };
 
 /**
- * Mounted on an open popup: when the pointer leaves the `trigger` it is open for, it follows
- * apps/web's safe polygon toward the popup and reports the trip. A leave that already lands or
- * misses the polygon reports nothing, as the kit's own hover handling covers it.
+ * Mounted on an open popup: every time the pointer leaves the `trigger` it is open for, it follows
+ * apps/web's safe polygon toward the popup and reports the verdict: `Departed` while the pointer
+ * is on its way, then `Reached` or `Left`. A leave that lands or misses at once reports only that.
  */
 export const TrackHoverIntent = Mount.makeStream(
   "TrackHoverIntent",
@@ -60,13 +60,18 @@ export const TrackHoverIntent = Mount.makeStream(
           stopTrip?.();
           stopTrip = null;
         };
-        const hoveredTrigger = (reference: HTMLElement) => {
+        // The trigger the pointer is over: what it entered as it left, or later whatever `:hover` is.
+        const hoveredTrigger = (reference: HTMLElement, entered: EventTarget | null) => {
           const value = current.group === null ? null : reference.getAttribute(current.group);
           if (current.group === null || value === null) return null;
-          for (const trigger of document.querySelectorAll(attrSelector(current.group, value))) {
-            if (trigger.matches(":hover")) return trigger.id === "" ? null : trigger.id;
-          }
-          return null;
+          const selector = attrSelector(current.group, value);
+          const over =
+            entered instanceof Element
+              ? entered.closest(selector)
+              : [...document.querySelectorAll(selector)].find((trigger) =>
+                  trigger.matches(":hover"),
+                );
+          return over === null || over === undefined || over.id === "" ? null : over.id;
         };
         const onLeave = (event: PointerEvent) => {
           const reference = event.target;
@@ -78,7 +83,8 @@ export const TrackHoverIntent = Mount.makeStream(
             return;
           }
           stop();
-          let departed = false;
+          let settled = false;
+          let leaving = true;
           const tracker = trackSafePolygon({
             reference,
             floating: node,
@@ -92,17 +98,22 @@ export const TrackHoverIntent = Mount.makeStream(
               relatedTarget: event.relatedTarget,
             },
             onLand: () => {
+              settled = true;
               stopTrip = null;
-              if (departed) Queue.offerUnsafe(queue, HoverIntent.Reached());
+              Queue.offerUnsafe(queue, HoverIntent.Reached());
             },
             onClose: () => {
+              settled = true;
               stopTrip = null;
-              if (departed)
-                Queue.offerUnsafe(queue, HoverIntent.Left({ over: hoveredTrigger(reference) }));
+              const entered = leaving ? event.relatedTarget : null;
+              Queue.offerUnsafe(
+                queue,
+                HoverIntent.Left({ over: hoveredTrigger(reference, entered) }),
+              );
             },
           });
-          if (!tracker.active) return;
-          departed = true;
+          leaving = false;
+          if (settled) return;
           stopTrip = tracker.stop;
           Queue.offerUnsafe(queue, HoverIntent.Departed());
         };

@@ -1,0 +1,158 @@
+import { UiSchema } from "effect/ui";
+import { BrowserHost, Html } from "effect/ui/html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { commands, page } from "vite-plus/test/browser";
+
+import * as PreviewCard from "./PreviewCard.ts";
+
+/** Mounts what `mountInto` builds into a fresh container, for the test's scope. */
+const mount = (mountInto: (container: Element) => Layer.Layer<never>) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(mountInto(container));
+  });
+
+/** Runs a browser step: the page's pointer, locators and assertions are promises. */
+const step = <A>(run: () => Promise<A>) => Effect.promise(run);
+
+const rectOf = (text: string) =>
+  page.getByText(text, { exact: true }).element().getBoundingClientRect();
+
+/** Records every frame painted while `run` goes, so a popup that flashed open is caught. */
+const paintedWhile = async (seen: () => boolean, run: () => Promise<void>) => {
+  let painted = false;
+  let sampling = true;
+  const sample = () => {
+    if (!sampling) return;
+    painted ||= seen();
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+  await run();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  sampling = false;
+  return painted;
+};
+
+/**
+ * Moves the pointer from `from` along a straight path to `to` in a few quick moves: apps/web's
+ * polygon closes for a pointer moving slowly, so a loaded machine mustn't stretch the trip.
+ */
+const travel = async (
+  from: { readonly x: number; readonly y: number },
+  to: { readonly x: number; readonly y: number },
+) => {
+  await commands.movePointer(from.x, from.y, 1);
+  await commands.movePointer(to.x, to.y, 6);
+};
+
+const CardMessage = UiSchema.TaggedEnum({
+  RequestedOpenCard: { triggerId: Schema.NullOr(Schema.String) },
+  RequestedCloseCard: {},
+  PressedCardLink: {},
+});
+
+// apps/web's thread rows: one hover card shared by every row, opened beside the hovered one.
+const CardRows = Html.component({
+  name: "CardRows",
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    triggerId: Schema.NullOr(Schema.String),
+    pressed: Schema.Boolean,
+  }),
+  message: CardMessage,
+}).make({
+  init: () => ({ open: false, triggerId: null, pressed: false }),
+  update: {
+    RequestedOpenCard: ($, { triggerId }) => $.evolve({ open: true, triggerId }),
+    RequestedCloseCard: ($) => $.evolve({ open: false }),
+    PressedCardLink: ($) => $.evolve({ pressed: true }),
+  },
+  view: (h, model) =>
+    h.div.class("p-2").children(
+      PreviewCard.Root(h, {
+        key: "card",
+        props: {
+          open: model.open,
+          triggerId: model.triggerId,
+          id: "rows-card",
+          side: "right",
+          align: "start",
+          sideOffset: 14,
+        },
+        onEmit: (event) =>
+          event._tag === "RequestedOpen"
+            ? CardMessage.RequestedOpenCard({ triggerId: event.triggerId })
+            : event._tag === "RequestedClose"
+              ? CardMessage.RequestedCloseCard()
+              : undefined,
+        view: (previewCard) =>
+          h.div.class("flex w-36 flex-col gap-1").children(
+            previewCard
+              .trigger({ element: h.a.attr("id", "row-a").class("block h-12"), delay: 100 })
+              .children("Row A"),
+            previewCard
+              .trigger({ element: h.a.attr("id", "row-b").class("block h-12"), delay: 100 })
+              .children("Row B"),
+            PreviewCard.Content(h, previewCard, {
+              children: [
+                h.div.class("flex h-48 flex-col justify-between").children(
+                  h.div.children(`Card for ${model.triggerId}`),
+                  h.button
+                    .attr("type", "button")
+                    .on("click", CardMessage.PressedCardLink())
+                    .children(model.pressed ? "Card pressed" : "Open thread"),
+                ),
+              ],
+            }),
+          ),
+      }),
+    ),
+});
+
+it.live(
+  "keeps a shared hover card on its row while the pointer crosses the next row toward it",
+  () =>
+    Effect.gen(function* () {
+      yield* mount((container) => BrowserHost.mount(CardRows, {}, container));
+      yield* step(async () => {
+        const rowA = rectOf("Row A");
+        await commands.movePointer(rowA.left + 20, rowA.top + rowA.height / 2, 1);
+        await expect.element(page.getByText("Card for row-a")).toBeVisible();
+        const link = page.getByRole("button", { name: "Open thread" });
+        const target = link.element().getBoundingClientRect();
+
+        const movedToB = await paintedWhile(
+          () => document.body.textContent?.includes("Card for row-b") === true,
+          () =>
+            travel(
+              { x: rowA.left + rowA.width * 0.6, y: rowA.bottom - 2 },
+              { x: target.left + 8, y: target.top + target.height / 2 },
+            ),
+        );
+        expect(movedToB).toBe(false);
+        await link.click();
+        await expect.element(page.getByRole("button", { name: "Card pressed" })).toBeVisible();
+      });
+    }),
+);
+
+it.live("hands a shared hover card to the row the pointer moves straight onto", () =>
+  Effect.gen(function* () {
+    yield* mount((container) => BrowserHost.mount(CardRows, {}, container));
+    yield* step(async () => {
+      const rowA = rectOf("Row A");
+      await commands.movePointer(rowA.left + 20, rowA.top + rowA.height / 2, 1);
+      await expect.element(page.getByText("Card for row-a")).toBeVisible();
+      const rowB = rectOf("Row B");
+      await commands.movePointer(rowB.left + 20, rowB.top + rowB.height / 2, 4);
+      await expect.element(page.getByText("Card for row-b")).toBeVisible();
+    });
+  }),
+);
