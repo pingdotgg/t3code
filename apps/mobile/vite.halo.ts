@@ -27,6 +27,7 @@ export const haloReactTests = [
   "src/features/threads/ComposerAttachmentPopover.test.tsx",
   "src/features/threads/DraftKeyboardDismissSurface.test.tsx",
   "src/features/threads/ModelPresetRail.test.tsx",
+  "src/features/threads/ThreadDetailScreen.halo.test.tsx",
   "src/features/threads/ThreadHeaderTitle.test.tsx",
   "src/features/threads/ThreadHeaderUsageRing.test.tsx",
   "src/features/threads/new-task-flow-provider.halo.test.tsx",

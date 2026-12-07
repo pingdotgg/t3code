@@ -47,11 +47,7 @@ import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
-import {
-  deriveBottomControlInsets,
-  deriveContentSideInsets,
-  type NativeLayoutMetrics,
-} from "../../lib/reserved-regions";
+import { deriveBottomControlInsets, deriveContentSideInsets } from "../../lib/reserved-regions";
 import type {
   EnvironmentId,
   MessageId,
@@ -249,7 +245,9 @@ import {
   HaloThreadFeedProviders,
   useHaloActivityPauseLabel,
   useHaloFeedTapGuard,
+  useHaloFocusedLayoutMetrics,
   useHaloModelSwitcher,
+  useHaloUsageSheetListFreeze,
 } from "./ThreadDetailScreen.halo";
 
 export interface ThreadDetailScreenProps {
@@ -549,7 +547,8 @@ function ThreadDetailBody(
   };
   const windowHeight = useWindowDimensions().height;
   const navigationHeaderHeight = useBarOverlap();
-  const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
+  const screenIsFocused = useIsFocused();
+  const [screenMetrics, setScreenMetrics] = useHaloFocusedLayoutMetrics(screenIsFocused);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
@@ -1240,6 +1239,7 @@ function ThreadDetailBody(
   const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
+  useHaloUsageSheetListFreeze(freeze, screenIsFocused);
   const reduceMotion = useReducedMotion();
   const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
   const floatingControlCoverage = useDerivedValue(

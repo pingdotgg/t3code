@@ -43,6 +43,7 @@ import {
 } from "./ThreadGitControls";
 import { ThreadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadHeaderUsageRing } from "./ThreadHeaderUsageRing";
+import { openUsageLimitsQuickSheet } from "../usage/usageLimitsQuickSheet.halo";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -109,7 +110,7 @@ export function ThreadHeader(props: {
       percent={usage?.percent ?? null}
       windowLabel={usage?.windowLabel}
       driver={usage?.driver}
-      onPress={() => navigation.navigate("ThreadUsageLimits")}
+      onPress={() => openUsageLimitsQuickSheet(navigation)}
     />
   );
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);

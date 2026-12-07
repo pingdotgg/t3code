@@ -71,6 +71,7 @@ import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { UsageLimitsQuickSheet } from "./features/usage/UsageLimitsQuickSheet";
+import { HALO_USAGE_LIMITS_SHEET_ROUTE } from "./features/usage/usageLimitsQuickSheet.halo";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -878,7 +879,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadUsageLimits: createNativeStackScreen({
       screen: UsageLimitsQuickSheet,
-      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+      options: HALO_USAGE_LIMITS_SHEET_ROUTE,
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,

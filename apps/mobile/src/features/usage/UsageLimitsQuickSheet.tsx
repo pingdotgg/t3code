@@ -20,7 +20,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -28,6 +28,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import type { MessageResolver } from "../../i18n/messages";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -54,6 +55,7 @@ import {
   isUsageRecentlyUpdated,
   usageLimitsQuickSheetBottomPadding,
 } from "./usageLimitsQuickSheetLogic";
+import { usageLimitsSheetScrollProps } from "./usageLimitsQuickSheet.halo";
 import { usageProviderKind, useQuotaColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -111,11 +113,11 @@ export function UsageLimitsQuickSheet() {
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt`Usage limits`} onClose={() => navigation.goBack()} />
       <ScreenContent>
-        <ScrollView
-          className="flex-1"
+        <ScreenScrollView
+          className="flex-1 bg-sheet"
           // UIKit must inset content beneath the floating translucent iOS header.
           contentInsetAdjustmentBehavior="automatic"
-          nestedScrollEnabled
+          {...usageLimitsSheetScrollProps(Platform.OS)}
           showsVerticalScrollIndicator={false}
           contentContainerClassName="gap-3 px-4 pt-3"
           contentContainerStyle={{
@@ -278,7 +280,7 @@ export function UsageLimitsQuickSheet() {
               tintColorClassName="accent-foreground-muted"
             />
           </Pressable>
-        </ScrollView>
+        </ScreenScrollView>
       </ScreenContent>
     </View>
   );
