@@ -649,40 +649,88 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const MAX_IMPORT_BATCHES = 500;
+
 const projectImportSessionsCommand = Command.make("import-sessions", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
     Argument.withDescription("Project id or workspace root whose sessions to import."),
+    Argument.optional,
+  ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription(
+      "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project.",
+    ),
+  ),
+  dryRun: Flag.Boolean("dry-run").pipe(
+    Flag.withDescription("Print how many sessions each project would import, importing nothing."),
   ),
 }).pipe(
   Command.withDescription(
     "Import this machine's recent provider sessions (Claude Code, Codex and others) from a project's folder into threads, as the app's import does. Needs the server running; already imported sessions are skipped.",
   ),
-  Command.withHandler(({ baseDir, project }) =>
+  Command.withHandler(({ baseDir, project, all, dryRun }) =>
     withThreadTools(
       { baseDir, json: true },
       Effect.fn("cli.project.importSessions")(function* (tools) {
         const path = yield* Path.Path;
         const home = yield* HostProcess.HomeDirectory;
-        const wanted = normalizeProjectPathForComparison(
-          path.resolve(expandHomePath(project, home)),
-        );
-        const target = (yield* listAllProjects(tools)).find(
-          (candidate) =>
-            candidate.id === project ||
-            normalizeProjectPathForComparison(candidate.workspaceRoot) === wanted,
-        );
-        if (target === undefined) {
-          return yield* new ThreadUsageError({ detail: `No project ${project} on this machine.` });
+        const projects = yield* listAllProjects(tools);
+        let targets = projects;
+        if (Option.isSome(project)) {
+          const wanted = normalizeProjectPathForComparison(
+            path.resolve(expandHomePath(project.value, home)),
+          );
+          targets = projects.filter(
+            (candidate) =>
+              candidate.id === project.value ||
+              normalizeProjectPathForComparison(candidate.workspaceRoot) === wanted,
+          );
+          if (targets.length === 0) {
+            return yield* new ThreadUsageError({
+              detail: `No project ${project.value} on this machine.`,
+            });
+          }
+        } else if (!all) {
+          return yield* new ThreadUsageError({ detail: "Name a project, or pass --all." });
         }
-        const result = yield* tools.call(
-          "t3_project_import_sessions",
-          { projectId: target.id },
-          AgentSessionImportResult,
-        );
-        yield* Console.log(
-          `Imported ${result.importedCount} sessions into ${target.title}, skipped ${result.skippedCount}.`,
-        );
+        if (dryRun) {
+          let total = 0;
+          for (const target of targets) {
+            const result = yield* tools.call(
+              "t3_project_import_sessions",
+              { projectId: target.id, dryRun: true, ...(all ? { includeOlder: true } : {}) },
+              AgentSessionImportResult,
+            );
+            total += result.importedCount;
+            if (result.importedCount > 0) {
+              yield* Console.log(
+                `${result.importedCount}\t${target.title}\t${target.workspaceRoot}`,
+              );
+            }
+          }
+          yield* Console.log(`${total} sessions would be imported.`);
+          return;
+        }
+        for (const target of targets) {
+          let imported = 0;
+          let skipped = 0;
+          // Each call imports one bounded batch, newest first; an empty batch means none is left.
+          // The cap stops a batch that keeps importing the same sessions from looping forever.
+          for (let batch = 0; batch < MAX_IMPORT_BATCHES; batch++) {
+            const result = yield* tools.call(
+              "t3_project_import_sessions",
+              { projectId: target.id, ...(all ? { includeOlder: true } : {}) },
+              AgentSessionImportResult,
+            );
+            imported += result.importedCount;
+            skipped = result.skippedCount;
+            if (!all || result.importedCount === 0) break;
+          }
+          yield* Console.log(
+            `Imported ${imported} sessions into ${target.title}, skipped ${skipped}.`,
+          );
+        }
       }),
     ).pipe(reportThreadErrors),
   ),

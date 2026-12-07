@@ -23,9 +23,12 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -154,6 +157,35 @@ const make = Effect.gen(function* () {
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Claude Code finds a session in the projects folder named after the cwd it resumes in. A
+  // transcript a Windows agent wrote in WSL sits under its UNC or drive path's folder, so the
+  // thread gets a copy where a resume in its project looks. An existing file is never replaced.
+  const placeClaudeTranscript = Effect.fn("AgentSessionImporter.placeClaudeTranscript")(
+    function* (filePath: string, cwd: string) {
+      if (!filePath.endsWith(".jsonl")) return;
+      const target = path.join(
+        path.dirname(path.dirname(filePath)),
+        cwd.replace(/[^a-zA-Z0-9]/g, "-"),
+        path.basename(filePath),
+      );
+      if (target === filePath || (yield* fileSystem.exists(target))) return;
+      yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
+      const staged = `${target}.import-${process.pid}`;
+      yield* fileSystem.copyFile(filePath, staged);
+      yield* fileSystem.rename(staged, target);
+    },
+    (effect, filePath) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("an imported Claude session cannot be resumed from its project", {
+            filePath,
+            cause: Cause.pretty(cause),
+          }),
+        ),
+      ),
+  );
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
   ) {
@@ -214,7 +246,24 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, {
+      includeOlder: input.includeOlder === true,
+      unbounded: input.dryRun === true,
+    });
+    if (input.dryRun === true) {
+      let wouldImport = 0;
+      let unreadable = 0;
+      yield* Stream.runForEach(outcomes, (outcome) =>
+        Effect.sync(() => {
+          if (outcome._tag === "Importable") wouldImport += 1;
+          if (outcome._tag === "Skipped") unreadable += 1;
+        }),
+      );
+      return {
+        importedCount: wouldImport,
+        skippedCount: unreadable,
+      } satisfies AgentSessionImportResult;
+    }
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -255,22 +304,31 @@ const make = Effect.gen(function* () {
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
-          const persistRuntime = runtimes.upsert(
-            {
-              threadId,
-              providerName: driver,
-              providerInstanceId: thread.providerInstanceId,
-              adapterKey: driver,
-              runtimeMode,
-              status: "stopped",
-              lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
-                  ? { threadId, resume: thread.providerSessionId }
-                  : { threadId: nativeThreadId },
-              runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
-            },
-            { onConflict: "ignore" },
+          const cwd = outcome.worktree?.path ?? project.workspaceRoot;
+          const persistRuntime = (
+            thread.source === "claudeAgent"
+              ? placeClaudeTranscript(source.filePath, cwd)
+              : Effect.void
+          ).pipe(
+            Effect.andThen(
+              runtimes.upsert(
+                {
+                  threadId,
+                  providerName: driver,
+                  providerInstanceId: thread.providerInstanceId,
+                  adapterKey: driver,
+                  runtimeMode,
+                  status: "stopped",
+                  lastSeenAt: thread.updatedAt,
+                  resumeCursor:
+                    thread.source === "claudeAgent"
+                      ? { threadId, resume: thread.providerSessionId }
+                      : { threadId: nativeThreadId },
+                  runtimePayload: { cwd },
+                },
+                { onConflict: "ignore" },
+              ),
+            ),
           );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {

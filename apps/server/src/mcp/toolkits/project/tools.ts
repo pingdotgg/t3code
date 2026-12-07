@@ -137,10 +137,12 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
   ...shared,
   description:
-    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped.",
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
+    includeOlder: Schema.optional(Schema.Boolean),
+    dryRun: Schema.optional(Schema.Boolean),
   }),
   success: AgentSessionImportResult,
   dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],

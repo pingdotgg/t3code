@@ -219,6 +219,18 @@ export interface AgentSessionThreadMessage {
   readonly createdAt: string;
 }
 
+/**
+ * A session a person held: at least two messages they typed, slash commands aside. One prompt
+ * alone is how tools, hooks, schedules and tests run an agent (`claude -p`, `codex exec`).
+ */
+export function isConversation(thread: Pick<AgentSessionThread, "messages">): boolean {
+  return (
+    thread.messages.filter(
+      (message) => message.role === "user" && !message.text.trimStart().startsWith("/"),
+    ).length >= 2
+  );
+}
+
 export interface AgentSessionThread {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
@@ -250,6 +262,11 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      options?: {
+        readonly includeOlder?: boolean;
+        /** Every matching transcript in one pass, for counting; an import takes bounded batches. */
+        readonly unbounded?: boolean;
+      },
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -995,6 +1012,22 @@ export const make = Effect.gen(function* () {
   const foldWorktreeCase = isWindows;
   const hostEnvironment = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
+  const wslDistro = platform === "linux" ? hostEnvironment.WSL_DISTRO_NAME?.trim() : undefined;
+  // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
+  // Windows folders by drive letter; both name a folder this server reaches.
+  const localCwd = (cwd: string): string => {
+    const trimmed = cwd.trim();
+    if (wslDistro) {
+      const unc = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$/i.exec(trimmed);
+      if (unc !== null && unc[1]!.toLowerCase() === wslDistro.toLowerCase()) {
+        return (unc[2] ?? "\\").replaceAll("\\", "/");
+      }
+      const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
+      if (drive !== null)
+        return `/mnt/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
+    }
+    return expandHomePath(trimmed, homeDir);
+  };
   // `/private/tmp` is what macOS reports for sessions started in `/tmp`.
   const excludedProjectRoots = new Set(
     [homeDir, NodeOS.tmpdir(), "/tmp", "/private/tmp"].map((directory) =>
@@ -1708,7 +1741,7 @@ export const make = Effect.gen(function* () {
     projectRoots: ReadonlyArray<string> | undefined,
   ) {
     if (projectRoots === undefined) return cwd;
-    const resolved = path.resolve(expandHomePath(cwd.trim(), homeDir));
+    const resolved = path.resolve(localCwd(cwd));
     if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
@@ -2102,13 +2135,13 @@ export const make = Effect.gen(function* () {
     >();
     const directoryProjects = yield* resolveDirectoryProjects(
       raw.flatMap((candidate) => {
-        const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+        const expanded = localCwd(candidate.cwd);
         return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
       }),
     );
 
     for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = localCwd(candidate.cwd);
       if (!path.isAbsolute(expanded)) continue;
       const project = directoryProjects.get(path.resolve(expanded));
       if (project === undefined || project === null) continue;
@@ -2187,6 +2220,8 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    includeOlder: boolean,
+    unbounded: boolean,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2195,7 +2230,7 @@ export const make = Effect.gen(function* () {
     }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
+    const cutoffMs = includeOlder ? 0 : nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
@@ -2205,7 +2240,7 @@ export const make = Effect.gen(function* () {
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = localCwd(candidate.cwd);
       return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
     });
     const directoryProjects = yield* resolveDirectoryProjects(candidateDirectories);
@@ -2262,7 +2297,7 @@ export const make = Effect.gen(function* () {
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = localCwd(candidate.cwd);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       if (!(yield* belongsToRoot(resolved))) continue;
@@ -2297,7 +2332,7 @@ export const make = Effect.gen(function* () {
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
     let bytesRemaining = MAX_IMPORT_BYTES;
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
-    let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
+    let transcriptsRemaining = unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
     const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
@@ -2429,9 +2464,8 @@ export const make = Effect.gen(function* () {
           if (Option.isNone(snapshot.cwd)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const expandedCwd = expandHomePath(
-            (yield* projectCwd(snapshot.cwd.value, transcript.projectRoots)).trim(),
-            homeDir,
+          const expandedCwd = localCwd(
+            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
@@ -2475,6 +2509,10 @@ export const make = Effect.gen(function* () {
           if (parsedThread === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          // The bulk import of older sessions takes only conversations, never tool runs.
+          if (includeOlder && !isConversation(parsedThread)) {
+            return Option.none<AgentSessionRecentThread>();
+          }
           // Unusable transcripts still cost bytes, but charging a slot would block older
           // sessions on every retry because those files are never recorded as imported.
           transcriptsRemaining -= 1;
@@ -2515,7 +2553,16 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    options,
+  ) =>
+    Stream.unwrap(
+      prepareRecentThreads(
+        workspaceRoot,
+        completedSources,
+        options?.includeOlder === true,
+        options?.unbounded === true,
+      ),
+    );
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

@@ -771,7 +771,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     Effect.gen(function* () {
       const importer = yield* AgentSessionImporter.AgentSessionImporter;
       return yield* importer
-        .importRecentAgentThreads({ projectId: input.projectId })
+        .importRecentAgentThreads({
+          projectId: input.projectId,
+          ...(input.includeOlder === true ? { includeOlder: true } : {}),
+          ...(input.dryRun === true ? { dryRun: true } : {}),
+        })
         .pipe(
           Effect.mapError(
             (error) =>

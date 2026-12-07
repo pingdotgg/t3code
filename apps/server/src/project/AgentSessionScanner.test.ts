@@ -139,16 +139,29 @@ const runScan = (input: ScannerTestInput) =>
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreadOutcomes = (
+  input: ScannerTestInput & {
+    readonly workspaceRoot: string;
+    readonly includeOlder?: boolean;
+    readonly hostEnvironment?: NodeJS.ProcessEnv;
+  },
+) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-    return yield* scanner.recentThreads(input.workspaceRoot).pipe(
-      Stream.runCollect,
-      Effect.map((outcomes) => Array.from(outcomes)),
-    );
-  }).pipe(Effect.provide(layerScannerTest(input)));
+    return yield* scanner
+      .recentThreads(input.workspaceRoot, [], { includeOlder: input.includeOlder === true })
+      .pipe(
+        Stream.runCollect,
+        Effect.map((outcomes) => Array.from(outcomes)),
+      );
+  }).pipe(
+    Effect.provide(layerScannerTest(input)),
+    input.hostEnvironment === undefined
+      ? (effect) => effect
+      : Effect.provideService(HostProcess.Environment, input.hostEnvironment),
+  );
 
-const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreads = (input: Parameters<typeof runRecentThreadOutcomes>[0]) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
       outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
@@ -1008,6 +1021,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
           })}\n`;
 
+        const claudeConversation = (cwd: string, sessionId: string) =>
+          `${claudeTranscript(cwd, sessionId)}${JSON.stringify({
+            type: "user",
+            cwd,
+            sessionId,
+            timestamp: "2026-08-23T12:02:00.000Z",
+            message: { role: "user", content: "Now the tests" },
+          })}\n`;
+
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
           contents: claudeTranscript(workspace, "claude-recent"),
@@ -1015,7 +1037,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-old.jsonl"),
-          contents: claudeTranscript(workspace, "claude-old"),
+          contents: claudeConversation(workspace, "claude-old"),
           mtimeMs: nowMs - 31 * 24 * 60 * 60 * 1000,
         });
         yield* writeTranscript({
@@ -1144,6 +1166,54 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ["Legacy prompt", "Legacy answer"],
         ]);
         expect(threads[0]).toMatchObject({ source: "pi", title: "Pi refactor" });
+
+        const all = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          piAgentDir,
+          workspaceRoot: workspace,
+          includeOlder: true,
+        });
+        // Of any age, but only conversations: single prompts are how tools run an agent.
+        expect(all.map((thread) => thread.providerSessionId)).toEqual(["claude-old"]);
+      }),
+    );
+
+    it.effect("imports sessions a Windows agent in WSL recorded by UNC path", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const sessionId = "0b5c4a5e-2a3f-4c55-9a9e-6f1d2c3b4a59";
+        yield* writeTranscript({
+          filePath: path.join(
+            claudeHomePath,
+            "projects",
+            "--wsl-localhost-Distro",
+            `${sessionId}.jsonl`,
+          ),
+          contents: `${JSON.stringify({
+            type: "user",
+            cwd: `\\\\wsl.localhost\\Distro${workspace.replaceAll("/", "\\")}`,
+            sessionId,
+            timestamp: "2026-08-23T12:00:00.000Z",
+            message: { role: "user", content: "Fix the simulator" },
+          })}\n`,
+          mtimeMs: nowMs - 60 * 60 * 1000,
+        });
+        const imported = (environment: NodeJS.ProcessEnv) =>
+          runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            workspaceRoot: workspace,
+            hostEnvironment: environment,
+          }).pipe(Effect.map((threads) => threads.map((thread) => thread.providerSessionId)));
+
+        expect(yield* imported({ ...process.env, WSL_DISTRO_NAME: "Distro" })).toEqual([sessionId]);
+        expect(yield* imported({ ...process.env, WSL_DISTRO_NAME: "Other" })).toEqual([]);
       }),
     );
 

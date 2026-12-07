@@ -51,6 +51,10 @@ export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  /** Also sessions last active before the recent window. Each call still imports a bounded batch. */
+  includeOlder: Schema.optional(Schema.Boolean),
+  /** Count what would be imported, importing nothing; `importedCount` is that count. */
+  dryRun: Schema.optional(Schema.Boolean),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 
