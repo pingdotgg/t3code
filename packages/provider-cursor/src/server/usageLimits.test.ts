@@ -69,12 +69,58 @@ describe("Cursor usage limits", () => {
       expect(requests).toEqual([
         ["https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer api-key"],
         [
+          "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus",
+          "Bearer api-key-access-token",
+        ],
+        [
           "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
           "Bearer api-key-access-token",
         ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
     }),
+  );
+
+  it.effect.each([{ usagePercent: 33.4 }, {}])(
+    "uses the unified weekly window before the legacy billing buckets ($usagePercent)",
+    ({ usagePercent }) =>
+      readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_AUTH_TOKEN: "auth-token" }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  request.url.endsWith("/GetSandUsageStatus")
+                    ? {
+                        isUnified: true,
+                        hasNonZeroIncludedLimit: true,
+                        currentPeriodStart: "2026-12-01T21:06:33.363Z",
+                        nextResetTimestampUtc: "2026-12-08T21:06:33.363Z",
+                        usagePercent,
+                      }
+                    : { planUsage: { autoPercentUsed: 33.4, totalPercentUsed: 33.4 } },
+                ),
+              ),
+            ),
+          ),
+        ),
+        Effect.tap((limits) =>
+          Effect.sync(() =>
+            expect(limits.windows).toEqual([
+              {
+                id: "weeklyIncluded",
+                kind: "weekly",
+                label: "Weekly included usage",
+                usedPercent: usagePercent ?? 0,
+                resetsAt: "2026-12-08T21:06:33.363Z",
+                windowDurationMins: 10080,
+              },
+            ]),
+          ),
+        ),
+      ),
   );
 
   it.effect("does not send an API key to a custom endpoint", () =>

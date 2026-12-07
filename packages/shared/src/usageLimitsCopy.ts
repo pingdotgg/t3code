@@ -9,6 +9,7 @@ import type { M } from "gt-i18n";
 
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
+  CURSOR_WEEKLY_INCLUDED_WINDOW,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
@@ -25,6 +26,10 @@ const DAY = 24 * HOUR;
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
   Record<string, { readonly label: string | Msg; readonly description: string }>
 > = {
+  [CURSOR_WEEKLY_INCLUDED_WINDOW.id]: {
+    label: msg("Weekly included usage"),
+    description: msg("Grok, Composer, and Auto use this allowance."),
+  },
   totalPercentUsed: {
     label: msg({ context: "usage limit covering the whole plan" })`Overall`,
     description: msg("All usage on your plan this billing cycle."),

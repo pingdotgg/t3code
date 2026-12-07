@@ -1,6 +1,6 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { CursorSettings } from "../settings.ts";
-import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
+import { CURSOR_USAGE_WINDOWS, CURSOR_WEEKLY_INCLUDED_WINDOW } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,6 +26,39 @@ const CursorUsageResponse = Schema.Struct({
     }),
   ),
 });
+
+const UnifiedUsageStatus = Schema.Struct({
+  isUnified: Schema.optionalKey(Schema.Boolean),
+  hasNonZeroIncludedLimit: Schema.optionalKey(Schema.Boolean),
+  includedLimitZero: Schema.optionalKey(Schema.Boolean),
+  usagePercent: Schema.optionalKey(Schema.Finite),
+  currentPeriodStart: Schema.optionalKey(Schema.String),
+  nextResetTimestampUtc: Schema.optionalKey(Schema.String),
+});
+
+function unifiedWeeklyWindow(
+  status: typeof UnifiedUsageStatus.Type,
+): ServerProviderUsageWindow | undefined {
+  const usedPercent = status.usagePercent ?? 0;
+  if (
+    !status.isUnified ||
+    status.includedLimitZero ||
+    !(status.hasNonZeroIncludedLimit ?? usedPercent > 0)
+  ) {
+    return undefined;
+  }
+  const startMs = Date.parse(status.currentPeriodStart ?? "");
+  const resetMs = Date.parse(status.nextResetTimestampUtc ?? "");
+  const duration = Math.round((resetMs - startMs) / 60_000);
+  return {
+    id: CURSOR_WEEKLY_INCLUDED_WINDOW.id,
+    label: CURSOR_WEEKLY_INCLUDED_WINDOW.label,
+    kind: "weekly",
+    usedPercent: clampPercent(usedPercent),
+    ...(Number.isFinite(resetMs) ? { resetsAt: new Date(resetMs).toISOString() } : {}),
+    ...(duration > 0 ? { windowDurationMins: duration } : {}),
+  };
+}
 
 /** Cursor's dashboard percentages include bonus usage; spend / limit does not. */
 export function cursorUsageResponseToLimits(
@@ -87,18 +120,38 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     }
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(
-        HttpClientRequest.bearerToken(token),
-        HttpClientRequest.setHeaders({
-          "connect-protocol-version": "1",
-          "x-cursor-client-type": "cli",
-        }),
-        HttpClientRequest.bodyJsonUnsafe({}),
-      ),
-    );
-    const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
+    const bearer = token;
+    const dashboardRequest = (method: string) =>
+      client
+        .execute(
+          HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/${method}`).pipe(
+            HttpClientRequest.bearerToken(bearer),
+            HttpClientRequest.setHeaders({
+              "connect-protocol-version": "1",
+              "x-cursor-client-type": "cli",
+            }),
+            HttpClientRequest.bodyJsonUnsafe({}),
+          ),
+        )
+        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+
+    if (endpoint === DEFAULT_CURSOR_API_ENDPOINT) {
+      // The legacy endpoint also returns percentages for unified accounts, with weekly bounds.
+      const unified = yield* dashboardRequest("GetSandUsageStatus").pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(UnifiedUsageStatus)),
+        Effect.timeout("3 seconds"),
+        Effect.option,
+      );
+      const weekly = Option.flatMap(unified, (status) =>
+        Option.fromUndefinedOr(unifiedWeeklyWindow(status)),
+      );
+      if (Option.isSome(weekly)) {
+        return makeUsageLimits({ checkedAt, windows: [weekly.value] });
+      }
+    }
+
+    const body = yield* dashboardRequest("GetCurrentPeriodUsage").pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorUsageResponse)),
     );
     return cursorUsageResponseToLimits(body, checkedAt);
   }).pipe(
