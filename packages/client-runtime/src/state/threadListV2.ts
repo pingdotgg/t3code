@@ -6,7 +6,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 
 import {
   resolveThreadProviderStack,
-  threadHasActiveRun,
+  threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
@@ -174,7 +174,7 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
 }
 
 export function resolveThreadListV2SwipeActions(input: {
-  readonly thread: Pick<EnvironmentThreadShell, "runtime" | "remoteWorking">;
+  readonly thread: Pick<EnvironmentThreadShell, "runtime">;
   readonly variant: ThreadListV2Variant;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
@@ -190,7 +190,7 @@ export function resolveThreadListV2SwipeActions(input: {
   const primary = input.settlementSupported
     ? input.variant === "slim"
       ? "unsettle"
-      : threadHasActiveRun(input.thread)
+      : threadRuntimeIsActive(input.thread.runtime)
         ? null
         : "settle"
     : "archive";

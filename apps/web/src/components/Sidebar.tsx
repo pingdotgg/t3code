@@ -59,7 +59,7 @@ import {
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
-  threadHasActiveRun,
+  threadRuntimeIsActive,
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
@@ -1986,7 +1986,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread !== undefined &&
           sectionByThreadKeyRef.current.get(key) === originSection &&
           serverConfigs.has(thread.environmentId) &&
-          (action !== "settle" || !threadHasActiveRun(thread))
+          (action !== "settle" || !threadRuntimeIsActive(thread.runtime))
         );
       };
       let targetKey: string | null = null;

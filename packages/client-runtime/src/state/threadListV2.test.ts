@@ -70,15 +70,15 @@ describe("buildThreadListV2Items", () => {
 });
 
 describe("resolveThreadListV2SwipeActions", () => {
-  // The server rejects settling a running thread, so the swipe must not offer it.
-  it("offers no Settle swipe while a local or remote run is active", () => {
+  // The server rejects settling a thread whose own run is active.
+  it("offers no Settle swipe while the thread's own run is active", () => {
     const input = {
       variant: "card" as const,
       settlementSupported: true,
       snoozeSupported: true,
       snoozable: true,
     };
-    const idle = { ...active!, runtime: null, remoteWorking: false };
+    const idle = { ...active!, runtime: null };
     expect(resolveThreadListV2SwipeActions({ ...input, thread: idle }).primary).toBe("settle");
     const running = {
       ...idle,
@@ -95,11 +95,5 @@ describe("resolveThreadListV2SwipeActions", () => {
       primary: null,
       secondary: "snooze",
     });
-    expect(
-      resolveThreadListV2SwipeActions({
-        ...input,
-        thread: { ...idle, remoteWorking: true },
-      }).primary,
-    ).toBeNull();
   });
 });

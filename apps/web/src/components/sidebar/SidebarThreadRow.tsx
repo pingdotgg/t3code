@@ -26,7 +26,7 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
-  threadHasActiveRun,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -1137,7 +1137,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   }
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
-  const showSettleButton = props.settlementSupported && !threadHasActiveRun(thread);
+  const showSettleButton = props.settlementSupported && !threadRuntimeIsActive(thread.runtime);
   const showCompactRowActions =
     variantAction === "unsnooze"
       ? props.snoozeSupported

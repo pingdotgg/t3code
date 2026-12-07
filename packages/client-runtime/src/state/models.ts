@@ -134,12 +134,6 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
-export function threadHasActiveRun(
-  thread: Pick<EnvironmentThreadShell, "runtime" | "remoteWorking">,
-): boolean {
-  return threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true;
-}
-
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
