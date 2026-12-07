@@ -1,4 +1,6 @@
-import { Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Subscription, UiSchema, type View } from "effect/ui";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -62,18 +64,41 @@ export const update = (id: string, changes: Omit<ToastInput, "id">) =>
 
 export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
 
-// apps/web's thread-scoped toasts (`data.threadRef`) show only while their thread is open. The
-// kit stacks every toast it holds, so a scoped toast goes through `Scoped` instead: it reaches
-// the kit only while its scope is the open one, waits while it isn't, and closes on leaving.
-// Senders below `Scoped` post `$.send(Toast.ScopedOwner, Toast.addScoped(scope, toast))`.
+// apps/web's thread-scoped toasts render only while their thread is open; hidden ones keep their
+// timer and show again on coming back. The kit stacks every toast it holds, so a scoped toast is
+// in the kit only while its scope is open. Senders below post
+// `$.send(Toast.ScopedOwner, Toast.addScoped(scope, toast))`.
+
+// The kit's own default, which App's provider keeps.
+const DEFAULT_TIMEOUT = 5000;
 
 const ScopedMessage = UiSchema.TaggedEnum({
   RequestedScopedAdd: { scope: Schema.String, toast: ToastData },
   RequestedScopedClose: { id: Schema.String },
-  ChangedScope: { scope: Schema.NullOr(Schema.String) },
+  ChangedScope: { scope: Schema.NullOr(Schema.String), at: Schema.Number },
+  StampedPosted: { id: Schema.String, at: Schema.Number },
 });
 
-const ScopedEntry = Schema.Struct({ scope: Schema.String, toast: ToastData });
+/** `closesAt`: when its timer, started when it was posted, closes it; null for none (yet). */
+const ScopedEntry = Schema.Struct({
+  scope: Schema.String,
+  toast: ToastData,
+  closesAt: Schema.NullOr(Schema.Number),
+});
+type ScopedEntry = typeof ScopedEntry.Type;
+
+const StampPosted = Command.make(
+  "t3/ui/StampScopedToast",
+  { args: { id: Schema.String } },
+  ({ id }) => Effect.map(Clock.currentTimeMillis, (at) => ({ id, at })),
+);
+
+/** The toast shown again at `at`, with the time its timer has left, or null once it ran out. */
+const reshown = (entry: ScopedEntry, at: number): ScopedEntry | null => {
+  if (entry.closesAt === null) return entry;
+  const left = entry.closesAt - at;
+  return left <= 0 ? null : { ...entry, toast: { ...entry.toast, timeout: left } };
+};
 
 /** Shows `toast` only while `scope` (e.g. a thread key) is the open one. */
 export const addScoped = (scope: string, toast: ToastInput) =>
@@ -82,10 +107,16 @@ export const addScoped = (scope: string, toast: ToastInput) =>
 /** Closes a scoped toast, shown or waiting. */
 export const closeScoped = (id: string) => ({ _tag: "RequestedScopedClose", id }) as const;
 
-/** The relay App draws below `Provider`, with the open thread's key as `scope`. */
+/**
+ * The relay App draws below `Provider`, with the open thread's key as `scope` and the ids of the
+ * toasts the kit holds as `toasts`, so one the user closed does not come back.
+ */
 export const ScopedOwner = Html.component({
   name: "ScopedToasts",
-  props: Schema.Struct({ scope: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    scope: Schema.NullOr(Schema.String),
+    toasts: Schema.optional(Schema.Array(Schema.String)),
+  }),
   model: Schema.Struct({ waiting: Schema.Array(ScopedEntry), shown: Schema.Array(ScopedEntry) }),
   message: ScopedMessage,
   shares: { value: () => ({}), receives: ["RequestedScopedAdd", "RequestedScopedClose"] },
@@ -94,15 +125,34 @@ export const ScopedOwner = Html.component({
   init: () => ({ waiting: [], shown: [] }),
   update: {
     RequestedScopedAdd: ($, { scope, toast }) => {
-      const others = (entries: ReadonlyArray<typeof ScopedEntry.Type>) =>
+      const others = (entries: ReadonlyArray<ScopedEntry>) =>
         entries.filter((entry) => entry.toast.id !== toast.id);
-      const entry = { scope, toast };
-      return scope === $.props.scope
-        ? $.evolve({
-            shown: [...others($.model.shown), entry],
-            waiting: others($.model.waiting),
-          }).send(Owner, { _tag: "RequestedAdd", toast })
-        : $.evolve({ waiting: [...others($.model.waiting), entry] });
+      const entry = { scope, toast, closesAt: null };
+      // apps/web's manager starts the timer when the toast is posted, shown or not.
+      return (
+        scope === $.props.scope
+          ? $.evolve({
+              shown: [...others($.model.shown), entry],
+              waiting: others($.model.waiting),
+            }).send(Owner, { _tag: "RequestedAdd", toast })
+          : $.evolve({ waiting: [...others($.model.waiting), entry] })
+      ).run(
+        StampPosted.make({ id: toast.id }).pipe(
+          Command.map((stamped) => ScopedMessage.StampedPosted(stamped)),
+        ),
+      );
+    },
+    StampedPosted: ($, { id, at }) => {
+      const stamp = (entry: ScopedEntry): ScopedEntry => {
+        const timeout = entry.toast.timeout ?? DEFAULT_TIMEOUT;
+        return entry.toast.id !== id ||
+          entry.closesAt !== null ||
+          entry.toast.type === "loading" ||
+          timeout <= 0
+          ? entry
+          : { ...entry, closesAt: at + timeout };
+      };
+      return $.evolve({ shown: $.model.shown.map(stamp), waiting: $.model.waiting.map(stamp) });
     },
     RequestedScopedClose: ($, { id }) => {
       const wasShown = $.model.shown.some((entry) => entry.toast.id === id);
@@ -112,22 +162,30 @@ export const ScopedOwner = Html.component({
       });
       return wasShown ? step.send(Owner, close(id)) : step;
     },
-    // Leaving a scope closes its toasts; opening one shows the toasts that waited for it.
-    ChangedScope: ($, { scope }) => {
+    // Leaving a scope hides its toasts until it opens again; opening one shows its toasts.
+    ChangedScope: ($, { scope, at }) => {
+      const live = $.props.toasts;
+      const leaving = $.model.shown.filter((entry) => entry.scope !== scope);
+      // One the kit no longer holds was closed by the user or its timer.
+      const kept = leaving.filter((entry) => live === undefined || live.includes(entry.toast.id));
+      const coming = $.model.waiting
+        .filter((entry) => entry.scope === scope)
+        .flatMap((entry) => {
+          const shown = reshown(entry, at);
+          return shown === null ? [] : [shown];
+        });
       const requests = [
-        ...$.model.shown
-          .filter((entry) => entry.scope !== scope)
-          .map((entry) => close(entry.toast.id)),
-        ...$.model.waiting
-          .filter((entry) => entry.scope === scope)
-          .map((entry) => ({ _tag: "RequestedAdd", toast: entry.toast }) as const),
+        ...leaving.map((entry) => close(entry.toast.id)),
+        ...coming.map((entry) => ({ _tag: "RequestedAdd", toast: entry.toast }) as const),
       ];
       const next = $.evolve({
-        shown: [
-          ...$.model.shown.filter((entry) => entry.scope === scope),
-          ...$.model.waiting.filter((entry) => entry.scope === scope),
+        shown: [...$.model.shown.filter((entry) => entry.scope === scope), ...coming],
+        waiting: [
+          ...$.model.waiting.filter(
+            (entry) => entry.scope !== scope && reshown(entry, at) !== null,
+          ),
+          ...kept,
         ],
-        waiting: $.model.waiting.filter((entry) => entry.scope !== scope),
       });
       const [head, ...rest] = requests;
       if (head === undefined) return next;
@@ -138,7 +196,9 @@ export const ScopedOwner = Html.component({
   },
   subscriptions: ({ props }) => [
     Subscription.make("scope", [props.scope], ([scope]) =>
-      Stream.succeed(ScopedMessage.ChangedScope({ scope })),
+      Stream.fromEffect(
+        Effect.map(Clock.currentTimeMillis, (at) => ScopedMessage.ChangedScope({ scope, at })),
+      ),
     ),
   ],
 });
@@ -220,7 +280,8 @@ export interface ToastAction<M> {
 export const Provider = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   options: {
-    readonly children: C;
+    /** Given a function, it gets the ids of the toasts the kit holds, for `ScopedOwner`. */
+    readonly children: C | ((toasts: ReadonlyArray<string>) => C);
     readonly timeout?: number | undefined;
     readonly limit?: number | undefined;
     /** One button, or several in order (the last one is the primary action, the others outline). */
@@ -242,7 +303,13 @@ export const Provider = <M, C extends View.Children<M>>(
     onEmit: (event) => onDismissed?.(event.id),
     view: (toastProvider) =>
       h.div.class("contents").children(
-        options.children,
+        typeof options.children === "function"
+          ? options.children(
+              toastProvider.toasts
+                .filter((toast) => toast.transitionStatus !== "ending")
+                .map((toast) => toast.id),
+            )
+          : options.children,
         toastProvider
           .viewport(h.div.attr("data-slot", "toast-viewport").class(mergeClasses(VIEWPORT)))
           .attr(
