@@ -757,15 +757,18 @@ const make = Effect.gen(function* () {
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
-      const pending: SettingsSecret[] = [];
+      const pending = new Map<string, SettingsSecret>();
       mapSettingsSecrets(settings, (secret) => {
-        if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
-          pending.push(secret);
+        // Managed MCP servers are set up by editing the file, so their sensitive variables move too.
+        const movable =
+          secret.kind === "field" || (secret.sensitive && secret.managedMcpServerId !== undefined);
+        if (movable && !secret.redacted && secret.value.length > 0) {
+          pending.set(secret.secretName, secret);
         }
         return secret;
       });
       const moved = new Set<string>();
-      for (const secret of pending) {
+      for (const secret of pending.values()) {
         const stored = yield* secretStore
           .set(secret.secretName, textEncoder.encode(secret.value))
           .pipe(
@@ -780,7 +783,7 @@ const make = Effect.gen(function* () {
       }
       if (moved.size === 0) return settings;
       return mapSettingsSecrets(settings, (secret) =>
-        moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
+        secret.sensitive && moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
       );
     },
   );
