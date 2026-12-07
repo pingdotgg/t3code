@@ -1466,28 +1466,6 @@ index a33af5723376a633dfe3ec16b48227fc13ef1091..e8da711d663e3b2165d1f196f206d6da
      }
      return child.view
    }
-diff --git a/Sources/NitroUIRenderer/CustomViewController.swift b/Sources/NitroUIRenderer/CustomViewController.swift
-index d8a4378d9ceb141884e0c1387785c41737faa604..1b787801839468e1d738d96f6bfd6050b5e522c1 100644
---- a/Sources/NitroUIRenderer/CustomViewController.swift
-+++ b/Sources/NitroUIRenderer/CustomViewController.swift
-@@ -56,6 +56,17 @@ final class CustomViewController: UIViewController {
-     })
-   }
- 
-+  #if canImport(UIKit, _version: 9127.0.85)
-+  // A plain controller keeps the vertical bar decision to itself, unlike UIKit's containers. As
-+  // the window's root that leaves the iPhone Duo's rail and its clock up over a presented sheet
-+  // that asked for horizontal bars.
-+  @available(iOS 27.1, *)
-+  override var childForPreferredVerticalBarBehavior: UIViewController? {
-+    guard let presented = presentedViewController, !presented.isBeingDismissed else { return nil }
-+    return presented
-+  }
-+  #endif
-+
-   @objc private func handleKeyCommand(_ command: UIKeyCommand) {
-     guard let listener = onKeyPressedListeners[command] else { return }
-     listener()
 diff --git a/Sources/NitroUIRenderer/LayoutNode.swift b/Sources/NitroUIRenderer/LayoutNode.swift
 index 1c075ed8dc27589bc2a3c042033b4b62fc47e843..312a743a2e3538adf354f573a4b2c7338a2daae3 100644
 --- a/Sources/NitroUIRenderer/LayoutNode.swift
