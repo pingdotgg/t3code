@@ -47,6 +47,8 @@ const PromptEditorArgs = {
       upload: Schema.optional(Schema.Literals(["uploading", "failed"])),
       uploadError: Schema.optional(Schema.NullOr(Schema.String)),
       reattach: Schema.optional(Schema.Boolean),
+      label: Schema.optional(Schema.String),
+      ariaLabel: Schema.optional(Schema.String),
     }),
   ),
   openCitationStart: Schema.NullOr(Schema.Number),

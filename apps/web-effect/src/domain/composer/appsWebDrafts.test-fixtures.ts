@@ -1,7 +1,8 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 import {
+  environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -44,6 +45,12 @@ export const terminalContext = {
 const mentionedThread = threadContextRecord(
   { environmentId, threadId: ThreadId.make("thread-9") },
   "Fix the build",
+);
+
+/** A machine the draft mentions, as apps/web's environmentContextRecord builds it. */
+export const mentionedMachine = environmentContextRecord(
+  EnvironmentId.make("env-laptop"),
+  "Laptop",
 );
 
 /** A terminal excerpt as apps/web's stash keeps it: the record it sends. */
@@ -92,6 +99,7 @@ export const appsWebComposerDrafts = {
         reviewComments: [reviewComment],
         terminalContexts: [terminalContext],
         threadContexts: [mentionedThread],
+        environmentContexts: [mentionedMachine],
         modelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.4" } },
         activeProvider: "codex",
         modelSelectionExplicit: true,
@@ -179,7 +187,7 @@ export const appsWebPromptStash = {
           },
         ],
         droppedImageNames: [],
-        records: [mentionedThread, stashedTerminalRecord],
+        records: [mentionedThread, stashedTerminalRecord, mentionedMachine],
       },
       {
         id: "stash-2",

@@ -54,10 +54,12 @@ import {
   formatComposerContextReference,
   replaceComposerContextReferences,
   replaceComposerContextReferencesWithCaret,
+  environmentContextRecord,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { matchComposerEnvironmentItems } from "@t3tools/client-runtime/composerThreadItems";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -240,6 +242,7 @@ import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   type ComposerCatalog,
   type ComposerCatalogProvider,
+  type CitedContextRecord,
   type ComposerEnvironmentNotices,
   DEFAULT_COMPOSER_SETTINGS,
   DraftContext,
@@ -299,6 +302,10 @@ import { microphoneOrder, preferMicrophone } from "../domain/composer/microphone
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
+import {
+  LiveMentionableEnvironments,
+  type MentionableEnvironments,
+} from "./composer/environmentMentions.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
 import { CodexFeedbackSubmissions, upsertSubmission } from "./composer/codexFeedback.ts";
@@ -1683,6 +1690,36 @@ type MentionablePullRequests = AsyncResult.AsyncResult<
   SourceControlApi.SourceControlError
 >;
 
+/** What the `@` and `#` menus read beyond the draft: the project's pull requests, the machines. */
+interface MenuQueries {
+  readonly pullRequests: MentionablePullRequests;
+  readonly environments: AsyncResult.AsyncResult<MentionableEnvironments, unknown>;
+}
+
+/**
+ * apps/web's `@` machine rows: only where the composer's environment offers links, and not in an
+ * answer to an agent's question, which carries thread links, not machines.
+ */
+const environmentMatches = (
+  model: ComposerView,
+  props: ComposerProps,
+  environments: MenuQueries["environments"],
+  query: string,
+  resolve: Messages,
+) => {
+  const found = Option.getOrNull(AsyncResult.value(environments));
+  if (found === null || !found.offered || openQuestion(model, props) !== null) return [];
+  return matchComposerEnvironmentItems(
+    {
+      environments: found.environments,
+      linkedEnvironments: new Map(found.linked.map((entry) => [entry.environmentId, entry.label])),
+      environmentId: props.environmentId,
+      query,
+    },
+    resolve,
+  );
+};
+
 const PULL_REQUEST_RESULT_LIMIT = 12;
 
 /** apps/web's `#` matches: digits filter the project's list, newest first and exact number on top. */
@@ -1731,7 +1768,7 @@ const scanningWorkspace = (
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
-  pullRequests: MentionablePullRequests,
+  { pullRequests, environments }: MenuQueries,
   resolve: Messages = mFallback,
 ) {
   const trigger = activeTrigger(
@@ -1755,6 +1792,10 @@ function menuStateOf(
             projectResults:
               trigger.kind === "path" && model.threadQuery === trigger.query
                 ? model.projectResults
+                : [],
+            environmentResults:
+              trigger.kind === "path"
+                ? environmentMatches(model, props, environments, trigger.query, resolve)
                 : [],
             pullRequestResults:
               trigger.kind === "pull-request"
@@ -2005,6 +2046,32 @@ const WaitBeforeAdvance = Command.make(
     ),
 );
 
+/**
+ * apps/web's EnvironmentContextChip: the name this client knows the machine by, and whether the
+ * machine is one of this client's.
+ */
+const environmentChipRecords = (
+  annotations: ReadonlyArray<CitedContextRecord>,
+  known: MentionableEnvironments | null,
+  m: Messages,
+) =>
+  annotations.flatMap((record) => {
+    if (record.kind !== "environment") return [];
+    const environment = known?.environments.find(
+      (entry) => entry.environmentId === record.environmentId,
+    );
+    const label = environment?.label.trim() || record.label;
+    return [
+      {
+        contextId: record.contextId,
+        title: environment ? m(msg("T3 Code environment")) : m(msg("Machine not in this app")),
+        previewUrl: null,
+        label,
+        ariaLabel: m(msg`Machine, ${{ label }}`),
+      },
+    ];
+  });
+
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
   model: ComposerView,
@@ -2014,6 +2081,7 @@ const promptEditorArgs = (
   attributes: Record<string, string>,
   reviewComments: ReadonlyArray<ReviewCommentContext>,
   m: Messages,
+  environments: MentionableEnvironments | null = null,
 ) => ({
   draftKey: storageKeyOf(props),
   value: model.draft,
@@ -2043,6 +2111,8 @@ const promptEditorArgs = (
       })),
     ),
   records: [
+    // Listed first, so a machine's chip finds its own details.
+    ...environmentChipRecords(model.annotations, environments, m),
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
     ...reviewComments.map((comment) => ({
@@ -3808,6 +3878,16 @@ const ComposerDef = Html.component({
           : undefined,
       restore: false,
     },
+    // apps/web's `@` machine rows and chips, read only while a mention or a machine chip needs them.
+    environments: {
+      query: LiveMentionableEnvironments,
+      args: ({ model, props }) =>
+        activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
+          ?.kind === "path" || model.annotations.some((record) => record.kind === "environment")
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
     pullRequests: {
       query: ListMentionablePullRequests,
       debounce: "180 millis",
@@ -5174,12 +5254,8 @@ const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
 
 const sendArmed = ($: ComposerStep) => $.model.sendAfterUpload && $.model.uploading === 0;
 
-const applyMenuItem = (
-  $: ComposerStep,
-  item: ComposerMenuItem,
-  pullRequests: MentionablePullRequests,
-) => {
-  const { trigger } = menuStateOf(viewOf($), $.props, pullRequests);
+const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQueries) => {
+  const { trigger } = menuStateOf(viewOf($), $.props, queries);
   if (!trigger) return $.model;
   const replace = (replacement: string) => {
     const next = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, replacement);
@@ -5198,6 +5274,16 @@ const applyMenuItem = (
       const mention = { threadId: item.threadId, title: item.label };
       return replace(threadReference($.props.environmentId, mention)).evolve({
         threadMentions: withMention(mention),
+      });
+    }
+    // apps/web: one record per machine, which the message sends so the agent can link or work there.
+    case "environment": {
+      const record = environmentContextRecord(item.environmentId, item.label);
+      return replace(`${formatComposerContextReference(record)} `).evolve({
+        annotations: (list) => [
+          ...list.filter((entry) => entry.contextId !== record.contextId),
+          record,
+        ],
       });
     }
     case "provider-command":
@@ -6998,13 +7084,13 @@ export const ComposerNoDeps = ComposerDef.make({
     MovedMenuHighlight: ($, { delta }) =>
       $.evolve({ menuIndex: (i) => i + delta, menuHovered: false }),
     PickedMenuItem: ($, { id }) => {
-      const item = menuStateOf(viewOf($), $.props, $.queries.pullRequests).items.find(
+      const item = menuStateOf(viewOf($), $.props, $.queries).items.find(
         (entry) => entry.id === id,
       );
-      return item ? applyMenuItem($, item, $.queries.pullRequests) : $.model;
+      return item ? applyMenuItem($, item, $.queries) : $.model;
     },
     DismissedMenu: ($) => {
-      const { trigger } = menuStateOf(viewOf($), $.props, $.queries.pullRequests);
+      const { trigger } = menuStateOf(viewOf($), $.props, $.queries);
       return trigger ? $.evolve({ dismissedTrigger: triggerKey(trigger) }) : $.model;
     },
     PressedModelSearchEscape: ($) =>
@@ -8983,7 +9069,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const model = withData(stored, h.queries);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const menu = menuStateOf(model, props, h.queries.pullRequests, m);
+    const menu = menuStateOf(model, props, h.queries, m);
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
@@ -9237,6 +9323,7 @@ export const ComposerNoDeps = ComposerDef.make({
                               },
                               h.reads.reviewComments,
                               m,
+                              Option.getOrNull(AsyncResult.value(h.queries.environments)),
                             ),
                             // Each question's answer is its own text, with its own undo.
                             ...(question === null
@@ -9423,6 +9510,7 @@ export const Composer = ComposerNoDeps.pipe(
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
       LiveComposerNotices.layer,
+      LiveMentionableEnvironments.layer,
       LiveServerConfig.layer,
       ReadUsageLimitsClock.layer,
       RedeemResetCredit.layer,

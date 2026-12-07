@@ -14,6 +14,7 @@ import {
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  EnvironmentMachineKind,
   FileContextRecord,
   ImageContextRecord,
   ResponseContextRecord,
@@ -41,6 +42,7 @@ import {
 } from "@t3tools/shared/searchRanking";
 
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import type { ComposerEnvironmentItem } from "@t3tools/client-runtime/composerThreadItems";
 
 import { mFallback, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -118,6 +120,14 @@ export type ComposerMenuItem =
       readonly label: string;
       readonly description: string;
       readonly threadId: ThreadId;
+    }
+  | {
+      readonly kind: "environment";
+      readonly id: string;
+      readonly label: string;
+      readonly description: string;
+      readonly environmentId: EnvironmentId;
+      readonly machine: EnvironmentMachineKind;
     }
   | {
       readonly kind: "model";
@@ -283,6 +293,8 @@ interface MenuContext {
   readonly fileResults: ReadonlyArray<ProjectFileEntry>;
   readonly threadResults: ReadonlyArray<ThreadMention>;
   readonly projectResults: ReadonlyArray<ProjectMention>;
+  /** The machines the `@` query matches (client-runtime's matchComposerEnvironmentItems). */
+  readonly environmentResults: ReadonlyArray<ComposerEnvironmentItem>;
   readonly pullRequestResults: ReadonlyArray<PullRequestMention>;
   readonly modelOptions: ReadonlyArray<ProviderModelOption>;
   readonly currentThreadId: ThreadId | undefined;
@@ -356,7 +368,11 @@ export function buildMenuItems(
       path: entry.path,
       pathKind: entry.kind,
     }));
-    return [...threads, ...models, ...projects, ...files];
+    const environments = context.environmentResults.map(({ type: _, ...item }) => ({
+      kind: "environment" as const,
+      ...item,
+    }));
+    return [...threads, ...environments, ...models, ...projects, ...files];
   }
   const skills = context.provider?.skills ?? [];
   if (trigger.kind === "skill") {

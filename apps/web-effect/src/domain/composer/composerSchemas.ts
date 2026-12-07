@@ -1,4 +1,5 @@
 import {
+  EnvironmentContextRecord,
   EnvironmentId,
   EnvironmentIdentificationMode,
   OrchestrationV2LimitRecovery,
@@ -25,12 +26,13 @@ import { UploadedAttachment } from "../../model.ts";
 
 /**
  * The context a draft cites by reference and sends as records: preview annotations, terminal
- * excerpts and review comments.
+ * excerpts, review comments and mentioned machines.
  */
 export const CitedContextRecord = Schema.Union([
   PreviewAnnotationContextRecord,
   TerminalContextRecord,
   ReviewCommentContextRecord,
+  EnvironmentContextRecord,
 ]);
 export type CitedContextRecord = typeof CitedContextRecord.Type;
 

@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
+  environmentContextRecord,
   formatComposerContextReference,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -1965,4 +1966,56 @@ it("a file added after another landed goes after its chip, not inside it", () =>
     ["notes.txt", "more.txt"],
   );
   assert.match(s.current.model.draft, /^see \[notes\.txt\]\([^)]+\) \[more\.txt\]\([^)]+\) $/);
+});
+
+describe("Composer machine mentions", () => {
+  const laptop = EnvironmentId.make("env-laptop");
+  const record = environmentContextRecord(laptop, "Laptop");
+  const started = () => {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    return s.loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  };
+  const mention = (s: ReturnType<typeof started>, offered: boolean) => {
+    s.send(ComposerMessage.UpdatedDraft({ value: "work on @lap" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.loaded("environments", {
+      offered,
+      environments: [
+        { environmentId: props.environmentId, label: "Laptop server", machine: "server" },
+        { environmentId: laptop, label: "Laptop", machine: "laptop" },
+      ],
+      linked: [],
+    });
+    s.send(ComposerMessage.PickedMenuItem({ id: `environment:${laptop}` }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+
+  it("`@` names another machine, whose record the draft keeps and the message sends, as apps/web", () => {
+    const s = started();
+    mention(s, true);
+    assert.strictEqual(s.current.model.draft, `work on ${formatComposerContextReference(record)} `);
+    assert.deepStrictEqual(s.current.model.annotations, [record]);
+
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    const args = s.current.pending
+      .filter((pending) => pending.command.name === "t3/ComposerSendPrompt")
+      .at(-1)?.command.args;
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.emitted(ComposerEvents.SentPrompt());
+    assert.deepInclude(
+      args !== null && typeof args === "object" && "input" in args ? args.input : {},
+      { annotations: [record] },
+    );
+  });
+
+  it("offers no machines where the composer's environment offers no links", () => {
+    const s = started();
+    mention(s, false);
+    assert.strictEqual(s.current.model.draft, "work on @lap");
+    assert.deepStrictEqual(s.current.model.annotations, []);
+  });
 });

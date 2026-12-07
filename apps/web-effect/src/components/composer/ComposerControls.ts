@@ -86,6 +86,7 @@ import {
 import { currentLocale } from "../../i18n/messages.ts";
 import { ProviderIcon } from "./providerIcons.ts";
 import { PullRequestStateGlyph } from "../pullRequest/presentation.ts";
+import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -156,6 +157,11 @@ const menuItemIcon = (
     }
     case "thread":
       return LucideIcon(h, MessagesSquare, { size: 16 }).attr(
+        "class",
+        "pointer-events-none size-4 shrink-0 text-secondary-label",
+      );
+    case "environment":
+      return MachineIcon(h, item.machine, 16).attr(
         "class",
         "pointer-events-none size-4 shrink-0 text-secondary-label",
       );

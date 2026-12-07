@@ -13,6 +13,7 @@ import {
   imageChip,
   imageDataUrl,
   lostFileChip,
+  mentionedMachine,
   reviewComment,
   stashedTerminalRecord,
   terminalContext,
@@ -93,7 +94,10 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
     [
       threadComposerKey,
       {
-        annotations: [terminalContextRecord({ ...terminalContext, text: terminalContext.text })],
+        annotations: [
+          terminalContextRecord({ ...terminalContext, text: terminalContext.text }),
+          mentionedMachine,
+        ],
         threadMentions: [
           { threadId: ThreadId.make("thread-9"), title: "Fix the build", environmentId },
         ],
@@ -183,7 +187,7 @@ it("carries apps/web's stashed prompts over with their images and uploads", () =
         },
       ],
       context: {
-        annotations: [stashedTerminalRecord],
+        annotations: [stashedTerminalRecord, mentionedMachine],
         threadMentions: [
           { threadId: ThreadId.make("thread-9"), title: "Fix the build", environmentId },
         ],

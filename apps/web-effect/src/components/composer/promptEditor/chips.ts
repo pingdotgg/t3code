@@ -52,6 +52,9 @@ export interface PromptEditorRecord {
   readonly uploadError?: string | null | undefined;
   /** A file the saved draft named but lost its bytes: apps/web's needs-reattach chip. */
   readonly reattach?: boolean | undefined;
+  /** Shown in place of the label the reference carries, as a machine's current name. */
+  readonly label?: string | undefined;
+  readonly ariaLabel?: string | undefined;
 }
 
 interface ChipState {
@@ -278,8 +281,8 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
   function drawContextReference(current: ProseMirrorNode): HTMLElement {
     const kind = String(current.attrs.kind ?? "");
     const contextId = String(current.attrs.contextId ?? "");
-    const label = String(current.attrs.label ?? "");
     const record = context.state().records.find((entry) => entry.contextId === contextId);
+    const label = record?.label ?? String(current.attrs.label ?? "");
     const m = messagesFor(context.state().locale);
     const size = record?.size ?? null;
     if (record?.reattach === true && size !== null) return drawReattach(record, label, size, m);
@@ -343,6 +346,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       );
       chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
     } else {
+      if (record?.ariaLabel !== undefined) chip.setAttribute("aria-label", record.ariaLabel);
       chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
     }
     // Paste and drop still add chips while dictation makes the editor read-only; a focused chip

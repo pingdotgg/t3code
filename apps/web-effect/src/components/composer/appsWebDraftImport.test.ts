@@ -75,7 +75,10 @@ it.effect("a composer opened with only apps/web's drafts in storage shows its un
     // The context its chips stand for comes along.
     assert.deepStrictEqual(
       s.current.model.annotations.map((record) => [record.kind, record.label]),
-      [["terminal", "Terminal 1 lines 3-4"]],
+      [
+        ["terminal", "Terminal 1 lines 3-4"],
+        ["environment", "Laptop"],
+      ],
     );
     assert.deepStrictEqual(
       s.current.model.threadMentions.map((mention) => mention.title),

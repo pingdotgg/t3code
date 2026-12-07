@@ -1,6 +1,7 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  EnvironmentContextRecord,
   EnvironmentId,
   PastedTextAttachmentSource,
   PreviewAnnotationPayloadSchema,
@@ -89,16 +90,18 @@ const AppsWebTerminalContext = Schema.Struct({
 const decodeTerminalContext = Schema.decodeUnknownOption(AppsWebTerminalContext);
 const decodePreviewAnnotation = Schema.decodeUnknownOption(PreviewAnnotationPayloadSchema);
 const decodeThreadContext = Schema.decodeUnknownOption(ThreadContextRecord);
+const decodeEnvironmentContext = Schema.decodeUnknownOption(EnvironmentContextRecord);
 const decodeResponse = Schema.decodeUnknownOption(ResponseContextRecord);
 
 /**
  * The context records apps/web keeps beside a draft or stash entry, as this app's composer
- * holds them: terminal excerpts and preview annotations as records, threads as mentions.
+ * holds them: terminal excerpts, preview annotations and machines as records, threads as mentions.
  */
 const contextOf = (input: {
   readonly terminalContexts?: unknown;
   readonly previewAnnotations?: unknown;
   readonly threadContexts?: unknown;
+  readonly environmentContexts?: unknown;
   readonly replyTo?: unknown;
 }): DraftContext => ({
   annotations: [
@@ -106,6 +109,7 @@ const contextOf = (input: {
       terminalContextRecord({ ...context, text: context.text ?? "" }),
     ),
     ...each(input.previewAnnotations, decodePreviewAnnotation).map(previewAnnotationContextRecord),
+    ...each(input.environmentContexts, decodeEnvironmentContext),
   ],
   threadMentions: each(input.threadContexts, decodeThreadContext).map((record) => ({
     threadId: record.threadId,
@@ -145,6 +149,7 @@ const AppsWebDraft = Schema.Struct({
   terminalContexts: Schema.optional(Schema.Unknown),
   previewAnnotations: Schema.optional(Schema.Unknown),
   threadContexts: Schema.optional(Schema.Unknown),
+  environmentContexts: Schema.optional(Schema.Unknown),
   replyTo: Schema.optional(Schema.Unknown),
   runtimeMode: Schema.optional(Schema.Unknown),
   interactionMode: Schema.optional(Schema.Unknown),
