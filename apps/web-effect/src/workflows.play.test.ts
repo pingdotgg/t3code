@@ -658,6 +658,33 @@ it.effect("a step's row sums up a failure or a reply in its first sentence, as a
   }),
 );
 
+it.effect("an agent's reply preview keeps a fenced code example whole, as apps/web", () =>
+  Effect.gen(function* () {
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const triage = state.details["wf-1"];
+    if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+    const said = `Intro.\n\n\`\`\`ts\nconst a = 1;\n\n${"const b = 2;\n".repeat(30)}\`\`\`\n\nDone.`;
+    const fenced = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      details: {
+        ...state.details,
+        "wf-1": {
+          ...triage,
+          steps: triage.steps.map((step) =>
+            step.name === "review-agent" ? { ...step, said } : step,
+          ),
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
+      const card = HtmlLocator.role("region", { name: "review-agent" });
+      yield* play.expect(Locator.inside(card, Locator.text("Intro.", { exact: true }))).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, fenced)));
+  }),
+);
+
 it.effect("O opens a question's run with focus in it, and closing it goes Back", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
