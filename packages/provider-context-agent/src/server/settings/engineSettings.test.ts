@@ -479,6 +479,55 @@ describe("context-agent app settings", () => {
     }),
   );
 
+  it.effect("reads image generation and a Claude conversation's consent, unchosen as off", () =>
+    Effect.gen(function* () {
+      const image = (body?: object) =>
+        readers.image(
+          app(
+            body === undefined ? {} : { routes: { "/api/settings/image": { status: 200, body } } },
+          ).client,
+          APP_URL,
+        );
+      assert.deepEqual(yield* image(), { enabled: true, claudeConsent: "ask" });
+      assert.deepEqual(
+        yield* image({
+          imageGenerationEnabled: false,
+          crossProviderMediaConsent: { version: 1, pairs: {} },
+        }),
+        { enabled: false, claudeConsent: "disabled" },
+      );
+    }),
+  );
+
+  it.effect("sends image generation's switch and the Claude consent as the app's commands", () =>
+    Effect.gen(function* () {
+      const commands: ReadonlyArray<ContextAgentAppSettingsCommand> = [
+        { _tag: "SetImageGeneration", enabled: true },
+        { _tag: "SetClaudeImageConsent", consent: "always" },
+      ];
+      const results = yield* Effect.forEach(commands, (command) => run(command));
+      assert.deepEqual(
+        results.map(({ exit }): string => (Exit.isSuccess(exit) ? exit.value : "refused")),
+        ["image", "image"],
+      );
+      assert.deepEqual(
+        results.flatMap(({ sent }) => sent),
+        [
+          {
+            method: "POST",
+            path: "/api/settings/image",
+            body: { _tag: "image_generation", enabled: true },
+          },
+          {
+            method: "POST",
+            path: "/api/settings/image",
+            body: { _tag: "cross_provider_media", mode: "always" },
+          },
+        ],
+      );
+    }),
+  );
+
   it.effect("an endpoint's model without its endpoint is refused before reaching the app", () =>
     Effect.gen(function* () {
       const { exit, sent } = yield* run({

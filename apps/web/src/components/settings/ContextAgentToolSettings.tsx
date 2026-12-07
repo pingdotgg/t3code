@@ -1,10 +1,15 @@
-import type { ContextAgentKagiSettings } from "@t3tools/contracts";
+import type {
+  ContextAgentClaudeImageConsent,
+  ContextAgentImageSettings,
+  ContextAgentKagiSettings,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import type { Controls } from "./contextAgentSettingsControls";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -25,6 +30,97 @@ export function ToolSections(props: {
         <KagiKeyForm controls={props.controls} />
       )}
     </SettingsSection>
+  );
+}
+
+/**
+ * Images the `/image` command makes with OpenAI, and whether a Claude conversation may send its
+ * prompt there. The thread asks before each paid image; these say whether it may ask at all.
+ */
+export function ImageSections(props: {
+  readonly image: ContextAgentImageSettings;
+  readonly controls: Controls;
+}) {
+  const gt = useGT();
+  return (
+    <SettingsSection title={gt`Image generation`}>
+      <ImageGenerationRow image={props.image} controls={props.controls} />
+      <ClaudeImagesRow image={props.image} controls={props.controls} />
+    </SettingsSection>
+  );
+}
+
+function ImageGenerationRow(props: {
+  readonly image: ContextAgentImageSettings;
+  readonly controls: Controls;
+}) {
+  const gt = useGT();
+  const searchable = useSearchableSetting();
+  const row = searchable("context-agent-image-generation");
+  return (
+    <SettingsRow
+      {...row}
+      description={gt`The /image command makes an image with OpenAI from what you write after it, and asks before each one. Every image costs money, and the context-agent app needs an OpenAI API key. Nothing else makes images.`}
+      control={
+        <Switch
+          checked={props.image.enabled}
+          disabled={props.controls.disabled}
+          aria-label={row.title}
+          onCheckedChange={(checked) =>
+            void props.controls.run(
+              { _tag: "SetImageGeneration", enabled: checked },
+              checked
+                ? gt`Could not turn image generation on`
+                : gt`Could not turn image generation off`,
+            )
+          }
+        />
+      }
+    />
+  );
+}
+
+function ClaudeImagesRow(props: {
+  readonly image: ContextAgentImageSettings;
+  readonly controls: Controls;
+}) {
+  const gt = useGT();
+  const searchable = useSearchableSetting();
+  const row = searchable("context-agent-claude-images");
+  const { image } = props;
+  const consents: { readonly [Consent in ContextAgentClaudeImageConsent]: string } = {
+    disabled: gt({ context: "images in Claude conversations" })`Off`,
+    ask: gt`Ask each time`,
+    always: gt`Always allow`,
+  };
+  return (
+    <SettingsRow
+      {...row}
+      description={gt`Claude does not make images, so an image asked for in a Claude conversation sends its prompt to OpenAI, and the OpenAI account pays for it. Being signed in to both does not allow it.`}
+      status={image.enabled ? undefined : gt`Turn image generation on first.`}
+      control={
+        <Select
+          value={image.claudeConsent}
+          disabled={props.controls.disabled || !image.enabled}
+          onValueChange={(consent) => {
+            if (consent === null || consent === image.claudeConsent) return;
+            void props.controls.run(
+              { _tag: "SetClaudeImageConsent", consent },
+              gt`Could not change images in Claude conversations`,
+            );
+          }}
+        >
+          <SelectTrigger aria-label={row.title} size="sm" className="w-40">
+            <SelectValue>{consents[image.claudeConsent]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="disabled">{consents.disabled}</SelectItem>
+            <SelectItem value="ask">{consents.ask}</SelectItem>
+            <SelectItem value="always">{consents.always}</SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

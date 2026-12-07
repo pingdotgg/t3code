@@ -31,7 +31,7 @@ import {
   wholeNumber,
 } from "./contextAgentSettingsControls";
 import { ImprovementScanRows } from "./ContextAgentImprovementSettings";
-import { ToolSections } from "./ContextAgentToolSettings";
+import { ImageSections, ToolSections } from "./ContextAgentToolSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -209,7 +209,10 @@ export function ContextAgentMemoryPage() {
   );
 }
 
-/** The built-in tools the app's models call: the skill search and Kagi's web search. Upstream's Tools page lists MCP servers. */
+/**
+ * The built-in tools the app's models and commands call: the skill search, Kagi's web search and
+ * image generation. Upstream's Tools page lists MCP servers.
+ */
 export function ContextAgentToolsPage() {
   const gt = useGT();
   return (
@@ -229,6 +232,7 @@ export function ContextAgentToolsPage() {
             />
           </SettingsSection>
           <ToolSections kagi={settings.kagi} controls={controls} />
+          <ImageSections image={settings.image} controls={controls} />
         </>
       )}
     </AppSettingsPage>

@@ -37,8 +37,9 @@ const IDLE_TIME_TO_LIVE = Duration.seconds(5);
 
 /**
  * The app's change topics each part is read again on; `all` reads every part. The app announces
- * no change of the conversation and Kagi settings or of recall's own switch, so only `all` and
- * T3's own commands read them.
+ * no change of the conversation, Kagi and image settings or of recall's own switch, so only `all`
+ * and T3's own commands read them. An image card's "Always allow" shows when the page is next
+ * opened.
  */
 const PART_TOPICS: { readonly [Part in ContextAgentAppSettingsPart]: ReadonlySet<string> } = {
   goals: new Set(["kanban", "skillRouter", "improvementModel", "projects"]),
@@ -49,6 +50,7 @@ const PART_TOPICS: { readonly [Part in ContextAgentAppSettingsPart]: ReadonlySet
   interpretation: new Set(["interpretation"]),
   imports: new Set(["imports"]),
   kagi: new Set(),
+  image: new Set(),
 };
 const ALL_PARTS: ReadonlySet<ContextAgentAppSettingsPart> = new Set(Record.keys(PART_TOPICS));
 
@@ -99,6 +101,7 @@ const readSettings = (
       interpretation: part("interpretation"),
       imports: part("imports"),
       kagi: part("kagi"),
+      image: part("image"),
     },
     { concurrency: "unbounded" },
   );
