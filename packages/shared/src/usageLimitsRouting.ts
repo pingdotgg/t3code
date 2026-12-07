@@ -30,6 +30,14 @@ export const ROUTED_ACCOUNT_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "claudeAgent",
   "cursor",
+  "antigravity",
+]);
+
+/** Routed drivers that cloud box provisioning can run. */
+export const CLOUD_ACCOUNT_DRIVERS: ReadonlySet<string> = new Set([
+  "codex",
+  "claudeAgent",
+  "cursor",
 ]);
 
 /** Notices naming accounts whose limits read identically, as `collectLimitNotices` lists them. */
@@ -132,16 +140,31 @@ export interface AccountHeadroom {
   readonly resetsAt: number | null;
 }
 
+/** Antigravity meters Gemini and Claude/GPT ("3p") models in separate quota pools. */
+export function antigravityQuotaPool(model: string): "gemini" | "3p" | undefined {
+  const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
 /**
- * The windows that decide whether an account can take another turn. Cursor chats run Auto, which
- * draws on either pool, so the combined figure is the remaining capacity; ranking on the tighter pool
- * would call an account spent while Auto still succeeds. Without it the roomier pool stands in.
+ * Windows that decide whether an account can take another turn: Cursor's combined pool (or roomier
+ * fallback) for Auto, and Antigravity's model-family pool (`gemini-` vs `3p-`) when known.
  */
 function headroomWindows(
   driver: ServerProvider["driver"],
   windows: readonly ServerProviderUsageWindow[],
   now: number,
+  model?: string,
 ): readonly ServerProviderUsageWindow[] {
+  if (driver === "antigravity" && model !== undefined) {
+    const pool = antigravityQuotaPool(model);
+    if (pool !== undefined) {
+      return windows.filter((window) => {
+        const windowPool = window.id.match(/^(gemini|3p)-/)?.[1];
+        return windowPool === undefined || windowPool === pool;
+      });
+    }
+  }
   if (driver !== "cursor") return windows;
   const overall = windows.filter((window) => window.id === "totalPercentUsed");
   if (overall.length > 0) return overall;
@@ -167,15 +190,25 @@ function accountHeadroom(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits | undefined,
   now: number,
+  model?: string,
 ): AccountHeadroom | null {
   // An API key or proxy reports no usage, and a proxy over subscriptions runs out like one.
   if (!limits || limits.unavailable !== undefined) return null;
   const checkedAt = Date.parse(limits.checkedAt);
   if (!Number.isFinite(checkedAt)) return null;
   const stale = now - checkedAt > USAGE_LIMITS_STALE_MS;
+  const selectedWindows = headroomWindows(driver, limits.windows, now, model);
+  if (
+    driver === "antigravity" &&
+    model !== undefined &&
+    antigravityQuotaPool(model) !== undefined &&
+    selectedWindows.length === 0
+  ) {
+    return null;
+  }
   let tightest: AccountHeadroom = { remainingPercent: 100, resetsAt: null };
   let unvouched = false;
-  for (const window of headroomWindows(driver, limits.windows, now)) {
+  for (const window of selectedWindows) {
     const resetsAt = resetMillis(window);
     if (resetsAt !== null && resetsAt <= now) continue;
     const remaining = remainingPercent(window);
@@ -204,8 +237,9 @@ export function isAccountSpent(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits | undefined,
   now: number,
+  model?: string,
 ): boolean {
-  return headroomTier(accountHeadroom(driver, limits, now)) === 2;
+  return headroomTier(accountHeadroom(driver, limits, now, model)) === 2;
 }
 
 /** Whether an account is known to have usage left in every window that has not reset. */
@@ -213,8 +247,9 @@ export function hasKnownRoom(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits | undefined,
   now: number,
+  model?: string,
 ): boolean {
-  return headroomTier(accountHeadroom(driver, limits, now)) === 0;
+  return headroomTier(accountHeadroom(driver, limits, now, model)) === 0;
 }
 
 /**
@@ -228,8 +263,9 @@ export function isAccountLow(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits | undefined,
   now: number,
+  model?: string,
 ): boolean {
-  const headroom = accountHeadroom(driver, limits, now);
+  const headroom = accountHeadroom(driver, limits, now, model);
   return (
     headroom !== null &&
     headroom.remainingPercent > 0 &&
@@ -248,8 +284,9 @@ export function hasRoomToMoveTo(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits | undefined,
   now: number,
+  model?: string,
 ): boolean {
-  const headroom = accountHeadroom(driver, limits, now);
+  const headroom = accountHeadroom(driver, limits, now, model);
   return headroom !== null && headroom.remainingPercent >= MOVE_TARGET_ROOM_PERCENT;
 }
 
@@ -275,8 +312,15 @@ export function rankAccounts<
     readonly driver: ServerProvider["driver"];
     readonly email?: string | undefined;
     readonly usageLimits?: ServerProviderUsageLimits | undefined;
+    readonly model?: string | undefined;
   },
->(accounts: readonly A[], now: number, preferred?: ProviderInstanceId, load?: AccountLoad): A[] {
+>(
+  accounts: readonly A[],
+  now: number,
+  preferred?: ProviderInstanceId,
+  load?: AccountLoad,
+  model?: string,
+): A[] {
   // One subscription is one pool, whichever key names it: an email, a
   // credential, or readings that match window for window.
   const parent = new Map<string, string>();
@@ -302,7 +346,7 @@ export function rankAccounts<
     );
   const scored = accounts.map((account) => ({
     account,
-    headroom: accountHeadroom(account.driver, account.usageLimits, now),
+    headroom: accountHeadroom(account.driver, account.usageLimits, now, account.model ?? model),
     active: sessions.get(keyOf(account)) ?? 0,
   }));
   return scored

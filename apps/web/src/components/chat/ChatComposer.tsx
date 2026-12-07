@@ -280,7 +280,11 @@ import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
-import { cloudProviderPicker } from "../../cloud/cloudProviderEntries";
+import {
+  accountPickedProviderEntries,
+  cloudProviderPicker,
+  resolveAutoPickedModelInstance,
+} from "../../cloud/cloudProviderEntries";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
@@ -1175,6 +1179,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const resolvePickedInstanceId = useStableCallback(
+    (instanceId: ProviderInstanceId, model: string) =>
+      !startsCloudEnvironment && settings.autoPickProviderAccounts
+        ? resolveAutoPickedModelInstance(providerInstanceEntries, instanceId, model)
+        : instanceId,
+  );
+  const onComposerProviderModelSelect = useStableCallback(
+    (instanceId: ProviderInstanceId, model: string, options?: { focusComposer?: boolean }) =>
+      onProviderModelSelect(resolvePickedInstanceId(instanceId, model), model, options),
+  );
   const selectedModelForPicker = selectedModel;
   const cloudPicker = cloudProviderPicker({
     startsCloudEnvironment,
@@ -1182,7 +1196,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     entries: providerInstanceEntries,
     selectedProvider,
     selectedInstanceId,
+    lockedProvider,
+    lockedContinuationGroupKey,
   });
+  const mentionInstanceEntries = startsCloudEnvironment
+    ? settings.autoPickProviderAccounts
+      ? accountPickedProviderEntries(providerInstanceEntries, selectedInstanceId)
+      : providerInstanceEntries
+    : cloudPicker.instanceEntries;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
     modelOptionsByInstance.set(
@@ -1194,6 +1215,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ),
     );
   }
+  for (const entry of cloudPicker.instanceEntries) {
+    modelOptionsByInstance.set(
+      entry.instanceId,
+      getAppModelOptionsForInstance(
+        settings,
+        entry,
+        entry.instanceId === cloudPicker.activeInstanceId ? selectedModelForPicker : null,
+      ),
+    );
+  }
+  const mentionModelOptionsByInstance =
+    mentionInstanceEntries === cloudPicker.instanceEntries
+      ? modelOptionsByInstance
+      : new Map(
+          mentionInstanceEntries.map((entry) => [
+            entry.instanceId,
+            getAppModelOptionsForInstance(
+              settings,
+              entry,
+              entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
+            ),
+          ]),
+        );
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
@@ -1364,7 +1408,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
-    modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
+    modelMentions: {
+      instanceEntries: mentionInstanceEntries,
+      modelOptionsByInstance: mentionModelOptionsByInstance,
+    },
   });
 
   const composerMenuOpen = Boolean(composerTrigger);
@@ -2377,7 +2424,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "model") {
       if (trigger.kind !== "path") return;
-      const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
+      const mentionInstanceId = settings.autoPickProviderAccounts
+        ? resolveAutoPickedModelInstance(providerInstanceEntries, item.instanceId, item.model)
+        : item.instanceId;
+      const replacement = `${formatComposerModelMention(mentionInstanceId, item.model)} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2954,7 +3004,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         multipleModelSelections={multipleModelSelections}
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
         selectedModelSelection={selectedModelSelection}
-        onProviderModelSelect={onProviderModelSelect}
+        onProviderModelSelect={onComposerProviderModelSelect}
         activeThreadModelSelection={activeThreadModelSelection}
         selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
         lockedProvider={lockedProvider}
@@ -4023,12 +4073,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedModelSelection,
         multipleModelSelections:
           routeKind === "draft" && multipleModelSelections !== null
-            ? multipleModelSelections.map((selection) =>
-                selection.instanceId === selectedModelSelection.instanceId &&
-                selection.model === selectedModelSelection.model
+            ? multipleModelSelections.map((selection) => {
+                const instanceId = resolvePickedInstanceId(selection.instanceId, selection.model);
+                const resolved =
+                  instanceId === selection.instanceId ? selection : { ...selection, instanceId };
+                return resolved.instanceId === selectedModelSelection.instanceId &&
+                  resolved.model === selectedModelSelection.model
                   ? selectedModelSelection
-                  : selection,
-              )
+                  : resolved;
+              })
             : null,
         providerAvailable:
           multipleModelSelections !== null ||
@@ -4110,6 +4163,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerTrigger,
       selectedModel,
       selectedInstanceId,
+      resolvePickedInstanceId,
       reportedModelSelection,
       selectedModelSelection,
       multipleModelSelections,

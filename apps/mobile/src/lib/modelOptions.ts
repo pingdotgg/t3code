@@ -498,15 +498,39 @@ function computeModelOptions(
         }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
-    const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+    const hiddenFor = (instanceId: ModelSelection["instanceId"]) =>
+      config?.settings?.providerModelPreferences?.[instanceId]?.hiddenModels ?? [];
+    const sourceModels =
+      standIn === undefined
+        ? provider.models.map((model) => ({ model, ownerInstanceId: provider.instanceId }))
+        : (() => {
+            const seen = new Set(provider.models.map((model) => model.slug));
+            const merged = provider.models.map((model) => ({
+              model,
+              ownerInstanceId: provider.instanceId,
+            }));
+            for (const sibling of offered) {
+              if (sibling.driver !== provider.driver || sibling.instanceId === provider.instanceId)
+                continue;
+              for (const model of sibling.models) {
+                if (seen.has(model.slug)) continue;
+                seen.add(model.slug);
+                merged.push({ model, ownerInstanceId: sibling.instanceId });
+              }
+            }
+            return merged;
+          })();
+    const models = sourceModels.filter(
+      ({ model, ownerInstanceId }) =>
+        includeHidden || model.isCustom || !hiddenFor(ownerInstanceId).includes(model.slug),
     );
     if (order.size > 0)
-      models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
-    for (const model of models) {
-      const key = `${provider.instanceId}:${model.slug}`;
+      models.sort(
+        (a, b) => (order.get(a.model.slug) ?? Infinity) - (order.get(b.model.slug) ?? Infinity),
+      );
+    for (const { model, ownerInstanceId } of models) {
+      const key = `${ownerInstanceId}:${model.slug}`;
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
@@ -522,7 +546,7 @@ function computeModelOptions(
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
-        isHidden: !model.isCustom && hiddenModels.has(model.slug),
+        isHidden: !model.isCustom && hiddenFor(ownerInstanceId).includes(model.slug),
         canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
@@ -531,7 +555,7 @@ function computeModelOptions(
         capabilities: model.capabilities,
         selection: normalizeSelectionOptions(
           {
-            instanceId: provider.instanceId,
+            instanceId: ownerInstanceId,
             model: model.slug,
           },
           model.capabilities,

@@ -377,6 +377,73 @@ describe("servers that pick each chat's account", () => {
       ),
     ).toEqual(["Claude · a@x.com", "Claude · w@x.com"]);
   });
+
+  it("condenses Antigravity accounts once and merges sibling-only models with their owning instance", () => {
+    const agConfig = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        autoPickProviderAccounts: true,
+        providerInstances: {
+          antigravity: { driver: "antigravity", enabled: true },
+          antigravity_extra: { driver: "antigravity", enabled: true },
+        },
+      },
+      providers: [
+        {
+          instanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity · default",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          ],
+        },
+        {
+          instanceId: "antigravity_extra",
+          driver: "antigravity",
+          displayName: "Antigravity · extra",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+            {
+              slug: "gemini-4-carbon",
+              name: "Gemini 4 Carbon",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+
+    const options = buildModelOptions(agConfig, null, undefined, null);
+    expect(
+      options.map((option) => ({
+        providerKey: option.providerKey,
+        providerLabel: option.providerLabel,
+        providerBadge: option.providerBadge,
+        selection: option.selection,
+      })),
+    ).toEqual([
+      {
+        providerKey: "antigravity",
+        providerLabel: "Antigravity",
+        providerBadge: undefined,
+        selection: { instanceId: "antigravity", model: "gemini-4-neon" },
+      },
+      {
+        providerKey: "antigravity",
+        providerLabel: "Antigravity",
+        providerBadge: undefined,
+        selection: { instanceId: "antigravity_extra", model: "gemini-4-carbon" },
+      },
+    ]);
+    expect(isModelSelectionUnavailable(agConfig, options[1]!.selection, null)).toBe(false);
+  });
 });
 
 describe("synchronized mobile model visibility", () => {

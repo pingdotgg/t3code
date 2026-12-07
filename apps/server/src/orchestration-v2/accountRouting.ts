@@ -10,6 +10,7 @@ import {
 import {
   type AccountLoad,
   accountKey,
+  antigravityQuotaPool,
   hasKnownRoom,
   hasRoomToMoveTo,
   isAccountLow,
@@ -67,13 +68,25 @@ export function routeSelection(input: RoutingInput): ModelSelection {
   return isSelectionSpent(providers, fallback, input.now) ? routed : fallback;
 }
 
+function resolveModelSlug(provider: ServerProvider | undefined, model: string): string {
+  return provider?.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+}
+
 function isSelectionSpent(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection,
   now: number,
 ): boolean {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-  return provider !== undefined && isAccountSpent(provider.driver, provider.usageLimits, now);
+  return (
+    provider !== undefined &&
+    isAccountSpent(
+      provider.driver,
+      provider.usageLimits,
+      now,
+      resolveModelSlug(provider, selection.model),
+    )
+  );
 }
 
 function routeWithinDriver(
@@ -87,15 +100,22 @@ function routeWithinDriver(
   if (driver === undefined || !ROUTED_ACCOUNT_DRIVERS.has(driver)) return selection;
   const pick = (instanceId: ProviderInstanceId) =>
     instanceId === selection.instanceId ? selection : { ...selection, instanceId };
+  const supportsModel = (provider: ServerProvider) =>
+    provider.models.length === 0 ||
+    provider.models.some(
+      (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
+    );
   const current = providers.find(
     (provider) => provider.instanceId === input.current && provider.driver === driver,
   );
+  const currentModel = resolveModelSlug(current, selection.model);
   const currentSpent =
-    current !== undefined && isAccountSpent(driver, current.usageLimits, input.now);
+    current !== undefined && isAccountSpent(driver, current.usageLimits, input.now, currentModel);
   if (
     current !== undefined &&
+    supportsModel(current) &&
     !currentSpent &&
-    !isAccountLow(driver, current.usageLimits, input.now)
+    !isAccountLow(driver, current.usageLimits, input.now, currentModel)
   )
     return pick(current.instanceId);
   const accounts = providers.filter(
@@ -105,8 +125,7 @@ function routeWithinDriver(
       isProviderAvailable(provider) &&
       provider.auth.status !== "unauthenticated" &&
       resolveProjectProviderInstanceEnabled(input.settings, input.projectId, provider.instanceId) &&
-      (provider.models.length === 0 ||
-        provider.models.some((model) => model.slug === selection.model)),
+      supportsModel(provider),
   );
   const ranked = rankAccounts(
     accounts.map((provider) => ({
@@ -114,22 +133,24 @@ function routeWithinDriver(
       driver: provider.driver,
       email: provider.auth.email,
       usageLimits: provider.usageLimits,
+      model: resolveModelSlug(provider, selection.model),
     })),
     input.now,
     selection.instanceId,
     input.load,
   );
   // An API key reports no usage but has room unless a usage-limit failure marked it spent.
-  const canTake = (limits: ServerProvider["usageLimits"]) =>
-    hasKnownRoom(driver, limits, input.now) || limits?.unavailable?.reason === "unsupported";
+  const canTake = (account: (typeof ranked)[number]) =>
+    hasKnownRoom(driver, account.usageLimits, input.now, account.model) ||
+    account.usageLimits?.unavailable?.reason === "unsupported";
   // A spent account moves to any account with room; a low one only to one with clearly more room.
-  if (current !== undefined)
+  if (current !== undefined && supportsModel(current))
     return pick(
       (
         ranked.find((account) =>
           currentSpent
-            ? canTake(account.usageLimits)
-            : hasRoomToMoveTo(driver, account.usageLimits, input.now),
+            ? canTake(account)
+            : hasRoomToMoveTo(driver, account.usageLimits, input.now, account.model),
         ) ?? current
       ).instanceId,
     );
@@ -137,13 +158,18 @@ function routeWithinDriver(
   return best === undefined ? selection : pick(best.instanceId);
 }
 
-/** When each account a run failed on with a usage limit resets, in epoch milliseconds. */
-type SpentAccounts = ReadonlyMap<ProviderInstanceId, number>;
+export interface SpentAccountWindow {
+  readonly resetAt: number;
+  readonly model?: string | undefined;
+}
+
+/** When each account (or Antigravity quota pool) a run failed on with a usage limit resets, in epoch ms. */
+type SpentAccounts = ReadonlyMap<ProviderInstanceId, number | ReadonlyArray<SpentAccountWindow>>;
 
 /**
  * The providers with every account a usage limit stopped, and every instance of its subscription,
- * reading spent until that limit resets. The failure is the provider's own word; its readings can
- * miss it, since a later probe replaces the spent window and a failed one leaves it unknown.
+ * reading spent until that limit resets. Antigravity failures scope to the failed model's quota
+ * pool (`gemini-` vs `3p-`) so hitting one pool keeps the other pool's readings intact.
  */
 function withUsageLimitFailures(
   providers: ReadonlyArray<ServerProvider>,
@@ -153,75 +179,174 @@ function withUsageLimitFailures(
   if (spentUntil === undefined || spentUntil.size === 0) return providers;
   const keyOf = (provider: ServerProvider) =>
     accountKey(provider.driver, provider.auth.email, provider.usageLimits) ?? provider.instanceId;
-  const resets = new Map<string, number>();
+  const resetsByAccount = new Map<string, Map<string, number>>();
   for (const provider of providers) {
-    const resetAt = spentUntil.get(provider.instanceId);
-    if (resetAt === undefined || resetAt <= now) continue;
+    const entry = spentUntil.get(provider.instanceId);
+    if (entry === undefined) continue;
+    const windows = typeof entry === "number" ? [{ resetAt: entry }] : entry;
     const key = keyOf(provider);
-    resets.set(key, Math.max(resets.get(key) ?? 0, resetAt));
+    for (const { resetAt, model } of windows) {
+      if (resetAt <= now) continue;
+      const pool =
+        provider.driver === "antigravity" && model !== undefined
+          ? (antigravityQuotaPool(resolveModelSlug(provider, model)) ?? "")
+          : "";
+      let byPool = resetsByAccount.get(key);
+      if (byPool === undefined) {
+        byPool = new Map();
+        resetsByAccount.set(key, byPool);
+      }
+      byPool.set(pool, Math.max(byPool.get(pool) ?? 0, resetAt));
+    }
   }
   const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
   return providers.map((provider) => {
-    const resetAt = resets.get(keyOf(provider));
-    if (resetAt === undefined) return provider;
+    const byPool = resetsByAccount.get(keyOf(provider));
+    if (byPool === undefined) return provider;
     const fingerprint = provider.usageLimits?.credentialFingerprint;
+    const unpooledResetAt = byPool.get("");
+    if (unpooledResetAt !== undefined) {
+      return {
+        ...provider,
+        usageLimits: {
+          checkedAt: iso(now),
+          windows: [
+            {
+              id: "usage_limit",
+              kind: "other",
+              label: "Usage limit",
+              usedPercent: 100,
+              resetsAt: iso(unpooledResetAt),
+            },
+          ],
+          ...(fingerprint === undefined ? {} : { credentialFingerprint: fingerprint }),
+        },
+      };
+    }
+    const syntheticWindows = [...byPool.entries()].map(([pool, resetAt]) => ({
+      id: `${pool}-usage_limit`,
+      kind: "other" as const,
+      label: "Usage limit",
+      usedPercent: 100,
+      resetsAt: iso(resetAt),
+    }));
+    const hasRealLimits =
+      provider.usageLimits !== undefined && provider.usageLimits.unavailable === undefined;
     return {
       ...provider,
       usageLimits: {
-        checkedAt: iso(now),
-        windows: [
-          {
-            id: "usage_limit",
-            kind: "other",
-            label: "Usage limit",
-            usedPercent: 100,
-            resetsAt: iso(resetAt),
-          },
-        ],
+        checkedAt: hasRealLimits ? provider.usageLimits.checkedAt : iso(now),
+        windows: [...(hasRealLimits ? provider.usageLimits.windows : []), ...syntheticWindows],
         ...(fingerprint === undefined ? {} : { credentialFingerprint: fingerprint }),
       },
     };
   });
 }
 
+function poolOf(provider: ServerProvider | undefined, model: string | null | undefined) {
+  return provider?.driver === "antigravity" && model != null
+    ? antigravityQuotaPool(resolveModelSlug(provider, model))
+    : undefined;
+}
+
 /** Accounts this host's runs failed on with a usage limit that has not reset yet. */
-const readSpentAccounts = (sql: SqlClient.SqlClient, now: number) =>
-  // A run requested after the failure that completed means the limit lifted early, as when a
-  // user resets it; without that the account would stay spent until the failure's reset.
-  sql<{ readonly providerInstanceId: string; readonly resetAt: string }>`
-    WITH latest_success AS (
-      SELECT provider_instance_id, julianday(MAX(requested_at)) AS requested_at
+export const readSpentAccounts = Effect.fn("accountRouting.readSpentAccounts")(
+  function* (sql: SqlClient.SqlClient, providers: ReadonlyArray<ServerProvider>, now: number) {
+    // A run requested after the failure that completed on the same quota pool means the limit lifted
+    // early; without that the account would stay spent until the failure's reset.
+    const failures = yield* sql<{
+      readonly providerInstanceId: string;
+      readonly model: string | null;
+      readonly failedAt: string;
+      readonly resetAt: string;
+    }>`
+      SELECT run.provider_instance_id AS "providerInstanceId",
+        json_extract(run.payload_json, '$.modelSelection.model') AS "model",
+        item.updated_at AS "failedAt",
+        json_extract(item.payload_json, '$.failure.resetAt') AS "resetAt"
+      FROM orchestration_v2_projection_turn_items item
+      INNER JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id
+      WHERE item.type = 'error' AND item.status = 'failed'
+        AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+        AND julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+          > julianday(${DateTime.formatIso(DateTime.makeUnsafe(now))})
+        AND run.provider_instance_id IS NOT NULL
+    `;
+    if (failures.length === 0)
+      return new Map<ProviderInstanceId, ReadonlyArray<SpentAccountWindow>>();
+    const instanceIds = [...new Set(failures.map((row) => row.providerInstanceId))];
+    let earliestFailedAt = failures[0]!.failedAt;
+    let earliestFailedMs = Date.parse(earliestFailedAt);
+    for (const row of failures) {
+      const ms = Date.parse(row.failedAt);
+      if (Number.isFinite(ms) && (!Number.isFinite(earliestFailedMs) || ms < earliestFailedMs)) {
+        earliestFailedMs = ms;
+        earliestFailedAt = row.failedAt;
+      }
+    }
+    const successes = yield* sql<{
+      readonly providerInstanceId: string;
+      readonly model: string | null;
+      readonly requestedAt: string;
+    }>`
+      SELECT provider_instance_id AS "providerInstanceId",
+        json_extract(payload_json, '$.modelSelection.model') AS "model",
+        MAX(requested_at) AS "requestedAt"
       FROM orchestration_v2_projection_runs
-      WHERE status = 'completed' AND provider_instance_id IS NOT NULL
-      GROUP BY provider_instance_id
-    )
-    SELECT run.provider_instance_id AS "providerInstanceId",
-      MAX(json_extract(item.payload_json, '$.failure.resetAt')) AS "resetAt"
-    FROM orchestration_v2_projection_turn_items item
-    INNER JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id
-    LEFT JOIN latest_success ON latest_success.provider_instance_id = run.provider_instance_id
-    WHERE item.type = 'error' AND item.status = 'failed'
-      AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-      AND julianday(json_extract(item.payload_json, '$.failure.resetAt'))
-        > julianday(${DateTime.formatIso(DateTime.makeUnsafe(now))})
-      AND run.provider_instance_id IS NOT NULL
-      AND (latest_success.requested_at IS NULL
-        OR latest_success.requested_at <= julianday(item.updated_at))
-    GROUP BY run.provider_instance_id
-  `.pipe(
-    Effect.map(
-      (rows): SpentAccounts =>
-        new Map(
-          rows.map((row) => [
-            ProviderInstanceId.make(row.providerInstanceId),
-            Date.parse(row.resetAt),
-          ]),
-        ),
+      WHERE status = 'completed'
+        AND provider_instance_id IN ${sql.in(instanceIds)}
+        AND julianday(requested_at) > julianday(${earliestFailedAt})
+      GROUP BY provider_instance_id, json_extract(payload_json, '$.modelSelection.model')
+    `;
+    const providerById = new Map(providers.map((provider) => [provider.instanceId, provider]));
+    const latestSuccessByKey = new Map<string, number>();
+    for (const row of successes) {
+      const requestedMs = Date.parse(row.requestedAt);
+      if (!Number.isFinite(requestedMs)) continue;
+      const id = ProviderInstanceId.make(row.providerInstanceId);
+      const pool = poolOf(providerById.get(id), row.model);
+      const anyKey = `${id}:`;
+      latestSuccessByKey.set(
+        anyKey,
+        Math.max(latestSuccessByKey.get(anyKey) ?? -Infinity, requestedMs),
+      );
+      if (pool !== undefined) {
+        const poolKey = `${id}:${pool}`;
+        latestSuccessByKey.set(
+          poolKey,
+          Math.max(latestSuccessByKey.get(poolKey) ?? -Infinity, requestedMs),
+        );
+      }
+    }
+    const result = new Map<ProviderInstanceId, Array<SpentAccountWindow>>();
+    for (const row of failures) {
+      const id = ProviderInstanceId.make(row.providerInstanceId);
+      const pool = poolOf(providerById.get(id), row.model);
+      const latestSuccessMs = latestSuccessByKey.get(`${id}:${pool ?? ""}`);
+      const failedMs = Date.parse(row.failedAt);
+      if (
+        latestSuccessMs !== undefined &&
+        Number.isFinite(failedMs) &&
+        latestSuccessMs > failedMs
+      ) {
+        continue;
+      }
+      const list = result.get(id) ?? [];
+      list.push({
+        resetAt: Date.parse(row.resetAt),
+        ...(row.model === null ? {} : { model: row.model }),
+      });
+      result.set(id, list);
+    }
+    return result;
+  },
+  Effect.catch((cause) =>
+    Effect.as(
+      Effect.logDebug("usage-limit failures unread for routing", { cause }),
+      new Map<ProviderInstanceId, ReadonlyArray<SpentAccountWindow>>(),
     ),
-    Effect.catch((cause) =>
-      Effect.as(Effect.logDebug("usage-limit failures unread for routing", { cause }), new Map()),
-    ),
-  );
+  ),
+);
 
 const STALE_READING_MS = 15 * 60_000;
 const REFRESH_SPACING_MS = 10 * 60_000;
@@ -311,7 +436,7 @@ export const makeAccountRouting = Effect.gen(function* () {
       ...(Option.isSome(sql)
         ? {
             load: yield* readLocalAccountLoad(sql.value),
-            spentUntil: yield* readSpentAccounts(sql.value, now),
+            spentUntil: yield* readSpentAccounts(sql.value, providers, now),
           }
         : {}),
     });

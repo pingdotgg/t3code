@@ -5,10 +5,19 @@ import {
   type ServerProvider,
   ServerSettings,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "@effect/vitest";
 
-import { routeSelection, staleRoutedDriver, staleSelectionDriver } from "./accountRouting.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  readSpentAccounts,
+  routeSelection,
+  type SpentAccountWindow,
+  staleRoutedDriver,
+  staleSelectionDriver,
+} from "./accountRouting.ts";
 
 const projectId = ProjectId.make("project-1");
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -76,25 +85,26 @@ const weekly = (instanceId: string, usedPercent: number) =>
     },
   });
 
-const selection = (instanceId: string) => ({
+const selection = (instanceId: string, model = "claude-opus") => ({
   instanceId: ProviderInstanceId.make(instanceId),
-  model: "claude-opus",
+  model,
 });
 
 const route = (
   selected: string,
   providers: ReadonlyArray<ServerProvider>,
   extra: {
+    model?: string;
     current?: string;
     settings?: ServerSettings;
     load?: Record<string, number>;
-    spentUntil?: Record<string, number>;
+    spentUntil?: Record<string, number | ReadonlyArray<SpentAccountWindow>>;
     fallback?: string;
   } = {},
 ) =>
   routeSelection({
     projectId,
-    selection: selection(selected),
+    selection: selection(selected, extra.model),
     ...(extra.current === undefined ? {} : { current: ProviderInstanceId.make(extra.current) }),
     ...(extra.fallback === undefined ? {} : { fallback: selection(extra.fallback) }),
     settings: extra.settings ?? settings(),
@@ -281,6 +291,165 @@ describe("routeSelection", () => {
       }),
     ).toBe("claudeAgent");
   });
+
+  it("routes Antigravity accounts by the selected model's quota pool and catalog support", () => {
+    const agSettings = settings({
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true },
+        antigravity_extra: { driver: "antigravity", enabled: true },
+      },
+    });
+    const agAccount = (
+      instanceId: string,
+      geminiUsed: number,
+      thirdPartyUsed: number,
+      models: ReadonlyArray<string>,
+    ) =>
+      provider(instanceId, null, {
+        driver: ProviderDriverKind.make("antigravity"),
+        models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini 5h",
+              usedPercent: geminiUsed,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "3P 5h",
+              usedPercent: thirdPartyUsed,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+          ],
+        },
+      });
+    const accounts = [
+      agAccount("antigravity", 10, 100, ["gemini-4-neon", "claude-opus-5-5"]),
+      agAccount("antigravity_extra", 80, 15, [
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "claude-opus-5-5",
+      ]),
+    ];
+
+    // Gemini chat uses the gemini-* pool and ignores the spent 3p-* pool on antigravity.
+    expect(route("antigravity", accounts, { model: "gemini-4-neon", settings: agSettings })).toBe(
+      "antigravity",
+    );
+    // Claude chat on Antigravity uses the 3p-* pool and leaves the 3p-spent account.
+    expect(
+      route("antigravity", accounts, {
+        model: "claude-opus-5-5",
+        current: "antigravity",
+        settings: agSettings,
+      }),
+    ).toBe("antigravity_extra");
+    // Switching an existing thread to a model current does not offer moves to an account that does.
+    expect(
+      route("antigravity", accounts, {
+        model: "gemini-4-carbon",
+        current: "antigravity",
+        settings: agSettings,
+      }),
+    ).toBe("antigravity_extra");
+    // A usage-limit failure on Antigravity's Gemini pool leaves its Claude/GPT pool usable.
+    expect(
+      route("antigravity", accounts, {
+        model: "claude-opus-5-5",
+        current: "antigravity_extra",
+        settings: agSettings,
+        spentUntil: {
+          antigravity_extra: [{ resetAt: now + 60_000, model: "gemini-4-neon" }],
+        },
+      }),
+    ).toBe("antigravity_extra");
+    expect(
+      route("antigravity", accounts, {
+        model: "gemini-4-neon",
+        current: "antigravity",
+        settings: agSettings,
+        spentUntil: {
+          antigravity: [{ resetAt: now + 60_000, model: "gemini-4-neon" }],
+        },
+      }),
+    ).toBe("antigravity_extra");
+    // Each account resolves `antigravity-default` to its own default model's quota pool.
+    const defaultAliasAccounts = [
+      provider("antigravity", null, {
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            aliases: ["antigravity-default"],
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini 5h",
+              usedPercent: 90,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "3P 5h",
+              usedPercent: 0,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+          ],
+        },
+      }),
+      provider("antigravity_extra", null, {
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [
+          {
+            slug: "claude-opus-5-5",
+            name: "Claude Opus",
+            aliases: ["antigravity-default"],
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        usageLimits: {
+          checkedAt: "2026-09-03T11:55:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini 5h",
+              usedPercent: 0,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "3P 5h",
+              usedPercent: 100,
+              resetsAt: "2026-09-03T14:00:00.000Z",
+            },
+          ],
+        },
+      }),
+    ];
+    expect(
+      route("antigravity", defaultAliasAccounts, {
+        model: "antigravity-default",
+        settings: agSettings,
+      }),
+    ).toBe("antigravity");
+  });
 });
 
 describe("routeSelection with a fallback", () => {
@@ -407,4 +576,62 @@ describe("staleRoutedDriver", () => {
       ),
     ).toBe(undefined);
   });
+});
+
+it.layer(SqlitePersistence.layerMemory)("readSpentAccounts", (it) => {
+  it.effect(
+    "scopes Antigravity limit clearing by quota pool for non-default instances and default aliases",
+    () =>
+      Effect.gen(function* () {
+        const extraId = ProviderInstanceId.make("antigravity_extra");
+        const extraProvider = provider("antigravity_extra", null, {
+          driver: ProviderDriverKind.make("antigravity"),
+          models: [
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              aliases: ["antigravity-default"],
+              isCustom: false,
+              capabilities: null,
+            },
+            { slug: "claude-opus-5-5", name: "Claude Opus", isCustom: false, capabilities: null },
+          ],
+        });
+        const sql = yield* SqlClient.SqlClient;
+        // ProjectionStore stores providerInstanceId in the `provider` column, not the driver kind.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json
+          ) VALUES
+            ('run-fail', 'thread-1', 1, 'antigravity_extra', 'antigravity_extra', 'failed',
+              '2026-09-03T11:00:00.000Z', '{"modelSelection":{"instanceId":"antigravity_extra","model":"gemini-4-neon"}}'),
+            ('run-claude-ok', 'thread-2', 1, 'antigravity_extra', 'antigravity_extra', 'completed',
+              '2026-09-03T11:30:00.000Z', '{"modelSelection":{"instanceId":"antigravity_extra","model":"claude-opus-5-5"}}')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES
+            ('item-fail', 'thread-1', 'run-fail', 1, 'error', 'failed',
+              '2026-09-03T11:05:00.000Z', '{"failure":{"class":"usage_limit","resetAt":"2026-09-03T15:00:00.000Z"}}')
+        `;
+
+        // A completed Claude run does not clear a Gemini failure on a non-default Antigravity instance.
+        const afterClaude = yield* readSpentAccounts(sql, [extraProvider], now);
+        expect(afterClaude.get(extraId)).toEqual([
+          { resetAt: Date.parse("2026-09-03T15:00:00.000Z"), model: "gemini-4-neon" },
+        ]);
+
+        // A later completed run on `antigravity-default` (resolving to Gemini) clears the Gemini failure.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json
+          ) VALUES
+            ('run-default-ok', 'thread-3', 1, 'antigravity_extra', 'antigravity_extra', 'completed',
+              '2026-09-03T11:45:00.000Z', '{"modelSelection":{"instanceId":"antigravity_extra","model":"antigravity-default"}}')
+        `;
+        const afterDefault = yield* readSpentAccounts(sql, [extraProvider], now);
+        expect(afterDefault.get(extraId)).toBeUndefined();
+      }),
+  );
 });

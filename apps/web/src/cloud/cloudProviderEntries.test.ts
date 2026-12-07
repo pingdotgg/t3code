@@ -2,7 +2,12 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveProviderInstanceEntries, isProviderInstancePickerReady } from "../providerInstances";
-import { accountPickedProviderEntries, cloudProviderEntries } from "./cloudProviderEntries";
+import {
+  accountPickedProviderEntries,
+  cloudProviderEntries,
+  cloudProviderPicker,
+  resolveAutoPickedModelInstance,
+} from "./cloudProviderEntries";
 
 function provider(input: {
   provider: ProviderDriverKind;
@@ -199,5 +204,87 @@ describe("accountPickedProviderEntries", () => {
 
   it("stands a usable account in for a selected one that is signed out", () => {
     expect(rail("claude_out")[0]).toEqual(["claudeAgent", "Claude"]);
+  });
+
+  it("condenses Antigravity accounts, merges usable sibling models, and excludes them from cloud drafts", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const agEntries = deriveProviderInstanceEntries([
+      provider({
+        provider: antigravity,
+        instanceId: "antigravity",
+        displayName: "Antigravity · default",
+        models: [
+          { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        ],
+      }),
+      provider({
+        provider: antigravity,
+        instanceId: "antigravity_extra",
+        displayName: "Antigravity · extra",
+        models: [
+          { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          {
+            slug: "gemini-4-carbon",
+            name: "Gemini 4 Carbon",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      provider({
+        provider: antigravity,
+        instanceId: "antigravity_out",
+        auth: { status: "unauthenticated" },
+        models: [
+          { slug: "gemini-hidden", name: "Gemini Hidden", isCustom: false, capabilities: null },
+        ],
+      }),
+    ]);
+
+    expect(cloudProviderEntries(agEntries)).toEqual([]);
+    const picked = accountPickedProviderEntries(agEntries, ProviderInstanceId.make("antigravity"));
+    expect(
+      picked.map((entry) => ({
+        instanceId: entry.instanceId,
+        displayName: entry.displayName,
+        models: entry.models.map((model) => model.slug),
+      })),
+    ).toEqual([
+      {
+        instanceId: "antigravity",
+        displayName: "Antigravity",
+        models: ["gemini-4-neon", "gemini-4-carbon"],
+      },
+    ]);
+    expect(
+      resolveAutoPickedModelInstance(
+        agEntries,
+        ProviderInstanceId.make("antigravity"),
+        "gemini-4-carbon",
+      ),
+    ).toBe("antigravity_extra");
+    expect(
+      resolveAutoPickedModelInstance(
+        agEntries,
+        ProviderInstanceId.make("antigravity"),
+        "gemini-4-neon",
+      ),
+    ).toBe("antigravity");
+  });
+
+  it("keeps selectedInstanceId for non-condensed multi-instance drivers under auto-pick", () => {
+    const opencode = ProviderDriverKind.make("opencode");
+    const ocEntries = deriveProviderInstanceEntries([
+      provider({ provider: opencode, instanceId: "opencode" }),
+      provider({ provider: opencode, instanceId: "opencode_work" }),
+    ]);
+    const picker = cloudProviderPicker({
+      startsCloudEnvironment: false,
+      autoPickAccounts: true,
+      entries: ocEntries,
+      selectedProvider: opencode,
+      selectedInstanceId: ProviderInstanceId.make("opencode_work"),
+    });
+    expect(picker.activeInstanceId).toBe("opencode_work");
   });
 });

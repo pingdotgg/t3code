@@ -49,6 +49,8 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).
 
+- With **Auto-pick accounts** on (the default), Antigravity appears once in the model picker and each new thread starts on the account with the most usage left for its model's quota pool. Turn it off in **Settings → Threads** to choose the instance yourself.
+
 | Action                              | Effect                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------- |
 | **Disable**                         | Stops sessions; keeps saved login and history.                          |
