@@ -715,22 +715,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const version =
             versionResult.output === null ? null : parseAntigravityCliVersion(versionResult.output);
           if (version === null) return null;
-          // When overridden, share one monotonic budget across both commands (at least the default
-          // 10s total) so a small override cannot shorten a working probe and a large override
-          // cannot outlast the outer health or usage deadline. When unset, keep separate 5s timeouts.
+          // When overridden, give `acp --help` the remaining monotonic budget from probeTimeoutMs,
+          // floored at the default 5s so no override can shorten a working probe while a large
+          // override cannot double to 2x probeTimeoutMs. When unset, keep separate 5s timeouts.
           let acpTimeoutMs = EXTERNAL_PROBE_TIMEOUT_MS;
           if (hasTimeoutOverride) {
-            const totalBudgetMs = Math.max(probeTimeoutMs, EXTERNAL_PROBE_TIMEOUT_MS * 2);
             const elapsedNanos = (yield* Clock.monotonicTimeNanos) - startedAtNanos;
             const elapsedMs = Math.max(0, Number(elapsedNanos / 1_000_000n));
-            acpTimeoutMs = Math.min(probeTimeoutMs, Math.max(0, totalBudgetMs - elapsedMs));
-          }
-          if (acpTimeoutMs <= 0) {
-            return {
-              version,
-              supportsAcp: false,
-              retryable: true,
-            } satisfies ProbedExternalAntigravity;
+            acpTimeoutMs = Math.max(EXTERNAL_PROBE_TIMEOUT_MS, probeTimeoutMs - elapsedMs);
           }
           const acpResult = yield* runExternalProbeCommand(
             executablePath,

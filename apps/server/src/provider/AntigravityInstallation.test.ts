@@ -1088,11 +1088,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             const delay =
               timeoutAttempts === 4 || timeoutAttempts === 6
                 ? "8 seconds"
-                : timeoutAttempts === 5 || timeoutAttempts === 7 || timeoutAttempts === 8
-                  ? "4 seconds"
-                  : timeoutAttempts === 9
-                    ? "3 seconds"
-                    : null;
+                : timeoutAttempts === 5
+                  ? "6 seconds"
+                  : timeoutAttempts === 7
+                    ? "7 seconds"
+                    : timeoutAttempts === 8
+                      ? "5500 millis"
+                      : timeoutAttempts === 9
+                        ? "4999 millis"
+                        : null;
             if (shouldHang) {
               yield* Deferred.succeed(hungSpawned, undefined);
             } else if (timeoutAttempts === 4) {
@@ -1170,7 +1174,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* Deferred.await(slowOverrideSpawned);
         yield* Effect.yieldNow;
         yield* TestClock.adjust("8 seconds");
-        yield* TestClock.adjust("4 seconds");
+        yield* TestClock.adjust("6 seconds");
         expect(yield* Fiber.join(overrideAttempt)).toMatchObject({
           source: "path",
           executablePath: slowAgy,
@@ -1180,16 +1184,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const budgetAttempt = yield* retryInstallation
           .resolve(undefined, {
             PATH: slowBinDir,
-            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "10000",
+            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "14000",
           })
           .pipe(Effect.forkScoped);
         yield* Deferred.await(sharedBudgetSpawned);
         yield* Effect.yieldNow;
         yield* TestClock.adjust("8 seconds");
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("6 seconds");
         expect(yield* Fiber.join(budgetAttempt)).toMatchObject(unversioned);
 
-        // Small overrides (e.g. 6s) keep the 10s default combined budget so a 4s + 3s probe still passes.
+        // Overrides still floor `acp --help` at the default 5s even after `--version` takes >5s.
         const smallOverrideAttempt = yield* retryInstallation
           .resolve(undefined, {
             PATH: slowBinDir,
@@ -1198,8 +1202,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           .pipe(Effect.forkScoped);
         yield* Deferred.await(smallOverrideSpawned);
         yield* Effect.yieldNow;
-        yield* TestClock.adjust("4 seconds");
-        yield* TestClock.adjust("3 seconds");
+        yield* TestClock.adjust("5500 millis");
+        yield* TestClock.adjust("4999 millis");
         expect(yield* Fiber.join(smallOverrideAttempt)).toMatchObject({
           source: "path",
           executablePath: slowAgy,
