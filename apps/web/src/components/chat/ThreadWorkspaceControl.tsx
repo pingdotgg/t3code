@@ -35,7 +35,8 @@ export function ThreadWorkspaceControl({
   const { scopedProjectKeys } = useSidebarProjectScope();
   const selectableProjects = projects.filter(
     (project) =>
-      scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${project.id}`),
+      project.archivedAt == null &&
+      (scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${project.id}`)),
   );
   const project = projects.find((project) => project.id === thread?.projectId);
   const cwd = thread?.worktreePath ?? project?.workspaceRoot ?? null;

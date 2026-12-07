@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   scopedProjectKeys: null as ReadonlySet<string> | null,
   scratch: false,
   projectVisible: true,
+  projectArchived: false,
   update: vi.fn().mockResolvedValue({ _tag: "Success" }),
   refName: undefined as string | null | undefined,
   worktreePath: null as string | null,
@@ -22,7 +23,13 @@ vi.mock("../../state/entities", () => ({
         title: "No project",
         workspaceRoot: "/scratch",
       },
-      { id: "project", environmentId: "environment", title: "Project", workspaceRoot: "/repo" },
+      {
+        id: "project",
+        environmentId: "environment",
+        title: "Project",
+        workspaceRoot: "/repo",
+        archivedAt: state.projectArchived ? "2026-03-01T00:00:00.000Z" : null,
+      },
     ].filter((project) => project.id === "scratch" || state.projectVisible),
   useThreadShell: () => ({
     projectId: state.scratch ? "scratch" : "project",
@@ -57,6 +64,7 @@ it.each([null, "/repo/worktrees/atlas"])(
     state.scopedProjectKeys = null;
     state.scratch = false;
     state.projectVisible = true;
+    state.projectArchived = false;
     state.update.mockClear();
     state.worktreePath = worktreePath;
     state.refName = undefined;
@@ -86,6 +94,7 @@ it("ignores project-list reconciliation after navigation but saves an explicit s
   state.scopedProjectKeys = null;
   state.scratch = true;
   state.projectVisible = true;
+  state.projectArchived = false;
   state.refName = undefined;
   state.worktreePath = null;
   state.update.mockClear();
@@ -111,6 +120,21 @@ it("ignores project-list reconciliation after navigation but saves an explicit s
   expect(state.update).not.toHaveBeenCalled();
   state.projectVisible = true;
   await screen.rerender(control("project-thread"));
+  state.projectArchived = true;
+  for (const scope of [null, new Set(["environment:project", "environment:scratch"])]) {
+    state.scopedProjectKeys = scope;
+    await screen.rerender(control("project-thread"));
+    await expect
+      .element(page.getByRole("option", { name: "Project", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Thread project" }))
+      .toHaveTextContent("Project");
+    expect(state.update).not.toHaveBeenCalled();
+  }
+  state.projectArchived = false;
+  await screen.rerender(control("project-thread"));
+  await expect.element(page.getByRole("option", { name: "Project", exact: true })).toBeVisible();
   state.scopedProjectKeys = new Set(["environment:scratch"]);
   await screen.rerender(control("project-thread"));
   await expect
