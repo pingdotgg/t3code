@@ -713,6 +713,83 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a one-time task is removed when its turn completes after a day in the queue", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const projectId = ProjectId.make("project:test");
+    const ended = yield* Deferred.make<void>();
+    const sent = yield* Ref.make("");
+    const queued = { id: "run:1", status: "queued", rootNodeId: "node:root" };
+    const completed = { ...queued, status: "completed" };
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getProjectThreadRecords: () =>
+              Effect.map(
+                Ref.get(sent),
+                (userMessageId) => ({ runs: [{ ...queued, userMessageId }] }) as never,
+              ),
+            waitForThread: (input) =>
+              Deferred.await(ended).pipe(
+                Effect.as({ threadId: input.threadId, run: completed, timedOut: false }),
+                Effect.timeoutOption(`${input.timeoutMs} millis`),
+                Effect.map(Option.getOrElse(() => ({ run: queued, timedOut: true }))),
+                Effect.map((result) => ({ threadId: input.threadId, ...result }) as never),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:once-queued"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId: ThreadId.make("thread:once-queued"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const recorded = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(recorded);
+      // Still queued when the server's outcome wait gives up.
+      yield* TestClock.adjust("25 hours");
+      const gone = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks.every((candidate) => candidate.id !== task.id)),
+        Stream.runHead,
+        Effect.timeoutOption("1 minute"),
+        Effect.forkChild,
+      );
+      yield* Deferred.succeed(ended, undefined);
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(Option.isSome(yield* Fiber.join(gone)));
+      assert.lengthOf((yield* service.list()).tasks, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a fresh-session task launches one thread, then starts each later run fresh in it", () =>
   Effect.gen(function* () {
     const launches = yield* Ref.make(0);
