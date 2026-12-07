@@ -86,6 +86,8 @@ jobs:
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
       - name: Ensure Electron runtime for repository checks
         run: vp run --filter @t3tools/desktop ensure:electron
+      - name: Install system libraries upstream tests compile against
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
       - name: Check changed code and affected packages
         env:
           BASE_SHA: ${{ needs.changes.outputs.base }}
