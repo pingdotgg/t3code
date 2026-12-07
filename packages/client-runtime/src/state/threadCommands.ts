@@ -1,9 +1,10 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -11,7 +12,11 @@ import {
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
-import type { EnvironmentShellStatus } from "./shell.ts";
+import {
+  type EnvironmentShellState,
+  type EnvironmentShellStatus,
+  shellCommandHistoryInvalidated,
+} from "./shell.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as DateTime from "effect/DateTime";
 
@@ -49,6 +54,7 @@ import {
   revertThreadCheckpoint,
   setThreadInteractionMode,
   setThreadRuntimeMode,
+  setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
@@ -64,6 +70,7 @@ import {
   unsettleThread,
   unsnoozeThread,
   updateThreadMetadata,
+  withCommandDispatch,
   visitThread,
   watchThreadPullRequest,
 } from "../operations/commands.ts";
@@ -71,11 +78,15 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
   readonly throughEntryId?: string;
   readonly workAnchorId?: string;
+  readonly detach?: boolean;
+  readonly gapSeamItemId?: string;
+  readonly runId?: RunId | null;
 };
 
 function applySettle(
@@ -94,6 +105,7 @@ function applySettle(
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: null,
         activeOrderKey: null,
+        activeOrderAt: null,
         pinnedAt: null,
         pinOrderKey: null,
         snoozedAt: null,
@@ -125,6 +137,9 @@ export function createThreadEnvironmentAtoms<R, E>(
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   /** Offline settle and snooze are sent once this reports a synchronized shell. */
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
+  commandHistoryAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -147,6 +162,13 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
+      input.detach === undefined && input.gapSeamItemId === undefined && input.runId === undefined
+        ? undefined
+        : {
+            ...(input.detach === undefined ? {} : { detach: input.detach }),
+            ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
+            ...(input.runId === undefined ? {} : { runId: input.runId }),
+          },
     );
   });
 
@@ -232,10 +254,18 @@ export function createThreadEnvironmentAtoms<R, E>(
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+  const withShellReceipt =
+    <I, A, E, R2>(execute: (input: I) => Effect.Effect<A, E, R2>) =>
+    (input: I, registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+      withCommandDispatch(execute(input), (session) => ({
+        session,
+        history: registry.get(commandHistoryAtom(environmentId)),
+      }));
+
   const sent = {
     armTitleRegeneration: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:regenerate-title",
-      execute: armTitleRegeneration,
+      execute: withShellReceipt(armTitleRegeneration),
       scheduler,
       concurrency,
     }),
@@ -278,55 +308,55 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     settle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:settle",
-      execute: settleThread,
+      execute: withShellReceipt(settleThread),
       scheduler,
       concurrency,
     }),
     unsettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unsettle",
-      execute: unsettleThread,
+      execute: withShellReceipt(unsettleThread),
       scheduler,
       concurrency,
     }),
     snooze: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:snooze",
-      execute: snoozeThread,
+      execute: withShellReceipt(snoozeThread),
       scheduler,
       concurrency,
     }),
     unsnooze: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unsnooze",
-      execute: unsnoozeThread,
+      execute: withShellReceipt(unsnoozeThread),
       scheduler,
       concurrency,
     }),
     pin: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:pin",
-      execute: pinThread,
+      execute: withShellReceipt(pinThread),
       scheduler,
       concurrency,
     }),
     unpin: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unpin",
-      execute: unpinThread,
+      execute: withShellReceipt(unpinThread),
       scheduler,
       concurrency,
     }),
     reorderPin: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-pin",
-      execute: reorderPinnedThread,
+      execute: withShellReceipt(reorderPinnedThread),
       scheduler,
       concurrency,
     }),
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
-      execute: setThreadAutoSettle,
+      execute: withShellReceipt(setThreadAutoSettle),
       scheduler,
       concurrency,
     }),
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
-      execute: reorderActiveThread,
+      execute: withShellReceipt(reorderActiveThread),
       scheduler,
       concurrency,
     }),
@@ -368,8 +398,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     setModelSelection: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-model-selection",
-      execute: (input: UpdateThreadMetadataInput & { readonly modelSelection: ModelSelection }) =>
-        updateThreadMetadata(input),
+      execute: withShellReceipt(
+        (input: UpdateThreadMetadataInput & { readonly modelSelection: ModelSelection }) =>
+          updateThreadMetadata(input),
+      ),
       scheduler,
       concurrency,
     }),
@@ -394,6 +426,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-interaction-mode",
       execute: setThreadInteractionMode,
+      scheduler,
+      concurrency,
+    }),
+    setToolOverrides: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-tool-overrides",
+      execute: setThreadToolOverrides,
       scheduler,
       concurrency,
     }),
@@ -528,7 +566,11 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:mcp-sign-in-complete",
       tag: WS_METHODS.providerMcpSignInComplete,
       onSuccess: ({ environmentId, input }, registry, result) =>
-        Effect.sync(() => markMcpSignedIn(registry, environmentId, input, result.signedInAt)),
+        Effect.sync(() => {
+          markMcpSignedIn(registry, environmentId, input, result.signedInAt);
+          // A gateway sign-in from a thread changes the server's state and icon too.
+          bumpMcpGatewayRevision(registry, environmentId);
+        }),
     }),
   };
   const commands = {
@@ -558,8 +600,12 @@ export function createThreadEnvironmentAtoms<R, E>(
             environmentId,
             input: { threadId, commandId, snoozedUntil: action.snoozedUntil },
           }),
+    readFamily: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:read-family",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    }),
   });
-  const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
+  const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -582,14 +628,20 @@ export function createThreadEnvironmentAtoms<R, E>(
       target: { readonly environmentId: EnvironmentId; readonly input: { threadId: ThreadId } },
     ) =>
       commands.armTitleRegeneration.run(registry, target).pipe(
-        Effect.flatMap((armed) =>
+        Effect.flatMap(({ dispatched, value }) =>
           waitForTitleRegenerationOutcome(
             registry,
             {
               snapshot: snapshotAtom(target.environmentId),
               disconnected: disconnectedAtom(target.environmentId),
+              historyInvalidated: Atom.make((get) =>
+                shellCommandHistoryInvalidated(
+                  dispatched,
+                  get(commandHistoryAtom(target.environmentId)),
+                ),
+              ),
             },
-            { threadId: target.input.threadId, ...armed },
+            { threadId: target.input.threadId, ...value },
           ),
         ),
       ),
@@ -665,9 +717,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       pinOrderKey: input.orderKey,
     })),
-    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
+    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input, now) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+      activeOrderAt: now,
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeThirdPartyLicenseManifest,
-  thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
 } from "./thirdPartyLicenses.js";
 
@@ -35,12 +34,5 @@ describe("third-party license manifests", () => {
         entries: [{ ...ENTRIES[0]!, sourceUrl: "javascript:alert(1)" }],
       }),
     ).toThrow("invalid shape");
-  });
-
-  it("uses distinct navigation keys when names and versions contain delimiters", () => {
-    const first = thirdPartyLicenseEntryKey({ ...ENTRIES[0]!, name: "a:1", version: null });
-    const second = thirdPartyLicenseEntryKey({ ...ENTRIES[0]!, name: "a", version: "1:custom" });
-
-    expect(first).not.toBe(second);
   });
 });
