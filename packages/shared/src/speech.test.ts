@@ -173,4 +173,32 @@ describe("recommendSpeechModels", () => {
       ["fast", "recommended"],
     ]);
   });
+
+  it("weighs the worst language, small waits and streaming like the catalog methodology", () => {
+    const pick = (
+      candidates: (ReturnType<typeof model> & { supportsStreaming?: boolean })[],
+      languages = ["en"],
+    ) =>
+      [...recommendSpeechModels(candidates, languages, "accelerated")].find(
+        ([, role]) => role === "recommended",
+      )?.[0];
+    expect(
+      pick(
+        [model("uneven", { en: 2, de: 18 }, 1, 1), model("even", { en: 7, de: 7 }, 1, 1)],
+        ["en", "de"],
+      ),
+    ).toBe("even");
+    expect(pick([model("slower", { en: 4 }, 3, 3), model("quicker", { en: 4.4 }, 1, 1)])).toBe(
+      "quicker",
+    );
+    expect(
+      pick([
+        model("batch", { en: 4.9 }, 1, 1),
+        { ...model("streaming", { en: 5 }, 1, 1), supportsStreaming: true },
+      ]),
+    ).toBe("streaming");
+    expect(pick([model("within", { en: 3 }, 9, 9), model("beyond", { en: 1 }, 11, 11)])).toBe(
+      "within",
+    );
+  });
 });
