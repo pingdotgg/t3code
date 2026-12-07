@@ -204,8 +204,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
         // T3 Connect keeps the name from the last link; the host's signed answer has its current one.
-        environment:
-          live === undefined ? environment : { ...environment, label: live.label },
+        environment: live === undefined ? environment : { ...environment, label: live.label },
         availability: result.success.status,
         status: Option.some(result.success),
         error: Option.none(),
