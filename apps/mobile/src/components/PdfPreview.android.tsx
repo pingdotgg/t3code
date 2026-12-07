@@ -14,6 +14,7 @@ import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview
 import { m } from "../i18n/messages";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
+import type { PdfPreviewProps } from "./PdfPreview";
 
 const preparedPdfAtom = Atom.family((uri: string) =>
   Atom.make(
@@ -49,15 +50,36 @@ const preparedPdfAtom = Atom.family((uri: string) =>
   ).pipe(Atom.withLabel(`android-pdf-preview:${uri}`)),
 );
 
-export function PdfPreview(props: { readonly uri: string }) {
-  return <PdfPreviewSession key={props.uri} uri={props.uri} />;
+export function PdfPreview(props: PdfPreviewProps) {
+  // A retry can mint a URL on the connection's current address; a new opening URI replaces it.
+  const [retried, setRetried] = useState<{ readonly from: string; readonly uri: string } | null>(
+    null,
+  );
+  const uri = retried?.from === props.uri ? retried.uri : props.uri;
+  return (
+    <PdfPreviewSession
+      key={uri}
+      uri={uri}
+      refreshUri={props.refreshUri}
+      onRefreshedUri={(next) => setRetried({ from: props.uri, uri: next })}
+    />
+  );
 }
 
-function PdfPreviewSession(props: { readonly uri: string }) {
+function PdfPreviewSession(props: {
+  readonly uri: string;
+  readonly refreshUri: PdfPreviewProps["refreshUri"];
+  readonly onRefreshedUri: (uri: string) => void;
+}) {
   const gt = useGT();
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const retry = async () => {
+    const next = await props.refreshUri?.().catch(() => null);
+    if (next && next !== props.uri) props.onRefreshedUri(next);
+    else refresh();
+  };
   // A render failure belongs to the downloaded copy that failed; Retry replaces it.
   const [unrenderable, setUnrenderable] = useState<unknown>(null);
   const file = prepared._tag === "Success" && !prepared.waiting ? prepared.value : null;
@@ -78,7 +100,7 @@ function PdfPreviewSession(props: { readonly uri: string }) {
       <View className="flex-1 gap-4 bg-card">
         <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice>
         <View className="items-center">
-          <ControlPill label={gt`Try again`} variant="pill" onPress={refresh} />
+          <ControlPill label={gt`Try again`} variant="pill" onPress={() => void retry()} />
         </View>
       </View>
     );
