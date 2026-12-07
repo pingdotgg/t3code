@@ -22,6 +22,7 @@ export const UsageProviderKind = Schema.Literals([
   "antigravity",
   "pi",
   "muse",
+  "workbuddy",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -64,6 +65,9 @@ export const UsageBucket = Schema.Struct({
   sourcePath: Schema.optional(NonBlankString),
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
+  reportedCredits: Schema.optionalKey(
+    Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+  ),
   cacheSavingsUsd: Schema.Number,
   categoryCostUsd: Schema.optional(UsageCategoryCost),
   fastCostUsd: Schema.optional(Schema.Number),

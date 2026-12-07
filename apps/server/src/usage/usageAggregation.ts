@@ -55,6 +55,7 @@ const HOUR_MS = 60 * 60 * 1000;
 interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
+  reportedCredits?: number;
   cacheSavingsUsd: number;
   categoryCostUsd: UsageCategoryCost | null;
   fastCostUsd: number;
@@ -162,6 +163,7 @@ export interface PreAggregatedDayBucket {
   readonly model: string;
   readonly totals: UsageTokenTotals;
   readonly costUsd: number;
+  readonly reportedCredits?: number;
   readonly cacheSavingsUsd: number;
   readonly categoryCostUsd: UsageCategoryCost | null;
   readonly fastCostUsd: number;
@@ -257,6 +259,7 @@ export function preAggregateFileRecords(
       model,
       totals: { ...bucket.totals },
       costUsd: bucket.costUsd,
+      ...(bucket.reportedCredits === undefined ? {} : { reportedCredits: bucket.reportedCredits }),
       cacheSavingsUsd: bucket.cacheSavingsUsd,
       categoryCostUsd: bucket.categoryCostUsd,
       fastCostUsd: bucket.fastCostUsd,
@@ -291,6 +294,9 @@ function accumulateRecord(
   totals.outputTokens += record.totals.outputTokens;
   totals.reasoningTokens += record.totals.reasoningTokens;
   bucket.costUsd += priced.costUsd;
+  if (record.reportedCredits !== undefined) {
+    bucket.reportedCredits = (bucket.reportedCredits ?? 0) + record.reportedCredits;
+  }
   if (priced.categoryCostUsd !== null) {
     const sum = bucket.categoryCostUsd;
     const add = priced.categoryCostUsd;
@@ -337,6 +343,10 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     held.reportedCostUsd === null || copy.reportedCostUsd === null
       ? (held.reportedCostUsd ?? copy.reportedCostUsd)
       : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
+  const reportedCredits =
+    held.reportedCredits === undefined || copy.reportedCredits === undefined
+      ? (held.reportedCredits ?? copy.reportedCredits)
+      : Math.max(held.reportedCredits, copy.reportedCredits);
   const heldModelCalls = held.modelCalls ?? 0;
   const copyModelCalls = copy.modelCalls ?? 0;
   const modelCalls = Math.max(heldModelCalls, copyModelCalls);
@@ -348,7 +358,8 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     b.reasoningTokens <= a.reasoningTokens &&
     (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
     copyModelCalls <= heldModelCalls &&
-    reportedCostUsd === held.reportedCostUsd
+    reportedCostUsd === held.reportedCostUsd &&
+    reportedCredits === held.reportedCredits
   ) {
     return held;
   }
@@ -358,6 +369,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
   );
   return {
     ...held,
+    ...(reportedCredits === undefined ? {} : { reportedCredits }),
     ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
     ...(modelCalls > 1 ? { modelCalls } : {}),
     totals: {
@@ -485,6 +497,9 @@ export class UsageAggregator {
     totals.outputTokens += entry.totals.outputTokens;
     totals.reasoningTokens += entry.totals.reasoningTokens;
     bucket.costUsd += entry.costUsd;
+    if (entry.reportedCredits !== undefined) {
+      bucket.reportedCredits = (bucket.reportedCredits ?? 0) + entry.reportedCredits;
+    }
     if (entry.categoryCostUsd !== null) {
       const sum = bucket.categoryCostUsd;
       const add = entry.categoryCostUsd;
@@ -620,6 +635,9 @@ export class UsageAggregator {
         ...(sourcePath === "" ? {} : { sourcePath }),
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
+        ...(bucket.reportedCredits === undefined
+          ? {}
+          : { reportedCredits: bucket.reportedCredits }),
         cacheSavingsUsd: bucket.cacheSavingsUsd,
         ...(category === null
           ? {}

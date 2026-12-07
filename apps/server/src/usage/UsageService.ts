@@ -695,7 +695,7 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
-    return yield* Effect.forEach(
+    const instances = yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           resolveProviderInstanceEnabled(instance) &&
@@ -716,6 +716,8 @@ export const make = Effect.gen(function* () {
         return instanceConfig;
       }),
     );
+    const supportsInstance = driver.usage?.supportsInstance;
+    return supportsInstance === undefined ? instances : instances.filter(supportsInstance);
   });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
@@ -907,6 +909,7 @@ export const make = Effect.gen(function* () {
   const SAFE_USAGE_ENV_KEYS = new Set([
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
+    "CODEBUDDY_CONFIG_DIR",
     "HOME",
     "USERPROFILE",
     "PI_CODING_AGENT_DIR",
@@ -973,6 +976,10 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
+          // ACP configuration can switch the same instance between agents.
+          instance.driver === "acpRegistry"
+            ? hashCacheDiscriminator(JSON.stringify(instance.config ?? null))
+            : null,
           piSessionDir,
           cursorAccountDiscriminator,
           safeEnv,
@@ -1283,6 +1290,7 @@ export const make = Effect.gen(function* () {
         record.rateModel,
         record.totals,
         record.reportedCostUsd,
+        record.reportedCredits,
         record.dedupeKey,
       ]);
     if (!parsed.resumed && cached !== undefined && cached.provider === provider) {

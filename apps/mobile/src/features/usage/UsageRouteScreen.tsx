@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  isUsageCostUnknown,
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
@@ -611,6 +611,7 @@ function ProviderSection(props: {
     <SettingsSection title={gt`Providers`}>
       {ordered.map((provider, index) => {
         const share = metric === "cost" ? provider.costShare : provider.tokenShare;
+        const costUnknown = isUsageCostUnknown(provider);
         return (
           <View
             key={provider.provider}
@@ -641,7 +642,9 @@ function ProviderSection(props: {
                 }
               >
                 {metric === "cost"
-                  ? formatUsd(provider.costUsd, locale)
+                  ? costUnknown
+                    ? gt({ context: "model with no known price" })`Unpriced`
+                    : formatUsd(provider.costUsd, locale)
                   : formatTokens(provider.totalTokens, locale)}
               </Text>
             </View>
@@ -655,15 +658,22 @@ function ProviderSection(props: {
               </View>
             )}
             <Text className="text-sm text-foreground-muted">
-              {metric === "cost"
-                ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} ${plural(
-                    { n: Math.round(provider.totalTokens) },
-                    {
-                      one: "token",
-                      other: "tokens",
-                    },
-                  )}`
-                : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`}
+              {costUnknown
+                ? metric === "cost"
+                  ? gt`no known rates · ${{ tokens: formatTokens(provider.totalTokens, locale) }} ${plural(
+                      { n: Math.round(provider.totalTokens) },
+                      { one: "token", other: "tokens" },
+                    )}`
+                  : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · no known rates`
+                : metric === "cost"
+                  ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} ${plural(
+                      { n: Math.round(provider.totalTokens) },
+                      {
+                        one: "token",
+                        other: "tokens",
+                      },
+                    )}`
+                  : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`}
             </Text>
           </View>
         );
@@ -690,6 +700,14 @@ function TotalsSection(props: {
   return (
     <SettingsSection title={gt`Totals`}>
       <View className="flex-row flex-wrap">
+        {merged.reportedCredits === undefined ? null : (
+          <MetricCell
+            columns={props.columns}
+            label={gt`Reported WorkBuddy credits`}
+            detail=""
+            value={merged.reportedCredits.toLocaleString(locale, { maximumFractionDigits: 2 })}
+          />
+        )}
         <MetricCell
           columns={props.columns}
           label={gt`Processed tokens`}
@@ -922,10 +940,10 @@ function ModelsSection(props: {
               </Text>
               <Text className="text-sm text-foreground-muted">
                 {metric === "tokens"
-                  ? isModelCostUnknown(model)
+                  ? isUsageCostUnknown(model)
                     ? gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · no known rates`
                     : gt`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`
-                  : isModelCostUnknown(model)
+                  : isUsageCostUnknown(model)
                     ? gt`no known rates · ${{ tokens: formatTokens(model.totalTokens, locale) }} ${plural(
                         { n: Math.round(model.totalTokens) },
                         {
@@ -945,7 +963,7 @@ function ModelsSection(props: {
             <Text className="text-base tabular-nums text-foreground">
               {metric === "tokens"
                 ? formatTokens(model.totalTokens, locale)
-                : isModelCostUnknown(model)
+                : isUsageCostUnknown(model)
                   ? gt({ context: "model with no known price" })`Unpriced`
                   : formatUsd(model.costUsd, locale)}
             </Text>

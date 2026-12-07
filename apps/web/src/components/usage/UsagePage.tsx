@@ -25,7 +25,7 @@ import {
 
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  isUsageCostUnknown,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -757,6 +757,7 @@ function UsageOverview({
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
             const providerSessions = totals?.sessions ?? 0;
+            const costUnknown = totals !== undefined && isUsageCostUnknown(totals);
             const formatted = formatCount(providerSessions, locale);
             const sessionLabel = gt`${plural(
               { count: providerSessions },
@@ -795,11 +796,17 @@ function UsageOverview({
                       figureClass(providerLoading),
                     )}
                   >
-                    {awaitingData
-                      ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0, locale)}
+                    {awaitingData ? (
+                      "-"
+                    ) : metric === "cost" ? (
+                      costUnknown ? (
+                        <T>Unpriced</T>
+                      ) : (
+                        formatUsd(totals?.costUsd ?? 0, locale)
+                      )
+                    ) : (
+                      formatTokens(totals?.totalTokens ?? 0, locale)
+                    )}
                   </dd>
                 </dl>
                 <p
@@ -809,15 +816,23 @@ function UsageOverview({
                     awaitingData && "invisible",
                   )}
                 >
-                  {metric === "cost"
-                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                        { n: Math.round(totals?.totalTokens ?? 0) },
-                        {
-                          one: "token",
-                          other: "tokens",
-                        },
-                      )}`
-                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                  {costUnknown ? (
+                    metric === "cost" ? (
+                      formatTokens(totals?.totalTokens ?? 0, locale)
+                    ) : (
+                      <T>Unpriced</T>
+                    )
+                  ) : metric === "cost" ? (
+                    gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+                      { n: Math.round(totals?.totalTokens ?? 0) },
+                      {
+                        one: "token",
+                        other: "tokens",
+                      },
+                    )}`
+                  ) : (
+                    gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`
+                  )}
                 </p>
               </div>
             );
@@ -880,6 +895,13 @@ function UsageOverview({
             label={gt`Cache savings`}
             value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
           />
+          {merged.reportedCredits === undefined ? null : (
+            <Metric
+              loading={loadingPartial}
+              label={gt`Reported WorkBuddy credits`}
+              value={merged.reportedCredits.toLocaleString(locale, { maximumFractionDigits: 2 })}
+            />
+          )}
         </dl>
       </section>
 
@@ -1004,7 +1026,7 @@ function UsageOverview({
                         ) : null}
                       </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
+                        {isUsageCostUnknown(model) ? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
                           </span>

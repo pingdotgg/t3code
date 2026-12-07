@@ -68,6 +68,7 @@ type SerializedRecord = readonly [
   unresolvedServiceTierTurnId?: string | null,
   cacheCreation1hTokens?: number,
   modelCalls?: number,
+  reportedCredits?: number,
 ];
 
 interface SerializedFile {
@@ -128,17 +129,24 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     record.rateModel === undefined
       ? null
       : intern(tables.models, tables.modelIndex, record.rateModel),
-    ...(record.modelCalls !== undefined && record.modelCalls > 1
+    ...(record.reportedCredits !== undefined
       ? ([
           record.unresolvedServiceTierTurnId ?? null,
           record.cacheCreation1hTokens ?? 0,
-          record.modelCalls,
+          record.modelCalls ?? 1,
+          record.reportedCredits,
         ] as const)
-      : record.cacheCreation1hTokens !== undefined
-        ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
-        : record.unresolvedServiceTierTurnId !== undefined
-          ? ([record.unresolvedServiceTierTurnId] as const)
-          : ([] as const)),
+      : record.modelCalls !== undefined && record.modelCalls > 1
+        ? ([
+            record.unresolvedServiceTierTurnId ?? null,
+            record.cacheCreation1hTokens ?? 0,
+            record.modelCalls,
+          ] as const)
+        : record.cacheCreation1hTokens !== undefined
+          ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
+          : record.unresolvedServiceTierTurnId !== undefined
+            ? ([record.unresolvedServiceTierTurnId] as const)
+            : ([] as const)),
   ];
   return {
     s: entry.size,
@@ -237,6 +245,8 @@ export function decodeScanCache(
       const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
       const modelCalls = row.length > 14 && row[14] !== undefined ? row[14] : 1;
 
+      const reportedCredits = row[15];
+
       const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
       const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
       const rateModel = typeof rateModelIndex === "number" ? models[rateModelIndex] : undefined;
@@ -286,6 +296,7 @@ export function decodeScanCache(
         };
         cacheCreation1hTokens?: number;
         reportedCostUsd: number | null;
+        reportedCredits?: number;
         speed: UsageSpeed;
         modelCalls?: number;
         unresolvedServiceTierTurnId?: string;
@@ -317,6 +328,13 @@ export function decodeScanCache(
       if (rateModel !== undefined) record.rateModel = rateModel;
       if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
       if (calls > 1) record.modelCalls = calls;
+      if (
+        typeof reportedCredits === "number" &&
+        Number.isFinite(reportedCredits) &&
+        reportedCredits >= 0
+      ) {
+        record.reportedCredits = reportedCredits;
+      }
       if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
         record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
       }

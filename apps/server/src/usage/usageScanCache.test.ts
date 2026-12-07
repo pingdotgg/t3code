@@ -110,6 +110,15 @@ describe("scan cache round trip", () => {
       tailRecords: [record({ provider: "grok", model: "<synthetic>", dedupeKey: null })],
       position: position({ fileId: "2049:131", resumeOffset: 30, guardLength: 30, guardHash: 123 }),
     });
+    original.set("/workbuddy.jsonl", {
+      size: 30,
+      mtimeMs: 350,
+      provider: "workbuddy",
+      records: [record({ provider: "workbuddy", reportedCredits: 1.25 })],
+      tailRecords: [record({ provider: "workbuddy", reportedCredits: 0 })],
+      malformedRecords: [],
+      position: position(),
+    });
     const state = initialCodexScanState();
     for (const line of [
       { type: "session_meta", payload: { id: "session-c", model_provider: "openai" } },
@@ -169,7 +178,7 @@ describe("scan cache round trip", () => {
     });
     const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
-    expect(restored.size).toBe(4);
+    expect(restored.size).toBe(original.size);
     expect(restored).toEqual(original);
     const encoded = parse(makeScanCacheWriter()(original, {}));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;

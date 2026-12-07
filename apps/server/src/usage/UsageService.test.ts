@@ -1652,6 +1652,108 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("counts WorkBuddy transcript tokens and credits once after consent", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      const projects = NodePath.join(home, ".codebuddy", "projects", "repo");
+      const instanceId = ProviderInstanceId.make("acpRegistry_workbuddy");
+      const otherId = ProviderInstanceId.make("acpRegistry_other");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const timestamp = "2026-08-01T10:00:00Z";
+      const model = "claude-fable-5";
+      const message = {
+        type: "message",
+        role: "assistant",
+        id: "entry-id",
+        sessionId: "original",
+        timestamp,
+        providerData: {
+          model,
+          conversationRequestId: "request-id",
+          messageId: "message-id",
+          usage: { inputTokens: 100, outputTokens: 20 },
+          rawUsage: {
+            prompt_cache_hit_tokens: 40,
+            prompt_cache_write_tokens: 10,
+            completion_thinking_tokens: 5,
+            credit: 1.25,
+            original_credit: 9,
+          },
+        },
+      };
+      const tool = {
+        type: "credit-usage",
+        timestamp: Date.parse(timestamp),
+        providerData: { model, requestId: "request-id", stageId: "tool-id", credit: 0.5 },
+      };
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(projects, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(projects, "original.jsonl"),
+          JSON.stringify(message) + "\n" + JSON.stringify(tool) + "\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(projects, "fork.jsonl"),
+          JSON.stringify({ ...message, sessionId: "fork" }) + "\n",
+        );
+      });
+      const workBuddy = {
+        driver,
+        enabled: true,
+        config: { source: "registry", agentId: "codebuddy-code" },
+      };
+      const other = {
+        driver,
+        enabled: true,
+        config: { source: "registry", agentId: "other-agent" },
+      };
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const setAccess = (instance: ProviderInstanceConfig) =>
+          settings.updateSettings({
+            providerInstances: { [instanceId]: instance, [otherId]: other },
+          });
+        yield* setAccess(workBuddy);
+        const service = yield* UsageService.make;
+        const pending = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(pending.buckets, []);
+        assert.deepStrictEqual(
+          (pending.accessRequests ?? [])
+            .filter((request) => request.driver === driver)
+            .map((request) => request.instanceId),
+          [instanceId],
+        );
+
+        yield* setAccess({ ...workBuddy, usageAccess: "allowed" });
+        const summary = yield* service.readSummary(WINDOW);
+        assert.strictEqual(summary.buckets.length, 1);
+        const bucket = summary.buckets[0]!;
+        assert.strictEqual(bucket.provider, "workbuddy");
+        assert.deepStrictEqual(bucket.totals, {
+          uncachedInputTokens: 50,
+          cachedInputTokens: 40,
+          cacheCreationTokens: 10,
+          outputTokens: 20,
+          reasoningTokens: 5,
+        });
+        assert.strictEqual(bucket.records, 2);
+        assert.strictEqual(bucket.reportedCredits, 1.75);
+        assert.strictEqual(bucket.costUsd, 0);
+        assert.strictEqual(bucket.costSource, "unpriced");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-workbuddy",
+            home,
+            settings: { providerInstances: {} },
+            ratesDocument: COPY_RATES,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("asks before reading an enabled instance's history and reads it once allowed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

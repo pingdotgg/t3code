@@ -15,7 +15,7 @@ import {
 import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { isUsageCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -573,6 +573,7 @@ function ProviderSection(props: {
     <SectionCard title={m(msg("Providers"))}>
       {ordered.map((provider, index) => {
         const share = metric === "cost" ? provider.costShare : provider.tokenShare;
+        const costUnknown = isUsageCostUnknown(provider);
         return (
           <View key={provider.provider}>
             {index > 0 ? <Hairline /> : null}
@@ -584,19 +585,29 @@ function ProviderSection(props: {
                 </Text>
                 <Text fontSize={18} color={theme.foreground}>
                   {metric === "cost"
-                    ? formatUsd(provider.costUsd, locale)
+                    ? costUnknown
+                      ? m(msg({ context: "model with no known price" })`Unpriced`)
+                      : formatUsd(provider.costUsd, locale)
                     : formatTokens(provider.totalTokens, locale)}
                 </Text>
               </View>
               <ShareBar share={share} color={colors[provider.provider]} />
               <Text fontSize={14} color={theme.secondary}>
-                {metric === "cost"
-                  ? m(
-                      msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} tokens`,
-                    )
-                  : m(
-                      msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`,
-                    )}
+                {costUnknown
+                  ? metric === "cost"
+                    ? m(
+                        msg`no known rates · ${{ tokens: formatTokens(provider.totalTokens, locale) }} tokens`,
+                      )
+                    : m(
+                        msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · no known rates`,
+                      )
+                  : metric === "cost"
+                    ? m(
+                        msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} tokens`,
+                      )
+                    : m(
+                        msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`,
+                      )}
               </Text>
             </View>
           </View>
@@ -689,7 +700,16 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
       ),
     },
   ];
-  const pairs = [cells.slice(0, 2), cells.slice(2, 4), cells.slice(4, 6)];
+  if (merged.reportedCredits !== undefined) {
+    cells.push({
+      label: m(msg("Reported WorkBuddy credits")),
+      value: merged.reportedCredits.toLocaleString(locale, { maximumFractionDigits: 2 }),
+      detail: "",
+    });
+  }
+  const pairs = Array.from({ length: Math.ceil(cells.length / 2) }, (_, index) =>
+    cells.slice(index * 2, index * 2 + 2),
+  );
   return (
     <SectionCard title={m(msg("Totals"))}>
       {pairs.map((pair) => (
@@ -830,7 +850,7 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
   return (
     <SectionCard title={m(msg("By model"))}>
       {ordered.map((model, index) => {
-        const unknown = isModelCostUnknown(model);
+        const unknown = isUsageCostUnknown(model);
         const detail =
           metric === "tokens"
             ? unknown

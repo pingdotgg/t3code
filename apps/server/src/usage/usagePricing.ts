@@ -340,7 +340,8 @@ export type PricedRecord = Pick<
   | "speed"
   | "modelCalls"
   | "reportedCostUsd"
->;
+> &
+  Partial<Pick<UsageRecord, "provider">>;
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
@@ -398,7 +399,8 @@ export function priceUsageWithCacheSavings(
     speedPremiumUsd: 0,
     cacheSavingsUsd: savings,
   });
-  const rate = override ?? recordRate(table, record);
+  // WorkBuddy sells product credits rather than charging the underlying model’s list price.
+  const rate = override ?? (record.provider === "workbuddy" ? null : recordRate(table, record));
   if (rate === null) {
     return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
   }
