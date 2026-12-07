@@ -99,6 +99,37 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
   if (input.since > 0 && first !== null && input.since < first - 1) {
     lines.push({ kind: "gap", since: input.since, firstAvailable: first });
   }
+  const threadLine = Effect.fnUntraced(function* (threadId: string) {
+    const [thread] = yield* sql<{
+      readonly payload: string;
+      readonly folder: string | null;
+      readonly deletedAt: string | null;
+    }>`
+      SELECT t.payload_json AS payload, p.workspace_root AS folder, t.deleted_at AS "deletedAt"
+      FROM orchestration_v2_projection_threads t
+      LEFT JOIN projection_projects p ON p.project_id = t.project_id
+      WHERE t.thread_id = ${threadId}`;
+    const natives = yield* sql<{ readonly payload: string }>`
+      SELECT payload_json AS payload FROM orchestration_v2_projection_provider_threads
+      WHERE thread_id = ${threadId}`;
+    const shell = parse(thread?.payload);
+    const lineage = obj(shell.lineage);
+    return {
+      kind: "thread",
+      threadId,
+      projectId: str(shell.projectId),
+      title: str(shell.title),
+      projectFolder: str(shell.worktreePath) ?? thread?.folder ?? undefined,
+      parentThreadId: str(lineage.parentThreadId),
+      relationshipToParent: str(lineage.relationshipToParent),
+      ...(thread?.deletedAt ? { deleted: true } : {}),
+      nativeThreadIds: natives
+        .map((row) => obj(parse(row.payload).nativeThreadRef))
+        .map((ref) => ({ driver: str(ref.driver), nativeId: str(ref.nativeId) }))
+        .filter((ref) => ref.nativeId !== undefined),
+    } satisfies ExportLine;
+  });
+
   const events = yield* sql<{ readonly sequence: number; readonly payload: string }>`
     SELECT sequence, payload_json AS payload FROM orchestration_events
     WHERE event_type = 'run.updated' AND sequence > ${input.since}
@@ -107,6 +138,28 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
 
   const seenRuns = new Set<string>();
   const seenThreads = new Set<string>();
+  const [latest] = yield* sql<{ readonly last: number | null }>`
+    SELECT MAX(sequence) AS last FROM orchestration_events`;
+  // A full batch stops at its last run event; otherwise the cursor moves past every event read.
+  const upTo =
+    events.length === BATCH_EVENTS
+      ? (events.at(-1)?.sequence ?? input.since)
+      : (latest?.last ?? input.since);
+  // The first run names every thread, later runs the threads created or changed since the cursor,
+  // so a monitor can map every session to its thread without a turn in this window.
+  const changedThreads =
+    input.since === 0
+      ? yield* sql<{ readonly threadId: string }>`
+          SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads ORDER BY created_at`
+      : yield* sql<{ readonly threadId: string }>`
+          SELECT DISTINCT stream_id AS "threadId" FROM orchestration_events
+          WHERE sequence > ${input.since} AND sequence <= ${upTo}
+            AND event_type IN ('thread.created', 'thread.metadata-updated', 'thread.provider-switched',
+              'thread.deleted', 'provider-thread.updated')`;
+  for (const { threadId } of changedThreads) {
+    seenThreads.add(threadId);
+    lines.push(yield* threadLine(threadId));
+  }
   for (const event of events) {
     const run = parse(event.payload);
     const runId = str(run.id);
@@ -117,29 +170,7 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
 
     if (!seenThreads.has(threadId)) {
       seenThreads.add(threadId);
-      const [thread] = yield* sql<{ readonly payload: string; readonly folder: string | null }>`
-        SELECT t.payload_json AS payload, p.workspace_root AS folder
-        FROM orchestration_v2_projection_threads t
-        LEFT JOIN projection_projects p ON p.project_id = t.project_id
-        WHERE t.thread_id = ${threadId}`;
-      const natives = yield* sql<{ readonly payload: string }>`
-        SELECT payload_json AS payload FROM orchestration_v2_projection_provider_threads
-        WHERE thread_id = ${threadId}`;
-      const shell = parse(thread?.payload);
-      const lineage = obj(shell.lineage);
-      lines.push({
-        kind: "thread",
-        threadId,
-        projectId: str(shell.projectId),
-        title: str(shell.title),
-        projectFolder: str(shell.worktreePath) ?? thread?.folder ?? undefined,
-        parentThreadId: str(lineage.parentThreadId),
-        relationshipToParent: str(lineage.relationshipToParent),
-        nativeThreadIds: natives
-          .map((row) => obj(parse(row.payload).nativeThreadRef))
-          .map((ref) => ({ driver: str(ref.driver), nativeId: str(ref.nativeId) }))
-          .filter((ref) => ref.nativeId !== undefined),
-      });
+      lines.push(yield* threadLine(threadId));
     }
 
     const [starter] = yield* sql<{ readonly payload: string }>`
@@ -212,10 +243,9 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
     }
   }
 
-  const last = events.at(-1)?.sequence;
   lines.push({
     kind: "cursor",
-    next: last ?? input.since,
+    next: upTo,
     more: events.length === BATCH_EVENTS,
   });
   return lines;
