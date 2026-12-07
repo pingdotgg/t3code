@@ -288,7 +288,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   RequestedGoHome: {},
   /** A closed view was reopened, or nothing was: the app shows it where it lives. */
-  ReopenedClosedView: { view: Schema.NullOr(ClosedView) },
+  ReopenedClosedView: { view: Schema.NullOr(ClosedView), failed: Schema.Boolean },
   /** Setup is done: apps/web lands in the imported project's new thread, or else home. */
   FinishedWelcome: { project: Schema.NullOr(ScopedProjectRef) },
   /** Leaves Settings or Usage for the page that opened it. */

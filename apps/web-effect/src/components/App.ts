@@ -455,7 +455,7 @@ const reopenClosed = (
       })),
       openPanels: openRightPanelKeys(rightPanelStore),
     },
-  }).pipe(Command.map((view) => AppMessage.ReopenedClosedView({ view })));
+  }).pipe(Command.map(({ view, failed }) => AppMessage.ReopenedClosedView({ view, failed })));
 
 /** The app without its domain services, for whole-app tests that provide fakes. */
 export const AppNoDeps = Html.component({
@@ -1451,8 +1451,13 @@ export const AppNoDeps = Html.component({
       // apps/web's reopen: the panel shows the tab it took back, on its own page; a global page's
       // pull request or issue opens there. A navigation an unsaved draft stops is just not made:
       // the tab is already back in its panel, as apps/web's store holds it.
-      ReopenedClosedView: ($, { view }) => {
-        if (view === null) return $;
+      ReopenedClosedView: ($, { view, failed }) => {
+        if (view === null) {
+          // apps/web's error toast when a family it needed did not arrive.
+          return failed
+            ? $.evolve({ error: messagesFor($.model.locale)(msg("Could not reopen view")) })
+            : $;
+        }
         const key = restoreKey(view);
         const step =
           key === null

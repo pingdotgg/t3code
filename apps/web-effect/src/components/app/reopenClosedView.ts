@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   type KeybindingCommand,
+  ORCHESTRATION_V2_WS_METHODS,
   type PreviewForwardedShortcut,
   ProjectId,
   type ResolvedKeybindingsConfig,
@@ -17,6 +18,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { desktopBridge } from "../../lib/desktop.ts";
 import { shortcutsForCommand } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
+import * as Environments from "../../services/Environments.ts";
 import {
   ClosedView,
   closedViewsAtom,
@@ -56,9 +58,12 @@ const savedTabIds = (threadId: string): ReadonlyArray<string> =>
     onSome: (saved) => saved.surfaces.map((surface) => surface.id),
   });
 
+/** A thread's family as its computer reads it, or null when it did not arrive. */
+type Families = ReadonlyMap<string, ReadonlyArray<ThreadId> | null>;
+
 /** apps/web's planReopen owner state, from what the app knows and the panels saved. */
-const ownerStateOf =
-  (context: ReopenContext, drafts: ReadonlySet<string>) =>
+export const reopenOwnerStateOf =
+  (context: ReopenContext, drafts: ReadonlySet<string>, families: Families) =>
   (view: ClosedView): ReopenOwnerState => {
     if (view._tag === "PullRequestTab" || view._tag === "IssueTab") {
       return {
@@ -73,18 +78,24 @@ const ownerStateOf =
     const owner = view.owner;
     const key = ownerKey(owner);
     const tabId = view._tag === "PanelTab" ? view.surface.id : null;
+    const shellLive = context.liveEnvironments.includes(owner.environmentId);
+    const family = families.get(key);
+    const sideChat =
+      view._tag === "PanelTab" && view.surface.kind === "thread" ? view.surface.path : null;
     return {
       environmentKnown: context.environments.includes(owner.environmentId),
       catalogReady: context.catalogReady,
+      // The shell leaves older settled threads out: an owner it does not list counts until its
+      // family, read before restoring, says whether it is there.
       ownerExists:
         owner._tag === "Draft"
           ? drafts.has(owner.draftId)
-          : context.threads.some(
-              (thread) =>
-                thread.environmentId === owner.environmentId && thread.threadId === owner.threadId,
-            ),
-      sideChatExists: true,
-      shellLive: context.liveEnvironments.includes(owner.environmentId),
+          : listedIn(context, owner) ||
+            (family === undefined ? shellLive : family !== null && family.includes(owner.threadId)),
+      // A side chat tab whose thread was deleted does not come back.
+      sideChatExists:
+        sideChat === null || family === undefined || family === null || family.includes(sideChat),
+      shellLive,
       // A browser tab opens a new session, so it is never open already.
       alreadyOpen:
         tabId !== null &&
@@ -93,6 +104,14 @@ const ownerStateOf =
     };
   };
 
+const listedIn = (
+  context: ReopenContext,
+  owner: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+) =>
+  context.threads.some(
+    (thread) => thread.environmentId === owner.environmentId && thread.threadId === owner.threadId,
+  );
+
 /**
  * apps/web's reopenNext: forgets closed views that are gone or open already, and reopens the
  * newest one left. A panel's tab goes back into that panel at once, wherever the panel is, as
@@ -100,19 +119,53 @@ const ownerStateOf =
  */
 export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/ReopenClosedView", {
   args: { context: ReopenContext },
-  success: Schema.NullOr(ClosedView),
+  success: Schema.Struct({
+    view: Schema.NullOr(ClosedView),
+    /** A family that was needed did not arrive, so nothing could be reopened. */
+    failed: Schema.Boolean,
+  }),
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry;
+      const environments = yield* Environments.Environments;
+      // apps/web's readThreadFamily: the family has rows the shell leaves out.
+      const readFamily = (environmentId: EnvironmentId, threadId: ThreadId) =>
+        environments.rpc(environmentId).client.pipe(
+          Effect.flatMap((client) =>
+            client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId }),
+          ),
+          Effect.map((family): ReadonlyArray<ThreadId> | null =>
+            family.threads.map((row) => row.id),
+          ),
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => null),
+        );
       return ({ context }) =>
         Effect.gen(function* () {
           const drafts = new Set((yield* listDraftSessions).map((row) => row.draftId));
-          const { drop, restore } = planNextReopen(
-            registry.get(closedViewsAtom),
-            ownerStateOf(context, drafts),
-          );
+          const families = new Map<string, ReadonlyArray<ThreadId> | null>();
+          const plan = () =>
+            planNextReopen(
+              registry.get(closedViewsAtom),
+              reopenOwnerStateOf(context, drafts, families),
+            );
+          let next = plan();
+          // Only an owner about to be restored that the shell does not list, or whose side chat
+          // tab is about to come back, needs its family read.
+          while (next.restore !== null) {
+            const candidate = next.restore;
+            if (candidate._tag !== "PanelTab" && candidate._tag !== "Browser") break;
+            const owner = candidate.owner;
+            const key = ownerKey(owner);
+            const sideChat = candidate._tag === "PanelTab" && candidate.surface.kind === "thread";
+            if (owner._tag === "Draft" || families.has(key)) break;
+            if (listedIn(context, owner) && !sideChat) break;
+            families.set(key, yield* readFamily(owner.environmentId, owner.threadId));
+            next = plan();
+          }
+          const { drop, restore } = next;
           const gone = [...drop, ...(restore === null ? [] : [restore])].map((view) => view.id);
           if (gone.length > 0) {
             writeClosedViews(registry, (list) => list.filter((view) => !gone.includes(view.id)));
@@ -123,7 +176,10 @@ export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/Re
               restore,
             ]);
           }
-          return restore;
+          return {
+            view: restore,
+            failed: restore === null && [...families.values()].includes(null),
+          };
         });
     }),
   );
