@@ -1812,6 +1812,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly runtimeMode?: "full-access" | "approval-required";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onPromptWireSettled?: () => Effect.Effect<void>;
+    readonly onSessionUpdateInPermit?: (
+      notification: EffectAcpSchema.SessionNotification,
+    ) => Effect.Effect<void>;
     readonly onUserInputProbe?: (found: boolean) => Effect.Effect<void>;
     readonly onInitialPrompt?: (input: {
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -2100,6 +2103,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.onPromptWireSettled === undefined
               ? {}
               : { afterPromptWireSettled: options.onPromptWireSettled }),
+            ...(options?.onSessionUpdateInPermit === undefined
+              ? {}
+              : { onSessionUpdateInPermit: options.onSessionUpdateInPermit }),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
@@ -5091,26 +5097,34 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "does not send session/cancel when a soft interrupt races a rejected deferred steer prompt",
     () =>
       Effect.gen(function* () {
-        const wireSettledEntered = yield* Deferred.make<void>();
-        const wireSettledRelease = yield* Deferred.make<void>();
-        let wireSettles = 0;
+        const steerReached = yield* Deferred.make<void>();
+        const steerReject = yield* Deferred.make<void>();
+        const permitHeld = yield* Deferred.make<void>();
+        const permitRelease = yield* Deferred.make<void>();
+        let holdNextSessionUpdate = false;
         const opened = yield* openSessionWithRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           undefined,
           { agentVersion: "1.5.11", holdsFirstPrompt: false },
           {
             skipInitialUsage: true,
-            onPromptWireSettled: () =>
+            onSessionUpdateInPermit: () =>
               Effect.suspend(() => {
-                wireSettles += 1;
-                return wireSettles === 2
-                  ? Deferred.succeed(wireSettledEntered, undefined).pipe(
-                      Effect.andThen(Deferred.await(wireSettledRelease)),
-                    )
-                  : Effect.void;
+                if (!holdNextSessionUpdate) return Effect.void;
+                holdNextSessionUpdate = false;
+                return Deferred.succeed(permitHeld, undefined).pipe(
+                  Effect.andThen(Deferred.await(permitRelease)),
+                );
               }),
             onSteerPrompt: () =>
-              Effect.fail(EffectAcpErrors.AcpRequestError.internalError("Deferred steer rejected")),
+              Deferred.succeed(steerReached, undefined).pipe(
+                Effect.andThen(Deferred.await(steerReject)),
+                Effect.andThen(
+                  Effect.fail(
+                    EffectAcpErrors.AcpRequestError.internalError("Deferred steer rejected"),
+                  ),
+                ),
+              ),
           },
         );
         yield* opened.startTurn(1, false, "Prompt A");
@@ -5132,22 +5146,53 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             creationSource: "web",
           },
         });
-        yield* Deferred.await(wireSettledEntered);
-        yield* opened.session.interruptTurn({
-          providerThread: opened.providerThread,
-          providerTurnId: turn1Id,
-        });
+        yield* Deferred.await(steerReached);
+        // Hold runtimeCallbackPermit, queue Stop ahead of the deferred-steer rejection callback,
+        // reject the steer while the permit is held, then release the permit.
+        holdNextSessionUpdate = true;
+        const holdPermitFiber = yield* opened
+          .send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Hold permit" },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(permitHeld);
+        const stopFiber = yield* opened.session
+          .interruptTurn({
+            providerThread: opened.providerThread,
+            providerTurnId: turn1Id,
+          })
+          .pipe(Effect.forkScoped);
+        for (let i = 0; i < 4; i += 1) {
+          yield* Effect.yieldNow;
+        }
+        yield* Deferred.succeed(steerReject, undefined);
+        for (let i = 0; i < 4; i += 1) {
+          yield* Effect.yieldNow;
+        }
+        yield* Deferred.succeed(permitRelease, undefined);
+        yield* Fiber.join(holdPermitFiber);
+        yield* Fiber.join(stopFiber);
         assert.equal(
           opened.cancels(),
           0,
-          "soft interrupt after a rejected deferred steer settled on the wire must not send session/cancel",
+          "soft interrupt queued while runtimeCallbackPermit was held must observe terminal deferred-steer wire settlement without sending session/cancel",
         );
-        yield* Deferred.succeed(wireSettledRelease, undefined);
         const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
         const turn1Terminal = turn1Done.at(-1);
         assert.equal(
           turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
           "interrupted",
+        );
+        assert.isTrue(
+          turn1Done.some(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId ===
+                MessageId.make("message-antigravity-rejected-deferred-steer-race") &&
+              event.status === "pending",
+          ),
+          "rejected steer must enter the deferred tracked-steer path",
         );
         assert.equal(opened.cancels(), 0);
       }).pipe(Effect.provide(layerSession)),

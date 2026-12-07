@@ -1536,6 +1536,9 @@ export interface AcpAdapterV2Options {
     readonly onInterruptBeforeAmbiguousDrain?: () => Effect.Effect<void>;
     readonly beforeCommitHiddenOutcomeFailure?: () => Effect.Effect<void>;
     readonly beforePermissionAdmissionPermit?: () => Effect.Effect<void>;
+    readonly onSessionUpdateInPermit?: (
+      notification: EffectAcpSchema.SessionNotification,
+    ) => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
       readonly generation?: number;
       readonly requestId?: string;
@@ -2724,6 +2727,8 @@ interface ActiveAcpTurn {
   capturedWakeFailureTentative: boolean;
   /** Replacement-prompt watcher whose `ownUserInputIndex` can supersede an unowned `capturedWakeFailure`. */
   capturedWakeFailureOwnershipCheck: AcpPromptOutcomeCheck | undefined;
+  /** Bounded deferred-finalize retries spent waiting for a conclusive ownership recheck. */
+  unresolvedOwnershipRearms: number;
   /** Unsettled or open failed reply whose trailing error chunks end at wire settlement or usage_update. */
   failedPreSteerPrompt: {
     readonly sequence: number;
@@ -9687,6 +9692,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.capturedWakeFailure = undefined;
                     context.capturedWakeFailureTentative = false;
                     context.capturedWakeFailureOwnershipCheck = undefined;
+                    context.unresolvedOwnershipRearms = 0;
                   }
                   if (
                     context.providerRetry?.confirmOnOutcome !== true ||
@@ -12195,6 +12201,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               updateOptions?: { readonly arrivedBeforeActiveTurn?: boolean },
             ) {
               if (flavor.ignoreSessionUpdate?.(rawNotification) === true) return;
+              yield* options.testHooks?.onSessionUpdateInPermit?.(rawNotification) ?? Effect.void;
               // Replayed history feeds snapshots only; it must not drive live turn or wake state.
               if (sessionUpdateIsReplay(rawNotification)) {
                 const normalized =
@@ -14274,9 +14281,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 resolved !== "inconclusive"
               ) {
                 const nonResumable = stripOutcomeResumeWith(resolved);
+                const entryOwnershipSource = wakeOwnershipCheckOf(entry.check);
+                const entryPreReplacementOwnership =
+                  entry.check.errorOwnedAfterOwnUserInput === true &&
+                  entryOwnershipSource?.ownUserInputIndex !== undefined &&
+                  entry.observedOwnUserInputIndex === undefined &&
+                  nonResumable.evidenceId !== undefined;
+                const resolvedEntryOwnershipCheck = entryPreReplacementOwnership
+                  ? resolveEntryOwnershipCheck(entry)
+                  : undefined;
                 if (yield* canPublishLateWakeState) {
                   yield* recordBufferedWakeFailure(context.nativeThreadId, nonResumable, {
                     expectedGeneration: context.preAttachWakeGeneration,
+                    ...(entryPreReplacementOwnership
+                      ? {
+                          tentative: true,
+                          ...(resolvedEntryOwnershipCheck === undefined
+                            ? {}
+                            : { ownUserInputCheck: resolvedEntryOwnershipCheck }),
+                        }
+                      : {}),
                   });
                 }
                 applyLateWakeBoundaryToActiveTurn(context, context.nativeThreadId, nonResumable);
@@ -14299,6 +14323,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const rereadBudget = yield* remainingBudget;
             if (rereadBudget !== undefined) {
               let rereadStepBound: number | undefined = undefined;
+              let rereadOwnUserInputIndex: number | undefined = undefined;
               const wakeCheck = context.preAttachWakeOutcomeCheck!;
               const upperBound = context.turnOutcomeCheck;
               const rereadOutcome = yield* Effect.interruptible(
@@ -14312,6 +14337,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         rereadStepBound === undefined
                           ? stepIndex
                           : Math.max(rereadStepBound, stepIndex);
+                    },
+                    onOwnUserInputIndex: (stepIndex) => {
+                      rereadOwnUserInputIndex = stepIndex;
                     },
                   },
                 ).pipe(Effect.timeout(rereadBudget)),
@@ -14338,9 +14366,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 rereadOutcome !== "inconclusive"
               ) {
                 const nonResumable = stripOutcomeResumeWith(rereadOutcome);
+                const rereadOwnershipSource = wakeOwnershipCheckOf(wakeCheck);
+                const rereadPreReplacementOwnership =
+                  wakeCheck.errorOwnedAfterOwnUserInput === true &&
+                  rereadOwnershipSource?.ownUserInputIndex !== undefined &&
+                  rereadOwnUserInputIndex === undefined &&
+                  nonResumable.evidenceId !== undefined;
+                const boundedRereadOwnership =
+                  rereadPreReplacementOwnership &&
+                  upperBound !== undefined &&
+                  upperBound.baselineUnavailable !== true
+                    ? boundOutcomeCheckBeforeUserInput(
+                        boundOutcomeCheckToOwnUserInputIfNeeded(rereadOwnershipSource),
+                        upperBound,
+                      )
+                    : undefined;
                 if (yield* canPublishLateWakeState) {
                   yield* recordBufferedWakeFailure(context.nativeThreadId, nonResumable, {
                     expectedGeneration: context.preAttachWakeGeneration,
+                    ...(rereadPreReplacementOwnership
+                      ? {
+                          tentative: true,
+                          ...(boundedRereadOwnership === undefined
+                            ? {}
+                            : { ownUserInputCheck: boundedRereadOwnership }),
+                        }
+                      : {}),
                   });
                 }
                 applyLateWakeBoundaryToActiveTurn(context, context.nativeThreadId, nonResumable);
@@ -15607,6 +15658,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
           let liveOutcome: AcpPromptOutcomeFailure | "completed" | "inconclusive" | undefined =
             undefined;
+          let liveObservedOwnUserInput = false;
+          let unresolvedLiveOwnershipFailure: AcpPromptOutcomeFailure | undefined = undefined;
           let confirmedProgress = false;
           let concreteHiddenFailure: AcpPromptOutcomeFailure | undefined = undefined;
           let concreteHiddenFailureOwnershipCheck: AcpPromptOutcomeCheck | undefined = undefined;
@@ -15683,6 +15736,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const recheckLiveOutcome = Effect.fnUntraced(function* () {
               if (checkOutcome === undefined) return;
               const recheckBudget = yield* remainingFinalizeBudget;
+              let observedDuringRecheck = false;
               liveOutcome =
                 recheckBudget === undefined
                   ? ("inconclusive" as const)
@@ -15696,32 +15750,80 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           ? {
                               onOwnUserInputIndex: (stepIndex: number) => {
                                 observedOwnUserInputIndex = stepIndex;
+                                observedDuringRecheck = true;
                               },
                             }
                           : {}),
                       },
                       remainingFinalizeBudget,
                     );
+              liveObservedOwnUserInput = liveOutcome !== "inconclusive" && observedDuringRecheck;
             });
             const recheckIfLiveSuperseded = Effect.fnUntraced(function* () {
               if (
                 checkOutcome === undefined ||
-                liveOutcome === undefined ||
-                liveOutcome === "completed" ||
-                liveOutcome === "inconclusive" ||
-                !supersededByOwnUserInput(
-                  liveOutcome,
-                  checkOutcome.errorOwnedAfterOwnUserInput === true,
-                )
+                observedOwnUserInputIndex === undefined ||
+                liveObservedOwnUserInput
               ) {
                 return false;
               }
+              const liveCandidate =
+                liveOutcome !== undefined &&
+                liveOutcome !== "completed" &&
+                liveOutcome !== "inconclusive" &&
+                supersededByOwnUserInput(
+                  liveOutcome,
+                  checkOutcome.errorOwnedAfterOwnUserInput === true,
+                )
+                  ? liveOutcome
+                  : undefined;
+              const capturedCandidate =
+                (capturedSharesOwnershipCheck ||
+                  (trackOwnUserInput && capturedOwnershipCheck?.boundedBeforeUserInput !== true)) &&
+                context.capturedWakeFailure?.evidenceId !== undefined &&
+                context.capturedWakeFailure.evidenceId <= observedOwnUserInputIndex
+                  ? context.capturedWakeFailure
+                  : undefined;
+              const usageCandidate =
+                inFlightUsageFailure?.evidenceId !== undefined &&
+                inFlightUsageFailureOwnershipCheck?.boundedBeforeUserInput !== true &&
+                sameOutcomeCheckIdentity(inFlightUsageFailureOwnershipCheck, ownershipCheck) &&
+                inFlightUsageFailure.evidenceId <= observedOwnUserInputIndex
+                  ? inFlightUsageFailure
+                  : undefined;
+              const recordedCandidate =
+                context.lastCheckedOutcomeFailure !== undefined &&
+                matchesActiveOutcomeCheck(
+                  context,
+                  context.lastCheckedOutcomeFailure.check,
+                  context.lastCheckedOutcomeFailure.promptSequence,
+                  checkOutcome,
+                  checkPromptSequence,
+                ) &&
+                supersededByOwnUserInput(context.lastCheckedOutcomeFailure.failure)
+                  ? context.lastCheckedOutcomeFailure.failure
+                  : undefined;
+              const candidate =
+                liveCandidate ?? capturedCandidate ?? usageCandidate ?? recordedCandidate;
+              if (candidate === undefined) {
+                return false;
+              }
               yield* recheckLiveOutcome();
+              if (
+                liveOutcome === "inconclusive" ||
+                (recordLiveOwnUserInput && !liveObservedOwnUserInput)
+              ) {
+                observedOwnUserInputIndex = undefined;
+                unresolvedLiveOwnershipFailure = candidate;
+                return true;
+              }
+              unresolvedLiveOwnershipFailure = undefined;
               return true;
             });
             const initialBudget = shouldTrackFinalizeOutcome
               ? yield* remainingFinalizeBudget
               : undefined;
+            let observedDuringInitialRead = false;
             liveOutcome =
               shouldTrackFinalizeOutcome && initialBudget !== undefined
                 ? yield* checkTurnOutcomeFiltered(
@@ -15734,6 +15836,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? {
                             onOwnUserInputIndex: (stepIndex: number) => {
                               observedOwnUserInputIndex = stepIndex;
+                              observedDuringInitialRead = true;
                             },
                           }
                         : {}),
@@ -15743,6 +15846,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : shouldTrackFinalizeOutcome
                   ? "inconclusive"
                   : undefined;
+            liveObservedOwnUserInput = liveOutcome !== "inconclusive" && observedDuringInitialRead;
             yield* ensureOwnUserInputObserved();
             yield* ensureCapturedOwnUserInputObserved();
             yield* recheckIfLiveSuperseded();
@@ -15903,6 +16007,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* ensureCapturedOwnUserInputObserved();
               }
+              yield* recheckIfLiveSuperseded();
             }
             const computeHiddenFailures = () => {
               const liveHiddenFailure =
@@ -16011,6 +16116,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 !context.interrupted &&
                 postProbeBudget !== undefined
               ) {
+                let observedDuringPostProbe = false;
                 liveOutcome = yield* checkTurnOutcomeFiltered(
                   context,
                   checkOutcome,
@@ -16021,16 +16127,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ? {
                           onOwnUserInputIndex: (stepIndex: number) => {
                             observedOwnUserInputIndex = stepIndex;
+                            observedDuringPostProbe = true;
                           },
                         }
                       : {}),
                   },
                   remainingFinalizeBudget,
                 );
+                liveObservedOwnUserInput =
+                  liveOutcome !== "inconclusive" && observedDuringPostProbe;
+                if (
+                  liveOutcome !== "inconclusive" &&
+                  (!recordLiveOwnUserInput || liveObservedOwnUserInput)
+                ) {
+                  unresolvedLiveOwnershipFailure = undefined;
+                }
                 yield* ensureOwnUserInputObserved();
                 yield* ensureCapturedOwnUserInputObserved();
                 yield* recheckIfLiveSuperseded();
                 if (
+                  liveOutcome !== "inconclusive" &&
+                  (!recordLiveOwnUserInput || liveObservedOwnUserInput) &&
                   supersededByOwnUserInput(
                     inFlightUsageFailure,
                     sameOutcomeCheckIdentity(inFlightUsageFailureOwnershipCheck, ownershipCheck),
@@ -16043,6 +16160,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 confirmedProgress = confirmedProgress || liveOutcome === "completed";
                 computeHiddenFailures();
               }
+            }
+            if (
+              concreteHiddenFailure === undefined &&
+              unresolvedLiveOwnershipFailure !== undefined &&
+              status === "completed" &&
+              !context.interrupted
+            ) {
+              if (defersFinalizeForBackgroundWork && context.unresolvedOwnershipRearms < 3) {
+                return "rearmUnresolvedOwnership" as const;
+              }
+              hiddenFailure ??= unresolvedLiveOwnershipFailure;
             }
             return "ready" as const;
           }).pipe(
@@ -16085,6 +16213,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* rearm;
             } else {
               yield* runRuntimeCallbackAtGeneration(generation, rearm);
+            }
+            return "stale";
+          }
+          if (readPhase === "rearmUnresolvedOwnership") {
+            const rearmUnresolved = Effect.gen(function* () {
+              if (
+                (yield* Ref.get(activeTurn)) !== context ||
+                context.backgroundFinalizeGeneration !== claim ||
+                context.outcomeRetryPendingSequence === context.promptSequence ||
+                !stillCurrent()
+              ) {
+                return;
+              }
+              context.unresolvedOwnershipRearms += 1;
+              if (
+                unresolvedLiveOwnershipFailure !== undefined &&
+                (context.capturedWakeFailure === undefined || context.capturedWakeFailureTentative)
+              ) {
+                context.capturedWakeFailure = unresolvedLiveOwnershipFailure;
+                context.capturedWakeFailureTentative = true;
+                context.capturedWakeFailureOwnershipCheck =
+                  ownershipCheck ?? capturedOwnershipCheck;
+              }
+              yield* scheduleDeferredFinalize(context);
+            });
+            if (finalizeOptions?.holdsRuntimeCallbackPermit === true) {
+              yield* rearmUnresolved;
+            } else {
+              yield* runRuntimeCallbackAtGeneration(generation, rearmUnresolved);
             }
             return "stale";
           }
@@ -17868,6 +18025,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 capturedWakeFailure: undefined,
                 capturedWakeFailureTentative: false,
                 capturedWakeFailureOwnershipCheck: undefined,
+                unresolvedOwnershipRearms: 0,
                 failedPreSteerPrompt: null,
                 tentativeFailedReplyClosed: false,
                 currentPromptWireSettled: null,
@@ -18349,13 +18507,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           entryOwnershipSource?.ownUserInputIndex !== undefined &&
                           entry.observedOwnUserInputIndex === undefined &&
                           nonResumable.evidenceId !== undefined;
+                        const resolvedEntryOwnershipCheck = entryPreReplacementOwnership
+                          ? resolveEntryOwnershipCheck(entry)
+                          : undefined;
                         yield* recordBufferedWakeFailure(requestedSessionId, nonResumable, {
                           expectedGeneration: currentWakeGeneration,
                           ...(entryPreReplacementOwnership
                             ? {
                                 tentative: true,
-                                ownUserInputCheck:
-                                  boundOutcomeCheckToOwnUserInputIfNeeded(entryOwnershipSource),
+                                ...(resolvedEntryOwnershipCheck === undefined
+                                  ? {}
+                                  : { ownUserInputCheck: resolvedEntryOwnershipCheck }),
                               }
                             : {}),
                         });
@@ -19740,16 +19902,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       entryOwnershipSource?.ownUserInputIndex !== undefined &&
                                       entry.observedOwnUserInputIndex === undefined &&
                                       nonResumable.evidenceId !== undefined;
+                                    const resolvedEntryOwnershipCheck = entryPreReplacementOwnership
+                                      ? resolveEntryOwnershipCheck(entry)
+                                      : undefined;
                                     yield* recordBufferedWakeFailure(
                                       requestedSessionId,
                                       nonResumable,
                                       entryPreReplacementOwnership
                                         ? {
                                             tentative: true,
-                                            ownUserInputCheck:
-                                              boundOutcomeCheckToOwnUserInputIfNeeded(
-                                                entryOwnershipSource,
-                                              ),
+                                            ...(resolvedEntryOwnershipCheck === undefined
+                                              ? {}
+                                              : { ownUserInputCheck: resolvedEntryOwnershipCheck }),
                                           }
                                         : undefined,
                                     );
@@ -21065,6 +21229,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.capturedWakeFailure = undefined;
                     context.capturedWakeFailureTentative = false;
                     context.capturedWakeFailureOwnershipCheck = undefined;
+                    context.unresolvedOwnershipRearms = 0;
                     context.lastCheckedOutcomeFailure = undefined;
                     // Retire preserved inter-turn wake checks once a steer takes over the turn so
                     // late callbacks from an earlier turn cannot fail the clean steered reply.
