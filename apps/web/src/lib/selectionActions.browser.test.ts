@@ -1,5 +1,24 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { observeSelectionActions } from "./selectionActions";
+import { observeSelectionActions, resolveSelectionToolbarPosition } from "./selectionActions";
+
+describe("resolveSelectionToolbarPosition", () => {
+  const bounds = { left: 300, top: 50, right: 1100, bottom: 750 };
+  const place = (selection: { top: number; bottom: number }) =>
+    resolveSelectionToolbarPosition({
+      bounds,
+      selection,
+      anchorLeft: 380,
+      size: { width: 220, height: 38 },
+      viewport: { width: 1440, height: 900 },
+    });
+
+  it("keeps one left edge and sits above the selection, or below it without room above", () => {
+    expect(place({ top: 208, bottom: 270 })).toEqual({ x: 380, y: 164 });
+    expect(place({ top: 309, bottom: 349 })).toEqual({ x: 380, y: 265 });
+    expect(place({ top: 60, bottom: 100 })).toEqual({ x: 380, y: 106 });
+    expect(place({ top: -400, bottom: 1200 })).toEqual({ x: 380, y: 58 });
+  });
+});
 
 describe("observeSelectionActions", () => {
   it("consumes Escape only while an action element is shown", () => {
