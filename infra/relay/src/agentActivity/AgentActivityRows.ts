@@ -25,19 +25,6 @@ export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<A
   }
 }
 
-export class AgentActivityRowDeletePersistenceError extends Schema.TaggedError<AgentActivityRowDeletePersistenceError>()(
-  "AgentActivityRowDeletePersistenceError",
-  {
-    environmentId: Schema.String,
-    threadId: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to delete agent activity state for environment ${this.environmentId}, thread ${this.threadId}.`;
-  }
-}
-
 export class AgentActivityRowPruneTerminalPersistenceError extends Schema.TaggedError<AgentActivityRowPruneTerminalPersistenceError>()(
   "AgentActivityRowPruneTerminalPersistenceError",
   {
@@ -65,18 +52,20 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
-    readonly upsert: (input: {
-      readonly environmentPublicKey: string;
-      readonly state: RelayAgentActivityState;
-    }) => Effect.Effect<void, AgentActivityRowUpsertPersistenceError>;
-    readonly pruneTerminal: (input: {
-      readonly updatedBefore: string;
-    }) => Effect.Effect<void, AgentActivityRowPruneTerminalPersistenceError>;
-    readonly remove: (input: {
+    /**
+     * Stores a published state, or a tombstone for `null`. Resolves true only when the row
+     * changed, so a replayed or repeated publish is a no-op that skips delivery.
+     */
+    readonly write: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
       readonly threadId: string;
-    }) => Effect.Effect<void, AgentActivityRowDeletePersistenceError>;
+      readonly state: RelayAgentActivityState | null;
+      readonly proofIssuedAt: number;
+    }) => Effect.Effect<boolean, AgentActivityRowUpsertPersistenceError>;
+    readonly pruneTerminal: (input: {
+      readonly updatedBefore: string;
+    }) => Effect.Effect<void, AgentActivityRowPruneTerminalPersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
     }) => Effect.Effect<
@@ -99,85 +88,69 @@ const encodeRelayAgentActivityStateJson = Schema.encodeEffect(
 
 const decodeRelayAgentActivityState = Schema.decodeUnknownOption(RelayAgentActivityStateSchema);
 
+// Replaces a nonce table: proofs expire in five minutes, and a write lands only if its proof
+// is no older than the row's last writer and it changes the row. Older replays are rejected,
+// current ones are no-ops, and tombstones stay as rows so a replay cannot recreate them.
+// A replay signed in the same second as the last write is the one case this admits.
+export const agentActivityRowWriteConflict = {
+  target: [
+    relayAgentActivityRows.environmentId,
+    relayAgentActivityRows.environmentPublicKey,
+    relayAgentActivityRows.threadId,
+  ],
+  set: {
+    stateJson: sql`excluded.state_json`,
+    updatedAt: sql`excluded.updated_at`,
+    lastProofIat: sql`excluded.last_proof_iat`,
+  },
+  setWhere: sql`(${relayAgentActivityRows.lastProofIat} is null or ${relayAgentActivityRows.lastProofIat} <= excluded.last_proof_iat) and ${relayAgentActivityRows.stateJson} is distinct from excluded.state_json`,
+};
+
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
 
   return AgentActivityRows.of({
-    upsert: Effect.fn("relay.agent_activity_rows.upsert")(function* (input) {
-      yield* Effect.annotateCurrentSpan({
-        "relay.environment_id": input.state.environmentId,
-        "relay.thread_id": input.state.threadId,
-      });
-      const now = yield* DateTime.now;
-      const stateJson = yield* encodeRelayAgentActivityStateJson(input.state).pipe(
-        Effect.flatMap(decodeJsonString),
-        Effect.map(Function.cast<unknown, RelayAgentActivityState>),
-        Effect.mapError(
-          (cause) =>
-            new AgentActivityRowUpsertPersistenceError({
-              environmentId: input.state.environmentId,
-              threadId: input.state.threadId,
-              cause,
-            }),
-        ),
-      );
-      yield* db
-        .insert(relayAgentActivityRows)
-        .values({
-          environmentId: input.state.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.state.threadId,
-          stateJson,
-          updatedAt: input.state.updatedAt,
-          createdAt: DateTime.formatIso(now),
-        })
-        .onConflictDoUpdate({
-          target: [
-            relayAgentActivityRows.environmentId,
-            relayAgentActivityRows.environmentPublicKey,
-            relayAgentActivityRows.threadId,
-          ],
-          set: {
-            stateJson,
-            updatedAt: input.state.updatedAt,
-          },
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowUpsertPersistenceError({
-                environmentId: input.state.environmentId,
-                threadId: input.state.threadId,
-                cause,
-              }),
-          ),
-        );
-    }),
-
-    remove: Effect.fn("relay.agent_activity_rows.remove")(function* (input) {
+    write: Effect.fn("relay.agent_activity_rows.write")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
         "relay.thread_id": input.threadId,
       });
-      yield* db
-        .delete(relayAgentActivityRows)
-        .where(
-          and(
-            eq(relayAgentActivityRows.environmentId, input.environmentId),
-            eq(relayAgentActivityRows.environmentPublicKey, input.environmentPublicKey),
-            eq(relayAgentActivityRows.threadId, input.threadId),
-          ),
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowDeletePersistenceError({
-                environmentId: input.environmentId,
-                threadId: input.threadId,
-                cause,
-              }),
-          ),
-        );
+      const fail = (cause: unknown) =>
+        new AgentActivityRowUpsertPersistenceError({
+          environmentId: input.environmentId,
+          threadId: input.threadId,
+          cause,
+        });
+      const now = yield* DateTime.now;
+      const stateJson =
+        input.state === null
+          ? sql`'null'::jsonb`
+          : yield* encodeRelayAgentActivityStateJson(input.state).pipe(
+              Effect.flatMap(decodeJsonString),
+              Effect.map(Function.cast<unknown, RelayAgentActivityState>),
+              Effect.mapError(fail),
+            );
+      // A tombstone has no state time, so it is ordered by when the host signed it.
+      const updatedAt =
+        input.state?.updatedAt ??
+        DateTime.formatIso(DateTime.makeUnsafe(input.proofIssuedAt * 1_000));
+      const written = yield* db
+        .insert(relayAgentActivityRows)
+        .values({
+          environmentId: input.environmentId,
+          environmentPublicKey: input.environmentPublicKey,
+          threadId: input.threadId,
+          stateJson,
+          updatedAt,
+          createdAt: DateTime.formatIso(now),
+          lastProofIat: input.proofIssuedAt,
+        })
+        .onConflictDoUpdate(agentActivityRowWriteConflict)
+        .returning({ threadId: relayAgentActivityRows.threadId })
+        .pipe(Effect.mapError(fail));
+      const changed = written.length > 0;
+      yield* Effect.annotateCurrentSpan({ "relay.agent_activity_rows.changed": changed });
+      return changed;
     }),
 
     pruneTerminal: Effect.fn("relay.agent_activity_rows.prune_terminal")(function* (input) {
@@ -188,8 +161,10 @@ const make = Effect.gen(function* () {
         .delete(relayAgentActivityRows)
         .where(
           and(
-            sql`${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed')`,
+            sql`(${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed') or jsonb_typeof(${relayAgentActivityRows.stateJson}) = 'null')`,
             lt(relayAgentActivityRows.updatedAt, input.updatedBefore),
+            // A row written within a proof's lifetime still guards against replays.
+            sql`(${relayAgentActivityRows.lastProofIat} is null or ${relayAgentActivityRows.lastProofIat} < extract(epoch from ${input.updatedBefore}::timestamptz))`,
           ),
         )
         .pipe(

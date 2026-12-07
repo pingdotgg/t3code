@@ -130,8 +130,7 @@ function harness() {
       invalidateDeliveryToken: () => Effect.void,
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
-      upsert: () => Effect.void,
-      remove: () => Effect.void,
+      write: () => Effect.succeed(true),
       pruneTerminal: () => Effect.void,
       listForUser: () =>
         Effect.sync(() =>

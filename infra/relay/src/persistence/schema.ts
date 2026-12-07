@@ -157,9 +157,12 @@ export const relayAgentActivityRows = pgTable(
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
     environmentPublicKey: text("environment_public_key").notNull(),
     threadId: varchar("thread_id", { length: 512 }).notNull(),
-    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState>(),
+    // JSON null marks a tombstone, kept so a replayed older publish cannot recreate the row.
+    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState | null>(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
+    // `iat` (seconds) of the publish proof that last wrote the row; null for rows written before it existed.
+    lastProofIat: integer("last_proof_iat"),
   },
   (table) => [
     primaryKey({ columns: [table.environmentId, table.environmentPublicKey, table.threadId] }),

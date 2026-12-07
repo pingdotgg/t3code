@@ -81,8 +81,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.void,
-    remove: () => Effect.void,
+    write: () => Effect.succeed(true),
     pruneTerminal: () => Effect.void,
     listForUser: () => Effect.succeed([state]),
     getForUserThread: () => Effect.succeed(state),
@@ -163,6 +162,7 @@ describe("AgentActivityPublisher", () => {
         environmentPublicKey: "key",
         threadId: state.threadId,
         state,
+        proofIssuedAt: 1,
       });
       yield* publisher.replayForLiveActivityRegistration({
         userId: android.user_id,
@@ -227,6 +227,7 @@ describe("AgentActivityPublisher", () => {
         environmentPublicKey: "key",
         threadId: state.threadId,
         state,
+        proofIssuedAt: 1,
       });
       expect(listed).toBe(listCalls);
       expect(hasAggregate).toEqual([listCalls > 0]);
@@ -264,6 +265,47 @@ describe("AgentActivityPublisher", () => {
                 enqueue: () => Effect.succeed(null),
                 process: () => Effect.void,
               }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("skips delivery when the row write changed nothing", () => {
+    let deliveryLookups = 0;
+    return Effect.gen(function* () {
+      const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+      const response = yield* publisher.publish({
+        environmentId: state.environmentId,
+        environmentPublicKey: "key",
+        threadId: state.threadId,
+        state,
+        proofIssuedAt: 1,
+      });
+      expect(response).toEqual({ ok: true, deliveries: [] });
+      expect(deliveryLookups).toBe(0);
+    }).pipe(
+      Effect.provide(
+        layerPublisher.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                AgentActivityRows.AgentActivityRows,
+                makeAgentActivityRows({ write: () => Effect.succeed(false) }),
+              ),
+              Layer.succeed(
+                EnvironmentLinks.EnvironmentLinks,
+                makeEnvironmentLinks({
+                  listDeliveryUsersForEnvironment: () =>
+                    Effect.sync(() => {
+                      deliveryLookups += 1;
+                      return [];
+                    }),
+                }),
+              ),
+              Layer.succeed(LiveActivities.LiveActivities, makeLiveActivities()),
+              Layer.succeed(ApnsDeliveries.ApnsDeliveries, makeApnsDeliveries()),
             ),
           ),
         ),
@@ -440,6 +482,7 @@ describe("AgentActivityPublisher", () => {
             environmentPublicKey: "environment-public-key",
             threadId: state.threadId,
             state: publishedState,
+            proofIssuedAt: 1,
           });
         expect((yield* publish()).deliveries).toMatchObject([
           { deviceId: "device-1", kind: "push_notification", queued: true },

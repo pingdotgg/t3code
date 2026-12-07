@@ -25,7 +25,6 @@ import * as FcmDeliveries from "./FcmDeliveries.ts";
 export type AgentActivityPublishError =
   | FcmDeliveries.FcmDeliveryError
   | AgentActivityRows.AgentActivityRowUpsertPersistenceError
-  | AgentActivityRows.AgentActivityRowDeletePersistenceError
   | AgentActivityRows.AgentActivityRowListPersistenceError
   | EnvironmentLinks.EnvironmentLinkUserListPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
@@ -39,6 +38,8 @@ export class AgentActivityPublisher extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
+      /** The publish proof's `iat`, which orders writes to the thread's row. */
+      readonly proofIssuedAt: number;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
@@ -186,18 +187,16 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
-      if (input.state) {
-        // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
-          environmentPublicKey: input.environmentPublicKey,
-          state: input.state,
-        });
-      } else {
-        yield* rows.remove({
-          environmentId: input.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
-          threadId: input.threadId,
-        });
+      // Terminal rows stay until cron pruning so completed threads remain visible alongside active ones.
+      const changed = yield* rows.write({
+        environmentId: input.environmentId,
+        environmentPublicKey: input.environmentPublicKey,
+        threadId: input.threadId,
+        state: input.state,
+        proofIssuedAt: input.proofIssuedAt,
+      });
+      if (!changed) {
+        return { ok: true, deliveries: [] };
       }
 
       const deliveryUsers = yield* links.listDeliveryUsersForEnvironment({

@@ -169,8 +169,7 @@ function layerFor(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AgentActivityRows.AgentActivityRows, {
-          upsert: () => Effect.void,
-          remove: () => Effect.void,
+          write: () => Effect.succeed(true),
           pruneTerminal: () => Effect.void,
           listForUser: () =>
             input.activityStates !== undefined
