@@ -4,9 +4,10 @@ import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { registry, phaseAtom, runAttachmentUploadCycle } = vi.hoisted(() => ({
+const { registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtom: { current: undefined as unknown },
+  configAtom: { current: undefined as unknown },
   runAttachmentUploadCycle: vi.fn(),
 }));
 
@@ -30,9 +31,7 @@ vi.mock("./server.ts", () => ({
     preparedConnectionValueAtom: () => Atom.make(Option.some({ httpBaseUrl: "http://host" })),
   },
   readEnvironmentScope: () => true,
-  serverEnvironment: {
-    configValueAtom: () => Atom.make({ environment: { capabilities: {} } }),
-  },
+  serverEnvironment: { configValueAtom: () => configAtom.current },
   sessionHasScope: () => true,
 }));
 vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
@@ -43,9 +42,12 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
 
 it("uploads a picked attachment once, after its environment has reconnected", async () => {
   const phase = Atom.make<"reconnecting" | "connected">("reconnecting").pipe(Atom.keepAlive);
+  const serverConfig = { environment: { capabilities: {} } };
+  const config = Atom.make<typeof serverConfig | null>(serverConfig).pipe(Atom.keepAlive);
   const atoms = AtomRegistry.make();
   registry.current = atoms;
   phaseAtom.current = phase;
+  configAtom.current = config;
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
@@ -71,6 +73,8 @@ it("uploads a picked attachment once, after its environment has reconnected", as
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 
   atoms.set(phase, "reconnecting");
+  atoms.set(config, null);
+  atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });

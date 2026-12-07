@@ -236,21 +236,20 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 // apps/mobile's composer upload worker; a send joins the running upload.
 const uploadRequestsAtom = Atom.make((get) =>
   Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
-    if (
-      !sessionHasScope(
+    // The session and prepared connection outlive a dropped socket (Android closes it while a
+    // system picker covers the app), and an upload started before the reconnect fails to mint.
+    const connected =
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+      sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
-      ) ||
-      Option.isNone(get(environmentSession.preparedConnectionValueAtom(environmentId)))
-    ) {
-      return [];
-    }
+      ) &&
+      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
     const config = get(serverEnvironment.configValueAtom(environmentId));
-    const connected =
-      get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-    return attachments
-      .filter((attachment) => canUpload(attachment, config))
-      .map((attachment) => ({ connected, request: { environmentId, attachment } }));
+    return attachments.map((attachment) => ({
+      startable: connected && canUpload(attachment, config),
+      request: { environmentId, attachment },
+    }));
   }),
 ).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
@@ -263,11 +262,10 @@ function createRegistry() {
     upload: uploadAttachment,
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
-  // The session and prepared connection outlive a dropped socket (Android closes it while a
-  // system picker covers the app), and an upload started before the reconnect fails to mint.
-  // Uploads already running or done stay held, so a reconnect does not send them again.
-  const startable = (entry: { readonly connected: boolean; readonly request: UploadRequest }) => {
-    if (entry.connected) return true;
+  // An upload that is running or done stays held while its environment reconnects, so the
+  // reconnect does not send it again.
+  const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
+    if (entry.startable) return true;
     const status = uploads.status(
       uploadKey(entry.request.environmentId, entry.request.attachment.id),
     );
@@ -275,7 +273,7 @@ function createRegistry() {
   };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
-    (entries) => uploads.sync(entries.filter(startable).map((entry) => entry.request)),
+    (entries) => uploads.sync(entries.filter(held).map((entry) => entry.request)),
     { immediate: true },
   );
   return uploads;
