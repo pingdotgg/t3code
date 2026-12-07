@@ -558,6 +558,7 @@ export const make = Effect.gen(function* () {
             ? undefined
             : {
                 busctl: anchor(scope.busctl),
+                helperPath: hostEnvironment.PATH ?? "",
                 properties: [
                   ["Slice", "s", slice],
                   ...SCOPE_PROPERTIES,

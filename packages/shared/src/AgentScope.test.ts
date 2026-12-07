@@ -58,13 +58,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
           "echo 'Call failed: Message recipient disconnected from message bus without replying' >&2\nexit 1\n",
         { mode: 0o700 },
       );
-      // The launch reads its cgroup with cat; this one shows the scope once the manager answered.
+      // The launch reads its cgroup with cat from the server's PATH; this one shows the scope once
+      // the manager answered. The agent's own PATH, replaced by provider settings, has no helpers.
       NodeFS.writeFileSync(
         NodePath.join(directory, "cat"),
         `#!/bin/sh\n${placed} && echo '0::/agents.slice/${unit}' || echo '0::/app.slice'\n`,
         { mode: 0o700 },
       );
-      const env = { ...process.env, PATH: `${directory}:${process.env.PATH}` };
+      const env = { ...process.env, PATH: "/nonexistent" };
       const launch = (script: string) =>
         agentScopeCommand({
           command: "/bin/sh",
@@ -75,17 +76,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
             unit,
             runtimeDir: directory,
             options: [],
-            bus: { busctl, properties: [["Slice", "s", "agents.slice"]] },
+            bus: {
+              busctl,
+              properties: [["Slice", "s", "agents.slice"]],
+              helperPath: `${directory}:${process.env.PATH}`,
+            },
           },
         });
 
-      const started = launch('echo "$$"');
+      const started = launch('echo "$$" "$PATH"');
       const child = NodeChildProcess.spawnSync(started.command, [...started.args], {
         encoding: "utf8",
         env,
       });
       expect(child.status).toBe(0);
-      expect(Number(child.stdout.trim())).toBe(child.pid);
+      expect(child.stdout.trim()).toBe(`${child.pid} /nonexistent`);
       const attempts = NodeFS.readFileSync(calls, "utf8").trim().split("\n");
       expect(attempts).toHaveLength(3);
       expect(attempts[2]).toContain(

@@ -103,12 +103,12 @@ const BUS_SCOPED_LAUNCH_SCRIPT = [
   RAISE_OOM_SCORE_LINE,
   ': "${XDG_RUNTIME_DIR:=$1}"',
   "export XDG_RUNTIME_DIR",
-  "busctl=$2 unit=$3 count=$4 properties=$5",
-  "shift 5",
+  "busctl=$2 unit=$3 count=$4 properties=$5 helper_path=$6",
+  "shift 6",
   "set -f",
-  // Provider settings can replace PATH; the helpers below need date, cat and sleep.
+  // Provider settings can replace PATH, so date, cat and sleep come from the server's PATH.
   'if [ "${PATH+set}" = set ]; then agent_path=$PATH; fi',
-  'PATH="${PATH:+$PATH:}/usr/bin:/bin"',
+  'PATH="${helper_path:+$helper_path:}/usr/bin:/bin"',
   'in_scope() { case "$(cat /proc/$$/cgroup 2>/dev/null)" in *"/$unit"*) return 0;; esac; return 1; }',
   "deadline=$(($(date +%s) + 3))",
   'until error=$("$busctl" --address="unix:path=$XDG_RUNTIME_DIR/bus" --timeout=1 \\',
@@ -146,6 +146,8 @@ export interface AgentSystemdScope {
         readonly busctl: string;
         /** `StartTransientUnit` properties as name, signature, value triples, Slice included. */
         readonly properties: ReadonlyArray<readonly [string, string, string]>;
+        /** Where the launch finds its shell helpers: the server's PATH, not the agent's. */
+        readonly helperPath: string;
       }
     | undefined;
 }
@@ -185,6 +187,7 @@ export function agentScopeCommand(input: {
         scope.unit,
         String(scope.bus.properties.length + 1),
         scope.bus.properties.flat().join(" "),
+        scope.bus.helperPath,
         command,
         ...args,
       ],
