@@ -1,12 +1,16 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
-import { useGT, useLocale, plural, part } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
-import type { MouseEvent } from "react";
+import { msg, T, useGT, useLocale, plural, part } from "gt-react";
+import { ArrowUpRightIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 
+import { useOpenLink } from "~/browser/useOpenLink";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import {
@@ -23,6 +27,9 @@ import {
   PullRequestActorAvatar,
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -177,15 +184,125 @@ function LinkedIssueRow({
       </div>
     </div>
   ) : (
-    <a
-      {...anchorProps}
-      className={cn(
-        PULL_REQUEST_ROW_CLASS,
-        "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-      )}
-    >
+    <LinkedIssueListRow link={link} threadRef={threadRef} anchorProps={anchorProps}>
       {lines}
-    </a>
+    </LinkedIssueListRow>
+  );
+}
+
+function LinkedIssueListRow({
+  link,
+  threadRef,
+  anchorProps,
+  children,
+}: {
+  link: ThreadIssueLink;
+  threadRef: ScopedThreadRef;
+  anchorProps: ComponentProps<"a"> & { onClick: (event: MouseEvent<HTMLElement>) => void };
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
+  const openLink = useOpenLink(threadRef);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const menuAnchor = menuPosition
+    ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
+    : undefined;
+  return (
+    <div
+      className={cn(PULL_REQUEST_ROW_CLASS, "relative px-2 hover:bg-accent/60")}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuPosition({ x: event.clientX, y: event.clientY });
+        setMenuOpen(true);
+      }}
+    >
+      <a
+        {...anchorProps}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {children}
+      </a>
+      <span
+        className={cn(
+          "absolute right-0 bottom-0.5 flex items-center rounded-r-md bg-background pr-1 pl-5",
+          "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
+          // Hidden controls would intercept link taps on touch screens.
+          "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
+          "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
+          "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+        )}
+      >
+        <span aria-hidden className="absolute inset-0 bg-accent/60" />
+        <Menu
+          open={menuOpen}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (!open) setMenuPosition(null);
+          }}
+        >
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-micro"
+                aria-label={gt`Actions for ${{ key: link.displayKey }}`}
+                className="relative"
+              >
+                <MoreHorizontalIcon className="size-3.5" />
+              </Button>
+            }
+          />
+          <MenuPopup
+            anchor={menuAnchor}
+            align={menuPosition ? "start" : "end"}
+            side="bottom"
+            sideOffset={menuPosition ? 0 : 4}
+          >
+            <MenuItem
+              onClick={() =>
+                void writeTextToClipboard(link.url, {
+                  target: "link",
+                  unavailableMessage: msg("Clipboard API is unavailable while copying link."),
+                  failureMessage: msg("Failed to copy link to the clipboard."),
+                })
+              }
+            >
+              <LinkIcon className="size-3.5" />
+              <T>Copy link</T>
+            </MenuItem>
+            <MenuItem
+              onClick={(event) => {
+                anchorProps.onClick(event);
+                if (!event.defaultPrevented) void openLink(link.url, { event });
+              }}
+            >
+              <ArrowUpRightIcon className="size-3.5" />
+              <T context="verb, open a link">Open</T>
+            </MenuItem>
+            <MenuItem
+              onClick={() =>
+                void unlink({
+                  environmentId: threadRef.environmentId,
+                  input: {
+                    threadId: threadRef.threadId,
+                    tracker: link.tracker,
+                    host: link.host,
+                    scope: link.scope,
+                    key: link.key,
+                  },
+                })
+              }
+            >
+              <PullRequestGlyph.unlink className="size-3.5" />
+              {gt`Unlink from thread`}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </span>
+    </div>
   );
 }
 
