@@ -30,6 +30,7 @@ export const rightPanelFrontKind = (threadId: string): Effect.Effect<string | nu
 export const savePullRequestGuidePanel = (
   threadId: string,
   link: Parameters<typeof pullRequestPath>[0],
+  projectId: string,
 ) =>
   storedJson(
     rightPanelStorageKey(threadId),
@@ -48,12 +49,12 @@ export const savePullRequestGuidePanel = (
   ).set({
     surfaces: [
       {
-        id: pullRequestTab(link, null).id,
+        id: pullRequestTab(link, projectId).id,
         kind: "pull-request",
         path: pullRequestPath(link),
         revealLine: 0,
         detailTab: "guide",
       },
     ],
-    activeId: pullRequestTab(link, null).id,
+    activeId: pullRequestTab(link, projectId).id,
   });
