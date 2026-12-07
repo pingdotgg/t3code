@@ -22,6 +22,7 @@ import {
   dividerModelText,
   liveWorkEntryLabel,
   projectThreadSnapshot,
+  snapshotFromDetail,
   ThreadRow,
   workEntryLabel,
   workEntryThreadRead,
@@ -959,4 +960,62 @@ it("zen shows final answers only, folds no turn, and drops the working row once 
   const all = projectThreadSnapshot(turns("running"), undefined, "showAll").rows;
   assert.isTrue(all.some((row) => row._tag === "TurnFold"));
   assert.isFalse(all.some((row) => row._tag === "Thinking" && row.preview !== undefined));
+});
+
+it("an old server's thread detail follows the tool call setting too", () => {
+  const detail = (status: "idle" | "running") => ({
+    threadId: ThreadId.make("thread-1"),
+    title: "Old server",
+    status,
+    provider: ProviderInstanceId.make("devReplay"),
+    model: "showcase",
+    interactionMode: "default" as const,
+    runtimeMode: "full-access" as const,
+    branch: null,
+    items: [
+      { _tag: "UserMessage" as const, id: TurnItemId.make("u1"), text: "Fix it", createdAt: "" },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("ok"),
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        status: "completed" as const,
+      },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("bad"),
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+        status: "completed" as const,
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("interim"),
+        text: "Looking.",
+        streaming: false,
+        createdAt: "",
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("answer"),
+        text: "Fixed.",
+        streaming: false,
+        createdAt: "",
+      },
+    ],
+  });
+  const shown = (
+    visibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
+    status = "idle" as "idle" | "running",
+  ) =>
+    snapshotFromDetail(detail(status), visibility).rows.flatMap((row) =>
+      row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [row.id],
+    );
+  assert.deepStrictEqual(shown("showAll"), ["u1", "ok", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideSuccessful"), ["u1", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideAll"), ["u1", "interim", "answer"]);
+  assert.deepStrictEqual(shown("zen"), ["u1", "answer"]);
+  assert.deepStrictEqual(shown("zen", "running"), ["u1", "working:thread-1"]);
 });

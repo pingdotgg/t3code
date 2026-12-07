@@ -3632,10 +3632,35 @@ function providerSubagentOf(
 }
 
 /** Rows for a detail that came without its projection (memory server, App cache). */
-export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
+export function snapshotFromDetail(
+  detail: ThreadDetail,
+  visibility: ToolCallVisibility = "showAll",
+): ThreadSnapshot {
   const rows: Array<ThreadRow> = [];
   const pendingQuestions: Array<PendingQuestion> = [];
   const work: Array<WorkEntry> = [];
+  const zen = visibility === "zen";
+  // apps/web workEntryHiddenByToolCallVisibility for the work an old server describes; zen keeps none.
+  const pushWork = (entry: WorkEntry) => {
+    const hideable = entry.itemType === "command_execution" || entry.itemType === "file_change";
+    const hidden =
+      zen ||
+      (hideable &&
+        (visibility === "hideAll" ||
+          (visibility === "hideSuccessful" && entry.status === "completed" && !entry.failed)));
+    if (!hidden) work.push(entry);
+  };
+  // apps/web zen: each turn's last reply, once the turn is no longer running.
+  const answering = isThreadActiveStatus(detail.status);
+  const lastPrompt = detail.items.findLastIndex((item) => item._tag === "UserMessage");
+  const finalAnswers = new Set<string>();
+  let lastReply: string | null = null;
+  for (const item of detail.items) {
+    if (item._tag === "UserMessage" && lastReply !== null) finalAnswers.add(lastReply);
+    if (item._tag === "UserMessage") lastReply = null;
+    if (item._tag === "AssistantMessage") lastReply = item.id;
+  }
+  if (lastReply !== null) finalAnswers.add(lastReply);
   const flush = () => {
     if (work.length === 0) return;
     rows.push(
@@ -3669,7 +3694,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
     links: [],
     fetch: null,
   };
-  for (const item of detail.items) {
+  for (const [index, item] of detail.items.entries()) {
     const pushRow = (row: ThreadRow) => {
       flush();
       rows.push(row);
@@ -3694,7 +3719,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             rewind: null,
           }),
         ),
-      AssistantMessage: ({ id, text, streaming, createdAt }) =>
+      AssistantMessage: ({ id, text, streaming, createdAt }) => {
+        if (zen && (!finalAnswers.has(id) || (answering && index > lastPrompt))) return;
         pushRow(
           ThreadRow.AssistantMessage({
             id,
@@ -3709,9 +3735,10 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             embedsResult: false,
             canFork: false,
           }),
-        ),
+        );
+      },
       Reasoning: ({ id, text, streaming }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "reasoning",
@@ -3729,7 +3756,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           ThreadRow.ProposedPlan({ id, foldId: null, markdown, streaming, status: "active" }),
         ),
       CommandExecution: ({ id, input, output, exitCode, status }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "command_execution",
@@ -3741,7 +3768,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           output,
         }),
       FileChange: ({ id, fileName, additions, deletions, diffStr, oldStr, newStr, status }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "file_change",
@@ -3774,7 +3801,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         if (status === "pending") {
           pendingQuestions.push({ requestId, questions, dismissible: false, canRespond: true });
         }
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "user_input_request",
@@ -3784,7 +3811,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         });
       },
       TodoList: ({ id, steps }) =>
-        work.push({
+        pushWork({
           ...blank,
           id,
           itemType: "todo_list",
@@ -3808,7 +3835,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             detail: message,
           }),
         ),
-      SystemNotice: ({ id, message }) =>
+      SystemNotice: ({ id, message }) => {
+        if (zen) return;
         pushRow(
           ThreadRow.Notice({
             inline: false,
@@ -3819,7 +3847,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             message,
             detail: "",
           }),
-        ),
+        );
+      },
     });
   }
   flush();

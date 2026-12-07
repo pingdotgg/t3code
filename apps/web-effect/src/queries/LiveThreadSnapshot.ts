@@ -46,7 +46,9 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
                     ...(toolCallVisibility === undefined ? {} : { visibility: toolCallVisibility }),
                     ...(revealedMessageId === undefined ? {} : { revealedMessageId }),
                   })
-                : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
+                : server
+                    .threadStream(threadId)
+                    .pipe(Stream.map((detail) => snapshotFromDetail(detail, toolCallVisibility)));
             }),
           ),
         );
