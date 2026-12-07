@@ -3,23 +3,33 @@ import type {
   EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import { effectiveSnoozed, hasQueuedTurnStart } from "@t3tools/client-runtime/state/thread-settled";
 import {
   repositoryGroupingKeyOf,
   type EnvironmentId,
   type SandboxEntry,
   type ScopedProjectRef,
+  type ServerProvider,
+  type ServerProviderSlashCommand,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
 import { normalizeRepoIdentifier } from "../components/BranchToolbarSandboxSelector.logic";
+import { m } from "../i18n/messages";
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
 export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
@@ -476,4 +486,177 @@ export function resolveDraftSandboxIndicator(input: {
     };
   }
   return { isSandbox: false, label: null, sleepState: null };
+}
+
+const ACTIVE_SANDBOX_THREAD_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
+const ACTIVE_SANDBOX_RUN_STATUSES = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+export type SandboxAutoSleepThreadLike = Pick<
+  EnvironmentThreadShell,
+  | "id"
+  | "archivedAt"
+  | "deletedAt"
+  | "settledOverride"
+  | "snoozedUntil"
+  | "snoozedAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingUserInputAt"
+  | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
+  | "latestUserMessageAt"
+  | "latestRun"
+  | "runtime"
+> & {
+  readonly pendingBackgroundTasks?: ReadonlyArray<unknown> | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+};
+
+function isSandboxThreadRunning(thread: SandboxAutoSleepThreadLike, now: string): boolean {
+  if (thread.runtime && ACTIVE_SANDBOX_THREAD_STATUSES.has(thread.runtime.status)) {
+    return true;
+  }
+  if (thread.latestRun && ACTIVE_SANDBOX_RUN_STATUSES.has(thread.latestRun.status)) {
+    return true;
+  }
+  if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) {
+    return true;
+  }
+  return hasQueuedTurnStart(thread, { now });
+}
+
+/**
+ * Returns true when a manually settled thread leaves its sandbox with no other active,
+ * unsettled, or running threads so the sandbox can safely be put to sleep.
+ */
+export function shouldSleepSandboxAfterSettlingThread(input: {
+  readonly settledThreadId: ThreadId;
+  readonly sandboxThreads: ReadonlyArray<SandboxAutoSleepThreadLike>;
+  readonly now: string;
+}): boolean {
+  const liveThreads = input.sandboxThreads.filter(
+    (thread) => thread.archivedAt == null && thread.deletedAt == null,
+  );
+  const settledThread = liveThreads.find((thread) => thread.id === input.settledThreadId);
+  if (settledThread && settledThread.settledOverride !== "settled") {
+    return false;
+  }
+  for (const thread of liveThreads) {
+    if (isSandboxThreadRunning(thread, input.now)) {
+      return false;
+    }
+    if (thread.id === input.settledThreadId) continue;
+    if (thread.settledOverride === "settled") continue;
+    if (effectiveSnoozed(thread, { now: input.now })) continue;
+    return false;
+  }
+  return true;
+}
+
+function fallbackAntigravitySlashCommands(): ReadonlyArray<ServerProviderSlashCommand> {
+  return [
+    { name: "swarm", description: m(msg("Coordinate a team of agents on a shared board")) },
+    { name: "plan", description: m(msg("Plan step by step before executing")) },
+    { name: "goal", description: m(msg("Run a thorough task until the goal is achieved")) },
+    { name: "teamwork", description: m(msg("Work with a team of autonomous agents")) },
+    { name: "grill-me", description: m(msg("Align on a plan through an interactive interview")) },
+    {
+      name: "boost",
+      description: m(msg("Deep thinking, strategic planning, and rigorous verification")),
+    },
+    { name: "learn", description: m(msg("Persist a learned preference or setup")) },
+    { name: "browser", description: m(msg("Browse and interact with web applications")) },
+    {
+      name: "schedule",
+      description: m(msg("Run an instruction on a recurring schedule or timer")),
+    },
+    { name: "compact", description: m(msg("Compact or summarize conversation context")) },
+  ];
+}
+
+function collectFallbackSlashCommandsForDriver(input: {
+  readonly driver: ServerProvider["driver"];
+  readonly currentEnvironmentId: EnvironmentId | undefined;
+  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+}): ReadonlyArray<ServerProviderSlashCommand> {
+  const orderedEnvironmentIds: EnvironmentId[] = [];
+  if (input.primaryEnvironmentId && input.primaryEnvironmentId !== input.currentEnvironmentId) {
+    orderedEnvironmentIds.push(input.primaryEnvironmentId);
+  }
+  for (const envId of input.providersByEnvironment.keys()) {
+    if (envId !== input.currentEnvironmentId && envId !== input.primaryEnvironmentId) {
+      orderedEnvironmentIds.push(envId);
+    }
+  }
+  for (const envId of orderedEnvironmentIds) {
+    const envProviders = input.providersByEnvironment.get(envId);
+    if (!envProviders) continue;
+    for (const candidate of envProviders) {
+      if (candidate.driver !== input.driver) continue;
+      if (candidate.slashCommands.length > 0) {
+        return candidate.slashCommands;
+      }
+      const snapshotWithCommands = candidate.workspaceSnapshots?.find(
+        (snapshot) => snapshot.slashCommands.length > 0,
+      );
+      if (snapshotWithCommands) {
+        return snapshotWithCommands.slashCommands;
+      }
+    }
+  }
+  if (input.driver === "antigravity") {
+    return fallbackAntigravitySlashCommands();
+  }
+  return [];
+}
+
+/**
+ * Fills empty slash command catalogs from connected same-driver peers (or Antigravity defaults)
+ * so commands like `/swarm` work before login or first session start.
+ */
+export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(input: {
+  readonly providers: ReadonlyArray<P>;
+  readonly cwd: string | null | undefined;
+  readonly currentEnvironmentId: EnvironmentId | undefined;
+  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+}): ReadonlyArray<P> {
+  let changed = false;
+  const next = input.providers.map((provider) => {
+    const existingCommands = resolveProviderSlashCommandsForCwd(provider, input.cwd);
+    if (existingCommands.length > 0) {
+      return provider;
+    }
+    const fallbackCommands = collectFallbackSlashCommandsForDriver({
+      driver: provider.driver,
+      currentEnvironmentId: input.currentEnvironmentId,
+      primaryEnvironmentId: input.primaryEnvironmentId,
+      providersByEnvironment: input.providersByEnvironment,
+    });
+    if (fallbackCommands.length === 0) {
+      return provider;
+    }
+    changed = true;
+    const workspaceSnapshots =
+      input.cwd && provider.workspaceSnapshots
+        ? provider.workspaceSnapshots.map((snapshot) =>
+            snapshot.cwd === input.cwd && snapshot.slashCommands.length === 0
+              ? { ...snapshot, slashCommands: fallbackCommands }
+              : snapshot,
+          )
+        : provider.workspaceSnapshots;
+    return {
+      ...provider,
+      slashCommands: fallbackCommands,
+      ...(workspaceSnapshots ? { workspaceSnapshots } : {}),
+    };
+  });
+  return changed ? next : input.providers;
 }

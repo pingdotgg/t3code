@@ -26,6 +26,11 @@ import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  armSandboxAutoSleepForThread,
+  cancelSandboxAutoSleepForThread,
+  maybeSleepSandboxAfterSettlingThread,
+} from "../state/sandbox";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -264,6 +269,9 @@ export function useAcknowledgeThreadWoke() {
 const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
 
 function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
+  if (kinds.includes("settle")) {
+    cancelSandboxAutoSleepForThread(target);
+  }
   for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
 }
 
@@ -762,6 +770,7 @@ export function useThreadActions() {
         ),
       );
     }
+    cancelSandboxAutoSleepForThread(target);
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
     // reason "user" pins active until real activity, suppressing auto-settle.
     return unsettleThreadMutation({
@@ -806,6 +815,7 @@ export function useThreadActions() {
       opts.orderKey === undefined ? topOfPinnedRunOrderKey() : (opts.orderKey ?? undefined);
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
+    cancelSandboxAutoSleepForThread(target);
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     return pinThreadMutation({
@@ -885,11 +895,15 @@ export function useThreadActions() {
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(target), wokeAt);
     }
+    armSandboxAutoSleepForThread(target);
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
       failureTitle: m(msg("Failed to undo settle")),
+      commit: () => {
+        void maybeSleepSandboxAfterSettlingThread(target);
+      },
     });
     return result;
   };

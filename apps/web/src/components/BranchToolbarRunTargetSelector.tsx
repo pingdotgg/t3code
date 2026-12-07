@@ -45,6 +45,7 @@ import {
   invalidateSandboxStatus,
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
+  useLastCreatedSandboxName,
   useSandboxSleepStates,
 } from "../state/sandbox";
 import {
@@ -63,6 +64,7 @@ import {
   partitionConsolidatedTargets,
   rankSandboxesForProject,
   repoMatchesSandbox,
+  resolveDefaultRunTargetPanelView,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
   resolveSandboxTargetExplicitBranch,
@@ -102,7 +104,7 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly repoUrl: string | undefined;
   readonly value: DraftSandboxTarget | undefined;
   readonly onChange: (next: DraftSandboxTarget) => void;
-  readonly onLaunchNow?: (() => void) | undefined;
+  readonly onLaunchNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   readonly launchBusy?: boolean | undefined;
   readonly hasDraftContent?: boolean | undefined;
   readonly disabled?: boolean | undefined;
@@ -139,9 +141,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const target = normalizeDraftSandboxTarget(value);
 
   const [open, setOpen] = useState(false);
-  const [panelView, setPanelView] = useState<RunTargetPanelView>(
-    target.mode === "new" ? "new" : "targets",
-  );
+  const [panelView, setPanelView] = useState<RunTargetPanelView>("new");
   const [existingFilter, setExistingFilter] = useState("");
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
   const [trustingRepo, setTrustingRepo] = useState(false);
@@ -187,22 +187,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     configuredBaseImage && resolvedProjectSettings?.sandboxBaseImagePrebuilt,
   );
 
-  const rankedSandboxes = rankSandboxesForProject({
-    sandboxes,
-    projectRepoUrl: target.repoUrl ?? repoUrl,
-    preferredProfile: effectiveProfile,
-  });
-
-  const existingQuery = existingFilter.trim().toLowerCase();
-  const filteredSandboxes = existingQuery
-    ? rankedSandboxes.filter(
-        (entry) =>
-          entry.name.toLowerCase().includes(existingQuery) ||
-          entry.profile.toLowerCase().includes(existingQuery) ||
-          (entry.repo?.toLowerCase().includes(existingQuery) ?? false) ||
-          (entry.branch?.toLowerCase().includes(existingQuery) ?? false),
-      )
-    : rankedSandboxes;
+  const lastCreatedSandboxName = useLastCreatedSandboxName();
 
   const { machineEnvironments, sandboxConnectedEnvironmentIds, connectedEnvBySandboxName } =
     partitionConsolidatedTargets({
@@ -266,6 +251,22 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           formatSandboxDisplayLabel(activeSandboxEnvironmentFallback?.label) ??
           sleepStates.sandboxNameByEnvironmentId.get(environmentId) ??
           null);
+  const rankedSandboxes = rankSandboxesForProject({
+    sandboxes,
+    projectRepoUrl: target.repoUrl ?? repoUrl,
+    preferredProfile: effectiveProfile,
+    preferredSandboxName: activeSandboxName ?? lastCreatedSandboxName,
+  });
+  const existingQuery = existingFilter.trim().toLowerCase();
+  const filteredSandboxes = existingQuery
+    ? rankedSandboxes.filter(
+        (entry) =>
+          entry.name.toLowerCase().includes(existingQuery) ||
+          entry.profile.toLowerCase().includes(existingQuery) ||
+          (entry.repo?.toLowerCase().includes(existingQuery) ?? false) ||
+          (entry.branch?.toLowerCase().includes(existingQuery) ?? false),
+      )
+    : rankedSandboxes;
   const existingSandboxMissing =
     target.mode === "existing" &&
     activeSandboxName !== null &&
@@ -287,12 +288,39 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           ? gt`Deleted`
           : null;
 
+  const buildNewSandboxTarget = (
+    overrides: Partial<Omit<DraftSandboxTarget, "mode">> = {},
+  ): DraftSandboxTarget => {
+    const base: DraftSandboxTarget =
+      target.mode === "new"
+        ? target
+        : {
+            mode: "new",
+            ...(effectiveProfile ? { profile: effectiveProfile } : {}),
+            ...(repoUrl ? { repoUrl } : {}),
+          };
+    const merged: DraftSandboxTarget = { ...base, ...overrides, mode: "new" };
+    if (overrides.sandboxName === "") {
+      const { sandboxName: _prevName, ...withoutName } = merged;
+      return withoutName;
+    }
+    if (overrides.repoUrl === "") {
+      const { repoUrl: _prevRepo, ...withoutRepo } = merged;
+      return withoutRepo;
+    }
+    return merged;
+  };
+
   const nameValidationMessage =
-    target.mode === "new" ? validateDraftSandboxName(target.sandboxName ?? "", messages) : null;
+    panelView === "new" && target.mode === "new"
+      ? validateDraftSandboxName(target.sandboxName ?? "", messages)
+      : null;
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
-      setPanelView(target.mode === "new" ? "new" : "targets");
+      setPanelView(
+        resolveDefaultRunTargetPanelView({ sandboxCliAvailable: statusData?.available }),
+      );
     } else if (!isConfirmDialogActive()) {
       onComposerFocusRequest?.();
     }
@@ -302,23 +330,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const activateNewSandboxView = () => {
     setPanelView("new");
     if (target.mode !== "new") {
-      onChange({
-        mode: "new",
-        ...(effectiveProfile ? { profile: effectiveProfile } : {}),
-        ...(target.repoUrl !== undefined
-          ? target.repoUrl.length > 0
-            ? { repoUrl: target.repoUrl }
-            : {}
-          : repoUrl
-            ? { repoUrl }
-            : {}),
-        ...(target.branch !== undefined && target.branch.trim().length > 0
-          ? { branch: target.branch }
-          : {}),
-        ...(target.useCurrentBranch !== undefined
-          ? { useCurrentBranch: target.useCurrentBranch }
-          : {}),
-      });
+      onChange(buildNewSandboxTarget());
     }
   };
 
@@ -478,7 +490,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   };
 
   const canLaunchNew =
-    target.mode === "new" &&
+    panelView === "new" &&
     Boolean(statusData?.available) &&
     Boolean(effectiveProfile) &&
     !nameValidationMessage &&
@@ -648,18 +660,14 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   (entry): entry is RunTargetPanelView => entry === "targets" || entry === "new",
                 );
                 if (!next) return;
-                if (next === "new") {
-                  activateNewSandboxView();
-                } else {
-                  setPanelView("targets");
-                }
+                setPanelView(next);
               }}
             >
-              <Toggle value="targets" variant="segmented">
-                <T>Connections</T>
-              </Toggle>
               <Toggle value="new" variant="segmented">
                 <T>New sandbox</T>
+              </Toggle>
+              <Toggle value="targets" variant="segmented">
+                <T>Connections</T>
               </Toggle>
             </ToggleGroup>
           </div>
@@ -825,6 +833,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                               connectedEnvId !== null &&
                               connectedEnvId === environmentId);
                           const matchesProjectRepo = repoMatchesSandbox(sandbox.repo, repoUrl);
+                          const isRecentlyCreated =
+                            lastCreatedSandboxName !== null &&
+                            sandbox.name === lastCreatedSandboxName;
                           const isBusy = mutatingSandbox === sandbox.name;
 
                           return (
@@ -832,6 +843,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                               key={sandbox.name}
                               role="button"
                               tabIndex={0}
+                              data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
                               onClick={() => handleSelectSandbox(sandbox, connectedEnvId)}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") {
@@ -842,8 +854,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                               className={cn(
                                 "group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                                 isSelected
-                                  ? "border-primary/40 bg-primary/[0.08]"
-                                  : "border-border/50 bg-background/40 hover:border-border hover:bg-accent/60",
+                                  ? "border-primary/50 bg-primary/[0.10] ring-1 ring-primary/30"
+                                  : isRecentlyCreated
+                                    ? "border-primary/45 bg-primary/[0.06] ring-1 ring-primary/25 hover:border-primary/65 hover:bg-primary/[0.10]"
+                                    : "border-border/50 bg-background/40 hover:border-border hover:bg-accent/60",
                               )}
                             >
                               <div className="min-w-0 flex-1">
@@ -852,9 +866,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                     aria-hidden="true"
                                     className={cn(
                                       "size-1.75 shrink-0 rounded-full",
-                                      sandbox.status === "awake"
-                                        ? "bg-success"
-                                        : "bg-muted-foreground/45",
+                                      sandbox.status === "awake" ? "bg-success" : "bg-warning",
                                     )}
                                   />
                                   <span className="truncate font-medium text-foreground text-xs">
@@ -863,6 +875,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                   <Badge size="sm" variant="outline">
                                     {sandbox.profile}
                                   </Badge>
+                                  {isRecentlyCreated ? (
+                                    <Badge size="sm" variant="info">
+                                      <T>New</T>
+                                    </Badge>
+                                  ) : null}
                                   {connectedEnvId ? (
                                     <Badge size="sm" variant="success">
                                       <T>Connected</T>
@@ -984,11 +1001,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                     value={effectiveProfile ?? ""}
                     onValueChange={(nextProfile) => {
                       if (typeof nextProfile !== "string" || nextProfile.length === 0) return;
-                      onChange({
-                        ...target,
-                        mode: "new",
-                        profile: nextProfile,
-                      });
+                      onChange(buildNewSandboxTarget({ profile: nextProfile }));
                     }}
                   >
                     <SelectTrigger size="xs">
@@ -1026,17 +1039,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                 <Input
                   id="sandbox-new-name"
                   size="compact"
-                  value={target.sandboxName ?? ""}
+                  value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
                   aria-invalid={nameValidationMessage ? true : undefined}
                   placeholder={gt`Auto-generated if left blank`}
                   onChange={(event) => {
-                    const nextName = event.target.value;
-                    const { sandboxName: _prev, ...rest } = target;
-                    onChange({
-                      ...rest,
-                      mode: "new",
-                      ...(nextName.length > 0 ? { sandboxName: nextName } : {}),
-                    });
+                    onChange(buildNewSandboxTarget({ sandboxName: event.target.value }));
                   }}
                 />
                 {nameValidationMessage ? (
@@ -1054,16 +1061,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                 <Input
                   id="sandbox-new-repo"
                   size="compact"
-                  value={target.repoUrl ?? ""}
+                  value={target.mode === "new" ? (target.repoUrl ?? "") : (repoUrl ?? "")}
                   placeholder="https://github.com/owner/repo"
                   onChange={(event) => {
-                    const nextRepo = event.target.value;
-                    const { repoUrl: _prev, ...rest } = target;
-                    onChange({
-                      ...rest,
-                      mode: "new",
-                      ...(nextRepo.length > 0 ? { repoUrl: nextRepo } : {}),
-                    });
+                    onChange(buildNewSandboxTarget({ repoUrl: event.target.value }));
                   }}
                 />
               </div>
@@ -1071,13 +1072,17 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               {currentBranch ? (
                 <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
                   <Checkbox
-                    checked={Boolean(currentBranch && explicitCloneBranch === currentBranch)}
+                    checked={Boolean(
+                      currentBranch &&
+                      target.mode === "new" &&
+                      explicitCloneBranch === currentBranch,
+                    )}
                     onCheckedChange={(checked) => {
                       const {
                         branch: _prevBranch,
                         useCurrentBranch: _prevUseCurrent,
                         ...rest
-                      } = target;
+                      } = buildNewSandboxTarget();
                       onChange({
                         ...rest,
                         mode: "new",
@@ -1139,22 +1144,40 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                       <T>Starts on send, or pre-warm now.</T>
                     )}
                   </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canLaunchNew}
-                    onClick={() => {
-                      setOpen(false);
-                      onLaunchNow();
-                    }}
-                  >
-                    <PlayIcon className="size-3" aria-hidden="true" />
-                    {launchBusy
-                      ? gt`Launching…`
-                      : hasDraftContent
-                        ? gt`Launch & send`
-                        : gt`Launch now`}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {target.mode !== "new" ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={!effectiveProfile || Boolean(nameValidationMessage) || launchBusy}
+                        onClick={() => {
+                          onChange(buildNewSandboxTarget());
+                          setOpen(false);
+                          onComposerFocusRequest?.();
+                        }}
+                      >
+                        <T>Use on send</T>
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canLaunchNew}
+                      onClick={() => {
+                        const nextTarget = buildNewSandboxTarget();
+                        onChange(nextTarget);
+                        setOpen(false);
+                        onLaunchNow(nextTarget);
+                      }}
+                    >
+                      <PlayIcon className="size-3" aria-hidden="true" />
+                      {launchBusy
+                        ? gt`Launching…`
+                        : hasDraftContent
+                          ? gt`Launch & send`
+                          : gt`Launch now`}
+                    </Button>
+                  </div>
                 </div>
               ) : null}
             </div>

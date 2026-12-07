@@ -397,7 +397,10 @@ import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
 import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
 import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
-import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
+import {
+  enrichProviderSlashCommandsFromPeers,
+  formatSandboxDisplayLabel,
+} from "../state/sandbox.logic";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1508,12 +1511,19 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath: activeThread?.worktreePath ?? null,
       })
     : null;
-  const providerStatuses = resolveProvidersForCwd(
+  const rawProviderStatuses = resolveProvidersForCwd(
     (providerEnvironmentId === undefined
       ? undefined
       : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
     gitCwd,
   );
+  const providerStatuses = enrichProviderSlashCommandsFromPeers({
+    providers: rawProviderStatuses,
+    cwd: gitCwd,
+    currentEnvironmentId: providerEnvironmentId,
+    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+    providersByEnvironment,
+  });
   const composerModelSelectionApplies = draftModelSelectionApplies(
     { modelSelectionExplicit: composerModelSelectionExplicit },
     threadHasStarted(activeThread),
@@ -4636,27 +4646,34 @@ export default function ChatView(props: ChatViewProps) {
                                         sandboxHostEnvironmentId,
                                         sandboxHostProjectId: sandboxHostProjectRef?.projectId,
                                         sandboxProjectCwd,
-                                        ...(sandboxTarget && sandboxTarget.mode !== "local"
-                                          ? {
-                                              onLaunchSandboxNow: () => {
-                                                const currentDraft = useComposerDraftStore
-                                                  .getState()
-                                                  .getComposerDraft(composerDraftTarget);
-                                                if (
-                                                  promptRef.current.trim().length > 0 ||
-                                                  (currentDraft
-                                                    ? composerDraftHasUserContent(currentDraft)
-                                                    : false)
-                                                ) {
-                                                  void onComposerSendStable();
-                                                  return;
-                                                }
-                                                void sandboxDispatch.launchSandboxNow(
-                                                  sandboxTarget,
-                                                );
-                                              },
-                                            }
-                                          : {}),
+                                        onLaunchSandboxNow: (targetOverride) => {
+                                          const effectiveTarget = targetOverride ?? sandboxTarget;
+                                          if (
+                                            !effectiveTarget ||
+                                            effectiveTarget.mode === "local"
+                                          ) {
+                                            return;
+                                          }
+                                          if (targetOverride) {
+                                            setDraftSandboxTarget(
+                                              composerDraftTarget,
+                                              targetOverride,
+                                            );
+                                          }
+                                          const currentDraft = useComposerDraftStore
+                                            .getState()
+                                            .getComposerDraft(composerDraftTarget);
+                                          if (
+                                            promptRef.current.trim().length > 0 ||
+                                            (currentDraft
+                                              ? composerDraftHasUserContent(currentDraft)
+                                              : false)
+                                          ) {
+                                            void onComposerSendStable();
+                                            return;
+                                          }
+                                          void sandboxDispatch.launchSandboxNow(effectiveTarget);
+                                        },
                                         sandboxLaunchBusy: sandboxDispatch.busy,
                                         sandboxHasDraftContent: composerHasDraftContent,
                                         ...(activeProjectRepoUrl

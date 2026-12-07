@@ -47,6 +47,7 @@ import {
   sandboxEnvironment,
   SandboxCancelledError,
   streamSandboxEnsure,
+  useLastCreatedSandboxName,
 } from "~/state/sandbox";
 import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
@@ -259,9 +260,14 @@ export function SandboxesPage({
   const defaultProfile = statusData?.defaultProfile ?? null;
   const effectiveCreateProfile = resolveEffectiveProfile(profiles, defaultProfile, createProfile);
 
+  const lastCreatedSandboxName = useLastCreatedSandboxName();
+
   const createNameError = validateDraftSandboxName(createName, messages);
 
-  const rankedSandboxes = rankSandboxesForProject({ sandboxes });
+  const rankedSandboxes = rankSandboxesForProject({
+    sandboxes,
+    preferredSandboxName: lastCreatedSandboxName,
+  });
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredSandboxes = rankedSandboxes.filter((sandbox) => {
@@ -859,13 +865,21 @@ export function SandboxesPage({
                   connectedEnvId !== null &&
                   sandbox.status === "awake" &&
                   appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) === "live";
+                const isRecentlyCreated =
+                  lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName;
                 const isMutating = mutatingSandbox === sandbox.name;
                 const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
 
                 return (
                   <div
                     key={sandbox.name}
-                    className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card/55 p-4 transition-colors hover:border-border/90"
+                    data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
+                    className={cn(
+                      "flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors",
+                      isRecentlyCreated
+                        ? "border-primary/60 bg-primary/[0.07] ring-1 ring-primary/35 shadow-xs hover:border-primary/80 dark:bg-primary/[0.12]"
+                        : "border-border bg-card/55 hover:border-border/90",
+                    )}
                   >
                     <div className="flex flex-col gap-2">
                       <div className="flex items-start justify-between gap-2">
@@ -874,7 +888,7 @@ export function SandboxesPage({
                             aria-hidden="true"
                             className={cn(
                               "size-2 shrink-0 rounded-full",
-                              sandbox.status === "awake" ? "bg-success" : "bg-muted-foreground/45",
+                              sandbox.status === "awake" ? "bg-success" : "bg-warning",
                             )}
                           />
                           <span className="truncate font-medium text-foreground text-sm">
@@ -882,6 +896,11 @@ export function SandboxesPage({
                           </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
+                          {isRecentlyCreated ? (
+                            <Badge size="sm" variant="info">
+                              <T>New</T>
+                            </Badge>
+                          ) : null}
                           <Badge size="sm" variant="outline">
                             {sandbox.profile}
                           </Badge>

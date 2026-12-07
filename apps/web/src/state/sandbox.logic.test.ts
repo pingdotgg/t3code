@@ -7,12 +7,21 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectSandboxEnvironmentIds,
+  enrichProviderSlashCommandsFromPeers,
   extractSandboxNameFromCatalogEntry,
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
@@ -24,7 +33,9 @@ import {
   resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
+  type SandboxAutoSleepThreadLike,
   shouldForgetDeletedSandboxEnvironment,
+  shouldSleepSandboxAfterSettlingThread,
   validateSandboxImageCommands,
 } from "./sandbox.logic";
 
@@ -680,5 +691,226 @@ describe("sandbox image commands parsing and validation", () => {
         threadCount: 2,
       }),
     ).toBe(false);
+  });
+
+  it("determines whether settling a thread should put its sandbox to sleep", () => {
+    const now = "2026-12-07T12:00:00.000Z";
+    const t1 = ThreadId.make("thread-1");
+    const t2 = ThreadId.make("thread-2");
+    const t3 = ThreadId.make("thread-3");
+    const makeSandboxThread = (
+      id: ThreadId,
+      overrides: Partial<SandboxAutoSleepThreadLike> = {},
+    ): SandboxAutoSleepThreadLike => ({
+      id,
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      pendingUserInputAt: null,
+      pendingSubagentRequest: null,
+      pendingGuestMessageCount: 0,
+      latestUserMessageAt: null,
+      latestRun: null,
+      runtime: null,
+      pendingBackgroundTasks: [],
+      ...overrides,
+    });
+
+    // Only thread is settled and idle -> sleep.
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [makeSandboxThread(t1, { settledOverride: "settled" })],
+        now,
+      }),
+    ).toBe(true);
+
+    // Other threads are settled, snoozed, archived, or deleted -> sleep.
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, { snoozedUntil: "2026-12-07T13:00:00.000Z" }),
+          makeSandboxThread(t3, { archivedAt: "2026-12-06T00:00:00.000Z" }),
+        ],
+        now,
+      }),
+    ).toBe(true);
+
+    // Target was unsettled in the meantime -> do not sleep.
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [makeSandboxThread(t1, { settledOverride: "active" })],
+        now,
+      }),
+    ).toBe(false);
+
+    // Another live unsettled thread stays active -> do not sleep.
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, { settledOverride: null }),
+        ],
+        now,
+      }),
+    ).toBe(false);
+
+    // Active runtime or run or background task or queued turn -> do not sleep.
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, {
+            settledOverride: "settled",
+            runtime: {
+              status: "running",
+              activeRunId: null,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              providerName: "codex",
+              lastError: null,
+              updatedAt: now,
+            },
+          }),
+        ],
+        now,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, {
+            settledOverride: "settled",
+            latestRun: {
+              runId: "run-1" as never,
+              threadId: t2,
+              status: "waiting",
+              state: "waiting",
+              turnId: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              assistantMessageId: null,
+              lastError: null,
+              providerThreadId: null,
+            } as NonNullable<SandboxAutoSleepThreadLike["latestRun"]>,
+          }),
+        ],
+        now,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, {
+            settledOverride: "settled",
+            pendingBackgroundTasks: [{ id: "bg-1" }],
+          }),
+        ],
+        now,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSleepSandboxAfterSettlingThread({
+        settledThreadId: t1,
+        sandboxThreads: [
+          makeSandboxThread(t1, { settledOverride: "settled" }),
+          makeSandboxThread(t2, {
+            settledOverride: "settled",
+            latestUserMessageAt: "2026-12-07T11:59:30.000Z",
+          }),
+        ],
+        now,
+      }),
+    ).toBe(false);
+  });
+
+  it("enriches sandbox provider slash commands from peer environments or Antigravity defaults until populated", () => {
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const makeProvider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: antigravityDriver,
+      displayName: "Antigravity",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "warning",
+      auth: { status: "unauthenticated" },
+      checkedAt: "2026-12-07T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+      ...overrides,
+    });
+
+    const sandboxAntigravity = makeProvider({
+      workspaceSnapshots: [
+        { cwd: "/work/repo", checkedAt: "2026-12-07T00:00:00.000Z", slashCommands: [], skills: [] },
+      ],
+    });
+    const macAntigravity = makeProvider({
+      auth: { status: "authenticated" },
+      status: "ready",
+      slashCommands: [
+        { name: "swarm", description: "Coordinate swarm workers" },
+        { name: "custom", description: "Custom command" },
+      ],
+    });
+    const otherPeerAntigravity = makeProvider({
+      slashCommands: [{ name: "peer-only", description: "Peer command" }],
+    });
+
+    // Prefers primary environment commands over other peers and fills matching workspaceSnapshots.
+    const enrichedFromPrimary = enrichProviderSlashCommandsFromPeers({
+      providers: [sandboxAntigravity],
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([
+        [remoteEnv, [otherPeerAntigravity]],
+        [macEnv, [macAntigravity]],
+        [sandboxEnv, [sandboxAntigravity]],
+      ]),
+    });
+    expect(enrichedFromPrimary[0]?.slashCommands.map((c) => c.name)).toEqual(["swarm", "custom"]);
+    expect(
+      enrichedFromPrimary[0]?.workspaceSnapshots?.[0]?.slashCommands.map((c) => c.name),
+    ).toEqual(["swarm", "custom"]);
+
+    // Falls back to built-in Antigravity commands (including /swarm) when no peer has commands.
+    const enrichedFromDefaults = enrichProviderSlashCommandsFromPeers({
+      providers: [sandboxAntigravity],
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[sandboxEnv, [sandboxAntigravity]]]),
+    });
+    expect(enrichedFromDefaults[0]?.slashCommands.some((c) => c.name === "swarm")).toBe(true);
+
+    // Leaves populated provider untouched (preserves array reference).
+    const alreadyPopulated = makeProvider({
+      slashCommands: [{ name: "native-live" }],
+    });
+    const inputList = [alreadyPopulated];
+    const unchanged = enrichProviderSlashCommandsFromPeers({
+      providers: inputList,
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[macEnv, [macAntigravity]]]),
+    });
+    expect(unchanged).toBe(inputList);
   });
 });

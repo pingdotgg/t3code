@@ -6,6 +6,7 @@ import {
   partitionConsolidatedTargets,
   rankSandboxesForProject,
   repoMatchesSandbox,
+  resolveDefaultRunTargetPanelView,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
   resolveSandboxTargetExplicitBranch,
@@ -376,5 +377,26 @@ describe("BranchToolbarSandboxSelector.logic", () => {
       resolveSandboxTargetExplicitBranch({ mode: "new", useCurrentBranch: true }, "feat/local"),
     ).toBe("feat/local");
     expect(resolveSandboxTargetExplicitBranch({ mode: "new" }, "feat/local")).toBeNull();
+  });
+
+  it("defaults the run target popover to New sandbox unless sbxctl is unavailable", () => {
+    expect(resolveDefaultRunTargetPanelView({})).toBe("new");
+    expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: null })).toBe("new");
+    expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: true })).toBe("new");
+    expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: false })).toBe("targets");
+  });
+
+  it("pins a preferred or newly created sandbox first in rankSandboxesForProject", () => {
+    const ranked = rankSandboxesForProject({
+      sandboxes: SANDBOXES,
+      projectRepoUrl: "git@github.com:spandrel/sbxctl.git",
+      preferredSandboxName: "zeta-asleep",
+    });
+    expect(ranked.map((entry) => entry.name)).toEqual([
+      "zeta-asleep",
+      "match-awake",
+      "match-asleep",
+      "alpha-awake-other",
+    ]);
   });
 });

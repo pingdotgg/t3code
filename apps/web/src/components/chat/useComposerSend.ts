@@ -1118,10 +1118,13 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: rawMessageTextForSend,
     });
+    const liveSandboxTarget =
+      useComposerDraftStore.getState().getDraftThread(composerDraftTarget)?.sandboxTarget ??
+      sandboxTarget;
     if (
       !isServerThread &&
       onSendToSandbox &&
-      (sandboxCanQueuePrompt || (sandboxTarget && sandboxTarget.mode !== "local"))
+      (sandboxCanQueuePrompt || (liveSandboxTarget && liveSandboxTarget.mode !== "local"))
     ) {
       if (
         isCurrentRouteThread() &&
@@ -1134,7 +1137,7 @@ export function useComposerSend(input: ComposerSendInput) {
         .getComposerDraft(composerDraftTarget);
       sendInFlightRef.current = true;
       await onSendToSandbox({
-        sandboxTarget: sandboxTarget ?? { mode: "local" },
+        sandboxTarget: liveSandboxTarget ?? { mode: "local" },
         draftBeforeSend,
         rawMessageText: rawMessageTextForSend,
         outgoingMessageText,
@@ -1149,7 +1152,7 @@ export function useComposerSend(input: ComposerSendInput) {
         interactionMode: DEFAULT_INTERACTION_MODE,
         envMode: sendEnvMode,
         startFromOrigin,
-        sandboxBranch: sandboxTarget?.branch?.trim() || null,
+        sandboxBranch: liveSandboxTarget?.branch?.trim() || null,
         composerClearOnSuccess: () => {
           clearComposerDraftContent(composerDraftTarget);
           if (currentRouteThreadKeyRef.current === routeThreadKey) {

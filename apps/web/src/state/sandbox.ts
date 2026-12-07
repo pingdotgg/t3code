@@ -2,7 +2,7 @@ import {
   EnvironmentSupervisor,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { request } from "@t3tools/client-runtime/rpc";
 import {
@@ -33,6 +33,7 @@ import {
   type SandboxEntry,
   type SandboxStatusInput,
   type SandboxStatusResult,
+  type ScopedThreadRef,
   type ServerProvider,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -46,6 +47,7 @@ import { useEffect } from "react";
 
 import { repoMatchesSandbox } from "../components/BranchToolbarSandboxSelector.logic";
 import { areSandboxProvidersSettled } from "../components/chat/useSandboxDispatch.logic";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -53,10 +55,10 @@ import { getClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects, waitForProject } from "./entities";
+import { readProjects, readThreadShells, waitForProject } from "./entities";
 import { readEnvironmentProviders } from "./environments";
 import { environmentPresentations } from "./presentation";
-import { localEnvironmentIdAtom } from "./primaryEnvironment";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { projectEnvironment } from "./projects";
 import { useEnvironmentQuerySelector } from "./query";
 import {
@@ -72,6 +74,7 @@ import {
   resolveSandboxSleepState,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
   shouldForgetDeletedSandboxEnvironment,
+  shouldSleepSandboxAfterSettlingThread,
   type SandboxSleepState,
 } from "./sandbox.logic";
 import { serverEnvironment } from "./server";
@@ -408,6 +411,9 @@ export const sandboxEnvironment = {
         });
         const forgettableIds = filterForgettableDeletedSandboxIds(matchedIds, entries);
         forgetDeletedSandboxEnvironments(forgettableIds);
+        if (appAtomRegistry.get(lastCreatedSandboxNameAtom) === target.input.name) {
+          recordCreatedSandboxName(null);
+        }
         bumpSandboxStatusRevision(registry, target.environmentId, true);
       }),
   }),
@@ -568,6 +574,9 @@ export async function streamSandboxEnsure(input: {
     throw new Error(m(msg("Sandbox did not become ready with an S3 Code connection.")));
   }
 
+  if (input.rpcInput.mode === "new" && finalEvent.sandboxName) {
+    recordCreatedSandboxName(finalEvent.sandboxName);
+  }
   invalidateSandboxStatus(input.environmentId, true);
   return finalEvent;
 }
@@ -764,6 +773,136 @@ function markSandboxWaking(name: string, waking: boolean): void {
 
 function useWakingSandboxNames(): ReadonlySet<string> {
   return useAtomValue(wakingSandboxNamesAtom);
+}
+
+const lastCreatedSandboxNameAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("sandbox:last-created-name"),
+);
+
+function recordCreatedSandboxName(name: string | null): void {
+  const trimmed = name?.trim() ?? "";
+  appAtomRegistry.set(lastCreatedSandboxNameAtom, trimmed.length > 0 ? trimmed : null);
+}
+
+export function useLastCreatedSandboxName(): string | null {
+  return useAtomValue(lastCreatedSandboxNameAtom);
+}
+
+const armedAutoSleepThreadKeys = new Set<string>();
+const sleepingSandboxNames = new Set<string>();
+
+function readSandboxHostEnvironmentIdSafe(): EnvironmentId | null {
+  const localEnvId = readLocalEnvironmentIdSafe();
+  if (localEnvId !== null) return localEnvId;
+  const primaryEnvId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  return typeof primaryEnvId === "string" ? (primaryEnvId as EnvironmentId) : null;
+}
+
+export function armSandboxAutoSleepForThread(threadRef: ScopedThreadRef): void {
+  armedAutoSleepThreadKeys.add(scopedThreadKey(threadRef));
+}
+
+export function cancelSandboxAutoSleepForThread(threadRef: ScopedThreadRef): void {
+  armedAutoSleepThreadKeys.delete(scopedThreadKey(threadRef));
+}
+
+export async function maybeSleepSandboxAfterSettlingThread(
+  threadRef: ScopedThreadRef,
+): Promise<boolean> {
+  const threadKey = scopedThreadKey(threadRef);
+  if (!armedAutoSleepThreadKeys.delete(threadKey)) {
+    return false;
+  }
+
+  const hostEnvironmentId = readSandboxHostEnvironmentIdSafe();
+  if (!hostEnvironmentId || hostEnvironmentId === threadRef.environmentId) {
+    return false;
+  }
+  if (!isSandboxEnvironmentId(threadRef.environmentId, hostEnvironmentId)) {
+    return false;
+  }
+
+  const entry = appAtomRegistry
+    .get(environmentCatalog.catalogValueAtom)
+    .entries.get(threadRef.environmentId);
+  const sandboxName = entry
+    ? (extractSandboxNameFromCatalogEntry(entry) ?? formatSandboxDisplayLabel(entry.target.label))
+    : null;
+  if (!sandboxName) {
+    return false;
+  }
+
+  if (
+    appAtomRegistry.get(wakingSandboxNamesAtom).has(sandboxName) ||
+    sleepingSandboxNames.has(sandboxName)
+  ) {
+    return false;
+  }
+
+  const statusData = selectEnvironmentQueryData(
+    appAtomRegistry.get(
+      sandboxEnvironment.status({
+        environmentId: hostEnvironmentId,
+        input: EMPTY_SANDBOX_STATUS_INPUT,
+      }),
+    ),
+  );
+  if (statusData?.available === true && statusData.error === null) {
+    const matched = statusData.sandboxes.find((candidate) => candidate.name === sandboxName);
+    if (!matched || matched.status === "asleep") {
+      return false;
+    }
+  }
+
+  const sandboxThreads = readThreadShells().filter(
+    (thread) => thread.environmentId === threadRef.environmentId,
+  );
+  if (
+    !shouldSleepSandboxAfterSettlingThread({
+      settledThreadId: threadRef.threadId,
+      sandboxThreads,
+      now: new Date().toISOString(),
+    })
+  ) {
+    return false;
+  }
+
+  sleepingSandboxNames.add(sandboxName);
+  try {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      sandboxEnvironment.sleep,
+      {
+        environmentId: hostEnvironmentId,
+        input: { name: sandboxName },
+      },
+      {
+        label: "sandbox:auto-sleep-on-settle",
+        reportFailure: false,
+        reportDefect: false,
+      },
+    );
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "info",
+        title: m(msg`Put sandbox ${{ sandbox: sandboxName }} to sleep`),
+      });
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg`Could not sleep ${{ sandbox: sandboxName }}`),
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
+        }),
+      );
+    }
+    return false;
+  } finally {
+    sleepingSandboxNames.delete(sandboxName);
+  }
 }
 
 export interface SandboxSleepStateSnapshot {

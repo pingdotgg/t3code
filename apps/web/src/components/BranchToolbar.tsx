@@ -145,7 +145,7 @@ interface BranchToolbarProps {
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
   sandboxHostProjectId?: ProjectId | undefined;
   sandboxProjectCwd?: string | null | undefined;
-  onLaunchSandboxNow?: (() => void) | undefined;
+  onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
   sandboxHasDraftContent?: boolean | undefined;
   repoUrl?: string | undefined;

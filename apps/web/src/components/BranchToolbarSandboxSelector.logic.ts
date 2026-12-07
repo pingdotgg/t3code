@@ -107,9 +107,19 @@ export function rankSandboxesForProject(input: {
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
   readonly projectRepoUrl?: string | null | undefined;
   readonly preferredProfile?: string | null | undefined;
+  readonly preferredSandboxName?: string | null | undefined;
 }): ReadonlyArray<SandboxEntry> {
-  const { sandboxes, projectRepoUrl, preferredProfile } = input;
+  const { sandboxes, projectRepoUrl, preferredProfile, preferredSandboxName } = input;
+  const preferredName = preferredSandboxName?.trim() || null;
   return [...sandboxes].toSorted((left, right) => {
+    if (preferredName) {
+      const leftPreferredScore = left.name === preferredName ? 0 : 1;
+      const rightPreferredScore = right.name === preferredName ? 0 : 1;
+      if (leftPreferredScore !== rightPreferredScore) {
+        return leftPreferredScore - rightPreferredScore;
+      }
+    }
+
     const leftRepoScore = repoMatchesSandbox(left.repo, projectRepoUrl) ? 0 : 1;
     const rightRepoScore = repoMatchesSandbox(right.repo, projectRepoUrl) ? 0 : 1;
     if (leftRepoScore !== rightRepoScore) return leftRepoScore - rightRepoScore;
@@ -126,6 +136,12 @@ export function rankSandboxesForProject(input: {
 
     return left.name.localeCompare(right.name);
   });
+}
+
+export function resolveDefaultRunTargetPanelView(input: {
+  readonly sandboxCliAvailable?: boolean | null | undefined;
+}): "new" | "targets" {
+  return input.sandboxCliAvailable === false ? "targets" : "new";
 }
 
 export function resolveSandboxTargetExplicitBranch(
