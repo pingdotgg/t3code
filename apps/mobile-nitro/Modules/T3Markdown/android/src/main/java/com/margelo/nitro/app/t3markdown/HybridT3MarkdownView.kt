@@ -1226,7 +1226,7 @@ private constructor(
 
         // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         // One that ends in a line of `=` or `-` is a heading.
-        val setext = if (context.softBreaks) 0 else setextLevel(lines, i)
+        val setext = setextLevel(lines, i)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
         afterList = false
         val paraStart = sb.length
