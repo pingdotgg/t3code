@@ -592,11 +592,15 @@ describe("Composer question", () => {
     );
     assert.deepInclude(upload?.command.args, { pendingId: staged.id });
     for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.PickedQuestionOption({ value: "SQLite" }));
+    // An option replaces the typed answer and sets its files aside, so they go with typed text.
+    s.send(ComposerMessage.EditedPrompt({ value: "MySQL", cursor: 5, textChanged: true }));
+    s.send(ComposerMessage.PressedSendKey({ alternate: false }));
+    const seq = s.current.model.pendingSend?.seq ?? 0;
+    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "MySQL", cursor: 5 }));
     for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.ElapsedOptionPause({ requestId, questionId: "db" }))
-      .send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
-      .send(ComposerMessage.PressedSend({ alternate: false }));
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" })).send(
+      ComposerMessage.PressedSend({ alternate: false }),
+    );
     // apps/web holds the answer until its files have uploaded.
     assert.strictEqual(
       s.current.model.uploadError,
@@ -616,7 +620,7 @@ describe("Composer question", () => {
     s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(
       ComposerEvents.AnsweredQuestion({
         requestId,
-        answers: { db: "SQLite", tests: ["unit"] },
+        answers: { db: "MySQL", tests: ["unit"] },
         attachments: { db: [attachment] },
       }),
     );
@@ -747,6 +751,24 @@ describe("Composer question", () => {
       status: "ready",
       uploaded: attachment,
     });
+  });
+
+  it("an option picked over an image-only answer sets the image aside (#49517)", () => {
+    const s = startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "shade.sql")] }));
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.lengthOf(s.current.model.questionAttachments, 0);
+    assert.deepStrictEqual(
+      s.current.model.pending.map((entry) => entry.id),
+      [staged.id],
+    );
+    assert.deepStrictEqual(s.current.model.questionDraft?.answers["db"]?.selectedOptionValues, [
+      "Postgres",
+    ]);
   });
 
   it("dictating while a question is open fills its answer, not the thread's draft", () => {

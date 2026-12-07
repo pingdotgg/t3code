@@ -5273,66 +5273,54 @@ const pickQuestionOption = (
 ) => {
   const picked = { questionDraft: pickOption(progress, value) };
   const displaced = progress.customAnswer;
+  const textDisplaced = displaced.trim().length > 0;
+  // apps/web: the answer can be attachments alone, so they leave the question with or without text.
+  const files = $.model.questionAttachments.filter(
+    (entry) =>
+      entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
+  );
   const setAside = () => {
-    const files = $.model.questionAttachments.filter(
-      (entry) =>
-        entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
-    );
-    const room = Math.max(
-      0,
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length,
-    );
-    const moved = files.slice(0, room);
-    const released = files.slice(room);
-    const landed = moved.flatMap((entry) =>
+    const landed = files.flatMap((entry) =>
       entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
     );
     const attachments = [...$.model.attachments, ...landed];
     const previews = { ...$.model.previews };
-    for (const entry of moved) {
+    for (const entry of files) {
       if (entry.uploaded !== null && entry.previewUrl !== null) {
         previews[entry.uploaded.id] = entry.previewUrl;
       }
     }
     const pending = [
       ...$.model.pending,
-      ...moved.filter((entry) => entry.status !== "ready").map(draftPendingOf),
+      ...files.filter((entry) => entry.status !== "ready").map(draftPendingOf),
     ];
-    const text = carryDisplacedAnswer($.model.draft, displaced);
+    const text = textDisplaced ? carryDisplacedAnswer($.model.draft, displaced) : $.model.draft;
     const step = writeDraft($, text, null, {
       stored: {
         attachments,
         previews,
         files: draftFiles({ reattach: $.model.reattach, pending }, text),
       },
-    })
-      .evolve({
-        ...picked,
-        attachments,
-        previews,
-        pending,
-        uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
-        questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
+    }).evolve({
+      ...picked,
+      attachments,
+      previews,
+      pending,
+      uploading: $.model.uploading + files.filter((entry) => entry.status === "uploading").length,
+      questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
+      ...(textDisplaced && {
         setAsideAnswers: [
           ...$.model.setAsideAnswers,
           {
             requestId: progress.pending.requestId,
             questionId: progress.question.id,
             text: displaced,
-            attachments: moved,
+            attachments: files,
           },
         ],
-      })
-      .run(
-        ...revokeQuestionPreviews(released),
-        ...released.map((entry) =>
-          ReleaseUpload.make({
-            id: entry.id,
-            environmentId: $.props.environmentId,
-            uploaded: false,
-          }),
-        ),
-      );
+      }),
+    });
+    if (!textDisplaced) return step;
     const toast: Toast.ToastInput = {
       id: "composer-question-set-aside",
       variant: "info",
@@ -5345,7 +5333,21 @@ const pickQuestionOption = (
       ? step.send(Toast.Owner, Toast.add(toast))
       : step.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
   };
-  const step = displaced.trim().length === 0 ? $.evolve(picked) : setAside();
+  // apps/web: without room for all of them the option is not taken; they would be sent with it.
+  const room =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length;
+  if (files.length > room) {
+    const toast: Toast.ToastInput = {
+      id: "composer-question-set-aside-limit",
+      variant: "error",
+      title: m(msg("The attachment limit has been reached.")),
+    };
+    const scope = threadScopeOf($.props);
+    return scope === null
+      ? $.send(Toast.Owner, Toast.add(toast))
+      : $.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
+  }
+  const step = !textDisplaced && files.length === 0 ? $.evolve(picked) : setAside();
   return progress.question.multiSelect
     ? step
     : step.run(
