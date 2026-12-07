@@ -300,7 +300,13 @@ function SectionHeaderView(props: MainRowMap["header"]) {
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
       {props.driver !== null ? <ProviderIcon driver={props.driver} size={15} /> : null}
-      <Text fontSize={13} fontWeight="semibold" color={theme.secondary} numberOfLines={1}>
+      <Text
+        fontSize={13}
+        fontWeight="semibold"
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {props.title}
       </Text>
     </View>
@@ -335,6 +341,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           fontWeight={props.selected ? "semibold" : "medium"}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -401,7 +408,7 @@ function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
         layout={{ justifyContent: "center", paddingLeft: 12, paddingRight: 12, minHeight: 44 }}
         style={{ cornerRadius: 12, cornerCurve: "continuous" }}
       >
-        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.expanded
             ? m(msg({ context: "collapses the list of older models" })`Show less`)
             : m(msg({ context: "expands the list of older models" })`Show more`)}
@@ -435,7 +442,7 @@ function OptionMenuRow(props: {
         paddingBottom: 10,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
@@ -443,6 +450,7 @@ function OptionMenuRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -478,7 +486,13 @@ function OptionToggleRow(props: {
         paddingBottom: 8,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1} layout={{ flexShrink: 1 }}>
+      <Text
+        fontSize={16}
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
@@ -574,6 +588,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
             fontSize={13}
             color={theme.tertiary}
             numberOfLines={1}
+            iosRenderer="label"
             ellipsizeMode="tail"
             layout={{ flexShrink: 1 }}
           >
