@@ -1981,10 +1981,9 @@ const make = Effect.gen(function* () {
       childControls.runs.filter(
         (run) => run.delegatedTaskId === undefined || run.delegatedTaskId === task.id,
       );
-    const progress = delegatedTaskProgress(
-      { ...childControls, runs: usageRuns },
-      { unsettled: task.result === null && task.cancelledRunId === undefined },
-    );
+    const progress = delegatedTaskProgress(childControls, {
+      unsettled: task.result === null && task.cancelledRunId === undefined,
+    });
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
     const resultTransfer = taskResultTransfer(scope.thread.threadId, childControls, task) ?? null;
@@ -2092,7 +2091,9 @@ const make = Effect.gen(function* () {
     const resultContextTransferId = resultTransfer?.id ?? null;
     const latestTerminalResultContextTransferId = resultTransferForRun(terminalRun)?.id ?? null;
     const settledRun =
-      settledRunId === undefined ? undefined : usageRuns.find((run) => run.id === settledRunId);
+      settledRunId === undefined
+        ? undefined
+        : childControls.runs.find((run) => run.id === settledRunId);
     const executionRun = (task.result === null ? taskResultRun : settledRun) ?? childRun;
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
@@ -2106,13 +2107,26 @@ const make = Effect.gen(function* () {
             resultRecords.turnItems,
           )
         : null;
+    const executionDriver = Option.isSome(priceTaskTurn)
+      ? (yield* loadProviders).find((provider) => provider.instanceId === modelSelection.instanceId)
+          ?.driver
+      : undefined;
     const usage = yield* taskUsage(
       {
         runs: usageRuns,
         attempts: childControls.attempts ?? [],
         providerTurns: childControls.providerTurns,
       },
-      Option.getOrUndefined(priceTaskTurn),
+      Option.getOrUndefined(
+        Option.map(
+          priceTaskTurn,
+          (price) => (input: Parameters<typeof price>[0]) =>
+            price({
+              ...input,
+              ...(executionDriver === undefined ? {} : { driver: executionDriver }),
+            }),
+        ),
+      ),
     );
     const result = {
       taskId: task.id,

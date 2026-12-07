@@ -82,7 +82,7 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
       const ready = yield* Deferred.make<boolean>();
       const segment = path.basename(child);
       const ancestorName = path.basename(ancestor);
-      let ancestorGone = false;
+      let ancestorNamed = false;
       const events = yield* fs
         .watch(ancestor, {
           onReady: () => Deferred.doneUnsafe(ready, Effect.succeed(true)),
@@ -92,7 +92,7 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
           Stream.filter((name) => name === segment || name === ancestorName),
           Stream.tap((name) =>
             Effect.sync(() => {
-              if (name === ancestorName) ancestorGone = true;
+              if (name === ancestorName) ancestorNamed = true;
             }),
           ),
           Stream.as(undefined),
@@ -105,11 +105,12 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
 
       // Check after installation because creation before onReady cannot be in the queue.
       while (!(yield* isDirectory(child))) {
-        if (Option.isNone(yield* Queue.take(events).pipe(Effect.option))) return false;
-        // The ancestor's own removal arrives under its own name and leaves this watch on a dead inode.
-        if (ancestorGone) return false;
+        if (Option.isNone(yield* Queue.take(events).pipe(Effect.option))) return "ended" as const;
+        // Removal of the ancestor arrives under its own name, as does a same-named child; either
+        // way the caller must re-resolve, because this watch may sit on a dead inode.
+        if (ancestorNamed) return "restart" as const;
       }
-      return true;
+      return "found" as const;
     });
 
     const attachIfPresent = Effect.fn("PluginCards.attachWatchedDirectory")(function* (
@@ -143,9 +144,9 @@ export const makeDirectoryWatcher = Effect.fn("PluginCards.makeDirectoryWatcher"
           }
           if (ancestor === child) return;
           const result = yield* Effect.gen(function* () {
-            if (yield* waitForChild(ancestor, child, registered)) {
-              return yield* attachIfPresent(dir);
-            }
+            const outcome = yield* waitForChild(ancestor, child, registered);
+            if (outcome === "found") return yield* attachIfPresent(dir);
+            if (outcome === "restart") return "missing" as const;
             return (yield* isDirectory(ancestor)) ? "failed" : "missing";
           }).pipe(Effect.scoped);
           if (result === "attached") return yield* publish;

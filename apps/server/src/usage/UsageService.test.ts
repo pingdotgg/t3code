@@ -3399,6 +3399,65 @@ describe("UsageService", () => {
   );
 
   it.effect(
+    "prices supplied tokens under the model aliases and provider rate names the Usage page uses",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const totals = {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 50,
+        };
+        const antigravity = ProviderDriverKind.make("antigravity");
+        const document = {
+          "claude-fable-5": COPY_RATES["claude-fable-5"],
+          "gemini-3.5-flash": COPY_RATES["claude-fable-5"],
+        };
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.UsageService;
+          yield* service.refreshRates;
+          const priced = (model: string, driver?: ProviderDriverKind) =>
+            service.priceTokens({ model, totals, ...(driver === undefined ? {} : { driver }) });
+
+          const aliased = yield* priced("fable-preview");
+          assert.equal(aliased.costSource, "modelPriced");
+          assert.closeTo(aliased.costUsd, 0.02645, 1e-12);
+
+          assert.equal((yield* priced("gemini-3-flash-agent")).costSource, "unpriced");
+          const rateMapped = yield* priced("gemini-3-flash-agent", antigravity);
+          assert.equal(rateMapped.costSource, "modelPriced");
+          assert.closeTo(rateMapped.costUsd, 0.02645, 1e-12);
+
+          assert.equal((yield* priced("flash-preview")).costSource, "unpriced");
+          const aliasedThenRateMapped = yield* priced("flash-preview", antigravity);
+          assert.equal(aliasedThenRateMapped.costSource, "modelPriced");
+          assert.closeTo(aliasedThenRateMapped.costUsd, 0.02645, 1e-12);
+        }).pipe(
+          Effect.provide(
+            UsageService.layer.pipe(
+              Layer.provideMerge(
+                layerService({
+                  prefix: "usage-service-price-tokens-mapping-test",
+                  home,
+                  settings: {
+                    ...settings,
+                    usageModelAliases: {
+                      "fable-preview": "claude-fable-5",
+                      "flash-preview": "gemini-3-flash-agent",
+                    },
+                  },
+                  ratesDocument: document,
+                }),
+              ),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
     "prices supplied tokens as unpriced without fetching when no rate table is loaded",
     () =>
       Effect.gen(function* () {

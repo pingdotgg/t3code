@@ -470,6 +470,67 @@ it.live("finds the target after the watched ancestor is deleted and the path is 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.live("finds the target when the ancestor is recreated before its removal event is handled", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const ancestor = path.join(root, "ancestor");
+    const dir = path.join(ancestor, "missing", "review");
+    yield* fs.makeDirectory(ancestor);
+    const { fileSystem, opened } = yield* recordWatches();
+    let recreated = false;
+    const { watcher, seen } = yield* collectChanges({ debounce: "1 millis" }).pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fileSystem,
+        watch: (entry, options) =>
+          entry === ancestor
+            ? fileSystem.watch(entry, options).pipe(
+                Stream.tap(() =>
+                  recreated
+                    ? Effect.void
+                    : Effect.suspend(() => {
+                        recreated = true;
+                        return fs.makeDirectory(dir, { recursive: true });
+                      }),
+                ),
+              )
+            : fileSystem.watch(entry, options),
+      }),
+    );
+
+    yield* watcher.watchWhenPresent(dir);
+    expect(yield* Queue.take(opened)).toBe(ancestor);
+    yield* fs.remove(ancestor, { recursive: true });
+    yield* takeUntil(opened, dir).pipe(Effect.timeout("3 seconds"));
+    yield* Queue.take(seen);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("keeps waiting when a child is named like the watched ancestor", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const ancestor = path.join(root, "ancestor");
+    const dir = path.join(ancestor, "missing", "review");
+    yield* fs.makeDirectory(ancestor);
+    const { fileSystem, opened } = yield* recordWatches();
+    const { watcher, seen } = yield* collectChanges({ debounce: "1 millis" }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
+    yield* watcher.watchWhenPresent(dir);
+    expect(yield* Queue.take(opened)).toBe(ancestor);
+    yield* fs.makeDirectory(path.join(ancestor, "ancestor"));
+    expect(yield* Queue.take(opened).pipe(Effect.timeout("3 seconds"))).toBe(ancestor);
+    expect(yield* pending(seen)).toBe(0);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* takeUntil(opened, dir).pipe(Effect.timeout("3 seconds"));
+    yield* Queue.take(seen);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.live("starts one OS watch for concurrent watch calls on one directory", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

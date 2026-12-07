@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
+  type ProviderDriverKind,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
@@ -45,6 +46,7 @@ import type {
 } from "@t3tools/provider-core/server/usage";
 import {
   canonicalModelFilter,
+  mapUsageRecordModel,
   resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
@@ -103,6 +105,12 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+  ),
+);
+
+const usageProviderByDriver = new Map(
+  BUILT_IN_USAGE_DRIVERS.flatMap(({ driverKind, usage }) =>
+    usage === undefined ? [] : [[driverKind, usage.provider] as const],
   ),
 );
 
@@ -169,6 +177,7 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 
 interface TokenPricingInput {
   readonly model: string;
+  readonly driver?: ProviderDriverKind;
   readonly totals: UsageTokenTotals;
   readonly speed?: UsageSpeed;
   readonly reportedCostUsd?: number | null;
@@ -1324,15 +1333,27 @@ export const make = Effect.gen(function* () {
   const priceTokens = Effect.fn("UsageService.priceTokens")(function* (input: TokenPricingInput) {
     const settings = yield* readSettings;
     yield* loadSavedRates;
-    return priceUsage(
-      rates,
+    const { driver, ...tokens } = input;
+    const provider = driver === undefined ? undefined : usageProviderByDriver.get(driver);
+    const providerRateModel =
+      provider === undefined ? undefined : providerRateModels.get(provider)?.(input.model);
+    const mapped = mapUsageRecordModel(
       {
-        ...input,
+        ...tokens,
+        provider,
         speed: input.speed ?? "standard",
         reportedCostUsd: input.reportedCostUsd ?? null,
+        ...(providerRateModel === undefined || providerRateModel === input.model
+          ? {}
+          : { rateModel: providerRateModel }),
       },
-      createOverrideRateTable(settings.usagePriceOverrides),
+      {
+        rates,
+        modelAliases: resolveModelAliases(settings.usageModelAliases),
+        rateModel: (recordProvider, model) => providerRateModels.get(recordProvider)?.(model),
+      },
     );
+    return priceUsage(rates, mapped, createOverrideRateTable(settings.usagePriceOverrides));
   });
 
   return { readSummary, priceTokens, refreshRates, awaitPersisted } as const;

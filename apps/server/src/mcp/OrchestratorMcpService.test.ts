@@ -1824,7 +1824,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const expected = {
-            status: "complete",
+            status: "complete" as const,
             inputTokens: withWake ? 230 : 200,
             cachedInputTokens: withWake ? 65 : 60,
             cacheCreationTokens: withWake ? 17 : 15,
@@ -2125,6 +2125,77 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect(
+    "task_status keeps an unsettled original task working while a follow-up runs in the same child",
+    () =>
+      Effect.gen(function* () {
+        const firstRun = RunId.make("run:original-working-first");
+        const followupRun = RunId.make("run:original-working-followup");
+        const root = NodeId.make("node:original-working-root");
+        const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+        const child = {
+          ...childProjection,
+          runs: [
+            {
+              id: firstRun,
+              ordinal: 1,
+              status: "completed",
+              rootNodeId: root,
+              startedAt: now,
+              completedAt: now,
+              modelSelection: { instanceId: codexInstanceId, model: "first-model" },
+            },
+            {
+              id: followupRun,
+              ordinal: 2,
+              status: "running",
+              rootNodeId: root,
+              startedAt: now,
+              completedAt: null,
+              delegatedTaskId: NodeId.make("other-task"),
+              modelSelection: { instanceId: codexInstanceId, model: "other-model" },
+            },
+          ],
+          attempts: [],
+          providerTurns: [],
+          turnItems: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const parent = parentProjection([
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            status: "running",
+            result: null,
+            completionDelivery: { state: "acknowledged" },
+          },
+        ]);
+        const dependencies = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parent : child),
+            delegatedTaskResultPending: () => Effect.succeed(false),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([]),
+          adapterRegistryLayer([]),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.taskStatus(scope, taskId);
+          assert.equal(result.status, "running");
+          assert.equal(result.workState, "working");
+          assert.isNull(result.failure);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect.each([
     "parent completion",
     "nested child completion",
@@ -2290,6 +2361,102 @@ describe("OrchestratorMcpService provider resolution", () => {
             });
           }
         }
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
+  it.effect("task_status prices a turn under the driver of the provider instance that ran it", () =>
+    Effect.gen(function* () {
+      const run = RunId.make("run:driver-pricing");
+      const attempt = RunAttemptId.make("attempt:driver-pricing");
+      const root = NodeId.make("node:driver-pricing-root");
+      const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+      const child = {
+        ...childProjection,
+        runs: [
+          {
+            id: run,
+            ordinal: 1,
+            status: "completed",
+            rootNodeId: root,
+            startedAt: now,
+            completedAt: now,
+            modelSelection: { instanceId: codexInstanceId, model: "gemini-3-flash-agent" },
+          },
+        ],
+        attempts: [{ id: attempt, runId: run }],
+        providerTurns: [
+          {
+            id: ProviderTurnId.make(attempt),
+            runAttemptId: attempt,
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              hasSubagents: false,
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 10,
+              reasoningTokens: 0,
+            },
+          },
+        ],
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const parent = parentProjection([
+        {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          status: "completed",
+          result: "Done.",
+          completionDelivery: { state: "acknowledged" },
+        },
+      ]);
+      const drivers: Array<ProviderDriverKind | undefined> = [];
+      const dependencies = Layer.mergeAll(
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId, fields) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parent
+                : {
+                    ...child,
+                    attempts: fields.some((field) => field === "attempts") ? child.attempts : [],
+                  },
+            ),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+          }),
+        ]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(UsageService.UsageService)({
+          priceTokens: ({ driver }) => {
+            drivers.push(driver);
+            return Effect.succeed({
+              costUsd: 0.25,
+              costSource: "modelPriced",
+              categoryCostUsd: null,
+              speedPremiumUsd: 0,
+            });
+          },
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.taskStatus(scope, taskId);
+        assert.equal(result.usage?.costUsd, 0.25);
+        assert.deepEqual(drivers, [ProviderDriverKind.make("antigravity")]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
