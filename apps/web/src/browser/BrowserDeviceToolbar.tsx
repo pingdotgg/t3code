@@ -253,7 +253,8 @@ export function BrowserDeviceToolbar({
           min={PREVIEW_VIEWPORT_MIN_DIMENSION}
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
-          disabled={pending}
+          // Not `disabled`: disabling drops focus after Enter commits a size.
+          readOnly={pending}
           onFocus={() =>
             setCustomSize(
               (current) =>
@@ -278,7 +279,7 @@ export function BrowserDeviceToolbar({
           min={PREVIEW_VIEWPORT_MIN_DIMENSION}
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
-          disabled={pending}
+          readOnly={pending}
           onFocus={() =>
             setCustomSize(
               (current) =>
