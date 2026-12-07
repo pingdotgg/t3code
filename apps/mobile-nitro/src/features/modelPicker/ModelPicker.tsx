@@ -13,7 +13,11 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -64,6 +68,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
+  findModelOption,
   groupByProvider,
   type ModelOption,
   optionDescriptors,
@@ -140,12 +145,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     shell?.modelSelection ??
     (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
   const options = buildModelOptions(config, selection, projectId);
-  const current =
-    options.find(
-      (option) =>
-        option.selection.instanceId === selection?.instanceId &&
-        option.selection.model === selection.model,
-    ) ?? null;
+  const current = findModelOption(config, options, selection);
   return {
     config,
     projectId,
@@ -633,11 +633,7 @@ function ModelPickerContent() {
     ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
     : [];
   const draftCurrent = draftTarget
-    ? (draftOptions.find(
-        (option) =>
-          option.selection.instanceId === draftTarget.selection?.instanceId &&
-          option.selection.model === draftTarget.selection.model,
-      ) ?? null)
+    ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
@@ -645,21 +641,19 @@ function ModelPickerContent() {
   const applied = draftTarget ? draftCurrent : threadPicks.current;
   const pendingSelection = useAtomValue(pendingAtom);
   const pending =
-    pendingSelection === null
-      ? null
-      : (options.find(
-          (option) =>
-            option.selection.instanceId === pendingSelection.instanceId &&
-            option.selection.model === pendingSelection.model,
-        ) ?? null);
+    pendingSelection === null ? null : findModelOption(config, options, pendingSelection);
   // The sheet shows the picked model and its options until they are applied or discarded.
   const selection = pending ? pendingSelection : appliedSelection;
   const current = pending ?? applied;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const providers = config?.providers ?? [];
+  // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
-    favorites.map((favorite) => `${favorite.provider}:${favorite.model}`),
+    favorites.map(
+      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
+    ),
   );
   const groups = groupByProvider(options);
   const validRailChoice =
@@ -737,13 +731,12 @@ function ModelPickerContent() {
           environmentId: target.environmentId,
           input: {
             patch: {
-              setModelFavorites: [
-                {
-                  provider: option.selection.instanceId,
-                  model: option.selection.model,
-                  favorite: !favoriteKeys.has(option.key),
-                },
-              ],
+              setModelFavorites: modelFavoriteChanges(
+                providers,
+                favorites,
+                { provider: option.selection.instanceId, model: option.selection.model },
+                !favoriteKeys.has(option.key),
+              ),
               // A first write claims the list, as apps/mobile's migration does.
               ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
             },

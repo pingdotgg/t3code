@@ -2361,8 +2361,6 @@
     ["product"],
     ". Les détails du tunnel se mettent à jour automatiquement."
   ],
-  "4511b9ef8154582f": "Libellé",
-  "85ef3a0deeaf2ece": "Mon MacBook",
   "cecfa113874fcc15": "Disponible · Relais en ligne",
   "f2435b5aff67d882": "Le relais est hors ligne.",
   "8c90379238e33099": "Disponible · Vérification du statut du relais...",
@@ -7300,7 +7298,6 @@
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
   "b621c5f18bf15dbe": [
     "Mettez à jour T3 Code sur ",
     ["host"],
@@ -7325,7 +7322,6 @@
     ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
-  "29c315e16c5b92cc": "Les environnements T3 Connect ne peuvent pas être renommés ici.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
     ["connectionId"],
@@ -8239,7 +8235,6 @@
   "89e943b7b71b1bef": "Cette connexion n’a pas accès aux diagnostics et à l’utilisation.",
   "9f57a1daf0a75a15": "Historique de sessions et connexion",
   "a8c1a1e41c6653b5": "Base de données d’utilisation et clé Go",
-  "a3bf51268bc1a6eb": "Historique de conversations",
   "38d3b175ee996092": "Utilisation du compte depuis Cursor",
   "991b6ef93df44316": "Historique de sessions",
   "ffe2543835965fb9": ["Mise à jour de ", ["provider"], "…"],
@@ -10386,7 +10381,6 @@
   "cf063d4a1ffd5c6e": "Avec ce commentaire, le message est trop long pour être envoyé. Raccourcissez-le pour enregistrer et fermer.",
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
-  "11d80d67a8861a8c": "Bêta",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
   "4dff75c6cde64b6e": "T3 Code, Conversations",
   "fef8fba3d31d6e90": ["Relancer l’envoi de ", ["name"]],
@@ -12835,8 +12829,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modèle indisponible",
-  "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
   "eb063890f20c2cbb": "Catalogue",
   "a146ee1d9ef69ff7": "Gérer les modèles masqués",
   "645c4ef157beeaf7": "Impossible d’actualiser les modèles",
@@ -12844,13 +12836,11 @@
   "0492d000917ad57f": "Votre prompt contient « ultrathink ». Retirez-le pour modifier cette option.",
   "cd31d4062208981f": "Tous les fournisseurs",
   "fd0e3dabf28f6c06": "Paramètres du fil",
-  "92482884b20a2264": "Annuler les paramètres du fil",
+  "172840d0f1bef435": "Fermer les paramètres du fil",
   "686ff5c5493e3e5b": "Filtres de modèles",
   "056a7d2d40da10d3": "Favoris uniquement",
   "c1899370994a56c8": "Fournisseur",
   "3810eda57e4cf9bb": "Afficher les anciens modèles",
-  "6981a79a41fb2188": "Enregistrer",
-  "58ca2fa0558f5710": "Terminé",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Ouvrir la discussion annexe ", ["title"]],
@@ -13584,5 +13574,373 @@
   "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "c8e72948aaef7156": "Enregistré",
-  "d7607321ec3bd1a8": "Enregistrer"
+  "d7607321ec3bd1a8": "Enregistrer",
+  "5963543c7c6a2c47": "Retour haptique",
+  "b5db608b982cf547": "Haptique pendant la diffusion",
+  "83b0225b2d79b155": "Vibrer pendant la réception des réponses.",
+  "d10ff70f121a7296": "haptique",
+  "b81bb062c27f461b": "haptique pendant la diffusion",
+  "a1c25237e923958d": "vibration",
+  "0a118e17be80ac33": "vibrer",
+  "f86e7e678621647e": "Impossible d'ajouter la machine",
+  "8b883c038d6b98a6": "Impossible de refuser la machine",
+  "c8b8bfa02ce2575d": "Machines en attente d'ajout",
+  "9a4c4e1a10272353": [
+    "Indiqué : ",
+    ["platform"],
+    " ",
+    ["arch"],
+    ", ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "e126665a344fb619": ["Vu depuis ", ["observed"]],
+  "ae12614ead202764": ["Demandé ", ["time"]],
+  "7edc09b5a4d33940": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "e302302d2510a1fc": "En attente de la connexion de la machine",
+  "b62ac288a6997417": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "f574e91662aef3a8": "Refuser",
+  "01a419e11bbdf6df": "Ajouter la machine",
+  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
+  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
+  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
+  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
+  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
+  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
+  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
+  "54466884913fc9fd": "Le refus de la machine a expiré.",
+  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
+  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
+  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
+  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
+  "a91876ba6f77c9da": "Impossible de refuser la machine.",
+  "9d4f6d521e23b390": "Impossible de refuser la machine :",
+  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
+  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
+  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
+  "d8869422c5aa73ba": "barre latérale classique",
+  "389e6062b31e2e28": "regrouper par projet",
+  "d9de4536f5f3e2f0": "dossiers de projet",
+  "84efc629c189806a": [["project"], ", a besoin de vous"],
+  "0b27c2ea7684e0ce": [["project"], ", en échec"],
+  "14f5d6a341385b4b": [["project"], ", terminé"],
+  "330909a8f9f827e3": [["project"], ", en cours"],
+  "ef49c6f22f633457": "Épinglés",
+  "aeb972e11dbabcdc": "Autres environnements",
+  "58781dc210c29b9b": "Épingler",
+  "7e5ae6b7615b70f6": "Les environnements épinglés apparaissent en premier dans les sélecteurs d’environnement.",
+  "5ad6230195833b32": ["Désépingler ", ["environment"]],
+  "d386d27d93fd803a": ["Épingler ", ["environment"]],
+  "3f48a92617b7e6ce": "Épinglés",
+  "f505b62311ba6476": "Autres environnements",
+  "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "efe351f7ec99eea8": "Impossible de lire cette réponse.",
+  "15dd6ee655517763": "Impossible de reprendre la lecture.",
+  "a64fc1719e73c34e": "Lire à partir d'ici",
+  "96596a9c1cf43dcc": "Impossible de lire à voix haute",
+  "728880184d08afe6": [["speed"], "×"],
+  "e8390228d598643b": "Lecture à voix haute",
+  "968670dbddfefcad": "Préparation de la voix",
+  "945aec5c9eb93728": "Mettre la lecture en pause",
+  "a5f0bcfda41e0b8c": "Reprendre la lecture",
+  "ee5965c6551e270b": "Aller au passage lu",
+  "da71f3e542e592d1": "Préparation de la lecture",
+  "93efe2d31392f93f": "En pause",
+  "1651b2b4470b3502": "Lecture à voix haute",
+  "49c5e715b09877f2": ["Vitesse de lecture : ", ["speed"], "×"],
+  "60170ec8d73e9796": "Vitesse de lecture",
+  "88e63f144acff25e": "Arrêter la lecture",
+  "912fdb97fe4427d7": "Annuler la génération vocale",
+  "09b131a81b2a523b": "Impossible de lancer la connexion avec OpenRouter. Réessayez.",
+  "02157f2744ed96c4": "OpenRouter n’a pas accepté cette connexion. Reconnectez-vous.",
+  "293d38ac52586556": "Impossible de joindre OpenRouter. Réessayez.",
+  "e395a22746810e5d": "Cette connexion OpenRouter a expiré. Reconnectez-vous.",
+  "f4abbd30baa9742f": "OpenRouter n’a pas accepté ce code. Reconnectez-vous.",
+  "3b93e2367d454a12": "Code d’OpenRouter",
+  "f7fb3d2fbe739eec": "Terminer",
+  "efe494823426a7f9": "Se reconnecter",
+  "fa06965dfd9ea0d0": "Se connecter avec OpenRouter",
+  "afbadb4e8f9cf280": "Terminez la connexion sur OpenRouter, puis revenez ici.",
+  "394673f8222519ae": "ou collez une clé d’API",
+  "e26f668651d90a25": "Impossible de charger les modèles vocaux. Vérifiez la connexion à l’environnement et la configuration du serveur vocal.",
+  "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
+  "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
+  "60558c23fb38674e": [
+    ["environment"],
+    " n’a pas de clé d’API ",
+    ["company"],
+    ". Ajoutez-en une sous Clé d’API vocale."
+  ],
+  "8bdac2b9db9ce1c8": [
+    ["environment"],
+    " n’a pas de clé d’API ",
+    ["company"],
+    ". Demandez à un administrateur de cet environnement d’en ajouter une."
+  ],
+  "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
+  "df21c22cb39ef294": [
+    "Les réponses que vous lisez sont envoyées à ",
+    ["company"],
+    " via ",
+    ["environment"],
+    ", qui facture sa clé d’API. La clé est partagée avec la dictée."
+  ],
+  "2c4482a559531ded": "Impossible de supprimer la clé d’API.",
+  "086ef2384b10a2f5": "Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné, utilisent la facturation d’API et partagent leurs clés avec la dictée. Un modèle local s’exécute sur cet environnement. La lecture s’arrête lorsque vous quittez le fil.",
+  "261386581f512a13": "Fournisseur vocal",
+  "38a217dd7e45602f": "Environnement indisponible",
+  "dae732e30148d98c": "Désactivé",
+  "16686b85fec51704": "Voix du système",
+  "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
+  "53e6bb4bce806746": "environnement indisponible",
+  "b4ce3aedbbaf7da7": "Modèle",
+  "0bd010593ad7eac7": "Choisir un modèle",
+  "19e2a9ff13a49122": "Voix",
+  "3a00471c7a24c9ca": "Par défaut",
+  "b971c34c2a6001c1": "Vitesse",
+  "ba2f91d150210d07": "Lecture en arrière-plan",
+  "06159fe223ae0433": "Ignorer les blocs de code",
+  "95be9183d2878d55": "Arrêter l’aperçu",
+  "92d17671e6a4dff8": "Lire l’aperçu",
+  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "8ed56457c94b3078": "S’exécute sur l’environnement sélectionné : les réponses sont lues sans le quitter.",
+  "635dac88b4f0e978": ["Annuler le téléchargement de ", ["name"]],
+  "f3df412f1662e110": [["percent"], " % téléchargé"],
+  "693ea2b78c273b2a": "Installé",
+  "71c234bec79ffadf": "Synchronisation des mots",
+  "3c7e71927fd34fac": "Suit exactement chaque mot prononcé et commence la lecture pile au mot choisi. Sans elle, la surbrillance est estimée. Le modèle est réservé à un usage non commercial.",
+  "6824eba4ad58e35a": "Annuler le téléchargement de la synchronisation des mots",
+  "6914a3bab90407f8": "Supprimer le modèle de synchronisation des mots",
+  "b505803356e13d70": "Télécharger le modèle de synchronisation des mots",
+  "c35628263e6e2ba7": "Clé d’API vocale",
+  "c44bc64b55144f60": "Laissez vide pour continuer à utiliser la clé déjà enregistrée pour la dictée.",
+  "1aa522c85e766100": "Clé d’API de lecture à voix haute",
+  "c15ce71d3ff93003": "Impossible d’enregistrer la clé d’API.",
+  "0f1e41a02b11074e": "Supprimer la clé d’API partagée",
+  "822380c2ff0a8309": ["Supprimer la clé ", ["company"], " ?"],
+  "2f23198e53411826": [
+    "Toutes les personnes qui utilisent ",
+    ["company"],
+    " pour la dictée ou la lecture à voix haute sur ",
+    ["environment"],
+    " perdront l’accès."
+  ],
+  "3676d2dcea905d5c": "Sur un environnement",
+  "b41f90384de12038": ["Cloud via ", ["environment"]],
+  "5022f68899d7f68b": "Rechercher des modèles vocaux",
+  "191adbb054026bc0": "Voix de lecture à voix haute",
+  "95392c8b9041ca83": "Voix par défaut",
+  "97f5396b2104de65": "Rechercher des voix",
+  "419f24b0e03a8fc0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Afficher la voix",
+        "other": ["Afficher les ", ["count"], " voix"]
+      }
+    ]
+  ],
+  "172bd168010e1783": "Aucun modèle vocal ne correspond.",
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "2a2fa55f8a6965af": "Objectif",
+  "a49ef781dc54ea85": "Copier l’objectif",
+  "8a4854e7c82b6069": "Affiche l’objectif et l’utilisation",
+  "48be2e3b88eaa9d1": "Sélectionner",
+  "eef86042b35e9374": "Sélectionner des fils",
+  "e881e0167d419c25": [["title"], " (sélectionné)"],
+  "d94129ffe0e9924e": [["title"], " (non sélectionné)"],
+  "4155b76a259950e4": ["Clore (", ["count"], ")"],
+  "6b3182e820b112bf": ["Rouvrir (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archiver (", ["count"], ")"],
+  "09c559484f1464e3": ["Reporter (", ["count"], ")"],
+  "28fac855eaafbc19": ["Réveiller (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Épingler (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Désépingler (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
+  "d16419640330f989": "Régénérer les titres",
+  "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sélectionné"],
+        "other": [["count"], " sélectionnés"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Annuler la sélection",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de clore ", ["count"], " fil"],
+        "other": ["Impossible de clore ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de rouvrir ", ["count"], " fil"],
+        "other": ["Impossible de rouvrir ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de reporter ", ["count"], " fil"],
+        "other": ["Impossible de reporter ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de réveiller ", ["count"], " fil"],
+        "other": ["Impossible de réveiller ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible d’épingler ", ["count"], " fil"],
+        "other": ["Impossible d’épingler ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de désépingler ", ["count"], " fil"],
+        "other": ["Impossible de désépingler ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de régénérer ", ["count"], " titre"],
+        "other": ["Impossible de régénérer ", ["count"], " titres"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Le fil n’a pas pu être marqué comme non lu.",
+  "4c0c891c91aca1dd": "Impossible de marquer le fil comme non lu",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de marquer ", ["count"], " fil comme non lu"],
+        "other": ["Impossible de marquer ", ["count"], " fils comme non lus"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible d’archiver ", ["count"], " fil"],
+        "other": ["Impossible d’archiver ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Supprimer ", ["count"], " fil ?"],
+        "other": ["Supprimer ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Ce ",
+          ["count"],
+          " fil sera définitivement supprimé, y compris son historique de terminal."
+        ],
+        "other": [
+          "Ces ",
+          ["count"],
+          " fils seront définitivement supprimés, y compris leur historique de terminal."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Impossible de supprimer ", ["count"], " fil"],
+        "other": ["Impossible de supprimer ", ["count"], " fils"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil clos"],
+        "other": [["count"], " fils clos"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil reporté"],
+        "other": [["count"], " fils reportés"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil désépinglé"],
+        "other": [["count"], " fils désépinglés"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Désélectionne ce fil.",
+  "7e2ae05570ad9a39": "Sélectionne ce fil.",
+  "56ef974c72b05473": "Prendre une photo",
+  "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
+  "ee904ce2d9eb12e8": "Impossible de charger cette image.",
+  "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages."
 }

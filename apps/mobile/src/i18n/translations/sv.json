@@ -2334,8 +2334,6 @@
   "4d740e0fd35a516f": ["Försöker igen · försök ", ["attempt"]],
   "2ca15ba9ec14d00b": "Kopiera spårnings-ID",
   "67e439ff3d0be9b6": ["Hanteras av ", ["product"], ". Tunneldetaljer uppdateras automatiskt."],
-  "4511b9ef8154582f": "Etikett",
-  "85ef3a0deeaf2ece": "Min MacBook",
   "cecfa113874fcc15": "Tillgänglig · Reläet online",
   "f2435b5aff67d882": "Reläet är offline.",
   "8c90379238e33099": "Tillgänglig · Kontrollerar reläets status...",
@@ -7238,7 +7236,6 @@
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "91944040850cf263": "Miljöns etikett får inte vara tom.",
   "b621c5f18bf15dbe": [
     "Uppdatera T3 Code på ",
     ["host"],
@@ -7263,7 +7260,6 @@
     ", som redan är sparad. Lägg till den som en rutt från den miljöns inställningar i stället."
   ],
   "dbd54874f8c4c135": "Ruttordningen måste ta med varje sparad rutt en gång.",
-  "29c315e16c5b92cc": "T3 Connect-miljöer kan inte byta namn här.",
   "35ae3cbd471897be": ["Anslutningsprofilen ", ["connectionId"], " är ingen bearer-anslutning."],
   "da5aa1c1c5cb3638": ["Anslutningsprofilen ", ["connectionId"], " är ingen SSH-anslutning."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -8131,7 +8127,6 @@
   "89e943b7b71b1bef": "Den här anslutningen har inte åtkomst till diagnostik och användning.",
   "9f57a1daf0a75a15": "Sessionshistorik och inloggning",
   "a8c1a1e41c6653b5": "Användningsdatabas och Go-nyckel",
-  "a3bf51268bc1a6eb": "Konversationshistorik",
   "38d3b175ee996092": "Kontots användning från Cursor",
   "991b6ef93df44316": "Sessionshistorik",
   "ffe2543835965fb9": ["Uppdaterar ", ["provider"], "…"],
@@ -10266,7 +10261,6 @@
   "cf063d4a1ffd5c6e": "Kommentaren gör meddelandet för långt för att skickas. Korta ned den för att spara och stänga.",
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Förhandsversion",
-  "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobil kontrollyta för dina aktiva kodmiljöer",
   "4dff75c6cde64b6e": "T3 Code, trådar",
   "fef8fba3d31d6e90": ["Försök ladda upp ", ["name"], " igen"],
@@ -12685,8 +12679,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modellen är inte tillgänglig",
-  "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Hantera dolda modeller",
   "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
@@ -12694,13 +12686,11 @@
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
   "cd31d4062208981f": "Alla leverantörer",
   "fd0e3dabf28f6c06": "Trådinställningar",
-  "92482884b20a2264": "Avbryt trådinställningar",
+  "172840d0f1bef435": "Stäng trådinställningar",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Endast favoriter",
   "c1899370994a56c8": "Leverantör",
   "3810eda57e4cf9bb": "Visa äldre modeller",
-  "6981a79a41fb2188": "Spara",
-  "58ca2fa0558f5710": "Klar",
   "44e006e05711cd76": "Alternativ",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
@@ -13397,5 +13387,365 @@
   "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "c8e72948aaef7156": "Sparad",
-  "d7607321ec3bd1a8": "Spara"
+  "d7607321ec3bd1a8": "Spara",
+  "5963543c7c6a2c47": "Haptik",
+  "b5db608b982cf547": "Haptik vid strömning",
+  "83b0225b2d79b155": "Vibrera medan svar strömmas in.",
+  "d10ff70f121a7296": "haptik",
+  "b81bb062c27f461b": "haptik vid strömning",
+  "a1c25237e923958d": "vibration",
+  "0a118e17be80ac33": "vibrera",
+  "f86e7e678621647e": "Det gick inte att lägga till datorn",
+  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
+  "c8b8bfa02ce2575d": "Datorer som väntar på att ansluta",
+  "9a4c4e1a10272353": [
+    "Rapporterat: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    ", ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "e126665a344fb619": ["Sett från ", ["observed"]],
+  "ae12614ead202764": ["Begärd ", ["time"]],
+  "7edc09b5a4d33940": "Lägg bara till den om datorn visar den här koden.",
+  "e302302d2510a1fc": "Väntar på att datorn ansluter",
+  "b62ac288a6997417": "Nyckeln i begäran matchar inte. Avvisa den.",
+  "f574e91662aef3a8": "Avvisa",
+  "01a419e11bbdf6df": "Lägg till dator",
+  "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
+  "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
+  "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
+  "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
+  "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
+  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
+  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
+  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
+  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
+  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
+  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
+  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
+  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
+  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
+  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
+  "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
+  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
+  "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
+  "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "d8869422c5aa73ba": "enkelt sidofält",
+  "389e6062b31e2e28": "gruppera per projekt",
+  "d9de4536f5f3e2f0": "projektmappar",
+  "84efc629c189806a": [["project"], ", behöver dig"],
+  "0b27c2ea7684e0ce": [["project"], ", misslyckades"],
+  "14f5d6a341385b4b": [["project"], ", klar"],
+  "330909a8f9f827e3": [["project"], ", arbetar"],
+  "ef49c6f22f633457": "Fästa",
+  "aeb972e11dbabcdc": "Andra miljöer",
+  "58781dc210c29b9b": "Fäst",
+  "7e5ae6b7615b70f6": "Fästa miljöer visas först i miljöväljare.",
+  "5ad6230195833b32": ["Lossa ", ["environment"]],
+  "d386d27d93fd803a": ["Fäst ", ["environment"]],
+  "3f48a92617b7e6ce": "Fästa",
+  "f505b62311ba6476": "Andra miljöer",
+  "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
+  "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
+  "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
+  "a64fc1719e73c34e": "Läs upp härifrån",
+  "96596a9c1cf43dcc": "Det gick inte att läsa upp",
+  "728880184d08afe6": [["speed"], "×"],
+  "e8390228d598643b": "Läs upp",
+  "968670dbddfefcad": "Förbereder tal",
+  "945aec5c9eb93728": "Pausa uppläsningen",
+  "a5f0bcfda41e0b8c": "Fortsätt läsa upp",
+  "ee5965c6551e270b": "Gå till aktuell plats",
+  "da71f3e542e592d1": "Förbereder uppläsning",
+  "93efe2d31392f93f": "Pausad",
+  "1651b2b4470b3502": "Läser upp",
+  "49c5e715b09877f2": ["Uppspelningshastighet: ", ["speed"], "×"],
+  "60170ec8d73e9796": "Uppspelningshastighet",
+  "88e63f144acff25e": "Sluta läsa upp",
+  "912fdb97fe4427d7": "Avbryt talgenereringen",
+  "09b131a81b2a523b": "Det gick inte att börja logga in med OpenRouter. Försök igen.",
+  "02157f2744ed96c4": "OpenRouter godtog inte den här inloggningen. Logga in igen.",
+  "293d38ac52586556": "Det gick inte att nå OpenRouter. Försök igen.",
+  "e395a22746810e5d": "Den här OpenRouter-inloggningen har gått ut. Logga in igen.",
+  "f4abbd30baa9742f": "OpenRouter godtog inte den här koden. Logga in igen.",
+  "3b93e2367d454a12": "Kod från OpenRouter",
+  "f7fb3d2fbe739eec": "Slutför",
+  "efe494823426a7f9": "Logga in igen",
+  "fa06965dfd9ea0d0": "Logga in med OpenRouter",
+  "afbadb4e8f9cf280": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
+  "394673f8222519ae": "eller klistra in en API-nyckel",
+  "e26f668651d90a25": "Det gick inte att läsa in talmodeller. Kontrollera miljöns anslutning och talserverns konfiguration.",
+  "d36051f565e7adbe": "Det gick inte att ladda ned modellen. Kontrollera miljöns anslutning och diskutrymme.",
+  "0a75e07822f0a9dc": "Det gick inte att ändra modellen. Försök igen.",
+  "60558c23fb38674e": [
+    ["environment"],
+    " har ingen API-nyckel för ",
+    ["company"],
+    ". Lägg till en under API-nyckel för tal."
+  ],
+  "8bdac2b9db9ce1c8": [
+    ["environment"],
+    " har ingen API-nyckel för ",
+    ["company"],
+    ". Be en administratör där att lägga till en."
+  ],
+  "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
+  "df21c22cb39ef294": [
+    "Svar som du spelar upp skickas till ",
+    ["company"],
+    " via ",
+    ["environment"],
+    ", som debiterar dess API-nyckel. Nyckeln delas med diktering."
+  ],
+  "2c4482a559531ded": "Det gick inte att ta bort API-nyckeln.",
+  "086ef2384b10a2f5": "Värdbaserade leverantörer tar emot svarstexten via den valda miljön, debiteras via API och delar nycklar med dikteringen. En lokal modell körs på den miljön. Uppspelningen stoppas när du lämnar tråden.",
+  "261386581f512a13": "Talleverantör",
+  "38a217dd7e45602f": "Otillgänglig miljö",
+  "dae732e30148d98c": "Av",
+  "16686b85fec51704": "Systemröster",
+  "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
+  "53e6bb4bce806746": "otillgänglig miljö",
+  "b4ce3aedbbaf7da7": "Modell",
+  "0bd010593ad7eac7": "Välj en modell",
+  "19e2a9ff13a49122": "Röst",
+  "3a00471c7a24c9ca": "Standard",
+  "b971c34c2a6001c1": "Hastighet",
+  "ba2f91d150210d07": "Uppspelning i bakgrunden",
+  "06159fe223ae0433": "Hoppa över kodblock",
+  "95be9183d2878d55": "Stoppa förhandsvisningen",
+  "92d17671e6a4dff8": "Spela upp förhandsvisning",
+  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "8ed56457c94b3078": "Körs på den valda miljön, så svar läses upp utan att lämna den.",
+  "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
+  "f3df412f1662e110": [["percent"], " % nedladdat"],
+  "693ea2b78c273b2a": "Installerad",
+  "71c234bec79ffadf": "Ordsynkronisering",
+  "3c7e71927fd34fac": "Följer varje uppläst ord exakt och börjar läsa precis vid ordet du väljer. Utan den är markeringen uppskattad. Modellen får endast användas icke-kommersiellt.",
+  "6824eba4ad58e35a": "Avbryt nedladdningen av ordsynkronisering",
+  "6914a3bab90407f8": "Ta bort modellen för ordsynkronisering",
+  "b505803356e13d70": "Ladda ned modellen för ordsynkronisering",
+  "c35628263e6e2ba7": "API-nyckel för tal",
+  "c44bc64b55144f60": "Lämna tomt för att fortsätta använda nyckeln som redan sparats för diktering.",
+  "1aa522c85e766100": "API-nyckel för uppläsning",
+  "c15ce71d3ff93003": "Det gick inte att spara API-nyckeln.",
+  "0f1e41a02b11074e": "Ta bort delad API-nyckel",
+  "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
+  "2f23198e53411826": [
+    "Alla som använder ",
+    ["company"],
+    " för diktering eller uppläsning på ",
+    ["environment"],
+    " förlorar åtkomsten."
+  ],
+  "3676d2dcea905d5c": "På en miljö",
+  "b41f90384de12038": ["Moln via ", ["environment"]],
+  "5022f68899d7f68b": "Sök talmodeller",
+  "191adbb054026bc0": "Uppläsningsröst",
+  "95392c8b9041ca83": "Standardröst",
+  "97f5396b2104de65": "Sök röster",
+  "419f24b0e03a8fc0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa alla ", ["count"], " röster"],
+        "other": ["Visa alla ", ["count"], " röster"]
+      }
+    ]
+  ],
+  "172bd168010e1783": "Ingen talmodell matchar.",
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
+  "2a2fa55f8a6965af": "Målbeskrivning",
+  "a49ef781dc54ea85": "Kopiera mål",
+  "8a4854e7c82b6069": "Visar målbeskrivning och användning",
+  "48be2e3b88eaa9d1": "Markera",
+  "eef86042b35e9374": "Markera trådar",
+  "e881e0167d419c25": [["title"], " (markerad)"],
+  "d94129ffe0e9924e": [["title"], " (inte markerad)"],
+  "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
+  "6b3182e820b112bf": ["Markera som ej klar (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arkivera (", ["count"], ")"],
+  "09c559484f1464e3": ["Snooza (", ["count"], ")"],
+  "28fac855eaafbc19": ["Väck (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fäst (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Lossa (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Generera om titlar (", ["count"], ")"],
+  "d16419640330f989": "Generera om titlar",
+  "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markerad"],
+        "other": [["count"], " markerade"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Avbryt markering",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som klar"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som klara"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som ej klar"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som ej klara"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte snooza ", ["count"], " tråd"],
+        "other": ["Kunde inte snooza ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte väcka ", ["count"], " tråd"],
+        "other": ["Kunde inte väcka ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte fästa ", ["count"], " tråd"],
+        "other": ["Kunde inte fästa ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte lossa ", ["count"], " tråd"],
+        "other": ["Kunde inte lossa ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte generera om ", ["count"], " titel"],
+        "other": ["Kunde inte generera om ", ["count"], " titlar"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Tråden kunde inte markeras som oläst.",
+  "4c0c891c91aca1dd": "Kunde inte markera tråden som oläst",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som oläst"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som olästa"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte arkivera ", ["count"], " tråd"],
+        "other": ["Kunde inte arkivera ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ta bort ", ["count"], " tråd?"],
+        "other": ["Ta bort ", ["count"], " trådar?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Denna ", ["count"], " tråd tas bort permanent, inklusive terminalhistoriken."],
+        "other": ["Dessa ", ["count"], " trådar tas bort permanent, inklusive terminalhistoriken."]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte ta bort ", ["count"], " tråd"],
+        "other": ["Kunde inte ta bort ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Markerade ", ["count"], " tråd som klar"],
+        "other": ["Markerade ", ["count"], " trådar som klara"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Snoozade ", ["count"], " tråd"],
+        "other": ["Snoozade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lossade ", ["count"], " tråd"],
+        "other": ["Lossade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
+  "7e2ae05570ad9a39": "Markerar denna tråd.",
+  "56ef974c72b05473": "Ta foto",
+  "b3e9819921187846": "Det gick inte att öppna kameran.",
+  "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
+  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar."
 }

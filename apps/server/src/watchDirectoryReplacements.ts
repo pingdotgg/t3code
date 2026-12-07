@@ -135,30 +135,24 @@ export const watchDirectoryPath = (
           );
         });
 
-        const statIdentity = fs
-          .stat(entry)
-          .pipe(
-            Effect.map(
-              (info) =>
-                `${info.dev}:${info.ino.valueOrUndefined}:${info.birthtime.valueOrUndefined?.getTime()}`,
-            ),
-          );
+        const fileIdentity = (info: FileSystem.File.Info) =>
+          `${info.dev}:${info.ino.valueOrUndefined}:${info.birthtime.valueOrUndefined?.getTime()}`;
         // One probe per second catches replacements the watches cannot see: a link target's
         // ancestors, or the entry becoming a link before macOS has armed the parent watch.
         // A missing entry probes as null and a link whose target is missing as "".
-        const identity = fs.readLink(entry).pipe(
-          Effect.matchEffect({
-            onSuccess: (link) =>
-              statIdentity.pipe(
-                Effect.map((id) => `link:${id}:${link}`),
-                Effect.orElseSucceed(() => ""),
+        const identity = fs.lstat(entry).pipe(
+          Effect.flatMap((info) => {
+            if (info.type !== "SymbolicLink") return Effect.succeed(`plain:${fileIdentity(info)}`);
+            return fs.readLink(entry).pipe(
+              Effect.flatMap((link) =>
+                fs.stat(entry).pipe(
+                  Effect.map((target) => `link:${fileIdentity(target)}:${link}`),
+                  Effect.orElseSucceed(() => ""),
+                ),
               ),
-            onFailure: () =>
-              statIdentity.pipe(
-                Effect.map((id) => `plain:${id}`),
-                Effect.orElseSucceed(() => null),
-              ),
+            );
           }),
+          Effect.orElseSucceed(() => null),
         );
         // The identity of the tree the current watches were acquired on.
         let previous: string | null | undefined;

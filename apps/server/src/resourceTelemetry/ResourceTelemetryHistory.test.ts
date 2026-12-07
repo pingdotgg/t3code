@@ -40,6 +40,9 @@ function snapshot(
   sampledAtUnixMs: number,
   childCpuTimeMs: number,
   childWriteBytes: number,
+  options?: {
+    readonly externalProcesses?: ResourceMonitorSnapshotEvent["externalProcesses"];
+  },
 ): ResourceMonitorSnapshotEvent {
   const processes = [
     processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
@@ -60,6 +63,8 @@ function snapshot(
       ioWriteBytes: childWriteBytes,
     }),
   ];
+  const externalProcesses =
+    options && "externalProcesses" in options ? options.externalProcesses : [];
   return {
     version: 3,
     type: "snapshot",
@@ -69,6 +74,7 @@ function snapshot(
     scannedProcessCount: processes.length,
     retainedProcessCount: processes.length,
     inaccessibleProcessCount: 0,
+    ...(externalProcesses === undefined ? {} : { externalProcesses }),
     processes,
   };
 }
@@ -139,8 +145,8 @@ describe("buildResourceTelemetryHistory", () => {
       sidecarPid: Option.some(400),
       desktopSnapshot: Option.some(desktopSnapshot()),
       snapshots: [
-        snapshot(1, STARTED_AT_MS, 100, 1_000),
-        snapshot(2, STARTED_AT_MS + 1_000, 350, 5_000),
+        snapshot(1, STARTED_AT_MS, 100, 1_000, { externalProcesses: undefined }),
+        snapshot(2, STARTED_AT_MS + 1_000, 350, 5_000, { externalProcesses: undefined }),
       ],
       health,
     });
@@ -154,5 +160,723 @@ describe("buildResourceTelemetryHistory", () => {
     expect(electron?.category).toBe("electron-main");
     expect(electron?.currentRssBytes).toBe(1_024);
     expect(history.buckets.reduce((total, bucket) => total + bucket.ioWriteBytes, 0)).toBe(4_000);
+  });
+
+  it("slices incremental buckets with recomputed leading boundary and matches consecutive full windows", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const initialSnapshots = [
+      snapshot(1, STARTED_AT_MS + 4_000, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 9_000, 400, 5_000),
+      snapshot(3, STARTED_AT_MS + 35_000, 600, 8_000),
+      snapshot(4, STARTED_AT_MS + 61_000, 900, 11_000),
+    ];
+    const nextSnapshots = [...initialSnapshots, snapshot(5, STARTED_AT_MS + 66_000, 1_250, 15_000)];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: initialSnapshots,
+      health,
+    });
+    expect(first.incremental).toBeUndefined();
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: nextSnapshots,
+      health,
+    });
+    expect(delta.incremental).toBe(true);
+    // Sends only the recomputed leading partial bucket [8s, 10s) plus the trailing bucket [60s, 68s].
+    expect(delta.buckets).toHaveLength(2);
+    expect(delta.legacyBackendBuckets).toHaveLength(2);
+    expect(DateTime.toEpochMillis(delta.buckets[0]!.startedAt)).toBe(STARTED_AT_MS + 8_000);
+    expect(DateTime.toEpochMillis(delta.buckets[0]!.endedAt)).toBe(STARTED_AT_MS + 10_000);
+    expect(DateTime.toEpochMillis(delta.buckets[1]!.startedAt)).toBe(lastStartedAtMs);
+    expect(DateTime.toEpochMillis(delta.buckets[1]!.endedAt)).toBe(secondReadAtMs);
+
+    const fullAtSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: nextSnapshots,
+      health,
+    });
+    expect(delta.buckets[0]).toEqual(fullAtSecond.buckets[0]);
+    expect(delta.buckets[1]).toEqual(fullAtSecond.buckets[fullAtSecond.buckets.length - 1]);
+    expect(delta.legacyBackendBuckets[0]).toEqual(fullAtSecond.legacyBackendBuckets[0]);
+    expect(delta.legacyBackendBuckets[1]).toEqual(
+      fullAtSecond.legacyBackendBuckets[fullAtSecond.legacyBackendBuckets.length - 1],
+    );
+    // Leading bucket changed from [3s, 10s) (full delta 4_000) to [8s, 10s) (prorated delta 800).
+    expect(first.buckets[0]!.ioWriteBytes).toBe(4_000);
+    expect(delta.buckets[0]!.ioWriteBytes).toBe(800);
+  });
+
+  it("recomputes a prorated interior boundary bucket when a sample gap crosses windowStartMs", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    // Gap from 5s to 12s crosses the second read's windowStartMs (8s), prorating the [10s, 20s) delta.
+    const snapshots = [
+      snapshot(1, STARTED_AT_MS + 5_000, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 12_000, 800, 8_000),
+      snapshot(3, STARTED_AT_MS + 61_000, 1_000, 10_000),
+      snapshot(4, STARTED_AT_MS + 66_000, 1_300, 13_000),
+    ];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: snapshots.slice(0, 3),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+    const fullAtSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+
+    expect(delta.incremental).toBe(true);
+    // Leading [8s, 10s), prorated [10s, 20s), and trailing [60s, 68s].
+    expect(delta.buckets).toEqual([
+      fullAtSecond.buckets[0],
+      fullAtSecond.buckets[1],
+      fullAtSecond.buckets[fullAtSecond.buckets.length - 1],
+    ]);
+    // Prorated write delta in [10s, 20s) drops from 7_000 to 4_000.
+    expect(first.buckets[1]!.ioWriteBytes).toBe(7_000);
+    expect(delta.buckets[1]!.ioWriteBytes).toBe(4_000);
+  });
+
+  it("includes interior buckets whose per-process baselines aged out before an absent preceding snapshot", () => {
+    const bucketMs = 2_000;
+    const windowMs = 14_000;
+    const firstReadAtMs = STARTED_AT_MS + 16_500;
+    const secondReadAtMs = STARTED_AT_MS + 18_500;
+    const withoutChild = (sample: ResourceMonitorSnapshotEvent): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: sample.processes.filter((process) => process.pid !== CHILD_PID),
+    });
+    const snapshots = [
+      snapshot(1, STARTED_AT_MS + 2_000, 100, 1_000),
+      withoutChild(snapshot(2, STARTED_AT_MS + 4_000, 0, 0)),
+      withoutChild(snapshot(3, STARTED_AT_MS + 5_000, 0, 0)),
+      snapshot(4, STARTED_AT_MS + 6_000, 350, 5_000),
+      snapshot(5, STARTED_AT_MS + 10_000, 450, 6_000),
+      snapshot(6, STARTED_AT_MS + 14_000, 550, 7_000),
+      snapshot(7, STARTED_AT_MS + 16_000, 650, 8_000),
+      snapshot(8, STARTED_AT_MS + 18_000, 750, 9_000),
+    ];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: snapshots.slice(0, 7),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    const mergeBuckets = (
+      previous: typeof first.buckets,
+      incoming: typeof first.buckets,
+      windowStartMs: number,
+    ) => {
+      const bySlot = new Map<number, (typeof first.buckets)[number]>();
+      for (const bucket of incoming) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        bySlot.set(Math.floor(startMs / bucketMs) * bucketMs, bucket);
+      }
+      for (const bucket of previous) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        if (startMs < windowStartMs) continue;
+        const slot = Math.floor(startMs / bucketMs) * bucketMs;
+        if (!bySlot.has(slot)) {
+          bySlot.set(slot, bucket);
+        }
+      }
+      return [...bySlot.values()].toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+      );
+    };
+
+    for (const secondSnapshots of [snapshots, snapshots.slice(1)]) {
+      const delta = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sinceTimestamp: lastStartedAtMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: secondSnapshots,
+        health,
+      });
+      const fullAtSecond = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: secondSnapshots,
+        health,
+      });
+
+      const sixSecondFirst = first.buckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 6_000,
+      );
+      const sixSecondDelta = delta.buckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 6_000,
+      );
+      expect(sixSecondFirst?.ioWriteBytes).toBe(4_000);
+      expect(delta.incremental).toBe(true);
+      expect(sixSecondDelta?.ioWriteBytes).toBe(0);
+      expect(mergeBuckets(first.buckets, delta.buckets, secondReadAtMs - windowMs)).toEqual(
+        fullAtSecond.buckets,
+      );
+      expect(
+        mergeBuckets(
+          first.legacyBackendBuckets,
+          delta.legacyBackendBuckets,
+          secondReadAtMs - windowMs,
+        ),
+      ).toEqual(fullAtSecond.legacyBackendBuckets);
+    }
+  });
+
+  it("clears stale interior buckets when native history is lost, restarted, evicted, or discontinuous", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const secondWindowStartMs = secondReadAtMs - windowMs;
+    const returningChildPid = CHILD_PID + 1;
+    const withProcess = (
+      sample: ResourceMonitorSnapshotEvent,
+      extra: ResourceMonitorProcessSample,
+    ): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: [...sample.processes, extra],
+    });
+    const withChildRss = (
+      sample: ResourceMonitorSnapshotEvent,
+      residentBytes: number,
+    ): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: sample.processes.map((process) =>
+        process.pid === CHILD_PID ? { ...process, residentBytes, cpuPercent: 25 } : process,
+      ),
+    });
+    const initialSnapshots = [
+      withChildRss(snapshot(1, STARTED_AT_MS + 4_000, 100, 1_000), 4_096),
+      withChildRss(snapshot(2, STARTED_AT_MS + 9_000, 300, 3_000), 4_096),
+      withChildRss(snapshot(3, STARTED_AT_MS + 15_000, 500, 5_000), 8_192),
+      withProcess(
+        withChildRss(snapshot(4, STARTED_AT_MS + 25_000, 700, 7_000), 8_192),
+        processSample({
+          pid: returningChildPid,
+          ppid: SERVER_PID,
+          startTimeMs: 40,
+          cpuTimeMs: 100,
+          ioWriteBytes: 1_000,
+          residentBytes: 2_048,
+        }),
+      ),
+      withChildRss(snapshot(5, STARTED_AT_MS + 31_000, 900, 9_000), 16_384),
+      withChildRss(snapshot(6, STARTED_AT_MS + 35_000, 1_100, 11_000), 4_096),
+      withProcess(
+        withChildRss(snapshot(7, STARTED_AT_MS + 45_000, 1_300, 13_000), 4_096),
+        processSample({
+          pid: returningChildPid,
+          ppid: SERVER_PID,
+          startTimeMs: 40,
+          cpuTimeMs: 350,
+          ioWriteBytes: 5_000,
+          residentBytes: 2_048,
+        }),
+      ),
+      withProcess(
+        withChildRss(snapshot(8, STARTED_AT_MS + 55_000, 1_500, 15_000), 4_096),
+        processSample({
+          pid: returningChildPid,
+          ppid: SERVER_PID,
+          startTimeMs: 40,
+          cpuTimeMs: 450,
+          ioWriteBytes: 6_000,
+          residentBytes: 2_048,
+        }),
+      ),
+      withProcess(
+        withChildRss(snapshot(9, STARTED_AT_MS + 61_000, 1_700, 17_000), 4_096),
+        processSample({
+          pid: returningChildPid,
+          ppid: SERVER_PID,
+          startTimeMs: 40,
+          cpuTimeMs: 550,
+          ioWriteBytes: 7_000,
+          residentBytes: 2_048,
+        }),
+      ),
+    ];
+    const nextSample = withProcess(
+      withChildRss(snapshot(10, STARTED_AT_MS + 66_000, 1_900, 19_000), 4_096),
+      processSample({
+        pid: returningChildPid,
+        ppid: SERVER_PID,
+        startTimeMs: 40,
+        cpuTimeMs: 650,
+        ioWriteBytes: 8_000,
+        residentBytes: 2_048,
+      }),
+    );
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: initialSnapshots,
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+    expect(first.buckets.every((bucket) => bucket.maxRssBytes > 0 && bucket.ioWriteBytes > 0)).toBe(
+      true,
+    );
+
+    const applyResponse = (
+      previous: typeof first.buckets,
+      incoming: typeof first.buckets,
+      incremental: boolean | undefined,
+    ) => {
+      if (incremental !== true) {
+        return incoming;
+      }
+      const bySlot = new Map<number, (typeof first.buckets)[number]>();
+      for (const bucket of incoming) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        bySlot.set(Math.floor(startMs / bucketMs) * bucketMs, bucket);
+      }
+      for (const bucket of previous) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        if (startMs < secondWindowStartMs) continue;
+        const slot = Math.floor(startMs / bucketMs) * bucketMs;
+        if (!bySlot.has(slot)) {
+          bySlot.set(slot, bucket);
+        }
+      }
+      return [...bySlot.values()].toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+      );
+    };
+
+    const cases: ReadonlyArray<{
+      readonly name: string;
+      readonly secondSnapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>;
+      readonly expectedIncremental: boolean | undefined;
+    }> = [
+      {
+        name: "total history loss",
+        secondSnapshots: [],
+        expectedIncremental: undefined,
+      },
+      {
+        name: "sidecar restart after sinceTimestamp",
+        secondSnapshots: [withChildRss(snapshot(1, STARTED_AT_MS + 66_000, 100, 1_000), 4_096)],
+        expectedIncremental: undefined,
+      },
+      {
+        name: "ring-buffer prefix eviction into interior",
+        secondSnapshots: [...initialSnapshots.slice(5), nextSample],
+        expectedIncremental: true,
+      },
+      {
+        name: "pruned interior sequence discontinuity",
+        secondSnapshots: [
+          ...initialSnapshots.slice(0, 2),
+          ...initialSnapshots.slice(5),
+          nextSample,
+        ],
+        expectedIncremental: undefined,
+      },
+      {
+        name: "mid-bucket suffix truncation",
+        secondSnapshots: initialSnapshots.slice(0, 5),
+        expectedIncremental: true,
+      },
+      {
+        name: "trailing interior truncation",
+        secondSnapshots: [initialSnapshots[5]!],
+        expectedIncremental: undefined,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const delta = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sinceTimestamp: lastStartedAtMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: testCase.secondSnapshots,
+        health,
+      });
+      const fullAtSecond = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: testCase.secondSnapshots,
+        health,
+      });
+
+      expect(delta.incremental, testCase.name).toBe(testCase.expectedIncremental);
+      expect(applyResponse(first.buckets, delta.buckets, delta.incremental), testCase.name).toEqual(
+        fullAtSecond.buckets,
+      );
+      expect(
+        applyResponse(first.legacyBackendBuckets, delta.legacyBackendBuckets, delta.incremental),
+        testCase.name,
+      ).toEqual(fullAtSecond.legacyBackendBuckets);
+    }
+  });
+
+  it("keeps steady-state incremental reads compact when native history starts inside the leading bucket", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const allSnapshots = [
+      snapshot(1, STARTED_AT_MS + 3_500, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 8_500, 200, 2_000),
+      snapshot(3, STARTED_AT_MS + 15_000, 300, 3_000),
+      snapshot(4, STARTED_AT_MS + 25_000, 400, 4_000),
+      snapshot(5, STARTED_AT_MS + 35_000, 500, 5_000),
+      snapshot(6, STARTED_AT_MS + 45_000, 600, 6_000),
+      snapshot(7, STARTED_AT_MS + 55_000, 700, 7_000),
+      snapshot(8, STARTED_AT_MS + 61_000, 800, 8_000),
+      snapshot(9, STARTED_AT_MS + 66_000, 900, 9_000),
+    ];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: allSnapshots.slice(0, 8),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    // Native readHistory returns only snapshots >= windowStartMs (8_000), omitting 3_500.
+    const secondWindowSnapshots = allSnapshots.slice(1);
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: secondWindowSnapshots,
+      health,
+    });
+    const fullAtSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: secondWindowSnapshots,
+      health,
+    });
+
+    expect(delta.incremental).toBe(true);
+    expect(delta.buckets).toEqual([
+      fullAtSecond.buckets[0],
+      fullAtSecond.buckets[fullAtSecond.buckets.length - 1],
+    ]);
+    expect(delta.legacyBackendBuckets).toEqual([
+      fullAtSecond.legacyBackendBuckets[0],
+      fullAtSecond.legacyBackendBuckets[fullAtSecond.legacyBackendBuckets.length - 1],
+    ]);
+  });
+
+  it("falls back to a full window when sinceTimestamp is outside [windowStart, readAt]", () => {
+    const readAtMs = STARTED_AT_MS + 60_000;
+    const windowMs = 30_000;
+    const bucketMs = 10_000;
+    const samples = [
+      snapshot(1, STARTED_AT_MS + 35_000, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 55_000, 300, 4_000),
+    ];
+
+    for (const sinceTimestamp of [STARTED_AT_MS + 10_000, readAtMs + 1_000]) {
+      const history = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(readAtMs),
+        windowMs,
+        bucketMs,
+        sinceTimestamp,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: samples,
+        health,
+      });
+      expect(history.incremental).toBeUndefined();
+      expect(history.buckets).toHaveLength(3);
+    }
+  });
+
+  it("returns a full response when snapshots omit externalProcesses and desktop identity reclassifies an interior bucket", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const withElectronWriteBytes = (
+      sample: ResourceMonitorSnapshotEvent,
+      ioWriteBytes: number,
+    ): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: sample.processes.map((process) =>
+        process.pid === ELECTRON_PID ? { ...process, ioWriteBytes } : process,
+      ),
+    });
+    const buildSnapshots = (
+      externalProcesses: ResourceMonitorSnapshotEvent["externalProcesses"],
+    ) => [
+      withElectronWriteBytes(
+        snapshot(1, STARTED_AT_MS + 4_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(2, STARTED_AT_MS + 9_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(3, STARTED_AT_MS + 15_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(4, STARTED_AT_MS + 25_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(5, STARTED_AT_MS + 61_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(6, STARTED_AT_MS + 66_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+    ];
+
+    const legacySnapshots = buildSnapshots(undefined);
+    const firstLegacy = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: legacySnapshots.slice(0, 5),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      firstLegacy.buckets[firstLegacy.buckets.length - 1]!.startedAt,
+    );
+    const twentySecondFirst = firstLegacy.legacyBackendBuckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+    );
+    expect(twentySecondFirst?.ioWriteBytes).toBe(4_000);
+
+    const reclassified = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: legacySnapshots,
+      health,
+    });
+    const fullReclassified = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: legacySnapshots,
+      health,
+    });
+    expect(reclassified.incremental).toBeUndefined();
+    expect(reclassified.buckets).toEqual(fullReclassified.buckets);
+    expect(reclassified.legacyBackendBuckets).toEqual(fullReclassified.legacyBackendBuckets);
+    expect(
+      reclassified.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+      )?.ioWriteBytes,
+    ).toBe(0);
+
+    const clearedDesktop = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: legacySnapshots,
+      health,
+    });
+    expect(clearedDesktop.incremental).toBeUndefined();
+    expect(clearedDesktop.legacyBackendBuckets).toHaveLength(fullReclassified.buckets.length);
+
+    // Even when only the preceding baseline snapshot omits externalProcesses, in-window snapshots
+    // with pid-only externalProcesses inherit its classification.
+    const mixedSnapshots = [
+      legacySnapshots[0]!,
+      ...buildSnapshots([{ pid: ELECTRON_PID }]).slice(1),
+    ];
+    const mixedSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: mixedSnapshots,
+      health,
+    });
+    expect(mixedSecond.incremental).toBeUndefined();
+    expect(
+      mixedSecond.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+      )?.ioWriteBytes,
+    ).toBe(0);
+
+    // Explicit empty externalProcesses records no desktop roots, so desktopSnapshot changes cannot
+    // reclassify historical buckets and incremental slicing stays enabled.
+    const explicitEmptySnapshots = buildSnapshots([]);
+    const explicitDelta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: explicitEmptySnapshots,
+      health,
+    });
+    const fullExplicit = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: explicitEmptySnapshots,
+      health,
+    });
+    expect(explicitDelta.incremental).toBe(true);
+    expect(explicitDelta.buckets).toEqual([
+      fullExplicit.buckets[0],
+      fullExplicit.buckets[fullExplicit.buckets.length - 1],
+    ]);
+    expect(explicitDelta.legacyBackendBuckets).toEqual([
+      fullExplicit.legacyBackendBuckets[0],
+      fullExplicit.legacyBackendBuckets[fullExplicit.legacyBackendBuckets.length - 1],
+    ]);
   });
 });

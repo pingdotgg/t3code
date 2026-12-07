@@ -15,9 +15,10 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -30,7 +31,13 @@ import {
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/threadOrder.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadShells,
+  showLatestThreadRows,
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 
@@ -75,17 +82,32 @@ function scopeDenied(thread: Thread) {
   );
 }
 
+function hasPermission(thread: Thread, triage = false): boolean {
+  return triage
+    ? !scopeDenied(thread)
+    : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+}
+
 /** Settle, snooze and their undo queue offline, so `triage` allows them until the host refuses. */
 function checkPermission(thread: Thread, title: string, triage = false): boolean {
-  if (
-    triage
-      ? !scopeDenied(thread)
-      : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
-  ) {
+  if (hasPermission(thread, triage)) {
     return true;
   }
   alert(title, m(msg("This connection cannot change threads.")));
   return false;
+}
+
+function deduplicateLiveThreads(threads: ReadonlyArray<Thread>): Thread[] {
+  const seen = new Set<string>();
+  const result: Thread[] = [];
+  for (const input of threads) {
+    const thread = liveThread(input);
+    const key = threadKey(thread);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(thread);
+  }
+  return result;
 }
 
 /** The list can hold an older row while it waits to show; act on the live one. */
@@ -171,79 +193,141 @@ async function executeAction(
   return succeeded;
 }
 
+async function runUndoPlan(
+  thread: Thread,
+  action: "Settled" | "Snoozed" | "Unpinned",
+  plan: ThreadUndo.ThreadUndoPlan,
+) {
+  let cancelledOnDevice = false;
+  await ThreadUndo.executeThreadUndo(
+    plan,
+    async (step) => {
+      if (cancelledOnDevice && !ThreadUndo.restoresAfterDeviceCancel(step, liveThread(thread))) {
+        return true;
+      }
+      switch (step.action) {
+        case "unsettle":
+          return executeAction("unsettle", thread, {
+            restoreUnsettledAt: step.restoreUnsettledAt,
+            onSucceeded: (value) => {
+              cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
+            },
+          });
+        case "unsnooze":
+          return unsnoozeThread(thread);
+        case "pin":
+          return pinThread(thread, step.orderKey);
+        case "reorderActive": {
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.reorderActive,
+            {
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, orderKey: step.orderKey },
+            },
+            { reportFailure: false },
+          );
+          if (result._tag === "Failure") throw Cause.squash(result.cause);
+          return true;
+        }
+        case "snooze": {
+          if (Date.parse(step.snoozedUntil) <= Date.now()) {
+            return action === "Snoozed" ? unsnoozeThread(thread) : true;
+          }
+          const title =
+            action === "Snoozed"
+              ? m(msg("Could not restore snooze"))
+              : action === "Unpinned"
+                ? m(msg("Could not undo unpin"))
+                : m(msg("Could not undo settle"));
+          if (!checkPermission(thread, title, true)) return false;
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.snooze,
+            {
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+            },
+            { reportFailure: false },
+          );
+          if (result._tag === "Failure") {
+            const error = Cause.squash(result.cause);
+            if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
+              return action === "Snoozed" ? unsnoozeThread(thread) : true;
+            }
+            alert(
+              m(msg("Could not restore snooze")),
+              failureText(result.cause, m(msg("The thread could not be snoozed."))),
+            );
+            return false;
+          }
+          return true;
+        }
+      }
+    },
+    (result) => result,
+  );
+}
+
 function offerUndo(
   thread: Thread,
   action: "Settled" | "Snoozed" | "Unpinned",
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
+  sequence: number,
 ) {
   showThreadUndoNotice({
     action,
+    sequence,
     claim,
     undo: async () => {
       try {
-        let cancelledOnDevice = false;
-        await ThreadUndo.executeThreadUndo(
-          plan,
-          async (step) => {
-            if (
-              cancelledOnDevice &&
-              !ThreadUndo.restoresAfterDeviceCancel(step, liveThread(thread))
-            ) {
-              return true;
-            }
-            switch (step.action) {
-              case "unsettle":
-                return executeAction("unsettle", thread, {
-                  restoreUnsettledAt: step.restoreUnsettledAt,
-                  onSucceeded: (value) => {
-                    cancelledOnDevice = ThreadUndo.cancelledOnDevice(value);
-                  },
-                });
-              case "unsnooze":
-                return unsnoozeThread(thread);
-              case "pin":
-                return pinThread(thread, step.orderKey);
-              case "reorderActive": {
-                const result = await runAtomCommand(
-                  appAtomRegistry,
-                  threadEnvironment.reorderActive,
-                  {
-                    environmentId: thread.environmentId,
-                    input: { threadId: thread.id, orderKey: step.orderKey },
-                  },
-                  { reportFailure: false },
-                );
-                if (result._tag === "Failure") throw Cause.squash(result.cause);
-                return true;
-              }
-              case "snooze": {
-                const title =
-                  action === "Unpinned"
-                    ? m(msg("Could not undo unpin"))
-                    : m(msg("Could not undo settle"));
-                if (!checkPermission(thread, title, true)) return false;
-                const result = await runAtomCommand(
-                  appAtomRegistry,
-                  threadEnvironment.snooze,
-                  {
-                    environmentId: thread.environmentId,
-                    input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
-                  },
-                  { reportFailure: false },
-                );
-                if (result._tag === "Failure") {
-                  alert(
-                    m(msg("Could not restore snooze")),
-                    failureText(result.cause, m(msg("The thread could not be snoozed."))),
-                  );
-                  return false;
-                }
-                return true;
-              }
-            }
-          },
-          (result) => result,
+        await runUndoPlan(thread, action, plan);
+      } catch (error) {
+        alert(
+          m(msg("Could not undo thread action")),
+          error instanceof Error
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : m(msg("Try again.")),
+        );
+      }
+    },
+  });
+}
+
+function offerBulkUndo(
+  entries: ReadonlyArray<{
+    readonly thread: Thread;
+    readonly claim: ReturnType<typeof ThreadUndo.begin>;
+    readonly plan: ThreadUndo.ThreadUndoPlan;
+  }>,
+  action: "Settled" | "Snoozed" | "Unpinned",
+  sequence: number,
+) {
+  const currentEntries = entries.filter((entry) => entry.claim.isCurrent());
+  if (currentEntries.length === 0) return;
+  if (currentEntries.length === 1) {
+    const only = currentEntries[0]!;
+    offerUndo(only.thread, action, only.claim, only.plan, sequence);
+    return;
+  }
+  let activeEntries = currentEntries;
+  const claim = {
+    isCurrent: () => currentEntries.some((entry) => entry.claim.isCurrent()),
+    finish: () => {
+      activeEntries = currentEntries.filter((entry) => entry.claim.isCurrent());
+      for (const entry of currentEntries) entry.claim.finish();
+    },
+  };
+  showThreadUndoNotice({
+    action,
+    count: currentEntries.length,
+    sequence,
+    claim,
+    undo: async () => {
+      try {
+        await Promise.all(
+          activeEntries.map((entry) => runUndoPlan(entry.thread, action, entry.plan)),
         );
       } catch (error) {
         alert(
@@ -279,6 +363,7 @@ export async function settleThread(input: Thread) {
   const thread = liveThread(input);
   const key = threadKey(thread);
   const plan = ThreadUndo.planThreadUndo("settle", thread);
+  const sequence = ThreadUndo.nextSequence();
   let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
   const succeeded = await executeAction("settle", thread, {
     onStarted: () => {
@@ -288,7 +373,7 @@ export async function settleThread(input: Thread) {
     },
   });
   if (claim) {
-    if (succeeded) offerUndo(thread, "Settled", claim, plan);
+    if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
     else claim.finish();
   }
   return succeeded;
@@ -357,7 +442,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
   const key = threadKey(thread);
   if (snoozesInFlight.has(key)) return false;
   snoozesInFlight.add(key);
-  const succeeded = await (async () => {
+  try {
     if (!configLoaded(thread)) {
       alert(
         title,
@@ -383,6 +468,11 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       return false;
     }
     impactHaptic();
+    const sequence = ThreadUndo.nextSequence();
+    const plan = ThreadUndo.planThreadUndo("snooze", thread);
+    // Pinning clears snooze on the server, so older Unpinned/Settled undos must not re-pin over this snooze.
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("settle", key);
     const claim = ThreadUndo.begin("snooze", key);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -395,11 +485,11 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+    offerUndo(thread, "Snoozed", claim, plan, sequence);
     return true;
-  })();
-  snoozesInFlight.delete(key);
-  return succeeded;
+  } finally {
+    snoozesInFlight.delete(key);
+  }
 }
 
 export async function unsnoozeThread(input: Thread) {
@@ -409,7 +499,7 @@ export async function unsnoozeThread(input: Thread) {
   const key = threadKey(thread);
   if (snoozesInFlight.has(key)) return false;
   snoozesInFlight.add(key);
-  const succeeded = await (async () => {
+  try {
     if (!configLoaded(thread)) {
       alert(
         title,
@@ -434,9 +524,9 @@ export async function unsnoozeThread(input: Thread) {
       return false;
     }
     return true;
-  })();
-  snoozesInFlight.delete(key);
-  return succeeded;
+  } finally {
+    snoozesInFlight.delete(key);
+  }
 }
 
 export async function pinThread(input: Thread, restoreOrderKey?: string | null) {
@@ -499,6 +589,7 @@ export async function unpinThread(input: Thread) {
     return false;
   }
   impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
   const plan = ThreadUndo.planThreadUndo("unpin", thread);
   const claim = ThreadUndo.begin("pin", threadKey(thread));
   const result = await runAtomCommand(
@@ -512,7 +603,7 @@ export async function unpinThread(input: Thread) {
     alert(title, failureText(result.cause, m(msg("The thread could not be unpinned."))));
     return false;
   }
-  offerUndo(thread, "Unpinned", claim, plan);
+  offerUndo(thread, "Unpinned", claim, plan, sequence);
   return true;
 }
 
@@ -570,22 +661,25 @@ export async function regenerateThreadTitle(input: Thread) {
   }
   titleRegenerationsInFlight.add(key);
   impactHaptic();
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.regenerateTitle,
-    { environmentId: thread.environmentId, input: { threadId: thread.id } },
-    { reportFailure: false },
-  );
-  titleRegenerationsInFlight.delete(key);
-  if (result._tag === "Failure") {
-    alert(title, failureText(result.cause, m(msg("The thread title could not be regenerated."))));
-    return false;
+  try {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.regenerateTitle,
+      { environmentId: thread.environmentId, input: { threadId: thread.id } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") {
+      alert(title, failureText(result.cause, m(msg("The thread title could not be regenerated."))));
+      return false;
+    }
+    if (result.value?.status === "failed") {
+      alert(title, result.value.message ?? m(msg("The thread title could not be regenerated.")));
+      return false;
+    }
+    return true;
+  } finally {
+    titleRegenerationsInFlight.delete(key);
   }
-  if (result.value?.status === "failed") {
-    alert(title, result.value.message ?? m(msg("The thread title could not be regenerated.")));
-    return false;
-  }
-  return true;
 }
 
 export async function renameThread(input: Thread) {
@@ -661,6 +755,10 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const title = m(msg("Could not move thread"));
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
   if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
+  // Held rows could carry a pin or an order key that the server has replaced, so a move
+  // first shows the latest rows. A replay still holds rows until it is live; then it waits.
+  if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
+  if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
   const section =
     typeof direction === "object" && direction.section !== undefined
       ? direction.section
@@ -673,6 +771,19 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     const settled = await settleThread(thread);
     appAtomRegistry.set(threadDropBusyAtom, false);
     return settled;
+  }
+  const prefs = readPreferences();
+  if (section === "active" && (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)) {
+    if (!configLoaded(thread)) return false;
+    const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
+    if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
+    appAtomRegistry.set(threadDropBusyAtom, true);
+    const moved =
+      (!lifecycle.unpin || (await unpinThread(thread))) &&
+      (!lifecycle.unsettle || (await unsettleThread(thread))) &&
+      (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
+    appAtomRegistry.set(threadDropBusyAtom, false);
+    return moved;
   }
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connected = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
@@ -692,7 +803,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
   const ordered = getThreadListV2OrderedSection({
-    threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+    threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
     settlementEnvironmentIds: loaded,
@@ -794,4 +905,729 @@ async function sendMoves(
     }
   }
   return true;
+}
+
+export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (thread.settledOverride === "settled") continue;
+    if (!hasPermission(thread, true)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support settling yet. Update the server to use Settle.",
+          ),
+        ),
+      );
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
+  const succeeded: {
+    readonly thread: Thread;
+    readonly claim: ReturnType<typeof ThreadUndo.begin>;
+    readonly plan: ThreadUndo.ThreadUndoPlan;
+  }[] = [];
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      const plan = ThreadUndo.planThreadUndo("settle", thread);
+      ThreadUndo.invalidate("pin", key);
+      ThreadUndo.invalidate("snooze", key);
+      const claim = ThreadUndo.begin("settle", key);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.settle,
+        { environmentId: thread.environmentId, input: { threadId: thread.id } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        claim.finish();
+        failures.push(failureText(result.cause, m(ACTION_FAILURES.settle)));
+        return;
+      }
+      succeeded.push({ thread, claim, plan });
+    }),
+  );
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled", sequence);
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(ACTION_FAILURE_TITLES.settle)
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not settle ${{ count }} thread`,
+                other: part`Could not settle ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeeded.length;
+}
+
+export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (!hasPermission(thread, true)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support settling yet. Update the server to use Settle.",
+          ),
+        ),
+      );
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      ThreadUndo.invalidate("settle", threadKey(thread));
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.unsettle,
+        { environmentId: thread.environmentId, input: { threadId: thread.id, reason: "user" } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        failures.push(failureText(result.cause, m(ACTION_FAILURES.unsettle)));
+        return;
+      }
+      succeededCount += 1;
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(ACTION_FAILURE_TITLES.unsettle)
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not un-settle ${{ count }} thread`,
+                other: part`Could not un-settle ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+export async function snoozeThreads(
+  inputThreads: ReadonlyArray<Thread>,
+  snoozedUntil: string,
+): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    const key = threadKey(thread);
+    if (snoozesInFlight.has(key)) continue;
+    if (!hasPermission(thread, true)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support snoozing yet. Update the server to use Snooze.",
+          ),
+        ),
+      );
+      continue;
+    }
+    if (!canSnooze(thread, { now: nowIso })) {
+      failures.push(
+        thread.hasPendingApprovals || thread.pendingSubagentRequest != null
+          ? m(
+              msg(
+                "This thread is waiting on you. Respond to the pending request before snoozing it.",
+              ),
+            )
+          : m(msg("This thread is still starting a turn. Try again once it's running.")),
+      );
+      continue;
+    }
+    snoozesInFlight.add(key);
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
+  const succeeded: {
+    readonly thread: Thread;
+    readonly claim: ReturnType<typeof ThreadUndo.begin>;
+    readonly plan: ThreadUndo.ThreadUndoPlan;
+  }[] = [];
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      const plan = ThreadUndo.planThreadUndo("snooze", thread);
+      ThreadUndo.invalidate("pin", key);
+      ThreadUndo.invalidate("settle", key);
+      const claim = ThreadUndo.begin("snooze", key);
+      try {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.snooze,
+          { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          claim.finish();
+          failures.push(failureText(result.cause, m(msg("The thread could not be snoozed."))));
+          return;
+        }
+        succeeded.push({ thread, claim, plan });
+      } finally {
+        snoozesInFlight.delete(key);
+      }
+    }),
+  );
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed", sequence);
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not snooze thread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not snooze ${{ count }} thread`,
+                other: part`Could not snooze ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeeded.length;
+}
+
+export async function unsnoozeThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    const key = threadKey(thread);
+    if (snoozesInFlight.has(key)) continue;
+    if (!hasPermission(thread, true)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support snoozing yet. Update the server to wake this thread.",
+          ),
+        ),
+      );
+      continue;
+    }
+    snoozesInFlight.add(key);
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      ThreadUndo.invalidate("snooze", key);
+      try {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.unsnooze,
+          { environmentId: thread.environmentId, input: { threadId: thread.id, reason: "user" } },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          failures.push(failureText(result.cause, m(msg("The thread could not be woken."))));
+          return;
+        }
+        succeededCount += 1;
+      } finally {
+        snoozesInFlight.delete(key);
+      }
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not wake thread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not wake ${{ count }} thread`,
+                other: part`Could not wake ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+export async function pinThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support pinning yet. Update the server to use Pin.",
+          ),
+        ),
+      );
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let firstKey: string | null = null;
+  for (const shell of appAtomRegistry.get(environmentThreadShells.threadShellsAtom)) {
+    if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
+    if (firstKey === null || shell.pinOrderKey < firstKey) firstKey = shell.pinOrderKey;
+  }
+  const orderKeys = new Map<string, string | undefined>();
+  let cursor = firstKey;
+  for (let index = eligible.length - 1; index >= 0; index -= 1) {
+    const thread = eligible[index]!;
+    const nextKey = pinOrderKeyBetween(null, cursor);
+    if (nextKey !== null) cursor = nextKey;
+    orderKeys.set(threadKey(thread), nextKey ?? undefined);
+  }
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      const orderKey = orderKeys.get(key);
+      for (const kind of ["pin", "settle", "snooze"]) ThreadUndo.invalidate(kind, key);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.pin,
+        {
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
+        },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        failures.push(failureText(result.cause, m(msg("The thread could not be pinned."))));
+        return;
+      }
+      succeededCount += 1;
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not pin thread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not pin ${{ count }} thread`,
+                other: part`Could not pin ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (thread.pinnedAt == null) continue;
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support pinning yet. Update the server to use Pin.",
+          ),
+        ),
+      );
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
+  const succeeded: {
+    readonly thread: Thread;
+    readonly claim: ReturnType<typeof ThreadUndo.begin>;
+    readonly plan: ThreadUndo.ThreadUndoPlan;
+  }[] = [];
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      const plan = ThreadUndo.planThreadUndo("unpin", thread);
+      const claim = ThreadUndo.begin("pin", key);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.unpin,
+        { environmentId: thread.environmentId, input: { threadId: thread.id } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        claim.finish();
+        failures.push(failureText(result.cause, m(msg("The thread could not be unpinned."))));
+        return;
+      }
+      succeeded.push({ thread, claim, plan });
+    }),
+  );
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Unpinned", sequence);
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not unpin thread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not unpin ${{ count }} thread`,
+                other: part`Could not unpin ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeeded.length;
+}
+
+export async function regenerateThreadTitles(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    const key = threadKey(thread);
+    if (thread.titleRegeneration != null || titleRegenerationsInFlight.has(key)) continue;
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!configLoaded(thread)) {
+      failures.push(
+        m(
+          msg(
+            "This environment's server does not support title regeneration yet. Update the server to regenerate thread titles.",
+          ),
+        ),
+      );
+      continue;
+    }
+    titleRegenerationsInFlight.add(key);
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      try {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.regenerateTitle,
+          { environmentId: thread.environmentId, input: { threadId: thread.id } },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          failures.push(
+            failureText(result.cause, m(msg("The thread title could not be regenerated."))),
+          );
+          return;
+        }
+        if (result.value?.status === "failed") {
+          failures.push(
+            result.value.message ?? m(msg("The thread title could not be regenerated.")),
+          );
+          return;
+        }
+        succeededCount += 1;
+      } finally {
+        titleRegenerationsInFlight.delete(key);
+      }
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not regenerate title"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not regenerate ${{ count }} title`,
+                other: part`Could not regenerate ${{ count }} titles`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (thread.latestRun?.completedAt == null) continue;
+    if (!threadRuntimeCanArchive(thread.runtime)) {
+      failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.markUnread,
+        { environmentId: thread.environmentId, input: { threadId: thread.id } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        failures.push(failureText(result.cause, m(msg("The thread could not be marked unread."))));
+        return;
+      }
+      succeededCount += 1;
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not mark thread unread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not mark ${{ count }} thread unread`,
+                other: part`Could not mark ${{ count }} threads unread`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
+  const threads = deduplicateLiveThreads(inputThreads);
+  if (threads.length === 0) return 0;
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (!threadRuntimeCanArchive(thread.runtime)) {
+      failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
+  let succeededCount = 0;
+  await Promise.all(
+    eligible.map(async (thread) => {
+      const key = threadKey(thread);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.archive,
+        { environmentId: thread.environmentId, input: { threadId: thread.id } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        failures.push(failureText(result.cause, m(ACTION_FAILURES.archive)));
+        return;
+      }
+      for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+      succeededCount += 1;
+    }),
+  );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(ACTION_FAILURE_TITLES.archive)
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not archive ${{ count }} thread`,
+                other: part`Could not archive ${{ count }} threads`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
+  return succeededCount;
+}
+
+let bulkDeleteInFlight = false;
+
+export async function confirmDeleteThreads(
+  inputThreads: ReadonlyArray<Thread>,
+): Promise<ReadonlySet<string>> {
+  if (bulkDeleteInFlight) return new Set();
+  const targets = deduplicateLiveThreads(inputThreads);
+  if (targets.length === 0) return new Set();
+  if (!targets.every((thread) => hasPermission(thread))) {
+    alert(m(ACTION_FAILURE_TITLES.delete), m(msg("This connection cannot change threads.")));
+    return new Set();
+  }
+  bulkDeleteInFlight = true;
+  try {
+    const count = targets.length;
+    const only = count === 1 ? targets[0]! : null;
+    const confirmed = await confirm({
+      title:
+        only !== null
+          ? m(msg("Delete thread?"))
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Delete ${{ count }} thread?`,
+                  other: part`Delete ${{ count }} threads?`,
+                },
+              )}`,
+            ),
+      message:
+        only !== null
+          ? m(
+              msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
+            )
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`This ${{ count }} thread will be permanently deleted, including its terminal history.`,
+                  other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
+                },
+              )}`,
+            ),
+      confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
+      destructive: true,
+    });
+    if (!confirmed) return new Set();
+    const liveTargets = deduplicateLiveThreads(targets);
+    const failures: string[] = [];
+    const permitted: Thread[] = [];
+    for (const thread of liveTargets) {
+      if (!hasPermission(thread)) {
+        failures.push(m(msg("This connection cannot change threads.")));
+        continue;
+      }
+      permitted.push(thread);
+    }
+    if (permitted.length > 0) impactHaptic();
+    const deletedKeys = new Set<string>();
+    await Promise.all(
+      permitted.map(async (thread) => {
+        const key = threadKey(thread);
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.delete,
+          { environmentId: thread.environmentId, input: { threadId: thread.id } },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          failures.push(failureText(result.cause, m(ACTION_FAILURES.delete)));
+          return;
+        }
+        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        deletedKeys.add(key);
+      }),
+    );
+    if (failures.length > 0) {
+      const failureCount = failures.length;
+      alert(
+        failureCount === 1
+          ? m(ACTION_FAILURE_TITLES.delete)
+          : m(
+              msg`${plural(
+                { count: failureCount },
+                {
+                  one: part`Could not delete ${{ count: failureCount }} thread`,
+                  other: part`Could not delete ${{ count: failureCount }} threads`,
+                },
+              )}`,
+            ),
+        failures[0]!,
+      );
+    }
+    return deletedKeys;
+  } finally {
+    bulkDeleteInFlight = false;
+  }
 }
