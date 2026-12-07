@@ -520,6 +520,53 @@ describe("server browser drag", () => {
   });
 });
 
+describe("server browser drag onto a target that cannot receive the drop", () => {
+  let browser: Browser;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  beforeEach(async () => {
+    page = await (await browser.newContext()).newPage();
+    await page.setContent(`
+      <div id="card" style="position:absolute;left:10px;top:10px;width:60px;height:60px;background:red"></div>
+      <div id="overlay" style="position:absolute;inset:0;pointer-events:none"></div>
+      <script>
+        window.events = [];
+        const card = document.getElementById("card");
+        card.addEventListener("pointerdown", (e) => { card.setPointerCapture(e.pointerId); events.push("down"); });
+        card.addEventListener("pointerup", () => events.push("up"));
+      </script>
+    `);
+  });
+  afterEach(async () => {
+    await page.context().close();
+  });
+
+  const failedDrag = () =>
+    ServerBrowserPage.drag(page, { source: "#card", target: "#overlay", timeoutMs: 1_000 }).then(
+      () => null,
+      (error: unknown) => ServerBrowserPage.toOperationError(error, 1_000),
+    );
+
+  it("releases the mouse button it pressed on the source", async () => {
+    expect(await failedDrag()).not.toBeNull();
+    expect(await page.evaluate(() => (window as unknown as { events: string[] }).events)).toEqual([
+      "down",
+      "up",
+    ]);
+  });
+
+  it("reports why it waited in the detail the broker keeps", async () => {
+    const error = await failedDrag();
+    expect(error).toMatchObject({ detail: { reason: expect.stringContaining("#overlay") } });
+  });
+});
+
 describe("server browser click", () => {
   it("clicks a target the page replaced while it was being scrolled into view", async () => {
     let scrolls = 0;
