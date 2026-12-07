@@ -46,6 +46,8 @@ import { ProjectToolkit } from "./tools.ts";
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
+  /** The modes the linking side passes on for the thread it calls for (`T3-Mode-Limit`). */
+  readonly narrowedTo?: McpInvocationContext.ClientModes;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -120,6 +122,7 @@ const clientLaunchHarness = (input: {
               label: "Claude Code",
               access: input.runtimeModeCeiling,
               ...(input.linked ? { linked: true } : {}),
+              ...(input.narrowedTo === undefined ? {} : { narrowedTo: input.narrowedTo }),
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -610,6 +613,37 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
     expect(fullAccess.launched.map((launch) => launch.modelSelection.options)).toEqual([
       [{ id: "_t3/session-mode", value: "yolo" }],
     ]);
+  }),
+);
+
+it.effect("a task delegated over a link starts in its parent's mode, not this side's default", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      narrowedTo: { runtimeMode: "full-access", interactionMode: "default" },
+      defaultRuntimeMode: "auto",
+      launched,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Fix",
+        message: "Fix the bug",
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:parent"),
+          threadId: ThreadId.make("thread:parent"),
+          title: "Parent",
+        },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(launched.map((launch) => launch.runtimeMode)).toEqual(["full-access"]);
   }),
 );
 
