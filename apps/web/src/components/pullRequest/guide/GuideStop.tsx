@@ -200,11 +200,11 @@ export function GuideStop({
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground"
                           />
-                          <span className="min-w-0 truncate font-mono text-foreground">
+                          <span className="min-w-0 truncate font-mono text-foreground group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere">
                             {file.path}
                           </span>
                           {file.note !== undefined && file.note.trim() !== "" ? (
-                            <span className="ml-auto min-w-0 truncate text-muted-foreground @max-[30rem]/guide:hidden">
+                            <span className="ml-auto min-w-0 truncate text-muted-foreground group-data-panel-open:whitespace-normal @max-[30rem]/guide:not-group-data-panel-open:hidden">
                               <GuideProse text={file.note} plain />
                             </span>
                           ) : null}
