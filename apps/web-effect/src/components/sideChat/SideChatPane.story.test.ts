@@ -247,6 +247,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
           debounce: true,
           progressive: false,
           skills: [],
+          theme: "dark",
         }),
       );
     assert.strictEqual(s.model.findAnnouncement, "Searching…");
@@ -272,6 +273,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
         debounce: false,
         progressive: false,
         skills: [],
+        theme: "dark",
       }),
     );
     s.resolve(

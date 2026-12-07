@@ -1148,6 +1148,7 @@ describe("ThreadView progressive find", () => {
             debounce: true,
             progressive: true,
             skills: [{ name: "review", displayName: "Review" }],
+            theme: "dark",
           }),
         );
 
@@ -1184,6 +1185,7 @@ describe("ThreadView progressive find", () => {
           debounce: false,
           progressive: true,
           skills: [{ name: "review", displayName: "Review" }],
+          theme: "dark",
         }),
       );
       s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));

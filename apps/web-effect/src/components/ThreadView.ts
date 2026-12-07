@@ -4352,6 +4352,7 @@ function handoffBanner(
 interface FindServer {
   readonly progressive: boolean;
   readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
+  readonly theme: "dark" | "light";
 }
 
 function findServerOf($: {
@@ -4371,6 +4372,7 @@ function findServerOf($: {
   return {
     progressive: config?.threadFindProgressive === true,
     skills: findSkillsOf(mentions),
+    theme: $.props.theme,
   };
 }
 

@@ -1118,11 +1118,16 @@ interface FindContext {
   readonly progressive: boolean;
   /** The side chat's skill chips, which the server's find matches by their names. */
   readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
+  readonly theme: "dark" | "light";
   readonly m: M;
 }
 
 const findContext = ($: {
-  readonly props: { readonly threadId: ThreadId; readonly cwd: string };
+  readonly props: {
+    readonly threadId: ThreadId;
+    readonly cwd: string;
+    readonly theme: "dark" | "light";
+  };
   readonly queries: {
     readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, unknown>;
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
@@ -1140,6 +1145,7 @@ const findContext = ($: {
       snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
     ),
   ),
+  theme: $.props.theme,
   m: messagesFor($.reads.i18n.locale),
 });
 
@@ -1155,6 +1161,7 @@ function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, va
           threadId: context.threadId,
           progressive: context.progressive,
           skills: context.skills,
+          theme: context.theme,
         }),
       );
 }
@@ -1170,6 +1177,7 @@ function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delt
           threadId: context.threadId,
           progressive: context.progressive,
           skills: context.skills,
+          theme: context.theme,
         }),
       );
 }

@@ -159,6 +159,8 @@ export const FindSearchArgs = {
   progressive: Schema.Boolean,
   /** apps/web's find `skills`: the server matches a `$skill` mention by the name its chip shows. */
   skills: Schema.Array(Schema.Struct({ name: Schema.String, displayName: Schema.String })),
+  /** apps/web's find `theme`: the server finds in the text as the thread renders in it. */
+  theme: Schema.Literals(["dark", "light"]),
 };
 
 /** The skills a thread's messages chip, as its find sends them. */
@@ -179,12 +181,14 @@ export function threadFindResults(
     readonly threadId: ThreadId;
     readonly progressive: boolean;
     readonly skills: ReadonlyArray<{ readonly name: string; readonly displayName: string }>;
+    readonly theme: "dark" | "light";
   },
 ) {
-  const { threadId, query, start, offset, debounce, progressive, skills } = args;
+  const { threadId, query, start, offset, debounce, progressive, skills, theme } = args;
   const input = {
     threadId,
     query,
+    theme,
     skills,
     ...(start === null ? {} : { start }),
     ...(offset === 0 ? {} : { offset }),
