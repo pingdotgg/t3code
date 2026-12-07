@@ -1370,7 +1370,6 @@ function AgentRow({
   // A row in the "Add more agents" grid: the button carries the state, so no detail line.
   readonly compact?: boolean;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   const name = agentName(provider);
   const brokenMessage = isBrokenVersion(provider)

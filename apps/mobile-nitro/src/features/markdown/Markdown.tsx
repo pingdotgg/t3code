@@ -299,7 +299,9 @@ const MarkdownText = memo(function MarkdownText(props: {
   );
   const hasBlockSlots = (props.blockSlotsJson ?? "").length > 0;
   const segments =
-    hasBlockSlots || props.variant === "userBubble" ? null : splitMarkdownSurfaceBlocks(preparedText);
+    hasBlockSlots || props.variant === "userBubble"
+      ? null
+      : splitMarkdownSurfaceBlocks(preparedText);
   const hasFramedSurface =
     segments !== null && segments.some((segment) => segment.kind !== "markdown");
   if (!hasFramedSurface) {
