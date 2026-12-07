@@ -230,27 +230,45 @@ export const runContextAgentAccountCommand = (
       Effect.flatMap(acceptEngineAnswer(failures)),
       Effect.as(results.Changed.make({})),
     );
+  /** A change that carries a key. The key travels over plain HTTP, so only to this machine. */
+  const changeWithKey = (apiKey: string | null | undefined, body: object, where: string) =>
+    typeof apiKey === "string" && Option.isNone(engineMcpUrl(appUrl))
+      ? Effect.fail(
+          accountError(
+            "not_loopback",
+            `A key is passed only to a context-agent app on this machine. ${where}`,
+          ),
+        )
+      : change(body);
   return Match.valueTags(command, {
     SelectAccount: ({ provider, accountId }) => change({ provider, intent: "select", accountId }),
     RenameAccount: ({ provider, accountId, label }) =>
       change({ provider, intent: "rename", accountId, label }),
     RemoveAccount: ({ provider, accountId }) => change({ provider, intent: "remove", accountId }),
+    AddEndpoint: ({ label, baseUrl, apiKey }) =>
+      changeWithKey(
+        apiKey,
+        {
+          provider: COMPATIBLE,
+          intent: "create",
+          ...(label === undefined ? {} : { label }),
+          baseUrl,
+          apiKey,
+        },
+        "Register the endpoint where the app runs.",
+      ),
     ConnectEndpoint: ({ endpointId, baseUrl, apiKey }) =>
-      // The key travels over plain HTTP, so only to an app on this machine.
-      typeof apiKey === "string" && Option.isNone(engineMcpUrl(appUrl))
-        ? Effect.fail(
-            accountError(
-              "not_loopback",
-              "A key is passed only to a context-agent app on this machine. Change it where the app runs.",
-            ),
-          )
-        : change({
-            provider: COMPATIBLE,
-            intent: "connect",
-            accountId: endpointId,
-            baseUrl,
-            ...(apiKey === undefined ? {} : { apiKey }),
-          }),
+      changeWithKey(
+        apiKey,
+        {
+          provider: COMPATIBLE,
+          intent: "connect",
+          accountId: endpointId,
+          baseUrl,
+          ...(apiKey === undefined ? {} : { apiKey }),
+        },
+        "Change it where the app runs.",
+      ),
     SaveEndpointModel: ({ endpointId, model }) =>
       change({ provider: COMPATIBLE, intent: "save-model", accountId: endpointId, model }),
     RemoveEndpointModel: ({ endpointId, modelId }) =>

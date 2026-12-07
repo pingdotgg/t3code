@@ -1,8 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   type ContextAgentAccountCommand,
@@ -35,7 +30,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import {
+  type AccountSignIn,
+  SignInProgress,
+  type Subscription,
+  useAccountSignIn,
+} from "./ContextAgentAccountSignIn";
 import { modelChoiceKey, modelChoiceLabel, SUBSCRIPTION_NAMES } from "./contextAgentModelChoices";
+import { toastCommandFailure } from "./contextAgentSettingsControls";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 /** Runs one account command; a failure is told in a toast and answers null. */
@@ -53,7 +55,8 @@ interface Controls {
 /**
  * The accounts of the context-agent app this provider instance runs on: its subscription
  * accounts, its OpenAI-compatible endpoints with their models, and its default model. The app
- * keeps all of them; adding one is the provider's sign-in above.
+ * keeps all of them. A subscription account is added through the provider's sign-in, which its
+ * group starts and follows; an endpoint by its address and key.
  */
 export function ContextAgentAccountsSection(props: {
   readonly environmentId: EnvironmentId;
@@ -83,19 +86,8 @@ export function ContextAgentAccountsSection(props: {
       input: { instanceId: props.instanceId, command },
     });
     setPending(false);
-    if (result._tag === "Success") return result.value;
-    if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: failureTitle,
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : m(msg("The context-agent app did not carry out the change.")),
-      });
-    }
-    return null;
+    toastCommandFailure(result, failureTitle);
+    return result._tag === "Success" ? result.value : null;
   };
   const controls: Controls = { run, disabled: props.readOnly || pending };
 
@@ -120,7 +112,12 @@ export function ContextAgentAccountsSection(props: {
         </T>
       </Notice>
     ) : update._tag === "UnknownInstance" ? null : (
-      <AccountsBody accounts={update.accounts} controls={controls} />
+      <AccountsBody
+        environmentId={props.environmentId}
+        instanceId={props.instanceId}
+        accounts={update.accounts}
+        controls={controls}
+      />
     );
   if (body === null) return null;
   return (
@@ -150,9 +147,17 @@ function Notice(props: { readonly children: ReactNode }) {
 }
 
 function AccountsBody(props: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
   readonly accounts: ContextAgentAccounts;
   readonly controls: Controls;
 }) {
+  const signIn = useAccountSignIn(props);
+  // A sign-in this page did not start, as one under way when it opened, shows under the first
+  // group, where it can still be finished or cancelled.
+  const signInUnder: Subscription | null =
+    signIn.startedBy ??
+    (signIn.active ? (props.accounts.subscriptions[0]?.provider ?? null) : null);
   return (
     <>
       <DefaultModelRow accounts={props.accounts} controls={props.controls} />
@@ -161,6 +166,8 @@ function AccountsBody(props: {
           key={subscription.provider}
           subscription={subscription}
           controls={props.controls}
+          signIn={signIn}
+          signInHere={signInUnder === subscription.provider}
         />
       ))}
       <EndpointList endpoints={props.accounts.endpoints} controls={props.controls} />
@@ -372,19 +379,42 @@ function InUse() {
 function SubscriptionAccounts(props: {
   readonly subscription: ContextAgentSubscription;
   readonly controls: Controls;
+  readonly signIn: AccountSignIn;
+  /** The sign-in under way, or the one this page last started, belongs under this group. */
+  readonly signInHere: boolean;
 }) {
   const gt = useGT();
   const [renaming, setRenaming] = useState<string | null>(null);
-  const name = SUBSCRIPTION_NAMES[props.subscription.provider];
+  const { provider } = props.subscription;
+  const name = SUBSCRIPTION_NAMES[provider];
   return (
     <SettingsRow
       title={gt("{name} accounts", { name })}
       description={
         props.subscription.accounts.length === 0
-          ? gt("None yet. Sign in to {name} above to add one.", { name })
+          ? gt("None yet. Add one to sign in to {name} in your browser.", { name })
           : gt("{name} runs use the account marked In use.", { name })
       }
+      control={
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          aria-label={gt("Add a {name} account", { name })}
+          disabled={props.controls.disabled || props.signIn.busy || props.signIn.active}
+          onClick={() => void props.signIn.start(provider)}
+        >
+          {gt("Add account", { $context: "add a subscription account to the context-agent app" })}
+        </Button>
+      }
     >
+      {props.signInHere ? (
+        <SignInProgress
+          signIn={props.signIn}
+          provider={provider}
+          disabled={props.controls.disabled}
+        />
+      ) : null}
       {props.subscription.accounts.length > 0 ? (
         <div className="divide-y divide-border/60 border-y border-border/60">
           {props.subscription.accounts.map((account) => (
@@ -441,15 +471,30 @@ function EndpointList(props: {
   readonly controls: Controls;
 }) {
   const gt = useGT();
+  const [adding, setAdding] = useState(false);
   return (
     <SettingsRow
       title={gt("OpenAI-compatible endpoints")}
       description={
         props.endpoints.length === 0
-          ? gt("None yet. Sign in with an OpenAI-compatible endpoint above to add one.")
+          ? gt("None yet. Add one by its address and key.")
           : gt("OpenAI-compatible runs use the endpoint marked In use.")
       }
+      control={
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={props.controls.disabled || adding}
+          onClick={() => setAdding(true)}
+        >
+          <T>Add endpoint</T>
+        </Button>
+      }
     >
+      {adding ? (
+        <AddEndpointForm controls={props.controls} onClose={() => setAdding(false)} />
+      ) : null}
       {props.endpoints.length > 0 ? (
         <div className="divide-y divide-border/60 border-y border-border/60">
           {props.endpoints.map((endpoint) => (
@@ -579,6 +624,75 @@ function EndpointItem(props: {
         )}
       </div>
     </div>
+  );
+}
+
+function AddEndpointForm(props: { readonly controls: Controls; readonly onClose: () => void }) {
+  const gt = useGT();
+  const [label, setLabel] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const add = async () => {
+    const result = await props.controls.run(
+      {
+        _tag: "AddEndpoint",
+        // Left empty, the app names the endpoint.
+        ...(label.trim() === "" ? {} : { label: label.trim() }),
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey === "" ? null : apiKey,
+      },
+      gt("Could not add the endpoint"),
+    );
+    if (result !== null) props.onClose();
+  };
+  return (
+    <form
+      className="mb-2 grid gap-2 rounded-md border border-border/60 p-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void add();
+      }}
+    >
+      <Input
+        size="sm"
+        aria-label={gt("New endpoint's name")}
+        placeholder={gt("Name (the app names it when left empty)")}
+        value={label}
+        autoFocus
+        disabled={props.controls.disabled}
+        onValueChange={setLabel}
+      />
+      <Input
+        size="sm"
+        type="url"
+        aria-label={gt("New endpoint's base URL")}
+        placeholder="http://localhost:8080/v1"
+        value={baseUrl}
+        disabled={props.controls.disabled}
+        onValueChange={setBaseUrl}
+      />
+      <Input
+        size="sm"
+        type="password"
+        autoComplete="off"
+        aria-label={gt("New endpoint's key")}
+        placeholder={gt("Leave empty if the endpoint needs no key")}
+        value={apiKey}
+        disabled={props.controls.disabled}
+        onValueChange={setApiKey}
+      />
+      <p className="text-3xs text-muted-foreground">
+        <T>A key goes only to a context-agent app on this machine, and only into its keychain.</T>
+      </p>
+      <div className="flex items-center gap-1">
+        <Button type="submit" size="xs" disabled={props.controls.disabled || baseUrl.trim() === ""}>
+          {gt("Add", { $context: "verb, registers the endpoint" })}
+        </Button>
+        <Button type="button" size="xs" variant="ghost-muted" onClick={props.onClose}>
+          <T>Cancel</T>
+        </Button>
+      </div>
+    </form>
   );
 }
 

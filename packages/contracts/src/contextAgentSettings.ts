@@ -138,8 +138,8 @@ export const ContextAgentEndpointModelInput = Schema.Struct({
 export type ContextAgentEndpointModelInput = typeof ContextAgentEndpointModelInput.Type;
 
 /**
- * What a client asks of the app's accounts. Adding a subscription account or an endpoint is the
- * provider's sign-in, which T3 already shows; these change what is there.
+ * What a client asks of the app's accounts. Adding a subscription account is the provider's
+ * sign-in, since it runs through the browser; the rest add endpoints and change what is there.
  */
 export const ContextAgentAccountCommand = Schema.TaggedUnion({
   /** Runs on its provider use this account or endpoint from then on. */
@@ -150,6 +150,15 @@ export const ContextAgentAccountCommand = Schema.TaggedUnion({
     label: Schema.String,
   },
   RemoveAccount: { provider: ContextAgentAccountProvider, accountId: Schema.String },
+  /**
+   * Registers an endpoint by its address. Absent, the app names it; null registers no key. A key
+   * goes only to an app on the same machine as T3's server.
+   */
+  AddEndpoint: {
+    label: Schema.optionalKey(Schema.String),
+    baseUrl: Schema.String,
+    apiKey: Schema.NullOr(Schema.String),
+  },
   /**
    * Moves an endpoint or gives it a new key. Absent keeps the stored key; null removes it. A key
    * goes only to an app on the same machine as T3's server.

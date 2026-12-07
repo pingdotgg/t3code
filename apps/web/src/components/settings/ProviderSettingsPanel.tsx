@@ -1437,6 +1437,8 @@ function ProviderInstanceRow({
         ) : mode === "editor" &&
           !readOnly &&
           liveProvider &&
+          // The context-agent app's accounts section adds and removes its accounts instead.
+          liveProvider.driver !== "contextAgent" &&
           (liveProvider.setup?.canAuthenticate ||
             (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
           <ProviderAuthenticationSection

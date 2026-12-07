@@ -164,6 +164,26 @@ describe("context-agent account commands", () => {
       { provider: "openai", intent: "remove", accountId: "p1" },
     ],
     [
+      { _tag: "AddEndpoint", label: "Lab", baseUrl: "http://localhost:9000/v1", apiKey: null },
+      {
+        provider: "openai-compatible",
+        intent: "create",
+        label: "Lab",
+        baseUrl: "http://localhost:9000/v1",
+        apiKey: null,
+      },
+    ],
+    [
+      // Without a name, the app names the endpoint.
+      { _tag: "AddEndpoint", baseUrl: "http://localhost:9000/v1", apiKey: null },
+      {
+        provider: "openai-compatible",
+        intent: "create",
+        baseUrl: "http://localhost:9000/v1",
+        apiKey: null,
+      },
+    ],
+    [
       { _tag: "ConnectEndpoint", endpointId: "e1", baseUrl: "http://localhost:9000/v1" },
       {
         provider: "openai-compatible",
@@ -227,6 +247,30 @@ describe("context-agent account commands", () => {
       const local = app();
       yield* runContextAgentAccountCommand(local.client, LOOPBACK_APP, command);
       assert.deepInclude(local.sent[0]?.body ?? {}, { apiKey: "sk-secret" });
+    }),
+  );
+
+  it.effect("a new endpoint's key goes only to an app on this machine", () =>
+    Effect.gen(function* () {
+      const command = {
+        _tag: "AddEndpoint",
+        baseUrl: "http://localhost:9000/v1",
+        apiKey: "sk-secret",
+      } as const;
+      const remote = app();
+      const refused = yield* runContextAgentAccountCommand(
+        remote.client,
+        "http://192.168.0.5:5173",
+        command,
+      ).pipe(Effect.flip);
+      assert.strictEqual(refused.reason, "not_loopback");
+      assert.deepEqual(remote.sent, []);
+      // An endpoint that needs no key may be registered anywhere.
+      yield* runContextAgentAccountCommand(remote.client, "http://192.168.0.5:5173", {
+        ...command,
+        apiKey: null,
+      });
+      assert.deepInclude(remote.sent[0]?.body ?? {}, { intent: "create", apiKey: null });
     }),
   );
 
