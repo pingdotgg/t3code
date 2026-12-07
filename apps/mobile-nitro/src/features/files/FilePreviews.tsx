@@ -157,14 +157,15 @@ export async function saveMediaUrlToLibrary(
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
   if (libraryKind === null || mimeType === null) return false;
   const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
-  const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
-    await saveToMediaLibrary(
-      url,
-      mimeType,
-      fileNameWithExtension(media.name, mimeType),
-      toastMessage,
-    );
+    await saveToMediaLibrary(url, mimeType, fileNameWithExtension(media.name, mimeType), {
+      saved: Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "",
+      accessDenied: resolve(msg("Allow Photos access in Settings to save media.")),
+      failed:
+        libraryKind === "video"
+          ? resolve(msg("Photos could not save this video."))
+          : resolve(msg("Photos could not save this image.")),
+    });
     impactHaptic();
     if (Platform.OS === "ios") {
       clearTimeout(savedToastTimer);

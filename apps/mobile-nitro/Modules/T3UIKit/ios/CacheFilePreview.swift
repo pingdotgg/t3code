@@ -4,7 +4,9 @@ internal import QuickLook
 internal import UIKit
 
 extension HybridT3UIKit {
-  func previewCacheFiles(paths: [String], names: [String], index: Double) throws {
+  func previewCacheFiles(
+    paths: [String], names: [String], index: Double, labels: CacheFilePreviewLabels
+  ) throws {
     DispatchQueue.main.async {
       CacheFilePreview.present(paths: paths, names: names, index: Int(index))
     }

@@ -411,7 +411,13 @@ internal object SvgRasterizer {
 }
 
 internal object CacheFilePreviewer {
-  fun show(activity: FragmentActivity, paths: Array<String>, names: Array<String>, startIndex: Int) {
+  fun show(
+    activity: FragmentActivity,
+    paths: Array<String>,
+    names: Array<String>,
+    startIndex: Int,
+    labels: CacheFilePreviewLabels,
+  ) {
     if (paths.isEmpty()) return
     val base = File(activity.cacheDir, "t3code")
     val files = paths.map { rel -> File(base, rel.trimStart('/')) }
@@ -445,9 +451,9 @@ internal object CacheFilePreviewer {
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
       maxLines = 1
     }
-    val shareBtn = MaterialButton(activity).apply { text = "Share" }
+    val shareBtn = MaterialButton(activity).apply { text = labels.share }
     val closeBtn = MaterialButton(activity).apply {
-      text = "Close"
+      text = labels.close
       setOnClickListener { dialog.dismiss() }
     }
     topBar.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -464,12 +470,12 @@ internal object CacheFilePreviewer {
       setPadding(dp(12), dp(8), dp(12), dp(24))
       visibility = if (files.size > 1) View.VISIBLE else View.GONE
     }
-    val prevBtn = MaterialButton(activity).apply { text = "Previous" }
+    val prevBtn = MaterialButton(activity).apply { text = labels.previous }
     val counterView = TextView(activity).apply {
       setTextColor(Color.WHITE)
       setPadding(dp(16), 0, dp(16), 0)
     }
-    val nextBtn = MaterialButton(activity).apply { text = "Next" }
+    val nextBtn = MaterialButton(activity).apply { text = labels.next }
     navBar.addView(prevBtn)
     navBar.addView(counterView)
     navBar.addView(nextBtn)
