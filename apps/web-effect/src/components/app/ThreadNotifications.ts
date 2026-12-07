@@ -210,7 +210,12 @@ class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageIn
 class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
   "t3/ShowSystemNotification",
   {
-    args: { thread: ScopedThreadRef, title: Schema.String, body: Schema.String },
+    args: {
+      thread: ScopedThreadRef,
+      title: Schema.String,
+      body: Schema.String,
+      kind: ThreadNotificationKind,
+    },
     success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
   },
 ) {
@@ -218,12 +223,14 @@ class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
     Effect.map(
       SystemNotifications,
       (notifications) =>
-        ({ thread, title, body }) =>
+        ({ thread, title, body, kind }) =>
           Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
             const shown = notifications.show({
               title,
               body,
               tag: threadNotificationTag(thread.environmentId, thread.threadId),
+              // Windows drops clicks after a toast moves into Notification Center.
+              sticky: kind === "completion",
               onClick: () =>
                 resume(
                   Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread })),
@@ -334,6 +341,7 @@ export const ThreadNotificationsNoDeps = Html.component({
               thread: notification.thread,
               title,
               body: notification.title,
+              kind: notification.kind,
             }),
           )
         : $;
