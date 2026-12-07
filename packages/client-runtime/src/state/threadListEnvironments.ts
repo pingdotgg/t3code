@@ -9,7 +9,7 @@ import { Atom } from "effect/reactivity";
 
 export type ThreadListProvider = Pick<
   ServerProvider,
-  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
+  "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "badgeIcon" | "iconUrl"
 >;
 
 interface ListEnvironment {
@@ -35,6 +35,7 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
+        provider.badgeIcon === other.badgeIcon &&
         provider.iconUrl === other.iconUrl
       );
     })
@@ -84,12 +85,13 @@ function selectEnvironment(
     prior !== undefined && sameProviders(prior.providers, config.providers)
       ? prior.providers
       : config.providers.map(
-          ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
+          ({ instanceId, driver, enabled, displayName, accentColor, badgeIcon, iconUrl }) => ({
             instanceId,
             driver,
             enabled,
             displayName,
             accentColor,
+            badgeIcon,
             iconUrl,
           }),
         );

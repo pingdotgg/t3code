@@ -172,6 +172,7 @@ export type SidebarProviderEntry = Pick<
   | "enabled"
   | "displayName"
   | "accentColor"
+  | "badgeIcon"
   | "acpRegistryAgentId"
   | "acpRegistryIconUrl"
   | "models"
@@ -268,6 +269,7 @@ function SidebarProviderStack(props: {
       driverKind={currentEntry.driverKind}
       displayName={currentEntry.displayName}
       accentColor={currentEntry.accentColor}
+      badgeIcon={currentEntry.badgeIcon}
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}

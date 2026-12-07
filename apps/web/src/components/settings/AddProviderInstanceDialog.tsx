@@ -42,6 +42,7 @@ import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderBadgeIconPicker } from "./ProviderBadgeIconPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
@@ -225,7 +226,8 @@ export function AddProviderInstanceDialog({
     accentColor: "",
     instanceIdOverride: null,
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
+  const { label, accentColor, badgeIcon, instanceIdOverride } =
+    identityByDriver[driver] ?? defaultIdentity;
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
@@ -402,6 +404,7 @@ export function AddProviderInstanceDialog({
       enabled: true,
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
+      ...(badgeIcon ? { badgeIcon } : {}),
       ...(hasConfig ? { config } : {}),
       ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
     };
@@ -738,6 +741,17 @@ export function AddProviderInstanceDialog({
                       value={accentColor || undefined}
                       onCommit={(value) => setIdentityDraft({ accentColor: value })}
                       layout="inline"
+                    />
+                  }
+                />
+                <SettingsRow
+                  title={gt`Badge`}
+                  description={gt`Shown on the logo in place of the initials.`}
+                  control={
+                    <ProviderBadgeIconPicker
+                      displayName={label || driverOption.label}
+                      value={badgeIcon}
+                      onCommit={(value) => setIdentityDraft({ badgeIcon: value })}
                     />
                   }
                 />

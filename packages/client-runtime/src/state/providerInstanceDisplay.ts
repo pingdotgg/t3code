@@ -1,7 +1,9 @@
 import {
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
+  PROVIDER_INSTANCE_BADGE_ICONS,
   type ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
   type ServerProvider,
 } from "@t3tools/contracts";
 
@@ -55,6 +57,14 @@ export function normalizeProviderAccentColor(value: string | undefined): string 
   return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
 }
 
+/** The badge icon when this client knows it; an unknown name falls back to initials. */
+export function normalizeProviderBadgeIcon(
+  value: string | undefined,
+): ProviderInstanceBadgeIcon | undefined {
+  const trimmed = value?.trim();
+  return PROVIDER_INSTANCE_BADGE_ICONS.find((icon) => icon === trimmed);
+}
+
 export function providerAccentForegroundColor(accentColor: string) {
   const linearChannel = (offset: number) => {
     const value = Number.parseInt(accentColor.slice(offset, offset + 2), 16) / 255;
@@ -71,6 +81,7 @@ export function shouldShowInstanceBadge(
   entry: {
     readonly driverKind: ProviderDriverKind;
     readonly accentColor?: string | undefined;
+    readonly badgeIcon?: string | undefined;
     readonly acpRegistryAgentId?: string | undefined;
     readonly enabled: boolean;
   },
@@ -80,7 +91,11 @@ export function shouldShowInstanceBadge(
     readonly enabled: boolean;
   }>,
 ): boolean {
-  if (normalizeProviderAccentColor(entry.accentColor)) return true;
+  if (
+    normalizeProviderAccentColor(entry.accentColor) ||
+    normalizeProviderBadgeIcon(entry.badgeIcon)
+  )
+    return true;
   let sharedProviderCount = 0;
   for (const candidate of entries) {
     if (candidate.driverKind !== entry.driverKind) continue;

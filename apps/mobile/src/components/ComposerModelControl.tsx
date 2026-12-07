@@ -72,6 +72,7 @@ export function ComposerModelControl(props: {
             provider={props.modelOption?.providerDriver}
             displayName={badge.displayName}
             accentColor={badge.accentColor}
+            badgeIcon={badge.badgeIcon}
             showBadge
             surfaceColor={props.surfaceColor}
             size={size}

@@ -172,6 +172,7 @@ function SubagentMetadata(props: {
           size={12}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeIcon={provider.badgeIcon}
           showBadge
         />
       ) : driver === undefined ? (

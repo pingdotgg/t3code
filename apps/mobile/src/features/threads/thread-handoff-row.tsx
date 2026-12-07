@@ -256,6 +256,7 @@ function HandoffEndpoint(props: {
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeIcon={provider.badgeIcon}
           showBadge
           surfaceColor={props.surfaceColor}
         />

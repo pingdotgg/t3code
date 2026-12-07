@@ -429,6 +429,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 driverKind={activeEntry.driverKind}
                 displayName={activeEntry.displayName}
                 accentColor={activeEntry.accentColor}
+                badgeIcon={activeEntry.badgeIcon}
                 acpRegistryAgentId={activeEntry.acpRegistryAgentId}
                 acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
                 showBadge={showInstanceBadge}

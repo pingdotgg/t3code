@@ -1,9 +1,13 @@
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   providerAccentForegroundColor,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import {
+  type ProviderInstanceBadgeIcon,
+  resolveOfficialAcpRegistryIconUrl,
+} from "@t3tools/contracts";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
@@ -38,6 +42,16 @@ const BADGE_PILL_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
+// SF Symbols on iOS; scripts/app-icons.ts writes the same names' Tabler glyphs for Android.
+const BADGE_SYMBOLS: Record<ProviderInstanceBadgeIcon, string> = {
+  user: "person.fill",
+  briefcase: "briefcase.fill",
+  shuffle: "shuffle",
+  server: "server.rack",
+  key: "key",
+  bot: "robot",
+};
+
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
@@ -100,8 +114,8 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
 });
 
 /**
- * apps/mobile's ProviderInstanceIcon: the provider's mark, with the instance's initials in its
- * accent color when several instances of a driver could be confused.
+ * apps/mobile's ProviderInstanceIcon: the provider's mark, with the instance's badge icon or
+ * initials in its accent color when several instances of a driver could be confused.
  */
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly driver: string;
@@ -109,6 +123,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly iconUrl?: string | null | undefined;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly badgeIcon?: string | undefined;
   readonly showBadge: boolean;
   readonly opacity?: number;
 }) {
@@ -125,6 +140,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const badgeIcon = normalizeProviderBadgeIcon(props.badgeIcon);
+  const badgeForeground = accentColor ? providerAccentForegroundColor(accentColor) : theme.muted;
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
   return (
     <View layout={boxLayout(props.size)}>
@@ -144,15 +161,19 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             ...(badgeDim ? { opacity: props.opacity } : {}),
           }}
         >
-          <Text
-            fontSize={7}
-            lineHeight={9}
-            fontWeight="semibold"
-            color={accentColor ? providerAccentForegroundColor(accentColor) : theme.muted}
-            numberOfLines={1}
-          >
-            {providerInstanceInitials(props.displayName)}
-          </Text>
+          {badgeIcon ? (
+            <Icon name={BADGE_SYMBOLS[badgeIcon]} size={8} color={badgeForeground} />
+          ) : (
+            <Text
+              fontSize={7}
+              lineHeight={9}
+              fontWeight="semibold"
+              color={badgeForeground}
+              numberOfLines={1}
+            >
+              {providerInstanceInitials(props.displayName)}
+            </Text>
+          )}
         </View>
       </View>
     </View>

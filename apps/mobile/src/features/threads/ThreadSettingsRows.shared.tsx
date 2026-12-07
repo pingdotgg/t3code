@@ -85,6 +85,7 @@ export function ModelRowContent(
                 provider={props.option.providerDriver}
                 displayName={badge.displayName}
                 accentColor={badge.accentColor}
+                badgeIcon={badge.badgeIcon}
                 showBadge
                 surfaceClassName={surfaceClassName}
                 size={16}

@@ -23,6 +23,7 @@ import sym_bell_ringing from "./android/bell-ringing.svg";
 import sym_bolt from "./android/bolt.svg";
 import sym_book from "./android/book.svg";
 import sym_brain from "./android/brain.svg";
+import sym_briefcase from "./android/briefcase.svg";
 import sym_message from "./android/message.svg";
 import sym_messages from "./android/messages.svg";
 import sym_plug from "./android/plug.svg";
@@ -99,6 +100,7 @@ import sym_users from "./android/users.svg";
 import sym_user_question from "./android/user-question.svg";
 import sym_user_plus from "./android/user-plus.svg";
 import sym_user_circle from "./android/user-circle.svg";
+import sym_user from "./android/user.svg";
 import sym_user_check from "./android/user-check.svg";
 import sym_user_x from "./android/user-x.svg";
 import sym_photo from "./android/photo.svg";
@@ -115,6 +117,7 @@ import sym_qrcode from "./android/qrcode.svg";
 import sym_message_circle_question from "./android/message-circle-question.svg";
 import sym_logout from "./android/logout.svg";
 import sym_external_link from "./android/external-link.svg";
+import sym_arrows_shuffle from "./android/arrows-shuffle.svg";
 import sym_layout_sidebar from "./android/layout-sidebar.svg";
 import sym_layout_sidebar_right from "./android/layout-sidebar-right.svg";
 import sym_ban from "./android/ban.svg";
@@ -178,6 +181,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "bolt.horizontal.circle": sym_bolt,
   book: sym_book,
   brain: sym_brain,
+  "briefcase.fill": sym_briefcase,
   "bubble.left": sym_message,
   "bubble.left.and.bubble.right": sym_message,
   "bubble.left.and.text.bubble.right": sym_messages,
@@ -262,6 +266,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "person.badge.plus": sym_user_plus,
   "person.crop.circle": sym_user_circle,
   "person.crop.circle.fill": sym_user_circle,
+  "person.fill": sym_user,
   "person.fill.checkmark": sym_user_check,
   "person.fill.xmark": sym_user_x,
   photo: sym_photo,
@@ -279,6 +284,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "rectangle.portrait.and.arrow.right": sym_logout,
   safari: sym_external_link,
   "server.rack": sym_server,
+  shuffle: sym_arrows_shuffle,
   "sidebar.left": sym_layout_sidebar,
   "sidebar.right": sym_layout_sidebar_right,
   "slash.circle": sym_ban,

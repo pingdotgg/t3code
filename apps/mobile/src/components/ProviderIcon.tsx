@@ -1,15 +1,27 @@
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   providerAccentForegroundColor,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { Icon as TablerIcon } from "@tabler/icons-react-native";
+import IconArrowsShuffle from "@tabler/icons-react-native/IconArrowsShuffle";
+import IconBriefcase from "@tabler/icons-react-native/IconBriefcase";
+import IconKey from "@tabler/icons-react-native/IconKey";
+import IconRobot from "@tabler/icons-react-native/IconRobot";
+import IconServer from "@tabler/icons-react-native/IconServer";
+import IconUser from "@tabler/icons-react-native/IconUser";
 import { useId, useState } from "react";
+import { useResolveClassNames } from "uniwind";
 
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import {
+  type ProviderInstanceBadgeIcon,
+  resolveOfficialAcpRegistryIconUrl,
+} from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
@@ -19,6 +31,15 @@ import {
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
+
+const BADGE_ICONS: Record<ProviderInstanceBadgeIcon, TablerIcon> = {
+  user: IconUser,
+  briefcase: IconBriefcase,
+  shuffle: IconArrowsShuffle,
+  server: IconServer,
+  key: IconKey,
+  bot: IconRobot,
+};
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -172,11 +193,15 @@ export function ProviderInstanceIcon(props: {
   readonly size?: number;
   readonly displayName: string;
   readonly accentColor?: string;
+  readonly badgeIcon?: string | undefined;
   readonly showBadge?: boolean;
   readonly surfaceColor?: string;
   readonly surfaceClassName?: string;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const badgeIconName = normalizeProviderBadgeIcon(props.badgeIcon);
+  const BadgeIcon = badgeIconName ? BADGE_ICONS[badgeIconName] : null;
+  const mutedForeground = StyleSheet.flatten(useResolveClassNames("text-foreground-muted"))?.color;
   return (
     <View style={{ position: "relative" }}>
       <View style={{ opacity: 0.6 }}>
@@ -206,17 +231,31 @@ export function ProviderInstanceIcon(props: {
               justifyContent: "center",
             }}
           >
-            <Text
-              className={accentColor ? undefined : "text-foreground-muted"}
-              style={{
-                fontSize: 7,
-                fontWeight: "600",
-                lineHeight: 9,
-                ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),
-              }}
-            >
-              {providerInstanceInitials(props.displayName)}
-            </Text>
+            {BadgeIcon ? (
+              <BadgeIcon
+                size={8}
+                strokeWidth={2.5}
+                color={
+                  accentColor
+                    ? providerAccentForegroundColor(accentColor)
+                    : typeof mutedForeground === "string"
+                      ? mutedForeground
+                      : undefined
+                }
+              />
+            ) : (
+              <Text
+                className={accentColor ? undefined : "text-foreground-muted"}
+                style={{
+                  fontSize: 7,
+                  fontWeight: "600",
+                  lineHeight: 9,
+                  ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),
+                }}
+              >
+                {providerInstanceInitials(props.displayName)}
+              </Text>
+            )}
           </View>
         </View>
       ) : null}

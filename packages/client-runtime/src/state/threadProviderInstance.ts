@@ -2,11 +2,13 @@ import {
   resolveOfficialAcpRegistryIconUrl,
   type EnvironmentId,
   type ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
 } from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
@@ -17,6 +19,7 @@ export interface ThreadRowProviderInstance {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly badgeIcon?: ProviderInstanceBadgeIcon | undefined;
   readonly showBadge: boolean;
 }
 
@@ -33,6 +36,7 @@ export function resolveThreadProviderInstance(
     driverKind: snapshot.driver,
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+    badgeIcon: normalizeProviderBadgeIcon(snapshot.badgeIcon),
   };
   return {
     ...entry,
