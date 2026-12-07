@@ -743,14 +743,18 @@ private constructor(
     private fun fenceOpening(trimmed: String): Boolean = trimmed.startsWith("```") || trimmed.startsWith("~~~")
 
     /** The document's `[label]: destination` lines outside fenced code, which draw nothing themselves. */
-    private fun collectReferences(lines: List<String>): Map<String, String> {
+    /** `lines` without the markers of the quotes they are in, as the blocks inside a quote see them. */
+    private fun withoutQuoteMarkers(lines: List<String>): List<String> =
+      lines.map { if (it.trimStart().startsWith(">")) it.replace(QUOTE_PREFIX_RE, "") else it }
+
+    private fun collectReferences(source: List<String>): Map<String, String> {
       var references: HashMap<String, String>? = null
       var fence: String? = null
       var index = 0
+      // A definition counts inside a quote too, and so does an HTML block there.
+      val lines = withoutQuoteMarkers(source)
       while (index < lines.size) {
-        val raw = lines[index]
-        // A definition counts inside a quote too, behind its markers.
-        val line = if (raw.trimStart().startsWith(">")) raw.replace(QUOTE_PREFIX_RE, "") else raw
+        val line = lines[index]
         val trimmed = line.trim()
         index++
         val open = fence
@@ -1381,27 +1385,31 @@ private constructor(
 
     /** `markdown` with its `index`-th task item flipped, counted as the renderer counts them. */
     /**
-     * `markdown` with the tapped task item flipped. Its `index` counts as the renderer counts, which
-     * skips blocks this scan does not know (HTML, indented code), so the item is the line with the
-     * tapped item's text and state that is nearest to that index.
+     * `markdown` with the tapped task item flipped. Its `index` counts as the renderer counts. This
+     * scan skips fenced code and HTML blocks as the renderer does but not indented code, so the item
+     * is the line with the tapped item's text and state that is nearest to that index.
      */
     private fun toggleTaskItem(markdown: String, index: Int, checked: Boolean, text: String): ToggledTask? {
+      val source = markdown.split("\n")
+      val lines = withoutQuoteMarkers(source)
       var seen = 0
       var fence: String? = null
       var offset = 0
       var best = -1
       var bestDistance = Int.MAX_VALUE
-      while (offset <= markdown.length) {
-        val newline = markdown.indexOf('\n', offset)
-        val end = if (newline < 0) markdown.length else newline
-        val line = markdown.substring(offset, end)
-        // A fence may sit inside a quote, behind its markers.
-        val body = line.trim().trimStart('>', ' ', '\t')
+      var skipUntil = 0
+      for (at in source.indices) {
+        val line = source[at]
+        val body = lines[at].trim()
         val open = fence
-        if (open != null) {
+        if (at < skipUntil) {
+          // Inside an HTML block, which draws no task.
+        } else if (open != null) {
           if (body.length >= open.length && body.all { it == open[0] }) fence = null
         } else if (fenceOpening(body)) {
           fence = body.takeWhile { it == body[0] }
+        } else if (body.startsWith("<") && (at == 0 || lines[at - 1].isBlank()) && htmlBlockEnd(lines, at) > at) {
+          skipUntil = htmlBlockEnd(lines, at)
         } else {
           val match = TASK_LINE_RE.find(line)
           if (match != null) {
@@ -1414,8 +1422,7 @@ private constructor(
             seen++
           }
         }
-        if (newline < 0) break
-        offset = newline + 1
+        offset += line.length + 1
       }
       if (best < 0) return null
       return ToggledTask(
