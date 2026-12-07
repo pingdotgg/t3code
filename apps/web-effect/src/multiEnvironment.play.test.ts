@@ -376,3 +376,19 @@ it.effect("Settings links carry the scope as apps/web's machine search", () =>
     assert.strictEqual(search()?.machine, remote);
   }).pipe(Effect.provide(twoMachines)),
 );
+
+it.effect("the settings scope lists pinned environments in the registry's order, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "labs" } }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Environment scope: / }));
+    const rows = HtmlLocator.role("menuitem", { name: /^(Local|Build box)/ });
+    yield* play.expect(rows).toExist();
+    const firstRow = Locator.make("the first environment row", (root) =>
+      Locator.all(root, rows).slice(0, 1),
+    );
+    yield* play.expect(firstRow).toHaveText(/Build box/);
+  }).pipe(Effect.provide(twoPinnedMachines)),
+);

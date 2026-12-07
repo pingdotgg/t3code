@@ -294,8 +294,9 @@ export function AppView(
       label: env.label,
       ...(env.pinned === true ? { pinned: true } : {}),
     }));
-  // apps/web's Usage lists environments in the registry's catalog order, pinned ones first.
-  const usageEnvironments = orderPinnedEnvironmentsFirst(
+  // apps/web's useEnvironments order, which Usage and the settings scope list: the registry's
+  // catalog order, pinned ones first.
+  const catalogOrderedEnvironments = orderPinnedEnvironmentsFirst(
     model.environments
       .filter((env) => env.primary || env.phase === "connected")
       .toSorted(
@@ -303,7 +304,8 @@ export function AppView(
           (a.catalogOrder ?? Number.MAX_SAFE_INTEGER) - (b.catalogOrder ?? Number.MAX_SAFE_INTEGER),
       ),
     (env) => env.pinned === true,
-  ).map((env) => ({
+  );
+  const usageEnvironments = catalogOrderedEnvironments.map((env) => ({
     environmentId: env.environmentId,
     label: env.label,
     ...(env.pinned === true ? { pinned: true } : {}),
@@ -505,6 +507,7 @@ export function AppView(
     settingsEnvironmentId,
     connectedEnvironments,
     usageEnvironments,
+    settingsEnvironments: catalogOrderedEnvironments,
     draftEnvironments,
     listFind,
     keybindings: model.keybindings,
@@ -912,6 +915,8 @@ interface PageContext {
   }>;
   /** The Usage page's environments, in apps/web's order. */
   readonly usageEnvironments: PageContext["connectedEnvironments"];
+  /** The settings scope's environments, in the same order. */
+  readonly settingsEnvironments: ReadonlyArray<EnvironmentEntry>;
   readonly draftEnvironments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -984,15 +989,13 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             ? { seq: request.seq, targetId: request.ask.targetId }
             : null,
         scope: page.settingsEnvironmentId,
-        environments: model.environments
-          .filter((env) => env.primary || env.phase === "connected")
-          .map((env) => ({
-            environmentId: env.environmentId,
-            label: env.label,
-            primary: env.primary,
-            address: env.address,
-            ...(env.pinned === true ? { pinned: true } : {}),
-          })),
+        environments: page.settingsEnvironments.map((env) => ({
+          environmentId: env.environmentId,
+          label: env.label,
+          primary: env.primary,
+          address: env.address,
+          ...(env.pinned === true ? { pinned: true } : {}),
+        })),
       },
       onEmit: (event) => {
         switch (event._tag) {
