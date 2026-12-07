@@ -3714,12 +3714,13 @@ describe("failed turn transcript", () => {
         turnWorkFold: true,
       } satisfies Parameters<typeof deriveMessagesTimelineRows>[0];
       const rows = deriveMessagesTimelineRows(input);
-      // Main leaves a failed turn unfolded.
-      expect(
-        deriveMessagesTimelineRows({ ...input, turnWorkFold: false }).some(
-          (row) => row.kind === "turn-fold" || row.kind === "attempt-fold",
-        ),
-      ).toBe(false);
+      // Main folds a failed turn behind a collapsed turn-fold row.
+      const mainRows = deriveMessagesTimelineRows({ ...input, turnWorkFold: false });
+      expect(mainRows.find((row) => row.kind === "turn-fold")).toMatchObject({
+        runId,
+        expanded: false,
+      });
+      expect(mainRows.some((row) => row.kind === "attempt-fold")).toBe(false);
       expect(rows.some((row) => row.kind === "attempt-fold")).toBe(false);
       const workToggle = rows.find((row) => row.kind === "work-toggle");
       expect(workToggle).toEqual(
