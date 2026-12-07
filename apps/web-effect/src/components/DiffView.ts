@@ -77,6 +77,7 @@ import {
   ClearAgentDevices,
   dismissedDevicesIn,
   pendingAgentDevicesAtom,
+  PendingDeviceTab,
   withDismissedDevices,
 } from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
@@ -388,8 +389,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
   /** A device tab opened a device, which gets its own tab (apps/web's openDevice). */
   OpenedDeviceTab: { target: DeviceTabTarget },
-  /** Devices the agent opened for this thread (apps/web's automatic openDevice). */
-  ReceivedAgentDevices: { targets: Schema.Array(DeviceTabTarget) },
+  /** Device tabs to open for this thread: the agent's (apps/web's automatic openDevice) or a float's. */
+  ReceivedAgentDevices: { targets: Schema.Array(PendingDeviceTab) },
   ChangedTabFavicon: { tabId: Schema.String, favicon: Schema.NullOr(CapturedFavicon) },
   FailedTabFavicon: { src: Schema.String },
   ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
@@ -1815,7 +1816,11 @@ export const DiffViewNoDeps = Html.component({
     ReceivedAgentDevices: ($, { targets }) =>
       $.combine(
         ($) => $.run(ClearAgentDevices.make({ threadKey: panelKey($.props) })),
-        ...targets.map((target) => ($: Update) => openDeviceTab($, target, true)),
+        ...targets.map(
+          ({ target, automatic }) =>
+            ($: Update) =>
+              openDeviceTab($, target, automatic),
+        ),
       ),
     ChangedDeviceDetail: ($, { id, detail }) => {
       if (($.model.deviceDetails[id] ?? null) === detail) return $;

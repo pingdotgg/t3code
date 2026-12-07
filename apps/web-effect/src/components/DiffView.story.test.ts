@@ -458,7 +458,7 @@ it("a device the agent opens gets its tab unless the user closed it there, as ap
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [phone] }));
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
   assert.deepStrictEqual(opened.current.model.surfaces, [
     { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
   ]);
@@ -473,6 +473,6 @@ it("a device the agent opens gets its tab unless the user closed it there, as ap
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [phone] }));
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }));
   assert.deepStrictEqual(kept.current.model.surfaces, []);
 });

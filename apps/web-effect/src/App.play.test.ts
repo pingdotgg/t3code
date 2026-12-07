@@ -927,3 +927,38 @@ it.effect("a device the agent opens gets its own tab in its thread's panel, as a
     ),
   ),
 );
+
+// apps/web's applyDeviceSnapshot with Auto-show floating preview on (the default): the agent's
+// device floats over its chat until the user moves it into the panel or its session ends.
+it.effect("a device the agent opens floats over its thread's chat, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    const floating = HtmlLocator.role("region", { name: "Floating device preview" });
+    const tab = HtmlLocator.role("tab", { name: "iPhone 17 Pro" });
+    const devices = yield* DeviceApi.DeviceApi;
+    const session = {
+      threadId: ThreadId.make("thread-1"),
+      hostId: "local",
+      deviceId: "ios-17-pro",
+    } as const;
+    yield* devices.open({ ...session, platform: "ios" });
+    yield* play.expect(floating).toExist();
+    yield* play.expect(tab).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Open preview in right panel" }));
+    yield* play.expect(floating).toBeAbsent();
+    yield* play.expect(tab).toExist();
+
+    // A float whose session ends closes.
+    yield* devices.close({ ...session, shutdown: false });
+    yield* devices.open({ ...session, platform: "ios" });
+    yield* play.expect(floating).toExist();
+    yield* devices.close({ ...session, shutdown: false });
+    yield* play.expect(floating).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/local/thread-1" }, DeviceApiFixtures.makeMemory()),
+    ),
+  ),
+);

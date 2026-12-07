@@ -40,7 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -112,6 +112,14 @@ import {
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
+import { DeviceMiniPlayer } from "./preview/DeviceMiniPlayer.ts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  CloseFloatingDevice,
+  ExpandFloatingDevice,
+  floatingDevicesAtom,
+} from "./device/agentOpenedDevices.ts";
+import { DeviceTabTarget } from "./device/deviceTarget.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import {
@@ -316,6 +324,20 @@ function HeldMessage(h: Html.H<ThreadViewMessage>, entry: PendingQueuedSend) {
     );
 }
 
+const threadKeyOf = (props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) => scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
+/** Closes the thread's floating device, when it floats one. */
+const closingFloatingDevice = (
+  props: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  model: { readonly floatingDevice: DeviceTabTarget | null },
+) =>
+  model.floatingDevice === null
+    ? []
+    : [CloseFloatingDevice.make({ threadKey: threadKeyOf(props) })];
+
 export const ThreadViewProps = Schema.Struct({
   threadId: ThreadId,
   fallbackThread: Schema.optional(Schema.NullOr(ThreadItem)),
@@ -399,6 +421,8 @@ export const ThreadViewModel = Schema.Struct({
   /** The last linked prompt given to the composer, for its "Replace draft" toast action. */
   linkedPrompt: Schema.NullOr(Schema.String),
   floatingPreviewTabId: Schema.NullOr(Schema.String),
+  /** A device the agent opened, floating over the chat in place of a browser. */
+  floatingDevice: Schema.NullOr(DeviceTabTarget),
   /** The project's own icon file for the header, from the shared favicon atoms. */
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
@@ -1766,6 +1790,7 @@ const ThreadViewBase = Html.component({
         composerRequest: null,
         linkedPrompt: null,
         floatingPreviewTabId: null,
+        floatingDevice: null,
         faviconUrl: null,
         parentTitle: null,
         panelRequest: null,
@@ -2847,8 +2872,28 @@ const ThreadViewBase = Html.component({
           HtmlCommand.focus(TitleButton, () => Component.noop, { preventScroll: true }),
         ),
       PressedToggleDiffPanel: ($) => $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      // One player floats per thread, as apps/web's: a browser takes a device's place.
       RequestedFloatPreview: ($, { tabId }) =>
-        $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+        $.evolve({ floatingPreviewTabId: tabId })
+          .run(...closingFloatingDevice($.props, $.model))
+          .emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      ChangedFloatingDevice: ($, { target }) =>
+        target === null
+          ? $.evolve({ floatingDevice: null })
+          : $.evolve({ floatingDevice: target, floatingPreviewTabId: null }),
+      ClosedFloatingDevice: ($) =>
+        $.evolve({ floatingDevice: null }).run(...closingFloatingDevice($.props, $.model)),
+      // apps/web's openInPanel: the float closes and the device opens as the user's own tab.
+      ExpandedFloatingDevice: ($) => {
+        const target = $.model.floatingDevice;
+        if (target === null) return $;
+        const step = $.evolve({ floatingDevice: null }).run(
+          ExpandFloatingDevice.make({ threadKey: threadKeyOf($.props), target }),
+        );
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
       ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
       ExpandedFloatingPreview: ($) => {
         const step = $.evolve({ floatingPreviewTabId: null });
@@ -2864,6 +2909,17 @@ const ThreadViewBase = Html.component({
       const snapshot = snapshotOf(queries.thread);
       const keybindings = keybindingsOf(queries.config);
       return [
+        Subscription.make("floating-device", threadKeyOf(props), (key) =>
+          Stream.unwrap(
+            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+              AtomRegistry.toStream(registry, floatingDevicesAtom),
+            ),
+          ).pipe(
+            Stream.map((floating) => floating[key] ?? null),
+            Stream.changesWith((a, b) => a?.hostId === b?.hostId && a?.deviceId === b?.deviceId),
+            Stream.map((target) => ThreadViewMessage.ChangedFloatingDevice({ target })),
+          ),
+        ),
         // apps/web keeps a thread's "never" answer for every thread on the provider.
         snapshot?.meta.resumeCompactionDismissed === true &&
           Subscription.make(
@@ -3810,6 +3866,16 @@ const ThreadViewBase = Html.component({
                         ? ThreadViewMessage.ClosedFloatingPreview()
                         : ThreadViewMessage.ExpandedFloatingPreview(),
                   }),
+                model.floatingDevice !== null &&
+                  !hidden &&
+                  DeviceMiniPlayer(h, {
+                    key: `${model.floatingDevice.hostId}\u0000${model.floatingDevice.deviceId}`,
+                    props: { threadId: h.props.threadId, target: model.floatingDevice },
+                    onEmit: (event) =>
+                      event._tag === "RequestedClose"
+                        ? ThreadViewMessage.ClosedFloatingDevice()
+                        : ThreadViewMessage.ExpandedFloatingDevice(),
+                  }),
               ),
             (h.props.terminalOpen || h.props.terminalMounted === true) &&
               TerminalDrawer(h, {
@@ -3929,6 +3995,7 @@ const ThreadViewBase = Html.component({
     },
   })
   .pipe(
+    Component.provide([CloseFloatingDevice.layer, ExpandFloatingDevice.layer]),
     Component.provide(SendMessage.layer),
     Component.provide(StopThread.layer),
     Component.provide(RunProjectScript.layer),

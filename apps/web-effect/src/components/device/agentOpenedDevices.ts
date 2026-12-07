@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type DeviceServiceState,
   EnvironmentId,
@@ -139,10 +139,44 @@ const sheetLayout = () =>
   typeof window.matchMedia === "function" &&
   window.matchMedia("(max-width: 980px)").matches;
 
+/** apps/web's floating devices: the device each thread (`threadKey`) floats over its chat. */
+export const floatingDevicesAtom = Atom.make<Readonly<Record<string, DeviceTabTarget>>>({}).pipe(
+  Atom.keepAlive,
+);
+
+const withoutKey = (floating: Readonly<Record<string, DeviceTabTarget>>, threadKey: string) =>
+  Object.fromEntries(Object.entries(floating).filter(([key]) => key !== threadKey));
+
+/**
+ * apps/web's applyDeviceSnapshot floating part: a floating device whose session ended closes,
+ * and with Auto-show floating preview on, the devices an agent opened float over their chats.
+ */
+const floatDevices = (
+  floating: Readonly<Record<string, DeviceTabTarget>>,
+  environmentId: EnvironmentId,
+  state: DeviceServiceState,
+  opened: ReadonlyArray<AgentOpenedDevice>,
+): Readonly<Record<string, DeviceTabTarget>> => {
+  let next = floating;
+  for (const [key, target] of Object.entries(floating)) {
+    const ref = parseScopedThreadKey(key);
+    if (ref === null || ref.environmentId !== environmentId) continue;
+    const live = state.sessions.some(
+      (session) =>
+        session.threadId === ref.threadId &&
+        session.hostId === target.hostId &&
+        session.deviceId === target.deviceId,
+    );
+    if (!live) next = withoutKey(next, key);
+  }
+  for (const { thread, target } of opened) next = { ...next, [scopedThreadKey(thread)]: target };
+  return next;
+};
+
 /**
  * apps/web's startAgentOpenedPreviews for devices: every connected environment's device sessions,
- * for the life of the page, as the devices an agent opened that become panel tabs. apps/web
- * floats them over the chat instead when Auto-show floating preview is on, and a sheet layout
+ * for the life of the page. A device an agent opens floats over its chat when Auto-show floating
+ * preview is on, and otherwise comes out of this stream to become a panel tab; a sheet layout
  * gets neither.
  */
 export const agentOpenedDevices: Stream.Stream<
@@ -152,10 +186,12 @@ export const agentOpenedDevices: Stream.Stream<
   | EnvironmentServices.EnvironmentServices
   | DeviceApi.DeviceApi
   | SettingsCoreApi.SettingsCoreApi
+  | AtomRegistry.AtomRegistry
 > = Stream.unwrap(
   Effect.gen(function* () {
     const environments = yield* Environments.Environments;
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    const registry = yield* AtomRegistry.AtomRegistry;
     const context = yield* Effect.context<
       DeviceApi.DeviceApi | EnvironmentServices.EnvironmentServices
     >();
@@ -179,12 +215,16 @@ export const agentOpenedDevices: Stream.Stream<
       Stream.switchMap((ids) => Stream.mergeAll(ids.map(snapshots), { concurrency: "unbounded" })),
       Stream.mapEffect(({ environmentId, state }) =>
         Effect.map(Stream.runHead(settings.clientSettings), (client) => {
-          const fresh = freshDeviceSessions(baselines, environmentId, state);
+          const opened = freshDeviceSessions(baselines, environmentId, state);
+          const fresh = sheetLayout() ? [] : opened;
           const floating = Option.match(client, {
             onNone: () => true,
             onSome: (current) => current.browserAutoShowFloatingPreview,
           });
-          return floating || sheetLayout() ? [] : fresh;
+          registry.update(floatingDevicesAtom, (current) =>
+            floatDevices(current, environmentId, state, floating ? fresh : []),
+          );
+          return floating ? [] : fresh;
         }),
       ),
       Stream.flatMap((opened) => Stream.fromIterable(opened)),
@@ -227,9 +267,16 @@ const saveDeviceTab = ({ thread, target }: AgentOpenedDevice) => {
   });
 };
 
-/** Devices the agent opened, per panel (`threadKey`), until the panel takes them in. */
+export const PendingDeviceTab = Schema.Struct({
+  target: DeviceTabTarget,
+  /** The agent opened it, rather than the user (apps/web's `automatic` openDevice). */
+  automatic: Schema.Boolean,
+});
+export type PendingDeviceTab = typeof PendingDeviceTab.Type;
+
+/** Device tabs to open, per panel (`threadKey`), until the panel takes them in. */
 export const pendingAgentDevicesAtom = Atom.family((_threadKey: string) =>
-  Atom.make<ReadonlyArray<DeviceTabTarget>>([]).pipe(Atom.keepAlive),
+  Atom.make<ReadonlyArray<PendingDeviceTab>>([]).pipe(Atom.keepAlive),
 );
 
 /** Hands a device the agent opened to its thread's panel, mounted now or later. */
@@ -244,9 +291,9 @@ export class QueueAgentDevice extends Command.Service<QueueAgentDevice>()(
         ({ opened }) =>
           Effect.sync(() => {
             saveDeviceTab(opened);
-            registry.update(pendingAgentDevicesAtom(scopedThreadKey(opened.thread)), (targets) => [
-              ...targets,
-              opened.target,
+            registry.update(pendingAgentDevicesAtom(scopedThreadKey(opened.thread)), (pending) => [
+              ...pending,
+              { target: opened.target, automatic: true },
             ]);
           }),
     ),
@@ -264,6 +311,47 @@ export class ClearAgentDevices extends Command.Service<ClearAgentDevices>()(
       (registry) =>
         ({ threadKey }) =>
           Effect.sync(() => registry.set(pendingAgentDevicesAtom(threadKey), [])),
+    ),
+  );
+}
+
+/**
+ * apps/web's floating device Open in right panel: the float closes and the device opens in its
+ * thread's panel as the user's own open.
+ */
+export class ExpandFloatingDevice extends Command.Service<ExpandFloatingDevice>()(
+  "t3/device/ExpandFloatingDevice",
+  { args: { threadKey: Schema.String, target: DeviceTabTarget } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ threadKey, target }) =>
+          Effect.sync(() => {
+            registry.update(floatingDevicesAtom, (floating) => withoutKey(floating, threadKey));
+            registry.update(pendingAgentDevicesAtom(threadKey), (pending) => [
+              ...pending,
+              { target, automatic: false },
+            ]);
+          }),
+    ),
+  );
+}
+
+/** Closes a thread's floating device. */
+export class CloseFloatingDevice extends Command.Service<CloseFloatingDevice>()(
+  "t3/device/CloseFloatingDevice",
+  { args: { threadKey: Schema.String } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      AtomRegistry.AtomRegistry,
+      (registry) =>
+        ({ threadKey }) =>
+          Effect.sync(() =>
+            registry.update(floatingDevicesAtom, (floating) => withoutKey(floating, threadKey)),
+          ),
     ),
   );
 }

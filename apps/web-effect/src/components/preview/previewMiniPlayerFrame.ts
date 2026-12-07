@@ -14,6 +14,7 @@ import {
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerPosition,
   type PreviewMiniPlayerResizeDirection,
+  resolveDeviceMiniPlayerCornerRadius,
 } from "./previewMiniPlayerLayout.ts";
 
 export const MINI_PLAYER_DRAG_ATTRIBUTE = "data-preview-mini-player-drag";
@@ -86,6 +87,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
       /** The page size the player keeps the shape of. */
       sourceWidth: Schema.Number,
       sourceHeight: Schema.Number,
+      /** A floating device's platform, whose frame clips at the device's corners. */
+      devicePlatform: Schema.optional(Schema.Literals(["ios", "android"])),
     },
   },
   (overlay: HTMLElement, initial, changes) =>
@@ -108,6 +111,9 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
           element.style.top = `${next.y}px`;
           element.style.width = `${next.width}px`;
           element.style.height = `${next.height}px`;
+          if (args.devicePlatform !== undefined) {
+            element.style.borderRadius = `${resolveDeviceMiniPlayerCornerRadius(args.devicePlatform, next)}px`;
+          }
           element.dataset.placed = "";
           // The desktop webview follows its slot on resize and scroll; a move alone is neither.
           if (moved) element.dispatchEvent(new Event("scroll"));

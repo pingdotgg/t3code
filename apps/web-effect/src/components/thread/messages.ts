@@ -30,6 +30,7 @@ import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
+import { DeviceTabTarget } from "../device/deviceTarget.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -188,6 +189,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedParentTitle: { title: Schema.String },
   RequestedFloatPreview: { tabId: Schema.String },
   ClosedFloatingPreview: {},
+  /** The device this thread floats over its chat, as apps/web's floating devices hold it. */
+  ChangedFloatingDevice: { target: Schema.NullOr(DeviceTabTarget) },
+  ClosedFloatingDevice: {},
+  ExpandedFloatingDevice: {},
   ExpandedFloatingPreview: {},
   RequestedOpenFileInPanel: {
     path: Schema.String,

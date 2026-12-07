@@ -209,7 +209,7 @@ it.effect("a device the agent opens is saved in its thread's panel before the pa
     });
     const registry = yield* AtomRegistry.AtomRegistry;
     assert.deepStrictEqual(registry.get(pendingAgentDevicesAtom(scopedThreadKey(thread))), [
-      target,
+      { target, automatic: true },
     ]);
   }).pipe(
     Effect.scoped,
