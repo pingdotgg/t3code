@@ -465,6 +465,7 @@ export function createReadAloudController(
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
    * Speech is made only from that block on, so a jump does not wait for what comes before it.
+   * With `keepPaused`, a reading paused when the new speech is ready stays paused.
    */
   const start = async (
     id: string,
@@ -472,6 +473,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     from?: number,
     fromWord = false,
+    keepPaused = false,
   ) => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -491,6 +493,8 @@ export function createReadAloudController(
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
     if (offset === undefined) return;
+    // Read after the wait, so a pause or resume made meanwhile is kept.
+    const startPaused = keepPaused && paused;
     release();
     if (settings.provider === "off") return;
     reading = { id, markdown, settings, words };
@@ -506,13 +510,20 @@ export function createReadAloudController(
       settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
     ).map((chunk) => ({ ...chunk, start: leadIn + chunk.start }));
     if (!chunks.length) return;
+    paused = startPaused;
     const owner = new AbortController();
     active = owner;
     try {
       for (const chunk of chunks) {
         publish({ id, status: paused ? "paused" : "loading" });
         const from = Math.max(0, Math.min(offset, chunk.start + chunk.text.length) - chunk.start);
-        const next = await prepare(chunk.text, settings, owner.signal, from > 0 ? from : undefined);
+        // A speed picked during the reading applies to the chunks after it too.
+        const next = await prepare(
+          chunk.text,
+          reading?.settings ?? settings,
+          owner.signal,
+          from > 0 ? from : undefined,
+        );
         if (active !== owner) {
           dispose(next);
           return;
@@ -673,7 +684,7 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true);
+        : start(current.id, current.markdown, reading.settings, from, true, true);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

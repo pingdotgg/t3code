@@ -367,6 +367,33 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreThreadSearch("搜索", thread("实现全文搜索"), NOW)).not.toBeNull();
     expect(scoreThreadSearch("検索", thread("新しい検索機能"), NOW)).not.toBeNull();
   });
+
+  it("matches NFD decomposed titles and project names the same as NFC", () => {
+    const nfdResume = "Re\u0301sume\u0301";
+    const search = (query: string, subject = thread(nfdResume)) =>
+      scoreThreadSearch(foldSearchQuery(query), subject, NOW);
+    for (const query of ["resume", "résumé", nfdResume]) {
+      const match = search(query);
+      expect(match?.quality).toBe(1.5);
+      expect(match?.ranges).toEqual([{ start: 0, end: nfdResume.length }]);
+    }
+    expect(scoreSearchTerms(foldSearchQuery("deploy"), ["De\u0301ploy"])?.ranges).toEqual([
+      { start: 0, end: "De\u0301ploy".length },
+    ]);
+    const nfcPrefix = search("cafe", thread("Caféteria"));
+    expect(search("cafe", thread("Cafe\u0301teria"))).toMatchObject({
+      wholeWords: false,
+      quality: nfcPrefix?.quality,
+      ranges: [{ start: 0, end: 5 }],
+    });
+    expect(search("cafe", thread("Cafe\u0301"))).toMatchObject({
+      quality: 1.5,
+      ranges: [{ start: 0, end: 5 }],
+    });
+    expect(search("resume layout", thread(`Fix ${nfdResume} layout`))?.quality).toBe(1.25);
+    expect(search("my cafe", thread("My cafe\u0301"))?.quality).toBe(1.5);
+    expect(search("pi docs", thread("Add API docs", { projectTitle: "pi" }))?.quality).toBe(0.875);
+  });
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {

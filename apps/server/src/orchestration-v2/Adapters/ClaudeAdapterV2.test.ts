@@ -13343,7 +13343,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerTurnOrdinal,
         ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
       });
-    return { runtime, turnInput, continuationOffers, openedResumes };
+    return { adapter, runtime, turnInput, continuationOffers, openedResumes };
   });
 
   it.effect("resumes in a fresh session after Claude Code reports its conversation gone", () =>
@@ -13388,6 +13388,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  // Provider sessions close after two idle minutes; a resend after that opens a new one.
+  it.effect(
+    "fails the resume of a conversation Claude Code reported gone in a later provider session",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          "claude-query-conversation-missing-next-session",
+          Stream.fail(
+            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+              method: "fromAsyncIterable",
+              cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
+                cause: new Error("Claude Code process exited with code 1"),
+              }),
+            }),
+          ),
+        );
+        const turnInput = harness.turnInput("a", 1);
+        const started = yield* harness.runtime.startTurn(turnInput).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+
+        const nextSession = yield* harness.adapter.openSession({
+          threadId: turnInput.threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-claude-query-conversation-missing-next-session-2",
+          ),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const resumed = yield* nextSession
+          .resumeThread({
+            providerThread: turnInput.providerThread,
+            threadId: turnInput.threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(
+          Exit.isFailure(resumed),
+          "a new provider session resumed the conversation Claude Code already reported missing",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("fails a turn whose Claude query ends before its first frame", () =>

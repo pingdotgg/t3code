@@ -79,6 +79,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<custom-tag>kept text</custom-tag> and <a href="javascript:x">bad</a>',
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
+  [
+    "From <A> to <A> keeps /tmp/a.ts",
+    '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
 ];
 
 describe("wordsHast", () => {
@@ -139,6 +143,21 @@ describe("wordsHast", () => {
     };
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
+
+    const withInsight = "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter $z$.";
+    const mathSlices: string[] = [];
+    const visitMath = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        const { dataMathStart, dataMathEnd } = child.properties;
+        if (typeof dataMathStart === "number" && typeof dataMathEnd === "number") {
+          mathSlices.push(withInsight.slice(dataMathStart, dataMathEnd));
+        }
+        visitMath(child);
+      }
+    };
+    visitMath(wordsHast(withInsight, { ...ASSISTANT, math: true, insights: true }));
+    expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
   });
 
   it("shows raw HTML as its text when asked", () => {
@@ -155,6 +174,9 @@ describe("wordsHast", () => {
     const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
     expect(wordsHtml(plain, options)).not.toBe(plain);
     expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
+    for (const text of ["Compare build\\** and dist\\** now.", "path\\\\*glob"]) {
+      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(text);
+    }
     expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
       /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
     );
