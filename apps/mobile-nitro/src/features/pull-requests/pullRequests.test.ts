@@ -8,6 +8,8 @@ import {
   type PullRequestListResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { mFallback } from "gt-i18n";
 
 import {
@@ -335,24 +337,19 @@ describe("pull request actions", () => {
 });
 
 describe("pressedViewed", () => {
-  const before = { waiting: false };
-  const reread = { waiting: true };
-  const finished = { waiting: false };
-  const nextReread = { waiting: true };
+  const read = AsyncResult.success({ files: [] });
+  const reread = AsyncResult.success({ files: [] }, { waiting: true });
 
   it("shows a press only on the pull request it was made on", () => {
     const press = { key: "pr-1", viewed: true };
-    expect(pressedViewed("pr-1", before, press)).toBe(true);
-    expect(pressedViewed("pr-2", before, press)).toBeUndefined();
-    expect(pressedViewed("pr-2", reread, { ...press, landed: reread })).toBeUndefined();
+    expect(pressedViewed("pr-1", read, press)).toBe(true);
+    expect(pressedViewed("pr-2", read, press)).toBeUndefined();
   });
 
-  it("shows a press until the re-read after its write finishes, even with the same data", () => {
-    const press = { key: "pr-1", viewed: false };
-    expect(pressedViewed("pr-1", finished, press)).toBe(false);
-    const landed = { ...press, landed: reread };
-    expect(pressedViewed("pr-1", reread, landed)).toBe(false);
-    expect(pressedViewed("pr-1", finished, landed)).toBeUndefined();
-    expect(pressedViewed("pr-1", nextReread, landed)).toBeUndefined();
+  it("keeps a press until a successful read after its write, even one with the same data", () => {
+    const press = { key: "pr-1", viewed: true, landed: reread };
+    expect(pressedViewed("pr-1", reread, press)).toBe(true);
+    expect(pressedViewed("pr-1", AsyncResult.failure(Cause.fail("offline")), press)).toBe(true);
+    expect(pressedViewed("pr-1", AsyncResult.success({ files: [] }), press)).toBeUndefined();
   });
 });

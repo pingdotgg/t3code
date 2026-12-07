@@ -97,7 +97,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const result = useAtomValue(pullRequests.filesViewed(target));
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
   const [presses, setPresses] = useState<Readonly<Record<string, ViewedPress>>>({});
-  const [failed, setError] = useState<{ key: string; message: string } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const isViewed = useCallback(
     (path: string) =>
       pressedViewed(key, result, presses[path]) ??
@@ -111,26 +111,26 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       const viewed = !isViewed(path);
       const press = { key, viewed };
       setPresses((current) => ({ ...current, [path]: press }));
-      setError(null);
+      setFailure(null);
       const response = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setFilesViewed,
         { ...target, input: { ...target.input, files: [{ path, viewed }] } },
         { reportFailure: false },
       );
-      const failure = commandError(response);
+      const message = commandError(response);
       appAtomRegistry.refresh(pullRequests.filesViewed(target));
       const landed = appAtomRegistry.get(pullRequests.filesViewed(target));
       setPresses((current) => {
         if (current[path] !== press) return current;
         const { [path]: _, ...rest } = current;
-        return failure === null ? { ...rest, [path]: { ...press, landed } } : rest;
+        return message === null ? { ...rest, [path]: { ...press, landed } } : rest;
       });
-      setError(failure === null ? null : { key, message: failure });
+      setFailure(message === null ? null : { key, message });
     },
     [allowed, isViewed, key, server, supported, target],
   );
-  const error = failed?.key === key ? failed.message : null;
+  const error = failure?.key === key ? failure.message : null;
   return useMemo(
     () => ({ supported: supported && allowed, isViewed, toggle, error }),
     [allowed, error, isViewed, supported, toggle],
