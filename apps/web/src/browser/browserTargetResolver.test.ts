@@ -43,6 +43,33 @@ describe("browser target resolver", () => {
     ).toBe("http://192.168.1.25:3000/app");
   });
 
+  it("preserves explicit loopback hosts on loopback web origins while rewriting wildcards and LAN origins", async () => {
+    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+
+    for (const httpBaseUrl of ["http://127.0.0.1:3773", "http://localhost:3773"]) {
+      readPreparedConnection.mockReturnValue({ httpBaseUrl });
+      expect(
+        resolveReachableExternalServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top"),
+      ).toBe("http://127.0.0.1:8081/config?q=1#top");
+      expect(resolveReachableExternalServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
+        "http://[::1]:8081/config",
+      );
+      expect(resolveReachableExternalServerUrl(environmentId, "http://0.0.0.0:8081/config")).toBe(
+        "http://localhost:8081/config",
+      );
+      expect(resolveDiscoveredServerUrl(environmentId, "http://127.0.0.1:8081/config")).toBe(
+        "http://127.0.0.1:8081/config",
+      );
+    }
+
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.20:3773" });
+    expect(resolveReachableExternalServerUrl(environmentId, "http://127.0.0.1:8081/config")).toBe(
+      "http://192.168.1.20:8081/config",
+    );
+  });
+
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
     const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
@@ -69,6 +96,13 @@ describe("browser target resolver", () => {
       expect(resolveExternalServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/")).toBe(
         "http://192.168.1.25:3001/",
       );
+      readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "http://127.0.0.1:43123",
+        target: { _tag: "SshConnectionTarget" },
+      });
+      expect(
+        resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
+      ).toBe("http://localhost:8081/config");
     } finally {
       env.isElectron = false;
     }
