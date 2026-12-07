@@ -37,7 +37,12 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
-import { discardFileSaveSession, flushFileSaveSession } from "../files/fileSaveSessions";
+import {
+  beginFileSaveDeletionsUnder,
+  discardFileSaveSessionsUnder,
+  endFileSaveDeletionsUnder,
+  flushFileSaveSessionsUnder,
+} from "../files/fileSaveSessions";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -298,18 +303,10 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
-      const openFileSaveTarget =
-        surface.kind === "file" && files.workspaceRoot
-          ? {
-              environmentId: props.environmentId,
-              cwd: files.workspaceRoot,
-              relativePath: surface.relativePath,
-            }
-          : null;
+      const openFilePath = surface.kind === "file" ? surface.relativePath : null;
       const deletesOpenFile = (deletedPath: string) =>
-        openFileSaveTarget !== null &&
-        (openFileSaveTarget.relativePath === deletedPath ||
-          openFileSaveTarget.relativePath.startsWith(`${deletedPath}/`));
+        openFilePath !== null &&
+        (openFilePath === deletedPath || openFilePath.startsWith(`${deletedPath}/`));
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel
@@ -339,15 +336,36 @@ export function RightPanelSurfaceContent(props: {
             folderTrail={surface.folderTrail}
             onPendingChange={files.onPendingChange}
             onBeforeDelete={async (deletedPath) => {
-              if (openFileSaveTarget === null || !deletesOpenFile(deletedPath)) return;
-              await flushFileSaveSession(openFileSaveTarget);
+              if (!files.workspaceRoot) return true;
+              const target = {
+                environmentId: props.environmentId,
+                cwd: files.workspaceRoot,
+                relativePath: deletedPath,
+              };
+              if (!(await flushFileSaveSessionsUnder(target))) return false;
+              beginFileSaveDeletionsUnder(target);
+              return true;
+            }}
+            onDeleteFailed={(deletedPath) => {
+              if (!files.workspaceRoot) return;
+              endFileSaveDeletionsUnder({
+                environmentId: props.environmentId,
+                cwd: files.workspaceRoot,
+                relativePath: deletedPath,
+              });
             }}
             {...(files.onOpenTerminalAtFolder
               ? { onOpenTerminalAtFolder: files.onOpenTerminalAtFolder }
               : {})}
             onEntryDeleted={(deletedPath) => {
+              if (files.workspaceRoot) {
+                discardFileSaveSessionsUnder({
+                  environmentId: props.environmentId,
+                  cwd: files.workspaceRoot,
+                  relativePath: deletedPath,
+                });
+              }
               if (surface.kind !== "file" || !deletesOpenFile(deletedPath)) return;
-              if (openFileSaveTarget !== null) discardFileSaveSession(openFileSaveTarget);
               // Keep the file surface mounted as the root explorer instead of dropping the Files panel.
               useRightPanelStore.getState().navigateFolder(threadRef, surface.id, "", "", false);
             }}

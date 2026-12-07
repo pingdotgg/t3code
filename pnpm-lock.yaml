@@ -991,7 +991,7 @@ importers:
         version: 0.4.0
       nitro-ui-cli:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2)(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
+        version: 0.4.0(patch_hash=c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2)(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-core:
         specifier: 0.4.0
         version: 0.4.0
@@ -1756,7 +1756,7 @@ importers:
     dependencies:
       '@oxlint/plugins':
         specifier: ^1.63.0
-        version: 1.94.0
+        version: 1.96.0
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -6928,10 +6928,6 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
-
-  '@oxlint/plugins@1.94.0':
-    resolution: {integrity: sha512-YT6htikBOBQ00XDxZpRZLZ0anEDo7h9s4+YvjRU0/Ng/cLd0D6SZQ3tsms4g/GDer/z8UKlegC5iptEfyRXJcw==}
-    engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   '@oxlint/plugins@1.96.0':
     resolution: {integrity: sha512-BeFxs0TMVwJgHRbGGRsnTqgCgs3nst0VcCirPJAlxxezvJekrL321ZIpyQ5TwP3QomZtYzeL494gys/kmeM1ZQ==}
@@ -15338,7 +15334,7 @@ snapshots:
     dependencies:
       '@emnapi/core': 1.11.3
       '@emnapi/runtime': 1.11.3
-      '@napi-rs/wasm-runtime': 1.2.6(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
     optional: true
 
   '@astrojs/compiler-binding-win32-arm64-msvc@0.5.1':
@@ -16085,7 +16081,7 @@ snapshots:
     dependencies:
       '@emnapi/core': 1.11.1
       '@emnapi/runtime': 1.11.1
-      '@napi-rs/wasm-runtime': 1.2.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)
     optional: true
 
   '@bruits/satteri-win32-arm64-msvc@0.10.5':
@@ -18033,24 +18029,24 @@ snapshots:
       '@napi-rs/keyring-win32-ia32-msvc': 1.3.0
       '@napi-rs/keyring-win32-x64-msvc': 1.3.0
 
-  '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)':
+  '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.2
+      '@emnapi/runtime': 2.0.0-beta.2
+      '@tybys/wasm-util': 0.10.4
+    optional: true
+
+  '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)':
     dependencies:
       '@emnapi/core': 1.11.1
       '@emnapi/runtime': 1.11.1
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
+  '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
     dependencies:
       '@emnapi/core': 1.11.3
       '@emnapi/runtime': 1.11.3
-      '@tybys/wasm-util': 0.10.4
-    optional: true
-
-  '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
-    dependencies:
-      '@emnapi/core': 2.0.0-beta.2
-      '@emnapi/runtime': 2.0.0-beta.2
       '@tybys/wasm-util': 0.10.4
     optional: true
 
@@ -18706,8 +18702,6 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.96.0':
     optional: true
-
-  '@oxlint/plugins@1.94.0': {}
 
   '@oxlint/plugins@1.96.0': {}
 
@@ -25357,7 +25351,7 @@ snapshots:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       web-streams-polyfill: 4.2.0
 
-  nitro-ui-bundler@0.4.0(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
+  nitro-ui-bundler@0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
     dependencies:
       '@vitejs/plugin-react': 6.3.0(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))(babel-plugin-react-compiler@1.0.0)(oxc-transform-react@0.156.0)
       launch-editor: 2.14.2
@@ -25368,7 +25362,7 @@ snapshots:
       nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       oxc-transform-react: 0.156.0
-      oxc-walker: 1.1.1(@oxc-project/types@0.161.0)(oxc-parser@0.161.0)(rolldown@1.3.4)
+      oxc-walker: 1.1.1(@oxc-project/types@0.160.0)(oxc-parser@0.159.0)(rolldown@1.3.4)
       react-refresh: 0.19.0
       rolldown: 1.3.4
       shiki: 4.6.0
@@ -25402,15 +25396,15 @@ snapshots:
       - vue-tsc
       - yaml
 
-  nitro-ui-cli@0.4.0(patch_hash=c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2)(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
+  nitro-ui-cli@0.4.0(patch_hash=c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2)(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-hermes: 0.4.0
       nitro-networking: 0.4.0
-      nitro-ui-bundler: 0.4.0(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
+      nitro-ui-bundler: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-core: 0.4.0
       nitro-ui-dev: 0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5)
-      nitro-ui-harness: 0.4.0(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
+      nitro-ui-harness: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-layout: 0.4.0
       nitro-ui-layout-starlight: 0.4.0
       nitro-ui-navigation: 0.4.0(patch_hash=cf8c287e4557257aa6574eff3fe4940deb728d9be3f1b75a6b1850c072a67431)(@types/react@19.3.0)
@@ -25463,10 +25457,10 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
 
-  nitro-ui-harness@0.4.0(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
+  nitro-ui-harness@0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0):
     dependencies:
       nitro-networking: 0.4.0
-      nitro-ui-bundler: 0.4.0(@oxc-project/types@0.161.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.161.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
+      nitro-ui-bundler: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-core: 0.4.0
       nitro-ui-dev: 0.4.0(patch_hash=b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5)
       nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
@@ -25979,10 +25973,10 @@ snapshots:
       '@oxc-transform/binding-win32-ia32-msvc': 0.159.0
       '@oxc-transform/binding-win32-x64-msvc': 0.159.0
 
-  oxc-walker@1.1.1(@oxc-project/types@0.161.0)(oxc-parser@0.161.0)(rolldown@1.3.4):
+  oxc-walker@1.1.1(@oxc-project/types@0.160.0)(oxc-parser@0.159.0)(rolldown@1.3.4):
     optionalDependencies:
-      '@oxc-project/types': 0.161.0
-      oxc-parser: 0.161.0
+      '@oxc-project/types': 0.160.0
+      oxc-parser: 0.159.0
       rolldown: 1.3.4
 
   oxfmt@0.81.0(@astrojs/compiler-rs@0.5.1)(vite-plus@1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)):

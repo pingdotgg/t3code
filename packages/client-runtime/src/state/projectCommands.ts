@@ -286,6 +286,8 @@ export function createProjectEnvironmentAtoms<R, E>(
             fileMetadata.invalidateSubtree(resolveWorkspaceFilePath(input.relativePath, input.cwd)),
           ),
         ),
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => fileMetadata.refreshInvalidatedSubtree(environmentId, registry)),
     }),
   };
 }

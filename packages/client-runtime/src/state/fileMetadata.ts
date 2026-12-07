@@ -59,6 +59,7 @@ export function createFileMetadataAtoms<R, E>(
   const cache = new WeakMap<RpcSession, Map<string, CachedMetadata>>();
   const invalidationVersions = new WeakMap<RpcSession, number>();
   const inFlight = new WeakMap<RpcSession, Map<string, Set<{ valid: boolean }>>>();
+  const pendingSubtreeRefreshes = new Map<EnvironmentId, Set<string>>();
   const retainedThreads = new Map<
     string,
     { readers: number; sessions: WeakMap<RpcSession, RetainedMetadata> }
@@ -302,24 +303,39 @@ export function createFileMetadataAtoms<R, E>(
     if (session._tag === "Some") {
       invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
       const key = normalizeFileMetadataPath(path);
-      const prefix = key.endsWith("/") ? key : `${key}/`;
+      const separator = /^[a-zA-Z]:\\/.test(key) || key.startsWith("\\\\") ? "\\" : "/";
+      const prefix = key.endsWith(separator) ? key : `${key}${separator}`;
       const includes = (candidate: string) => candidate === key || candidate.startsWith(prefix);
+      const invalidated = new Set<string>([key]);
       for (const [candidate, tokens] of inFlight.get(session.value) ?? []) {
         if (!includes(candidate)) continue;
+        invalidated.add(candidate);
         for (const token of tokens) token.valid = false;
       }
       const cached = cache.get(session.value);
       if (cached) {
         const stale: string[] = [];
         for (const candidate of cached.keys()) if (includes(candidate)) stale.push(candidate);
-        for (const candidate of stale) cached.delete(candidate);
+        for (const candidate of stale) {
+          cached.delete(candidate);
+          invalidated.add(candidate);
+        }
       }
       for (const thread of retainedThreads.values()) {
         const retained = thread.sessions.get(session.value);
         if (!retained) continue;
         const stale: string[] = [];
         for (const candidate of retained.keys()) if (includes(candidate)) stale.push(candidate);
-        for (const candidate of stale) retained.delete(candidate);
+        for (const candidate of stale) {
+          retained.delete(candidate);
+          invalidated.add(candidate);
+        }
+      }
+      if (invalidated.size > 0) {
+        const environmentId = supervisor.target.environmentId;
+        const pending = pendingSubtreeRefreshes.get(environmentId) ?? new Set<string>();
+        for (const candidate of invalidated) pending.add(candidate);
+        pendingSubtreeRefreshes.set(environmentId, pending);
       }
     }
   });
@@ -383,6 +399,15 @@ export function createFileMetadataAtoms<R, E>(
     registry.set(signal, registry.get(signal) + 1);
   };
 
+  const refreshInvalidatedSubtree = (
+    environmentId: EnvironmentId,
+    registry: AtomRegistry.AtomRegistry,
+  ) => {
+    const paths = pendingSubtreeRefreshes.get(environmentId);
+    pendingSubtreeRefreshes.delete(environmentId);
+    for (const path of paths ?? []) refreshPath(environmentId, path, registry);
+  };
+
   return {
     metadata,
     retainThread: (ref: ScopedThreadRef) => retainThreadFamily(threadKey(ref)),
@@ -391,6 +416,7 @@ export function createFileMetadataAtoms<R, E>(
     seedAfterRead,
     invalidate,
     invalidateSubtree,
+    refreshInvalidatedSubtree,
     refreshPath,
   };
 }

@@ -49,35 +49,33 @@ export class WorkspaceTrash extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const canTrash = yield* Effect.cached(
-    Effect.gen(function* () {
-      const platform = yield* HostProcess.Platform;
-      // macOS and Windows always have a user trash; the helper reports its own failures at delete time.
-      if (platform === "darwin" || platform === "win32") return true;
-      // On Linux the helper writes an XDG trash; a headless host may have no writable data home.
-      const home = yield* HostProcess.HomeDirectory;
-      const configuredDataHome = yield* Config.String("XDG_DATA_HOME").pipe(Config.option);
-      const dataHome = Option.getOrElse(configuredDataHome, () =>
-        path.join(home, ".local", "share"),
-      );
-      const trashDirectory = path.join(dataHome, "Trash");
-      const filesDirectory = path.join(trashDirectory, "files");
-      const infoDirectory = path.join(trashDirectory, "info");
-      return yield* Effect.tryPromise({
-        try: async () => {
-          // 0700 keeps trashed contents out of other local users' reach on shared machines.
-          await NodeFSP.mkdir(filesDirectory, { recursive: true, mode: 0o700 });
-          await NodeFSP.mkdir(infoDirectory, { recursive: true, mode: 0o700 });
-          await NodeFSP.access(filesDirectory, NodeFS.constants.W_OK);
-          await NodeFSP.access(infoDirectory, NodeFS.constants.W_OK);
-          return true;
-        },
-        catch: () => false,
-      }).pipe(Effect.orElseSucceed(() => false));
-    }).pipe(Effect.orElseSucceed(() => false)),
-  );
+  const platform = yield* HostProcess.Platform;
+  const home = yield* HostProcess.HomeDirectory;
+  const configuredDataHome = yield* Config.String("XDG_DATA_HOME").pipe(Config.option);
+  const dataHome = Option.getOrElse(configuredDataHome, () => path.join(home, ".local", "share"));
+  const trashDirectory = path.join(dataHome, "Trash");
+  const filesDirectory = path.join(trashDirectory, "files");
+  const infoDirectory = path.join(trashDirectory, "info");
+  const probe = Effect.gen(function* () {
+    // macOS and Windows always have a user trash; the helper reports its own failures at delete time.
+    if (platform === "darwin" || platform === "win32") return true;
+    // On Linux the helper writes an XDG trash; a headless host may have no writable data home.
+    return yield* Effect.tryPromise({
+      try: async () => {
+        // 0700 keeps trashed contents out of other local users' reach on shared machines.
+        await NodeFSP.mkdir(filesDirectory, { recursive: true, mode: 0o700 });
+        await NodeFSP.mkdir(infoDirectory, { recursive: true, mode: 0o700 });
+        await NodeFSP.access(filesDirectory, NodeFS.constants.W_OK);
+        await NodeFSP.access(infoDirectory, NodeFS.constants.W_OK);
+        return true;
+      },
+      catch: () => false,
+    }).pipe(Effect.orElseSucceed(() => false));
+  }).pipe(Effect.orElseSucceed(() => false));
+  const canTrash = yield* Effect.cached(probe);
   const trashOperation = Effect.fn("WorkspaceTrash.trash")(function* (absolutePath: string) {
-    if (!(yield* canTrash)) {
+    // Re-probe at delete time: a cached capability can go stale when the host loses its trash.
+    if (!(yield* probe)) {
       return yield* new WorkspaceTrashUnavailableError({ path: absolutePath });
     }
     yield* Effect.tryPromise({

@@ -34,7 +34,7 @@ export interface DeleteFileEntryInput {
 }
 
 export interface FileEntryActions {
-  readonly canWrite: boolean;
+  readonly canManage: boolean;
   readonly canTrash: boolean;
   createEntry: (input: CreateFileEntryInput) => Promise<CreateEntryOutcome>;
   deleteEntry: (input: DeleteFileEntryInput) => Promise<boolean>;
@@ -73,7 +73,7 @@ export function useFileEntryActions(environmentId: EnvironmentId): FileEntryActi
   };
 
   return {
-    canWrite,
+    canManage: canWrite && serverConfig?.fileManagement === true,
     canTrash: serverConfig?.canTrash === true,
     async createEntry(input) {
       if (!canWrite) return "failed";

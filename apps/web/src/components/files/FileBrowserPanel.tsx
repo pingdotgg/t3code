@@ -78,7 +78,8 @@ interface FileBrowserPanelProps {
   hostFolder?: boolean;
   onRefreshSelectedFile?: () => void;
   onEntryDeleted?: (relativePath: string) => void;
-  onBeforeDelete?: (relativePath: string) => void | Promise<void>;
+  onBeforeDelete?: (relativePath: string) => boolean | void | Promise<boolean | void>;
+  onDeleteFailed?: (relativePath: string) => void;
   onOpenTerminalAtFolder?: (absolutePath: string) => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
@@ -206,6 +207,7 @@ export default function FileBrowserPanel({
   onRefreshSelectedFile,
   onEntryDeleted,
   onBeforeDelete,
+  onDeleteFailed,
   onOpenTerminalAtFolder,
   workspaceMutationId,
   hostFolder = false,
@@ -224,7 +226,9 @@ export default function FileBrowserPanel({
   const [deleteTarget, setDeleteTarget] = useState<DeleteEntryTarget | null>(null);
   const selectAfterCreateRef = useRef<string | null>(null);
   const creatingEntryRef = useRef(false);
-  const canManageEntries = entryActions.canWrite && !hostFolder;
+  const newEntryIdRef = useRef<number | null>(null);
+  const newEntrySequenceRef = useRef(0);
+  const canManageEntries = entryActions.canManage && !hostFolder;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canOpenTerminal = canOperateTerminal && onOpenTerminalAtFolder !== undefined;
   const {
@@ -483,36 +487,47 @@ export default function FileBrowserPanel({
     if (!canManageEntries) return;
     expandDirectory(parentPath);
     if (query.trim()) closeSearch();
-    setNewEntry({ kind, parentPath, value: "", error: null });
+    newEntrySequenceRef.current += 1;
+    newEntryIdRef.current = newEntrySequenceRef.current;
+    setNewEntry({
+      id: newEntrySequenceRef.current,
+      kind,
+      parentPath,
+      value: "",
+      error: null,
+    });
   }
   const submitNewEntry = async () => {
     const draft = newEntry;
-    if (draft === null) return;
+    if (draft === null || creatingEntryRef.current) return;
+    creatingEntryRef.current = true;
     const validated = validateEntryName(draft.value);
     if (!validated.ok) {
+      creatingEntryRef.current = false;
       setNewEntry({ ...draft, error: entryNameErrorText(validated.error) });
       return;
     }
     const relativePath =
       draft.parentPath.length === 0 ? validated.name : `${draft.parentPath}/${validated.name}`;
     if (entryKindsRef.current.has(relativePath)) {
+      creatingEntryRef.current = false;
       setNewEntry({ ...draft, error: gt`That name already exists.` });
       return;
     }
-    if (creatingEntryRef.current) return;
-    creatingEntryRef.current = true;
     const outcome = await entryActions
       .createEntry({ cwd, relativePath, kind: draft.kind })
       .finally(() => {
         creatingEntryRef.current = false;
       });
+    if (outcome === "created") refreshDirectories();
+    if (newEntryIdRef.current !== draft.id) return;
     if (outcome === "exists") {
       setNewEntry({ ...draft, error: gt`That name already exists.` });
       return;
     }
     if (outcome !== "created") return;
+    newEntryIdRef.current = null;
     setNewEntry(null);
-    refreshDirectories();
     if (draft.kind === "file") {
       onOpenFile(panelPath(relativePath), "preview");
     } else {
@@ -520,19 +535,24 @@ export default function FileBrowserPanel({
     }
   };
   const deletePath = async (target: DeleteEntryTarget, permanent: boolean) => {
-    await onBeforeDelete?.(target.relativePath);
+    const proceed = await onBeforeDelete?.(target.relativePath);
+    if (proceed === false) return;
     const deleted = await entryActions.deleteEntry({
       cwd,
       relativePath: target.relativePath,
       permanent,
     });
-    if (!deleted) return;
+    if (!deleted) {
+      onDeleteFailed?.(target.relativePath);
+      return;
+    }
     toastManager.add({
       type: "success",
       title: permanent ? gt`Deleted permanently` : gt`Moved to Trash`,
       description: target.relativePath,
     });
     refreshDirectories();
+    if (query.trim()) pathSearch.refresh();
     onEntryDeleted?.(target.relativePath);
   };
   function requestDelete(target: DeleteEntryTarget) {
@@ -599,9 +619,9 @@ export default function FileBrowserPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to command-palette actions aimed at this panel
   useEffect(
     () =>
-      subscribeFilePanelCommands((panelKey, command) => {
-        if (panelKey === `${environmentId}:${cwd}`) onFilePanelCommand(command);
-      }),
+      subscribeFilePanelCommands(`${environmentId}:${cwd}`, (command) =>
+        onFilePanelCommand(command),
+      ),
     [cwd, environmentId],
   );
 
@@ -1027,7 +1047,10 @@ export default function FileBrowserPanel({
             setNewEntry((draft) => (draft === null ? null : { ...draft, value, error: null }))
           }
           onSubmit={() => void submitNewEntry()}
-          onCancel={() => setNewEntry(null)}
+          onCancel={() => {
+            newEntryIdRef.current = null;
+            setNewEntry(null);
+          }}
         />
       ) : null}
       {error || pathSearch.error ? (

@@ -5,6 +5,7 @@ import { Input } from "~/components/ui/input";
 import type { FileEntryKind } from "./useFileEntryActions";
 
 export interface NewEntryDraft {
+  readonly id: number;
   readonly kind: FileEntryKind;
   /** Workspace-relative parent; "" is the root. */
   readonly parentPath: string;

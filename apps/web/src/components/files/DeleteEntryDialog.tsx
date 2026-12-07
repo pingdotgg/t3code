@@ -43,7 +43,7 @@ export function DeleteEntryDialog(props: {
               ? gt`This deletes ${{ path: target.relativePath }} and everything inside it.`
               : gt`This deletes ${{ path: target?.relativePath ?? "" }}.`}{" "}
             {props.canTrash
-              ? gt`It goes to the trash on the machine running this workspace.`
+              ? gt`Move to Trash keeps it recoverable; Delete permanently cannot be undone.`
               : gt`It cannot be undone.`}
           </AlertDialogDescription>
         </AlertDialogHeader>

@@ -133,6 +133,18 @@ export function getUnsavedProjectFileQueryData(
   return !optimistic?.saved ? (optimistic?.data ?? null) : null;
 }
 
+/** Drops an optimistic draft whose file was deleted, so reopening the path cannot restore it. */
+export function discardProjectFileQueryData(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+): void {
+  const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  if (appAtomRegistry.get(atom) === null) return;
+  appAtomRegistry.set(atom, null);
+  releaseUnsavedFile(atom);
+}
+
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,

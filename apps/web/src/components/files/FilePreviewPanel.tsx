@@ -178,7 +178,8 @@ interface FilePreviewPanelProps {
   folderTrail: string | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   onEntryDeleted?: (relativePath: string) => void;
-  onBeforeDelete?: (relativePath: string) => void | Promise<void>;
+  onBeforeDelete?: (relativePath: string) => boolean | void | Promise<boolean | void>;
+  onDeleteFailed?: (relativePath: string) => void;
   onOpenTerminalAtFolder?: (absolutePath: string) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1356,6 +1357,7 @@ function FilePreviewPanelContent({
   onPendingChange,
   onEntryDeleted,
   onBeforeDelete,
+  onDeleteFailed,
   onOpenTerminalAtFolder,
   selectedFilePending,
   workspaceMutationId,
@@ -2109,6 +2111,7 @@ function FilePreviewPanelContent({
                 workspaceMutationId={workspaceMutationId}
                 {...(onEntryDeleted ? { onEntryDeleted } : {})}
                 {...(onBeforeDelete ? { onBeforeDelete } : {})}
+                {...(onDeleteFailed ? { onDeleteFailed } : {})}
                 {...(onOpenTerminalAtFolder ? { onOpenTerminalAtFolder } : {})}
                 {...(previewPath
                   ? {

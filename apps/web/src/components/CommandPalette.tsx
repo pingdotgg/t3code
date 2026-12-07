@@ -95,7 +95,7 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
-import { dispatchFilePanelCommand } from "./files/filePanelCommands";
+import { dispatchFilePanelCommand, hasFilePanelCommandListener } from "./files/filePanelCommands";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -1796,13 +1796,18 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId !== null && filesPanelRoot !== null
       ? `${currentProjectEnvironmentId}:${filesPanelRoot}`
       : null;
+  const supportsFileManagement =
+    environments.find((environment) => environment.environmentId === currentProjectEnvironmentId)
+      ?.serverConfig?.fileManagement === true;
   const canManageFiles =
     currentProjectEnvironmentId !== null &&
+    supportsFileManagement &&
     readEnvironmentScope(currentProjectEnvironmentId, AuthFilesystemWriteScope);
+  const canUseFilesPanel = filesPanelKey !== null && hasFilePanelCommandListener(filesPanelKey);
   const canTerminalInFiles =
     currentProjectEnvironmentId !== null &&
     readEnvironmentScope(currentProjectEnvironmentId, AuthTerminalOperateScope);
-  if (filesPanelKey !== null && canManageFiles) {
+  if (filesPanelKey !== null && canUseFilesPanel && canManageFiles) {
     actionItems.push(
       {
         kind: "action",
@@ -1836,7 +1841,7 @@ function OpenCommandPaletteDialog(props: {
       },
     );
   }
-  if (filesPanelKey !== null && canTerminalInFiles) {
+  if (filesPanelKey !== null && canUseFilesPanel && canTerminalInFiles) {
     actionItems.push({
       kind: "action",
       value: "action:files-open-terminal",
