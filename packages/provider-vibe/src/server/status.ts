@@ -137,7 +137,8 @@ export function vibeModelsFromConfig(
       capabilities: buildVibeCapabilities(entry),
     });
   }
-  return models.length > 0 ? models : [...fallback];
+  // A listed catalog is the answer, also when it leaves no model this account can run.
+  return models;
 }
 
 export const buildInitialVibeProviderSnapshot = Effect.fn(

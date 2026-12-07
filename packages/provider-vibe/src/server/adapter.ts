@@ -333,13 +333,15 @@ interface AdapterState {
   entries: Map<string, Record<string, unknown>>;
   historyEventIds: Map<string, number>;
   settledEntries: Set<string>;
-  deferredTerminal:
-    | {
-        readonly method: string;
-        readonly params: unknown;
-        readonly turn: NonNullable<AdapterState["activeTurn"]>;
-      }
-    | undefined;
+  /** Terminals held back while a steer or callback reply is in flight, by native turn id. */
+  deferredTerminals: Map<
+    string,
+    {
+      readonly method: string;
+      readonly params: unknown;
+      readonly turn: NonNullable<AdapterState["activeTurn"]>;
+    }
+  >;
   steering: number;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
   instructionsDelivered: { orchestration: boolean; device: boolean };
@@ -619,7 +621,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       entries: new Map(),
       historyEventIds: new Map(),
       settledEntries: new Set(),
-      deferredTerminal: undefined,
+      deferredTerminals: new Map(),
       steering: 0,
       callbackByRequest: new Map(),
       instructionsDelivered: { orchestration: false, device: false },
@@ -795,7 +797,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           )
         ) {
           // The reader must keep running to receive the in-flight reply, which belongs to this turn.
-          state.deferredTerminal = { method, params, turn: tracked };
+          state.deferredTerminals.set(nativeTurnId, { method, params, turn: tracked });
           return;
         }
         if (state.recoveredStop?.nativeTurnId === nativeTurnId) state.recoveredStop = undefined;
@@ -874,11 +876,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       }
     }, notificationProjectionLock.withPermits(1));
     const flushDeferredTerminal = Effect.suspend(() => {
-      const deferred = state.deferredTerminal;
-      state.deferredTerminal = undefined;
-      return deferred
-        ? onNotification(deferred.method, deferred.params, undefined, deferred.turn)
-        : Effect.void;
+      const deferred = [...state.deferredTerminals.values()];
+      state.deferredTerminals.clear();
+      return Effect.forEach(
+        deferred,
+        ({ method, params, turn }) => onNotification(method, params, undefined, turn),
+        { discard: true },
+      );
     });
 
     const recoverNotification = Effect.fnUntraced(function* (
@@ -1547,7 +1551,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         state.turnOrdinals.clear();
         state.childSessions.clear();
         historyReloads.clear();
-        state.deferredTerminal = undefined;
+        state.deferredTerminals.clear();
         state.instructionsDelivered = { orchestration: false, device: false };
       }
       for (const turn of ensureInput.providerThreadTurns ?? []) {

@@ -2200,10 +2200,13 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         .pipe(Effect.forkScoped({ startImmediately: true }));
       yield* vibe.takeRequest("turn/steer");
       yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+      const next = (yield* vibe.takeEvent("provider_turn.updated")).providerTurn;
+      // The new turn also ends before the steer settles; neither terminal may be lost.
+      yield* vibe.notify("turn/completed", { turn: { id: "next" } });
       yield* TestClock.adjust("10 seconds");
       yield* Fiber.join(steering);
-      yield* vibe.notify("turn/completed", { turn: { id: "next" } });
       expect((yield* vibe.takeEvent("turn.terminal")).providerTurnId).toBe(providerTurn.id);
+      expect((yield* vibe.takeEvent("turn.terminal")).providerTurnId).toBe(next.id);
     }),
   );
 

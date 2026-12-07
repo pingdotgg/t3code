@@ -20,8 +20,9 @@ const SCAN_DEADLINE_MS = 19_000;
 export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   client: VibeAppServerClient,
   sinceMs: number,
+  deadlineMs?: number,
 ) {
-  const deadline = (yield* Clock.currentTimeMillis) + SCAN_DEADLINE_MS;
+  const deadline = deadlineMs ?? (yield* Clock.currentTimeMillis) + SCAN_DEADLINE_MS;
   const records: UsageRecord[] = [];
   const sessions = new Set<string>();
   const cursors = new Set<string>();
@@ -139,12 +140,21 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
           // Instances sharing a home report the same sessions, so the first that answers is enough.
           return yield* Effect.firstSuccessOf(
             candidates.map((instance) =>
-              Effect.scoped(
-                withVibeAppServerClient(
-                  { settings: instance.config, environment: instance.environment, cwd },
-                  (client) => readVibeUsage(client, Math.max(windowStartMs, retentionCutoffMs)),
-                ),
-              ).pipe(Effect.timeout("20 seconds")),
+              // Set before the app server starts, so pages already read are returned as partial
+              // before the timeout below discards them.
+              Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
+                Effect.scoped(
+                  withVibeAppServerClient(
+                    { settings: instance.config, environment: instance.environment, cwd },
+                    (client) =>
+                      readVibeUsage(
+                        client,
+                        Math.max(windowStartMs, retentionCutoffMs),
+                        startedAt + SCAN_DEADLINE_MS,
+                      ),
+                  ),
+                ).pipe(Effect.timeout("20 seconds")),
+              ),
             ),
           ).pipe(
             Effect.map(({ records, partial }) => ({

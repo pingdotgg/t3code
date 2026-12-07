@@ -37,6 +37,11 @@ describe("vibeModelsFromConfig", () => {
     const models = vibeModelsFromConfig({ models: [] });
     expect(models.length).toBeGreaterThan(0);
     expect(models.some((m) => m.isDefault === true)).toBe(true);
+    expect(
+      vibeModelsFromConfig({
+        models: [{ name: "mistral-medium-3.5", requires: { kind: "higher_plan" } }],
+      }),
+    ).toEqual([]);
   });
 });
 
