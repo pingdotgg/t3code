@@ -69,17 +69,28 @@ const readHandoffFile = Effect.fn("ThreadFreshHandoff.readFile")(function* (
       `The handoff file ${file} is relative, and the thread has no checkout to resolve it against. Pass an absolute path.`,
     );
   }
+  const roots = [worktreePath, projectRoot];
+  const outsideWorkspace =
+    "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.";
+  const fullAccess = yield* Effect.isSuccess(assertFullAccess(caller, outsideWorkspace));
+  if (
+    !fullAccess &&
+    !roots.some((root) => root != null && isWithinRoot(path, absolutePath, root))
+  ) {
+    return yield* invalid(outsideWorkspace);
+  }
+
   const unreadable = invalid(`The handoff file ${absolutePath} does not exist or cannot be read.`);
   const realPath = yield* fs.realPath(absolutePath).pipe(Effect.mapError(() => unreadable));
-  const roots = yield* Effect.forEach([worktreePath, projectRoot], (root) =>
-    root == null ? Effect.succeed(null) : fs.realPath(root).pipe(Effect.orElseSucceed(() => null)),
-  );
-  if (!roots.some((root) => root !== null && isWithinRoot(path, realPath, root))) {
-    const accessCheck: Effect.Effect<void, OrchestratorMcpFailure> = assertFullAccess(
-      caller,
-      "The handoff file must be inside this thread's worktree or project root unless the caller has full access. Save it there and call again.",
+  if (!fullAccess) {
+    const realRoots = yield* Effect.forEach(roots, (root) =>
+      root == null
+        ? Effect.succeed(null)
+        : fs.realPath(root).pipe(Effect.orElseSucceed(() => null)),
     );
-    yield* accessCheck.pipe(Effect.mapError((error) => invalid(error.message)));
+    if (!realRoots.some((root) => root !== null && isWithinRoot(path, realPath, root))) {
+      return yield* invalid(outsideWorkspace);
+    }
   }
   const info = yield* fs.stat(realPath).pipe(Effect.mapError(() => unreadable));
   if (info.type !== "File") return yield* invalid(`${absolutePath} is not a file.`);
