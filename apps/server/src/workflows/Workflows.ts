@@ -144,7 +144,7 @@ export class Workflows extends Context.Service<
         /** Its open questions. */
         readonly questions: ReadonlyArray<WorkflowQuestion>;
         readonly children?: ReadonlyArray<WorkflowStore.WorkflowRun>;
-        readonly parent?: WorkflowRunDetail["parent"];
+        readonly parent?: Exclude<WorkflowRunDetail["parent"], undefined>;
       },
       WorkflowRunNotFoundError | WorkflowInputError
     >;
