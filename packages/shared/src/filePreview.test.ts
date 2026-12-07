@@ -150,6 +150,19 @@ describe("attachment preview classification", () => {
       truncated: false,
     });
   });
+  it("does not show a CP949/EUC-KR Korean file as Chinese text", () => {
+    const cp949 = new Uint8Array([
+      0xb9, 0xe8, 0xc1, 0xa4, 0xb9, 0xf8, 0xc8, 0xa3, 0x2c, 0xb0, 0xc7, 0xc1, 0xb6, 0x20, 0x31,
+      0xc1, 0xb8, 0x20, 0x4f, 0x50, 0x0a,
+    ]);
+    let text: string | null;
+    try {
+      text = decodeFilePreviewText(cp949).text;
+    } catch {
+      text = null;
+    }
+    expect(["배정번호,건조 1존 OP\n", null]).toContain(text);
+  });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
