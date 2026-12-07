@@ -6,6 +6,7 @@ import {
   mcpToolOf,
   parseHooks,
   pushDepth,
+  assistantTextsOf,
   toolCallsOf,
   turnCheckOf,
 } from "./TurnEndCheckReactor.ts";
@@ -87,4 +88,26 @@ it("hands MCP tool calls to the hooks in every provider's naming", () => {
       input: '{"threadId":"t","message":"order it again"}',
     },
   ]);
+});
+
+it("hands an edit's added and removed text to the hooks from strings or a diff", () => {
+  const calls = toolCallsOf([
+    { type: "file_change", fileName: "a.ts", oldStr: "old", newStr: "fetch(url)" },
+    {
+      type: "file_change",
+      fileName: "b.ts",
+      diffStr: "--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-gone\n+await post()\n same",
+    },
+  ] as unknown as Parameters<typeof toolCallsOf>[0]);
+  assert.deepStrictEqual(calls, [
+    { type: "file_change", file: "a.ts", added: "fetch(url)", removed: "old" },
+    { type: "file_change", file: "b.ts", added: "await post()", removed: "gone" },
+  ]);
+});
+
+it("keeps the newest assistant texts when the turn's texts pass the hook input limit", () => {
+  const texts = assistantTextsOf(["plan ".repeat(5_000), "middle", "done"]);
+  assert.strictEqual(texts.at(-1), "done");
+  assert.strictEqual(texts.at(-2), "middle");
+  assert.strictEqual(texts.join("").length, 20_000);
 });

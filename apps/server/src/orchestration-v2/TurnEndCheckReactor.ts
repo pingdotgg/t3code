@@ -66,7 +66,12 @@ export function turnCheckOf(
 /** The run's commands and file edits in order, as a Stop hook reads them for any provider. */
 type HookToolCall =
   | { readonly type: "command_execution"; readonly command: string }
-  | { readonly type: "file_change"; readonly file: string }
+  | {
+      readonly type: "file_change";
+      readonly file: string;
+      readonly added: string;
+      readonly removed: string;
+    }
   | {
       readonly type: "mcp_tool_call";
       readonly server: string;
@@ -88,10 +93,39 @@ export function mcpToolOf(name: string): { server: string; tool: string } | null
 const inputText = (value: unknown) =>
   (typeof value === "string" ? value : (JSON.stringify(value) ?? "")).slice(0, HOOK_INPUT_LIMIT);
 
+// Diff lines of one side, without the file headers.
+const diffSide = (diff: string | undefined, sign: "+" | "-") =>
+  (diff ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3)))
+    .map((line) => line.slice(1))
+    .join("\n");
+
+/** The run's assistant texts within the hook input limit, the newest kept whole first. */
+export function assistantTextsOf(texts: ReadonlyArray<string>): Array<string> {
+  const kept: Array<string> = [];
+  let room = HOOK_INPUT_LIMIT;
+  for (const text of texts.toReversed()) {
+    if (room <= 0) break;
+    kept.unshift(text.length > room ? text.slice(text.length - room) : text);
+    room -= text.length;
+  }
+  return kept;
+}
+
 export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
   return items.flatMap((item): Array<HookToolCall> => {
     if (item.type === "command_execution") return [{ type: item.type, command: item.input }];
-    if (item.type === "file_change") return [{ type: item.type, file: item.fileName }];
+    if (item.type === "file_change") {
+      return [
+        {
+          type: item.type,
+          file: item.fileName,
+          added: (item.newStr ?? diffSide(item.diffStr, "+")).slice(0, HOOK_INPUT_LIMIT),
+          removed: (item.oldStr ?? diffSide(item.diffStr, "-")).slice(0, HOOK_INPUT_LIMIT),
+        },
+      ];
+    }
     if (item.type === "dynamic_tool" && item.toolName !== null) {
       const mcp = mcpToolOf(item.toolName);
       if (mcp) return [{ type: "mcp_tool_call", ...mcp, input: inputText(item.input) }];
@@ -218,6 +252,9 @@ const make = Effect.gen(function* () {
           provider: thread.providerInstanceId,
           cwd,
           last_assistant_message: final.text,
+          assistant_texts: assistantTextsOf(
+            records.messages.filter((message) => !message.streaming).map((message) => message.text),
+          ),
           // The message that started the run; created_by is "user" only when a person typed it.
           user_message:
             opening === undefined ? null : { text: opening.text, created_by: opening.createdBy },
