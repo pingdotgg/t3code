@@ -198,18 +198,60 @@ export function officePreviewKind(file: {
   return null;
 }
 
-// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8. Hermes lacks it, so mobile
-// installs a TextDecoder polyfill; any other runtime without it keeps the UTF-8-only error.
-const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
+export type LegacyTextEncoding = "gb18030" | "euc-kr";
 
+// Nearly every CP949 (the `euc-kr` label) byte pair is also a valid GB18030 one, so decoding
+// without error says nothing. Read as CP949, Korean text is Hangul, while Chinese text puts about
+// four in ten characters in the hanja rows: a hanja outweighs seven Hangul, and too little evidence
+// either way names no encoding, so the caller reports the file as not UTF-8.
+export function createLegacyTextEncodingDetector() {
+  const korean = new TextDecoder("euc-kr", { fatal: true });
+  let valid = true;
+  let hangul = false;
+  let score = 0;
+  return {
+    push(bytes: Uint8Array) {
+      if (!valid) return;
+      let text;
+      try {
+        text = korean.decode(bytes, { stream: true });
+      } catch {
+        valid = false;
+        return;
+      }
+      for (let index = 0; index < text.length; index++) {
+        const code = text.charCodeAt(index);
+        if (code >= 0xac00 && code <= 0xd7a3) {
+          hangul = true;
+          score++;
+        } else if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff))
+          score -= 7;
+      }
+    },
+    encoding(): LegacyTextEncoding | null {
+      if (!valid || !hangul || score < 0) return "gb18030";
+      return score >= 7 ? "euc-kr" : null;
+    },
+  };
+}
+
+// Hermes lacks the legacy decoders, so mobile installs a TextDecoder polyfill; any other runtime
+// without them keeps the UTF-8-only error.
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
-  for (const encoding of FILE_PREVIEW_ENCODINGS) {
-    try {
-      // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-      return new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
-    } catch {}
+  // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
+  const decode = (encoding: "utf-8" | LegacyTextEncoding) =>
+    new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
+  try {
+    return decode("utf-8");
+  } catch {}
+  try {
+    const detector = createLegacyTextEncodingDetector();
+    detector.push(bounded);
+    const encoding = detector.encoding();
+    return encoding && decode(encoding);
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {

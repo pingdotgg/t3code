@@ -157,12 +157,12 @@ describe("attachment preview classification", () => {
       0xc1, 0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35,
       0x2e, 0x36, 0x36, 0x34, 0x38, 0x0a,
     ]);
-    // Decoding it as Korean or rejecting it as non-UTF-8 are both fine; Chinese characters are not.
-    let shown = "";
-    try {
-      shown = decodeFilePreviewText(cp949).text;
-    } catch {}
-    expect(shown).not.toMatch(/硅沥锅龋|扒炼|粮/);
+    expect(decodeFilePreviewText(cp949).text).toBe("배정번호,건조 1존 OP\n102410,75.6648\n");
+    // Too few characters to tell Korean from Chinese: "번호,건조 1존 OP\n" and "배정번호\n".
+    expect(() => decodeFilePreviewText(cp949.subarray(4, 21))).toThrow("UTF-8");
+    expect(() => decodeFilePreviewText(new Uint8Array([...cp949.subarray(0, 8), 0x0a]))).toThrow(
+      "UTF-8",
+    );
   });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
