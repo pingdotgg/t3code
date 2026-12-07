@@ -721,6 +721,8 @@ it.effect.each([
   { notice: "delegated task question", goal: null, steers: false, summary: "/review is ready" },
   { notice: "background command", goal: "active", steers: true },
   { notice: "background command", goal: null, steers: false },
+  { notice: "pull request watch", goal: "active", steers: true },
+  { notice: "pull request watch", goal: null, steers: false },
 ] as const)(
   "a $notice notice steers into the running turn: $steers (goal $goal)",
   ({ notice, goal, steers, ...row }) =>
@@ -772,11 +774,26 @@ it.effect.each([
                 outcome: "updated" as const,
                 summary: "summary" in row ? row.summary : "Delegated task has a question",
               }
-            : {
-                source: { kind: "command" as const },
-                outcome: "completed" as const,
-                summary: "Background command finished",
-              };
+            : notice === "pull request watch"
+              ? {
+                  source: {
+                    kind: "monitor" as const,
+                    pullRequest: {
+                      host: "github.com",
+                      repository: "example/repo",
+                      number: 1,
+                      watchStartedAt: DateTime.formatIso(yield* DateTime.now),
+                      headSha: null,
+                    },
+                  },
+                  outcome: "updated" as const,
+                  summary: "Pull request checks passed",
+                }
+              : {
+                  source: { kind: "command" as const },
+                  outcome: "completed" as const,
+                  summary: "Background command finished",
+                };
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("notice-wake"),
