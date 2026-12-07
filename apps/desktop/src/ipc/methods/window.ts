@@ -247,6 +247,24 @@ const windowsPathToWsl = Effect.fn("desktop.ipc.window.windowsPathToWsl")(functi
   );
 });
 
+// WSL-only mode runs the WSL backend as the primary instance, so a wsl:* target may not be pooled.
+const targetRunningDistro = Effect.fn("desktop.ipc.window.targetRunningDistro")(function* (
+  targetId: string,
+  settings: DesktopAppSettings.DesktopSettings,
+) {
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const pooled = yield* pool.get(DesktopBackendManager.BackendInstanceId(targetId));
+  const instance = Option.isSome(pooled)
+    ? pooled
+    : settings.wslOnly && settings.wslBackendEnabled
+      ? Option.some(yield* pool.primary)
+      : Option.none();
+  if (Option.isNone(instance)) return undefined;
+  const config = yield* instance.value.currentConfig;
+  if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) return undefined;
+  return config.value.runningDistro;
+});
+
 export const pickFolder = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_FOLDER_CHANNEL,
   payload: Schema.UndefinedOr(PickFolderOptionsSchema),
@@ -292,6 +310,13 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
     }
     if (!useWsl) {
       return selectedPath.value;
+    }
+    // Only the target backend's running distro can take a Linux path; any other UNC folder keeps its
+    // distro so the renderer routes it, or asks for that distro's backend.
+    const uncDistro = extractDistroFromUncPath(selectedPath.value);
+    if (uncDistro !== null) {
+      const runningDistro = yield* targetRunningDistro(targetId, settings);
+      if (runningDistro?.toLowerCase() !== uncDistro.toLowerCase()) return selectedPath.value;
     }
     const converted = yield* windowsPathToWsl(wslDistro, selectedPath.value);
     return Option.getOrElse(converted, () => selectedPath.value);
@@ -431,6 +456,21 @@ export const readMedia = DesktopIpc.makeIpcMethod({
       },
       catch: (cause) => new MediaReadError({ message: "Could not read media.", cause }),
     }).pipe(Effect.orElseSucceed(() => null));
+  }),
+});
+
+export const writeClipboardPng = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
+  payload: Schema.Uint8Array,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
+    yield* Effect.promise(() =>
+      Electron.clipboard.write([
+        new Electron.ClipboardItem({
+          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+        }),
+      ]),
+    );
   }),
 });
 

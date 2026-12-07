@@ -108,3 +108,39 @@ export function threadDetailErrorIsCurrent<E>(input: {
     !(input.connectionState === "connected" && input.error === input.errorBeforeConnected)
   );
 }
+
+/**
+ * What a chat the workspace reopened by itself does while no shell row proves it. A removal the
+ * shell applied, or its detail, says it is archived or deleted. Cached detail can predate an
+ * unarchive elsewhere, so it closes the chat only when no synced read is coming. A chat with a
+ * page the user opened on it or in it is left alone: closing would take that page along.
+ */
+export function reopenedThreadOutcome(input: {
+  readonly alone: boolean;
+  /** The shell applied the chat's removal in this session, after the app reopened it. */
+  readonly removed: boolean;
+  readonly isLoadingConnections: boolean;
+  readonly environmentRegistered: boolean;
+  readonly connectionState: EnvironmentConnectionPhase;
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly detailHasError: boolean;
+  readonly thread: {
+    readonly archivedAt: string | null;
+    readonly deletedAt: string | null;
+  } | null;
+}): "keep" | "wait" | "close" {
+  const gone =
+    input.thread === null
+      ? input.detailStatus === "deleted"
+      : input.thread.archivedAt !== null || input.thread.deletedAt !== null;
+  if (!input.alone) return "keep";
+  if (input.removed) return "close";
+  if (!gone) return "keep";
+  const synced = input.thread === null || input.detailStatus === "live";
+  const syncComing =
+    !input.detailHasError &&
+    (input.isLoadingConnections ||
+      (input.environmentRegistered &&
+        (input.connectionState === "connecting" || input.connectionState === "connected")));
+  return !synced && syncComing ? "wait" : "close";
+}
