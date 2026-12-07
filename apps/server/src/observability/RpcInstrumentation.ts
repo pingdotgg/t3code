@@ -50,6 +50,8 @@ const RPC_AGGREGATES = {
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: "contextAgent",
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAppSettings]: "contextAgent",
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand]: "contextAgent",
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.readImprovements]: "contextAgent",
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.improvementScan]: "contextAgent",
   [WS_METHODS.projectsMutate]: "orchestration",
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.serverGetConfig]: "server",

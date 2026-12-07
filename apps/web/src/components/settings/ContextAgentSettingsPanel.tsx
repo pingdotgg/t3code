@@ -1,8 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   type ContextAgentAccounts,
@@ -14,10 +9,9 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { contextAgentSettingsEnvironment } from "../../state/contextAgentSettings";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
@@ -27,15 +21,16 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { toastManager } from "../ui/toast";
 import { MemorySections } from "./ContextAgentMemorySettings";
 import { modelChoiceKey, modelChoiceLabel, modelSourceName } from "./contextAgentModelChoices";
 import {
   type Controls,
   type RunCommand,
   SectionNotice,
+  toastCommandFailure,
   wholeNumber,
 } from "./contextAgentSettingsControls";
+import { ImprovementScanRows } from "./ContextAgentImprovementSettings";
 import { ToolSections } from "./ContextAgentToolSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -127,19 +122,8 @@ function AppSettings(props: {
     setPending(true);
     const result = await send({ ...target, input: { instanceId: props.instanceId, command } });
     setPending(false);
-    if (result._tag === "Success") return true;
-    if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: failureTitle,
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : m(msg("The context-agent app did not carry out the change.")),
-      });
-    }
-    return false;
+    toastCommandFailure(result, failureTitle);
+    return result._tag === "Success";
   };
   const controls: Controls = { run, disabled: pending };
 
@@ -202,6 +186,7 @@ function AppSettings(props: {
           controls={controls}
           onChange={(selection) => ({ _tag: "SetImprovementModel", selection })}
         />
+        <ImprovementScanRows target={target} />
       </SettingsSection>
     </>
   );

@@ -526,6 +526,9 @@ import {
   ContextAgentAppSettingsCommandInput,
   ContextAgentAppSettingsError,
   ContextAgentAppSettingsUpdate,
+  ContextAgentImprovementScanInput,
+  ContextAgentImprovements,
+  ContextAgentReadImprovementsInput,
   ContextAgentSubscribeAccountsInput,
   ContextAgentSubscribeAppSettingsInput,
 } from "./contextAgentSettings.ts";
@@ -2488,6 +2491,24 @@ const WsContextAgentAppSettingsCommandRpc = Rpc.make(
   },
 );
 
+const WsContextAgentReadImprovementsRpc = Rpc.make(
+  CONTEXT_AGENT_SETTINGS_WS_METHODS.readImprovements,
+  {
+    payload: ContextAgentReadImprovementsInput,
+    success: ContextAgentImprovements,
+    error: Schema.Union([ContextAgentAppSettingsError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsContextAgentImprovementScanRpc = Rpc.make(
+  CONTEXT_AGENT_SETTINGS_WS_METHODS.improvementScan,
+  {
+    payload: ContextAgentImprovementScanInput,
+    success: Schema.Void,
+    error: Schema.Union([ContextAgentAppSettingsError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -2958,4 +2979,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsContextAgentAccountCommandRpc,
   WsContextAgentSubscribeAppSettingsRpc,
   WsContextAgentAppSettingsCommandRpc,
+  WsContextAgentReadImprovementsRpc,
+  WsContextAgentImprovementScanRpc,
 ).middleware(RpcScopeAuthorization);

@@ -1667,6 +1667,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     contextAgentOnly: true,
   },
   {
+    id: "context-agent-improvement-scan",
+    title: msg("Improvement scan"),
+    to: "/settings/context-agent",
+    searchTerms: [
+      msg("context-agent find improvements repeated corrections failures work specification"),
+    ],
+    contextAgentOnly: true,
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",

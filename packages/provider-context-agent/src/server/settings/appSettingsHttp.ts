@@ -15,6 +15,7 @@ import { engineRefusalCode } from "../engineRefusals.ts";
 import { normalizeAppUrl } from "../status.ts";
 import {
   acceptEngineAnswer,
+  type EngineAnswer,
   type EngineFailures,
   readEngineAnswer,
   sendToEngine,
@@ -31,6 +32,19 @@ const failures: EngineFailures<ContextAgentAppSettingsError> = {
 const getRequest = (appUrl: string, path: string) =>
   HttpClientRequest.get(`${normalizeAppUrl(appUrl)}${path}`);
 
+/** The app's answer to a GET of `path`, whatever its status; a silent app fails. */
+export const getAppSettingAnswer = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  path: string,
+): Effect.Effect<EngineAnswer, ContextAgentAppSettingsError> =>
+  sendToEngine(httpClient, getRequest(appUrl, path), failures);
+
+/** A 200 answer read with `schema`; any other status is the app's refusal. */
+export const readAppSettingAnswer = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  schema: S,
+) => readEngineAnswer(schema, failures);
+
 /** The app's answer to a GET of `path`, read with `schema`. */
 export const getAppSetting = <S extends Schema.Top & { readonly DecodingServices: never }>(
   httpClient: HttpClient.HttpClient,
@@ -38,9 +52,7 @@ export const getAppSetting = <S extends Schema.Top & { readonly DecodingServices
   schema: S,
   path: string,
 ): Effect.Effect<S["Type"], ContextAgentAppSettingsError> =>
-  sendToEngine(httpClient, getRequest(appUrl, path), failures).pipe(
-    Effect.flatMap(readEngineAnswer(schema, failures)),
-  );
+  getAppSettingAnswer(httpClient, appUrl, path).pipe(Effect.flatMap(readAppSettingAnswer(schema)));
 
 /**
  * Like `getAppSetting`, but the app's refusal naming `code` is none: for a part whose refusal is
@@ -53,11 +65,11 @@ export const getAppSettingUnless = <S extends Schema.Top & { readonly DecodingSe
   path: string,
   code: string,
 ): Effect.Effect<Option.Option<S["Type"]>, ContextAgentAppSettingsError> =>
-  sendToEngine(httpClient, getRequest(appUrl, path), failures).pipe(
+  getAppSettingAnswer(httpClient, appUrl, path).pipe(
     Effect.flatMap((answer) =>
       answer.status !== 200 && Option.contains(engineRefusalCode(answer.body), code)
         ? Effect.succeedNone
-        : Effect.asSome(readEngineAnswer(schema, failures)(answer)),
+        : Effect.asSome(readAppSettingAnswer(schema)(answer)),
     ),
   );
 

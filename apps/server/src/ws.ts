@@ -2480,6 +2480,10 @@ export const layerWsRpc = (
           contextAgentAppSettings.subscribe(input.instanceId),
         [CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand]: (input) =>
           contextAgentAppSettings.command(input),
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.readImprovements]: (input) =>
+          contextAgentAppSettings.readImprovements(input),
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.improvementScan]: (input) =>
+          contextAgentAppSettings.improvementScan(input),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

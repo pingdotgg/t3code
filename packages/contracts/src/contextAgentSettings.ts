@@ -12,6 +12,8 @@ export const CONTEXT_AGENT_SETTINGS_WS_METHODS = {
   accountCommand: "contextAgent.accountCommand",
   subscribeAppSettings: "contextAgent.subscribeAppSettings",
   appSettingsCommand: "contextAgent.appSettingsCommand",
+  readImprovements: "contextAgent.readImprovements",
+  improvementScan: "contextAgent.improvementScan",
 } as const;
 
 export const ContextAgentSubscribeAccountsInput = Schema.Struct({ instanceId: ProviderInstanceId });
@@ -577,3 +579,102 @@ export class ContextAgentAppSettingsError extends Schema.TaggedError<ContextAgen
     message: Schema.String,
   },
 ) {}
+
+/** Why the app's improvement scan stopped short; `other` is a cause T3 has no words for. */
+export const ContextAgentImprovementFailure = Schema.Literals([
+  "storage",
+  "report",
+  "embedding",
+  "modelUnavailable",
+  "modelUnreachable",
+  "internal",
+  "other",
+]);
+export type ContextAgentImprovementFailure = typeof ContextAgentImprovementFailure.Type;
+
+const ContextAgentScanProgress = Schema.Struct({ done: Schema.Int, total: Schema.Int });
+
+/** Where the app's scan of the open projects' history stands. */
+export const ContextAgentImprovementScanState = Schema.TaggedUnion({
+  Idle: {},
+  /** `repositories.total` stays 0 until the signals are grouped. */
+  Running: {
+    startedAt: Schema.String,
+    repositories: ContextAgentScanProgress,
+    items: ContextAgentScanProgress,
+  },
+  Failed: { failure: ContextAgentImprovementFailure, at: Schema.String },
+  /** Stopped by the user; nothing of that scan was recorded, and the last result stays. */
+  Stopped: { at: Schema.String },
+});
+export type ContextAgentImprovementScanState = typeof ContextAgentImprovementScanState.Type;
+
+/** A repeated correction, a tool call that kept failing, or a board card that failed. */
+export const ContextAgentImprovementSource = Schema.Literals([
+  "correction",
+  "toolFailure",
+  "cardFailure",
+]);
+export type ContextAgentImprovementSource = typeof ContextAgentImprovementSource.Type;
+
+/** What the model made of an item: the instruction to add to the agent guidance, or nothing. */
+export const ContextAgentImprovementReading = Schema.TaggedUnion({
+  Interpreted: { rule: Schema.String },
+  NotInterpreted: {},
+});
+export type ContextAgentImprovementReading = typeof ContextAgentImprovementReading.Type;
+
+export const ContextAgentImprovementItem = Schema.Struct({
+  id: Schema.String,
+  source: ContextAgentImprovementSource,
+  /** The model's title when it read the item, otherwise the grouping's label. */
+  title: Schema.String,
+  /** How many signals it groups. */
+  count: Schema.Int,
+  reading: ContextAgentImprovementReading,
+});
+export type ContextAgentImprovementItem = typeof ContextAgentImprovementItem.Type;
+
+/** One repository's work specification: the Markdown document and the items in it. */
+export const ContextAgentImprovementReport = Schema.Struct({
+  repository: Schema.String,
+  /** Where the app wrote the document. */
+  file: Schema.String,
+  markdown: Schema.String,
+  items: Schema.Array(ContextAgentImprovementItem),
+});
+export type ContextAgentImprovementReport = typeof ContextAgentImprovementReport.Type;
+
+export const ContextAgentImprovementScan = Schema.Struct({
+  generatedAt: Schema.String,
+  reports: Schema.Array(ContextAgentImprovementReport),
+});
+export type ContextAgentImprovementScan = typeof ContextAgentImprovementScan.Type;
+
+/**
+ * The app's improvements, read only when a client asks: they are large and change only while a
+ * scan runs. `Unreadable`: the app could not read the projects' history (`storage`) or its
+ * recorded documents (`report`).
+ */
+export const ContextAgentImprovements = Schema.TaggedUnion({
+  /** `scan` is the last recorded result, null before the first. */
+  Read: {
+    state: ContextAgentImprovementScanState,
+    scan: Schema.NullOr(ContextAgentImprovementScan),
+  },
+  Unreadable: { failure: Schema.Literals(["storage", "report", "other"]) },
+});
+export type ContextAgentImprovements = typeof ContextAgentImprovements.Type;
+
+export const ContextAgentReadImprovementsInput = Schema.Struct({ instanceId: ProviderInstanceId });
+export type ContextAgentReadImprovementsInput = typeof ContextAgentReadImprovementsInput.Type;
+
+/** Starts a scan, which reads items with the improvement model, or stops the running one. */
+export const ContextAgentImprovementScanCommand = Schema.TaggedUnion({ Start: {}, Stop: {} });
+export type ContextAgentImprovementScanCommand = typeof ContextAgentImprovementScanCommand.Type;
+
+export const ContextAgentImprovementScanInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  command: ContextAgentImprovementScanCommand,
+});
+export type ContextAgentImprovementScanInput = typeof ContextAgentImprovementScanInput.Type;
