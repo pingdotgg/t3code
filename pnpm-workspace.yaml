@@ -39,7 +39,7 @@ catalog:
   "@clerk/clerk-js": 6.50.1
   "@clerk/electron": 0.1.25
   "@clerk/electron-passkeys": 0.0.3
-  "@clerk/expo": 4.18.1
+  "@clerk/expo": 4.18.4
   "@clerk/react": 6.20.1
   "@clerk/shared": 4.53.0
   # Must match the version alchemy depends on: the relay overrides its
@@ -404,7 +404,7 @@ minimumReleaseAgeExclude:
   - "@clerk/clerk-js@6.50.1"
   - "@clerk/electron@0.1.25"
   - "@clerk/expo-native-components@1.0.0"
-  - "@clerk/expo@4.18.1"
+  - "@clerk/expo@4.18.4"
   - "@clerk/react@6.20.1"
   - "@clerk/shared@4.53.0"
   - "@generaltranslation/api@0.7.0-samsara.4"
