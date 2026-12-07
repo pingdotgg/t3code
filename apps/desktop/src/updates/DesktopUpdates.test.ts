@@ -1091,6 +1091,42 @@ describe("DesktopUpdates under a managed policy", () => {
   });
 
   it.effect(
+    "installQuiet defers a UI-only swap while the SSH quiet-install fence is refused",
+    () => {
+      let fenceAttempts = 0;
+      const harness = makeHarness({
+        acquireQuietInstallFence: Effect.sync(() => {
+          fenceAttempts += 1;
+          return false;
+        }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(fenceAttempts, 1);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.isUndefined(harness.detachedBackendHandoff());
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
     "installQuiet defers the install when the quiet-relaunch marker cannot be written",
     () => {
       const harness = makeHarness({ failQuietRelaunchMarkerWrite: true });
@@ -1222,7 +1258,7 @@ describe("DesktopUpdates under a managed policy", () => {
   );
 
   it.effect(
-    "installQuiet in full mode releases the SSH fence on marker failure and install recovery, and ui-only skips it",
+    "installQuiet in full mode releases the SSH fence on marker failure and install recovery, and ui-only holds it",
     () => {
       const markerFailureHarness = makeHarness({ failQuietRelaunchMarkerWrite: true });
       const installFailureHarness = makeHarness({
@@ -1293,8 +1329,9 @@ describe("DesktopUpdates under a managed policy", () => {
               expectedVersion: "1.2.4",
             });
             assert.isTrue(result.accepted);
-            assert.equal(uiOnlyHarness.sshQuietInstallFenceAcquires(), 0);
+            assert.equal(uiOnlyHarness.sshQuietInstallFenceAcquires(), 1);
             assert.equal(uiOnlyHarness.sshQuietInstallFenceReleases(), 0);
+            assert.isTrue(uiOnlyHarness.sshQuietInstallFenceHeld());
           }),
         ).pipe(Effect.provide(Layer.merge(TestClock.layer(), uiOnlyHarness.layer)));
       });

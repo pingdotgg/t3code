@@ -1127,9 +1127,10 @@ export const make = Effect.gen(function* () {
         return yield* Effect.gen(function* () {
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           const isUiOnlySwap = quietOptions?.mode === "ui-only";
-          const isFullQuietInstall = quietOptions?.mode === "full";
 
-          if (isFullQuietInstall) {
+          // Every quiet mode replaces the shell that owns the ssh processes, so hold the fence for
+          // both: it refuses while a tunnel is open or still being created.
+          if (quietOptions !== undefined) {
             const fenceAcquired = yield* Effect.uninterruptible(
               sshEnvironment.acquireQuietInstallFence.pipe(
                 Effect.tap((acquired) =>
