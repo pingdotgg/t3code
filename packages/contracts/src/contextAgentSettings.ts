@@ -288,10 +288,23 @@ export const ContextAgentConversationSettings = Schema.Struct({
 });
 export type ContextAgentConversationSettings = typeof ContextAgentConversationSettings.Type;
 
+/** A project the app shows, and whether other projects' memory search finds its conversations. */
+export const ContextAgentRecallProject = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** The project's folder, which tells apart projects of the same name. */
+  root: Schema.String,
+  /** False keeps this project's conversations out of other projects' search. */
+  foundByOtherProjects: Schema.Boolean,
+});
+export type ContextAgentRecallProject = typeof ContextAgentRecallProject.Type;
+
 /** Where a conversation's memory search may look. */
 export const ContextAgentRecallSettings = Schema.Struct({
   /** Search also finds other projects' conversations, except projects that opted out. */
   crossProjectRecall: Schema.Boolean,
+  /** The projects the app shows, in the app's order. */
+  projects: Schema.Array(ContextAgentRecallProject),
 });
 export type ContextAgentRecallSettings = typeof ContextAgentRecallSettings.Type;
 
@@ -546,6 +559,8 @@ export const ContextAgentAppSettingsCommand = Schema.TaggedUnion({
   /** From 0 to 50; applies from the next answer. */
   SetSummaryStart: { percent: Schema.Int },
   SetCrossProjectRecall: { enabled: Schema.Boolean },
+  /** False keeps the project's conversations out of other projects' search. */
+  SetProjectFoundByOthers: { projectId: Schema.String, found: Schema.Boolean },
   /** Applies when the app next starts. */
   SetEmbeddingMode: { mode: ContextAgentEmbeddingMode },
   CheckWebGpu: {},

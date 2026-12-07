@@ -17063,6 +17063,13 @@
   "853c7a7f32317e19": "Beginn der Zusammenfassung, in Prozent des Kontexts",
   "217c92deb7533484": "Die Gedächtnissuche findet auch Unterhaltungen anderer Projekte, außer Projekten, die davon ausgenommen sind.",
   "ef0dd889e2498f8d": "Der Suchbereich des Gedächtnisses konnte nicht geändert werden",
+  "909da4d5ef48d8b4": "Ein hier ausgeschaltetes Projekt bleibt aus der Gedächtnissuche anderer Projekte heraus. Seine eigenen Unterhaltungen finden es weiterhin.",
+  "1701334d26547091": [
+    "Anderen Projekten erlauben, das Gedächtnis von ",
+    ["project"],
+    " zu finden"
+  ],
+  "e5cb676c70a3a50f": "Konnte nicht ändern, ob andere Projekte dieses Projekt finden",
   "612aa3c5d2e60323": "Automatisch",
   "5ccaefe2cf58f665": "GPU (schneller)",
   "9d0cd204eb85bfff": [
@@ -17239,6 +17246,7 @@
   "99407b103f37c954": "Ein unerwarteter Fehler ist aufgetreten.",
   "99db7859169b029b": "Der Import wurde unterbrochen.",
   "be9b2a0675bb2762": "Sie konnte nicht importiert werden.",
+  "35ced012e68e3992": "Die context-agent-App hat noch keine Projekte.",
   "0d5d2abcca6568ad": "Anbieter",
   "8738d2ebd73ffd2e": "context-agent-Anbieter",
   "ac9ac14b3ccdaff2": "Jeder context-agent-Anbieter läuft mit seiner eigenen App.",
@@ -17281,7 +17289,6 @@
   "b8e9d13dbb407707": "Die context-agent-App hat nicht geantwortet. Prüfe, ob sie läuft; diese Seite folgt ihr, sobald sie antwortet.",
   "da53fb0350e4dc12": "Kein context-agent-Anbieter hat mehr diese ID.",
   "5acaf61225717fe3": "Standard verwenden",
-  "35ced012e68e3992": "Die context-agent-App hat noch keine Projekte.",
   "fce7c9636bed486c": "Modelle durchsuchen das Web mit Kagi und lesen Seiten, wenn sie es brauchen, in jedem Projekt. Kagi berechnet jeden Aufruf. Ein fehlgeschlagener Aufruf wird nicht wiederholt, und Ausschalten stoppt schon den nächsten Aufruf.",
   "dc25d64b3209bfbc": "Registriere unten zuerst einen API-Schlüssel, um es einzuschalten.",
   "8726edd6a5c99a28": "Die context-agent-App konnte den Schlüsselbund dieses Rechners nicht lesen und weiß daher nicht, ob ein Schlüssel gespeichert ist.",
@@ -22085,6 +22092,8 @@
   "f894d7e6491b696f": "context-agent Gedächtnis lange Unterhaltung Zusammenfassung Verdichtung Kontext Prozent",
   "cc26a4d43b34f2bd": "Gedächtnis anderer Projekte durchsuchen",
   "8b6dd21695759f26": "context-agent Gedächtnis Erinnern Suche Projekte",
+  "abab1458b9fdcfe8": "Projekte, die andere Projekte durchsuchen können",
+  "61b558db7b80c02b": "context-agent Gedächtnis Erinnern Suche Projekte ausschließen verbergen privat",
   "fe25970a1cd4220a": "Einbettung läuft auf",
   "d125d3484d690359": "context-agent Gedächtnis Suche Einbettung Vektoren cpu gpu",
   "791729fdb87c99a3": "WebGPU",

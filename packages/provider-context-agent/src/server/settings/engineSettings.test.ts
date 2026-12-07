@@ -220,7 +220,29 @@ describe("context-agent app settings", () => {
       });
       assert.deepEqual(memory, {
         conversation: { summaryStartPercent: 25 },
-        recall: { crossProjectRecall: true },
+        recall: {
+          crossProjectRecall: true,
+          projects: [
+            {
+              id: "project-web",
+              name: "web",
+              root: "/Users/me/work/web",
+              foundByOtherProjects: false,
+            },
+            {
+              id: "project-api",
+              name: "api",
+              root: "/Users/me/work/api",
+              foundByOtherProjects: true,
+            },
+            {
+              id: "project-docs",
+              name: "docs",
+              root: "/Users/me/work/docs",
+              foundByOtherProjects: true,
+            },
+          ],
+        },
         embedding: {
           mode: "auto",
           runner: { _tag: "Local", mode: "gpu", device: "cpu" },
@@ -310,6 +332,7 @@ describe("context-agent app settings", () => {
       const commands: ReadonlyArray<ContextAgentAppSettingsCommand> = [
         { _tag: "SetSummaryStart", percent: 30 },
         { _tag: "SetCrossProjectRecall", enabled: false },
+        { _tag: "SetProjectFoundByOthers", projectId: "project-web", found: true },
         { _tag: "SetEmbeddingMode", mode: "cpu" },
         { _tag: "CheckWebGpu" },
         { _tag: "RetryModelDownload", purpose: "gpuCheck" },
@@ -324,6 +347,7 @@ describe("context-agent app settings", () => {
         results.map(({ exit }): string => (Exit.isSuccess(exit) ? exit.value : "refused")),
         [
           "conversation",
+          "recall",
           "recall",
           "embedding",
           "embedding",
@@ -344,6 +368,11 @@ describe("context-agent app settings", () => {
             body: { summaryStartPercent: 30 },
           },
           { method: "POST", path: "/api/settings/recall", body: { crossProjectRecall: false } },
+          {
+            method: "POST",
+            path: "/api/projects/project-web",
+            body: { crossRecallExcluded: false },
+          },
           {
             method: "POST",
             path: "/api/settings/embedding",

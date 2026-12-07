@@ -169,7 +169,13 @@ const goals: ContextAgentGoalSettings = {
 
 const others: Omit<ContextAgentAppSettings, "goals"> = {
   conversation: { summaryStartPercent: 25 },
-  recall: { crossProjectRecall: true },
+  recall: {
+    crossProjectRecall: true,
+    projects: [
+      { id: "p-web", name: "web", root: "/work/web", foundByOtherProjects: false },
+      { id: "p-api", name: "api", root: "/work/api", foundByOtherProjects: true },
+    ],
+  },
   embedding: {
     mode: "auto",
     runner: { _tag: "Local", mode: "gpu", device: "cpu" },
@@ -330,7 +336,7 @@ describe("ContextAgentSettingsPanel", () => {
     await userEvent.keyboard("{Escape}");
   });
 
-  it("changes when summaries start and whether memory search looks in other projects", async () => {
+  it("changes when summaries start and where memory search looks", async () => {
     setup();
     await using screen = await render(panel(<ContextAgentMemoryPage />));
     const percent = screen.getByRole("spinbutton", {
@@ -344,6 +350,13 @@ describe("ContextAgentSettingsPanel", () => {
     expect(sent()).toEqual({ _tag: "SetSummaryStart", percent: 30 });
     await screen.getByRole("switch", { name: "Search other projects' memory" }).click();
     expect(sent(1)).toEqual({ _tag: "SetCrossProjectRecall", enabled: false });
+    const web = screen.getByRole("switch", { name: "Let other projects find web's memory" });
+    await expect.element(web).not.toBeChecked();
+    await expect
+      .element(screen.getByRole("switch", { name: "Let other projects find api's memory" }))
+      .toBeChecked();
+    await web.click();
+    expect(sent(2)).toEqual({ _tag: "SetProjectFoundByOthers", projectId: "p-web", found: true });
   });
 
   it("chooses where embedding runs, checks WebGPU and retries what failed", async () => {

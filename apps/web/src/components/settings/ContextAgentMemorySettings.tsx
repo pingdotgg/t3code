@@ -10,10 +10,11 @@ import type {
   ContextAgentMemoryRepair,
   ContextAgentModelDownload,
   ContextAgentModelPurpose,
+  ContextAgentRecallProject,
   ContextAgentUnplacedReason,
   ContextAgentWebGpuFailure,
 } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -49,6 +50,7 @@ export function MemorySections(props: {
       >
         <SummaryStartRow percent={settings.conversation.summaryStartPercent} controls={controls} />
         <CrossProjectRecallRow enabled={settings.recall.crossProjectRecall} controls={controls} />
+        <ProjectsFoundByOthersRow projects={settings.recall.projects} controls={controls} />
       </SettingsSection>
       <SettingsSection title={gt`Memory search`}>
         <EmbeddingModeRow embedding={settings.embedding} controls={controls} />
@@ -141,6 +143,55 @@ function CrossProjectRecallRow(props: { readonly enabled: boolean; readonly cont
         />
       }
     />
+  );
+}
+
+function ProjectsFoundByOthersRow(props: {
+  readonly projects: ReadonlyArray<ContextAgentRecallProject>;
+  readonly controls: Controls;
+}) {
+  const gt = useGT();
+  const searchable = useSearchableSetting();
+  return (
+    <SettingsRow
+      {...searchable("context-agent-projects-found-by-others")}
+      description={gt`A project turned off here stays out of other projects' memory search. Its own conversations still find it.`}
+    >
+      {props.projects.length === 0 ? (
+        <p className="pb-2 text-xs text-muted-foreground">
+          <T>The context-agent app has no projects yet.</T>
+        </p>
+      ) : (
+        <ul className="flex flex-col pb-2">
+          {props.projects.map((project) => (
+            <li
+              key={project.id}
+              className="flex items-center gap-2 border-border/60 border-t py-1.5 first:border-t-0"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm">{project.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{project.root}</span>
+              </span>
+              <Switch
+                checked={project.foundByOtherProjects}
+                disabled={props.controls.disabled}
+                aria-label={gt`Let other projects find ${{ project: project.name }}'s memory`}
+                onCheckedChange={(checked) =>
+                  void props.controls.run(
+                    {
+                      _tag: "SetProjectFoundByOthers",
+                      projectId: project.id,
+                      found: Boolean(checked),
+                    },
+                    gt`Could not change whether other projects find this project`,
+                  )
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingsRow>
   );
 }
 
