@@ -17,8 +17,10 @@ const sliceParam = (value: unknown) => {
       if (index + segment.length > PARAM_MAX) break;
       end = index + segment.length;
     }
-    // A single cluster longer than the limit still keeps a nonblank prefix, so an explicit env stays explicit.
-    if (end === 0) end = splitsSurrogatePair(value, PARAM_MAX) ? PARAM_MAX - 1 : PARAM_MAX;
+    // A blank whole-cluster prefix falls back to the code-point cut, so a nonblank explicit env stays explicit.
+    if (!value.slice(0, end).trim()) {
+      end = splitsSurrogatePair(value, PARAM_MAX) ? PARAM_MAX - 1 : PARAM_MAX;
+    }
     sliced = value.slice(0, end);
   }
   return sliced.trim() ? sliced : undefined;
