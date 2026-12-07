@@ -28,11 +28,17 @@ import {
 } from "./deviceLogic.ts";
 import { DeviceHostUpdates, DeviceSetup } from "./DeviceSetup.ts";
 import { DeviceWorkspace } from "./DeviceWorkspace.ts";
+import { DeviceTabTarget } from "./deviceTarget.ts";
 
 export const DevicePanelProps = Schema.Struct({
   /** Devices open for a thread; `null` shows why there is nothing to open. */
   threadId: Schema.NullOr(ThreadId),
   theme: Schema.Literals(["dark", "light"]),
+  /**
+   * The device this tab shows, as apps/web's device tab names it; null is the tab that picks
+   * one. Without it the panel shows the device it opened last for the thread.
+   */
+  target: Schema.optional(Schema.NullOr(DeviceTabTarget)),
 });
 export type DevicePanelProps = typeof DevicePanelProps.Type;
 
@@ -90,6 +96,8 @@ export const DevicePanelEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   /** The open device's "host · version", for apps/web's device tab tooltip; null with none. */
   ChangedDevice: { detail: Schema.NullOr(Schema.String) },
+  /** A device opened from this tab, which becomes that device's tab (apps/web's openDevice). */
+  OpenedDevice: { target: DeviceTabTarget },
 });
 export type DevicePanelEvents = typeof DevicePanelEvents.Type;
 
@@ -220,8 +228,9 @@ const deviceDetail = (
   model: DevicePanelModel,
   threadId: ThreadId | null,
   m: ReturnType<typeof messagesFor>,
+  target?: DeviceTabTarget | null,
 ): string | null => {
-  const device = activeDevice(model, threadId);
+  const device = activeDevice(model, threadId, target);
   if (device === null || model.state === null) return null;
   const host =
     model.state.hosts.find((entry) => entry.id === device.hostId)?.label ?? m(msg("Device host"));
@@ -229,10 +238,19 @@ const deviceDetail = (
   return `${host} · ${version}`;
 };
 
-/** The open device of `threadId`, while its session lasts. */
-const activeDevice = (model: DevicePanelModel, threadId: ThreadId | null) => {
+/** The open device of `threadId`, while its session lasts: the tab's own when it names one. */
+const activeDevice = (
+  model: DevicePanelModel,
+  threadId: ThreadId | null,
+  target?: DeviceTabTarget | null,
+) => {
   if (threadId === null || model.state === null) return null;
-  const key = model.targets[threadId];
+  const key =
+    target === undefined
+      ? model.targets[threadId]
+      : target === null
+        ? undefined
+        : deviceKey({ hostId: target.hostId, id: target.deviceId });
   if (key === undefined) return null;
   const device = findDevice(model.state, key);
   const session = model.state.sessions.find(
@@ -271,8 +289,8 @@ export const DevicePanel = Html.component({
       ReceivedDeviceState: ($, { state }) => {
         const step = $.evolve({ state, loadError: null });
         const m = messagesFor($.reads.i18n.locale);
-        const detail = deviceDetail({ ...$.model, state }, $.props.threadId, m);
-        return detail === deviceDetail($.model, $.props.threadId, m)
+        const detail = deviceDetail({ ...$.model, state }, $.props.threadId, m, $.props.target);
+        return detail === deviceDetail($.model, $.props.threadId, m, $.props.target)
           ? step
           : step.emit(DevicePanelEvents.ChangedDevice({ detail }));
       },
@@ -288,14 +306,28 @@ export const DevicePanel = Html.component({
         );
       },
       SucceededOpenDevice: ($, { threadId, key }) => {
+        const opened = findDevice($.model.state, key);
         const step = $.evolve({
           targets: (targets) => ({ ...targets, [threadId]: key }),
           opening: (opening) => (opening?.threadId === threadId ? null : opening),
         });
+        // A device tab shows its own device: the opened one gets its tab, as apps/web's.
+        if ($.props.target !== undefined && opened && threadId === $.props.threadId) {
+          return step.emit(
+            DevicePanelEvents.OpenedDevice({
+              target: {
+                hostId: opened.hostId,
+                deviceId: opened.id,
+                platform: opened.platform,
+                name: opened.name,
+              },
+            }),
+          );
+        }
         const m = messagesFor($.reads.i18n.locale);
         const next = { ...$.model, targets: { ...$.model.targets, [threadId]: key } };
-        const detail = deviceDetail(next, $.props.threadId, m);
-        return detail === deviceDetail($.model, $.props.threadId, m)
+        const detail = deviceDetail(next, $.props.threadId, m, $.props.target);
+        return detail === deviceDetail($.model, $.props.threadId, m, $.props.target)
           ? step
           : step.emit(DevicePanelEvents.ChangedDevice({ detail }));
       },
@@ -353,7 +385,7 @@ export const DevicePanel = Html.component({
       RequestedCloseWorkspace: ($) => $.emit(DevicePanelEvents.RequestedClose()),
       RequestedPowerOffWorkspace: ($) => {
         const threadId = $.props.threadId;
-        const device = activeDevice($.model, threadId);
+        const device = activeDevice($.model, threadId, $.props.target);
         if (threadId === null || device === null) return $.model;
         return $.evolve({ operationError: null }).run(
           PowerOffDevice.make({
@@ -417,7 +449,7 @@ export const DevicePanel = Html.component({
       const openingDevice = opening === null ? undefined : findDevice(state, opening);
       const operationError =
         model.operationError?.threadId === threadId ? model.operationError.message : null;
-      const active = activeDevice(model, threadId);
+      const active = activeDevice(model, threadId, h.props.target);
       const { ready: hostReady, busy: hostBusy } = state
         ? deviceHubReadiness(state)
         : { ready: false, busy: false };

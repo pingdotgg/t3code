@@ -1,6 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { DeviceTabTarget } from "../device/deviceTarget.ts";
 import { AttachmentTarget } from "./panelRequest.ts";
 
 /** A right-panel tab as DiffView keeps and saves it. */
@@ -28,6 +29,8 @@ export const PanelSurface = Schema.Union([
     revealLine: Schema.Number,
     /** A device tab's name, as the user renamed it. */
     title: Schema.optional(Schema.String),
+    /** The device a device tab shows (`device:<host>:<device>`); the picking tab has none. */
+    device: Schema.optional(DeviceTabTarget),
     /** A file tab showing a sent attachment rather than a workspace file; `path` is its name. */
     attachment: Schema.optional(AttachmentTarget),
   }),
@@ -52,3 +55,35 @@ export const PanelSurface = Schema.Union([
   }),
 ]);
 export type PanelSurface = typeof PanelSurface.Type;
+
+/** A pull request tab's path: `host\nrepository\nnumber[\nprojectId]`. */
+export const pullRequestPath = (link: {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly projectId?: string | undefined;
+}) =>
+  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
+
+/**
+ * A pull request's own tab, with apps/web's pullRequestSurfaceId (a thread panel's pull request
+ * takes the thread's environment, so the id leaves it out).
+ */
+export const pullRequestTab = (
+  link: {
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly projectId?: string | undefined;
+  },
+  threadProjectId: string | null,
+): PanelSurface => {
+  const projectId = link.projectId ?? threadProjectId ?? "";
+  const host = link.host.length === 0 ? "" : `${encodeURIComponent(link.host.toLowerCase())}:`;
+  return {
+    id: `pull-request:${encodeURIComponent(projectId)}:${host}${encodeURIComponent(link.repository)}:${link.number}`,
+    kind: "pull-request",
+    path: pullRequestPath(link),
+    revealLine: 0,
+  };
+};

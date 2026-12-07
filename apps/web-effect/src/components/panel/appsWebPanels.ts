@@ -10,7 +10,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { ClosedView, WithoutId } from "./closedViews.ts";
-import type { PanelSurface } from "./panelSurface.ts";
+import { DeviceTabTarget, deviceTabId } from "../device/deviceTarget.ts";
+import { type PanelSurface, pullRequestTab } from "./panelSurface.ts";
 
 // apps/web's right-panel surfaces and closed views as its zustand stores save them, read so
 // that a user moving over from apps/web on the same origin keeps their tabs.
@@ -24,7 +25,12 @@ const AppsWebSurface = Schema.Union([
     kind: Schema.Literal("preview"),
     resourceId: Schema.NullOr(Schema.String),
   }),
-  Schema.Struct({ id: Schema.String, kind: Schema.Literal("device"), title: OptionalString }),
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literal("device"),
+    title: OptionalString,
+    target: Schema.optional(DeviceTabTarget),
+  }),
   Schema.Struct({
     id: Schema.String,
     kind: Schema.Literal("file"),
@@ -67,14 +73,6 @@ const decodeSurface = Schema.decodeUnknownOption(AppsWebSurface);
 
 const nonEmpty = (value: string) => value.length > 0;
 
-/** DiffView's Pull request tab path: `host\nrepository\nnumber\nprojectId`. */
-const pullRequestPath = (pr: {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly projectId: string;
-}) => `${pr.host}\n${pr.repository}\n${pr.number}\n${pr.projectId}`;
-
 /** DiffView's issue tab path: `projectId\ntracker\nhost\nscope\nkey`. */
 const issuePath = (issue: {
   readonly projectId: string;
@@ -103,12 +101,12 @@ const toSurface = (surface: AppsWebSurface): PanelSurface | null => {
             revealLine: 0,
           };
     case "device":
-      // This app's panel has one device tab, named as the user renamed it.
       return {
         ...blank,
-        id: "device",
+        id: surface.target === undefined ? "device" : deviceTabId(surface.target),
         kind: "device",
         ...(surface.title === undefined ? {} : { title: surface.title }),
+        ...(surface.target === undefined ? {} : { device: surface.target }),
       };
     case "file": {
       const revealLine = Math.max(0, Math.trunc(surface.revealLine ?? 0)) || 0;
@@ -137,13 +135,15 @@ const toSurface = (surface: AppsWebSurface): PanelSurface | null => {
         : null;
     }
     case "pull-request":
-      // This app's panel has one Pull request tab, naming the pull request it shows.
-      return {
-        id: "pull-request",
-        kind: "pull-request",
-        path: pullRequestPath({ ...surface, host: (surface.host ?? "").toLowerCase() }),
-        revealLine: 0,
-      };
+      return pullRequestTab(
+        {
+          host: (surface.host ?? "").toLowerCase(),
+          repository: surface.repository,
+          number: surface.number,
+          projectId: surface.projectId,
+        },
+        null,
+      );
     case "issue": {
       const path = issuePath({ ...surface, host: (surface.host ?? "").toLowerCase() });
       return { id: `issue:${path}`, kind: "issue", path, revealLine: 0 };
@@ -320,7 +320,6 @@ export const panelTabsFromAppsWeb = (
     const active = head !== null && head.id === thread.activeSurfaceId;
     if (active) activeId = surface.id;
     const index = surfaces.findIndex((tab) => tab.id === surface.id);
-    // Several of apps/web's pull request tabs share this panel's one; the tab in front wins.
     if (index === -1) surfaces.push(surface);
     else if (active) surfaces[index] = surface;
   }

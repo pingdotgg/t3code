@@ -355,3 +355,67 @@ it("the panel's maximized state is apps/web's, in its right-panel store and shap
     args: RightPanelStore.set(store).args,
   });
 });
+
+it("each pull request opens in a tab of its own beside the list, as apps/web's openPullRequest", () => {
+  const link = (number: number) => ({ host: "github.com", repository: "acme/app", number });
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PickedAddSurface({ kind: "pullRequests" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenPullRequest(link(8)))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenPullRequest(link(9)))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.id),
+    [
+      "linked-items",
+      "pull-request::github.com:acme%2Fapp:8",
+      "pull-request::github.com:acme%2Fapp:9",
+    ],
+  );
+  // Opening one again fronts its tab; Back fronts the list and keeps the pull request.
+  s.send(DiffViewMessage.RequestedOpenPullRequest(link(8))).resolve(
+    PersistStoredValue,
+    Component.noop,
+  );
+  assert.strictEqual(s.current.model.activeId, "pull-request::github.com:acme%2Fapp:8");
+  s.resolve(FocusSurface, true).send(
+    DiffViewMessage.PressedBackToLinkedItems({ id: "pull-request::github.com:acme%2Fapp:8" }),
+  );
+  assert.strictEqual(s.current.model.activeId, "linked-items");
+  assert.lengthOf(s.current.model.surfaces, 3);
+});
+
+it("a device opened from the device tab gets its own tab, as apps/web's openDevice", () => {
+  const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.OpenedDeviceTab({ id: "device", target: phone }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(s.current.model.surfaces, [
+    { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
+  ]);
+  // Another picking tab that opens the same device gives way to the device's tab.
+  s.send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.OpenedDeviceTab({ id: "device", target: phone }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.id),
+    ["device:mac:sim-1"],
+  );
+});

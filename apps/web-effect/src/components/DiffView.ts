@@ -69,6 +69,7 @@ import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
+import { DeviceTabTarget, deviceTabId } from "./device/deviceTarget.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import {
   APPS_WEB_RIGHT_PANEL_KEY,
@@ -78,7 +79,7 @@ import {
 import { rightPanelStorageKey } from "./panel/panelFront.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { rightPanelMaximizedIn, withRightPanelMaximized } from "./app/appState.ts";
-import { PanelSurface } from "./panel/panelSurface.ts";
+import { PanelSurface, pullRequestPath, pullRequestTab } from "./panel/panelSurface.ts";
 import {
   ClearPanelRestores,
   ClosedView,
@@ -327,6 +328,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedFloatPreviewTab: { tabId: Schema.String },
   RequestedCloseDevicePanel: { id: Schema.String },
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
+  /** The device tab `id` opened a device, which gets its own tab (apps/web's openDevice). */
+  OpenedDeviceTab: { id: Schema.String, target: DeviceTabTarget },
   FailedPreviewCommand: { message: Schema.String },
   SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
   /** Reopening put closed views back into this panel. */
@@ -435,14 +438,6 @@ const PULL_REQUEST_SURFACE: Surface = {
   path: "",
   revealLine: 0,
 };
-const pullRequestPath = (link: {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly projectId?: string | undefined;
-}) =>
-  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
-
 /**
  * The pull request a Pull request tab shows: the one it names, else the branch's own. A named one
  * may carry the project that reads it, when that is not the thread's.
@@ -532,7 +527,7 @@ const surfaceTitle = (
     case "file":
       return fileBaseName(surface.path);
     case "device":
-      return surface.title ?? m(msg("Device"));
+      return surface.title ?? surface.device?.name ?? m(msg("Device"));
     case "terminal":
       // apps/web names the tab after its terminal; a panel terminal starts with the first.
       return getTerminalLabel(DEFAULT_TERMINAL_ID, m);
@@ -1333,25 +1328,9 @@ export const DiffViewNoDeps = Html.component({
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
     RequestedRevealFolder: ($, { path }) =>
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
-    // apps/web opens a linked pull request in the list's own tab, with a Back to the list.
-    RequestedOpenPullRequest: ($, link) => {
-      const next: Surface = { ...PULL_REQUEST_SURFACE, path: pullRequestPath(link) };
-      const withoutPullRequest = $.model.surfaces.filter(
-        (surface) => surface.id !== PULL_REQUEST_SURFACE.id,
-      );
-      const listIndex = withoutPullRequest.findIndex(
-        (surface) => surface.id === LINKED_ITEMS_SURFACE.id,
-      );
-      const surfaces =
-        listIndex === -1
-          ? [...withoutPullRequest, next]
-          : withoutPullRequest.map((surface, index) => (index === listIndex ? next : surface));
-      const activeId = next.id;
-      return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
-        persistPanel($.props, { ...$.model, surfaces, activeId }),
-        ...focusChanged($.model.activeId, activeId),
-      );
-    },
+    // apps/web's openPullRequest: each pull request in a tab of its own, the list kept.
+    RequestedOpenPullRequest: ($, link) =>
+      openSurface($, pullRequestTab(link, $.model.relations?.projectId ?? null)),
     RequestedOpenIssue: ($, { issue }) => {
       const next = issueSurface(issue);
       const surfaces = $.model.surfaces.some((surface) => surface.id === next.id)
@@ -1363,18 +1342,8 @@ export const DiffViewNoDeps = Html.component({
         ...focusChanged($.model.activeId, activeId),
       );
     },
-    // apps/web's Back swaps the pull request for the list in the same tab.
-    PressedBackToLinkedItems: ($, { id }) => {
-      const hasList = $.model.surfaces.some((surface) => surface.id === LINKED_ITEMS_SURFACE.id);
-      const surfaces = $.model.surfaces.flatMap((surface) =>
-        surface.id !== id ? [surface] : hasList ? [] : [LINKED_ITEMS_SURFACE],
-      );
-      const activeId = LINKED_ITEMS_SURFACE.id;
-      return $.evolve({ surfaces, activeId }).run(
-        persistPanel($.props, { ...$.model, surfaces, activeId }),
-        ...focusChanged($.model.activeId, activeId),
-      );
-    },
+    // apps/web's Back opens the thread's list of pull requests beside the pull request.
+    PressedBackToLinkedItems: ($) => openSurface($, LINKED_ITEMS_SURFACE),
     RequestedLinkPullRequest: ($) => $.evolve({ linkDialogOpen: true }),
     ClosedLinkDialog: ($) => $.evolve({ linkDialogOpen: false }),
     RequestedLaunchThreadFromPullRequest: ($, event) =>
@@ -1703,6 +1672,28 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
+    OpenedDeviceTab: ($, { id, target }) => {
+      const tabId = deviceTabId(target);
+      const existing = $.model.surfaces.find((surface) => surface.id === tabId);
+      const opened: Surface = existing ?? {
+        id: tabId,
+        kind: "device",
+        path: "",
+        revealLine: 0,
+        device: target,
+      };
+      // The picking tab becomes the device's, or gives way to the device's open tab.
+      const surfaces =
+        existing === undefined
+          ? id === DEVICE_SURFACE.id
+            ? $.model.surfaces.map((surface) => (surface.id === id ? opened : surface))
+            : [...$.model.surfaces, opened]
+          : $.model.surfaces.filter((surface) => surface.id !== DEVICE_SURFACE.id);
+      return $.evolve({ surfaces, activeId: tabId }).run(
+        persistPanel($.props, { surfaces, activeId: tabId }),
+        ...focusChanged($.model.activeId, tabId),
+      );
+    },
     ChangedDeviceDetail: ($, { id, detail }) => {
       if (($.model.deviceDetails[id] ?? null) === detail) return $;
       const { [id]: _previous, ...rest } = $.model.deviceDetails;
@@ -2488,11 +2479,23 @@ export const DiffViewNoDeps = Html.component({
           return deviceAvailable && props.onScreen !== false
             ? LazyDevicePanel(h, {
                 key: surface.id,
-                props: { threadId, theme: props.theme },
-                onEmit: (event) =>
-                  event._tag === "ChangedDevice"
-                    ? DiffViewMessage.ChangedDeviceDetail({ id: surface.id, detail: event.detail })
-                    : DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
+                props: { threadId, theme: props.theme, target: surface.device ?? null },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "ChangedDevice":
+                      return DiffViewMessage.ChangedDeviceDetail({
+                        id: surface.id,
+                        detail: event.detail,
+                      });
+                    case "OpenedDevice":
+                      return DiffViewMessage.OpenedDeviceTab({
+                        id: surface.id,
+                        target: event.target,
+                      });
+                    case "RequestedClose":
+                      return DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id });
+                  }
+                },
                 fallback: () =>
                   Empty(h, {
                     size: "compact",
@@ -2572,7 +2575,7 @@ export const DiffViewNoDeps = Html.component({
           // Mounted with `h`: a component nested under an element of the keep-alive
           // helper `s` never renders.
           return h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
-            surface.path.length > 0 &&
+            linkedPullRequests(model.relations).length > 1 &&
               h.div.class("flex shrink-0 items-center px-2 pt-1").children(
                 Button(h, {
                   variant: "ghost",

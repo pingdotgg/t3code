@@ -151,7 +151,7 @@ describe("apps/web's closed views", () => {
         _tag: "PanelTab",
         owner,
         surface: {
-          id: "pull-request",
+          id: "pull-request:project-1:github.com:acme%2Fapp:9",
           kind: "pull-request",
           path: "github.com\nacme/app\n9\nproject-1",
           revealLine: 0,
@@ -197,7 +197,12 @@ describe("apps/web's right-panel tabs", () => {
                 activeTerminalId: "term-2",
               },
               { id: "browser:tab-1", kind: "preview", resourceId: "tab-1" },
-              { id: "device:host:sim", kind: "device", title: "My iPhone" },
+              {
+                id: "device:host:sim",
+                kind: "device",
+                title: "My iPhone",
+                target: { hostId: "host", deviceId: "sim", platform: "ios", name: "iPhone 17" },
+              },
               { id: "pull-requests", kind: "pull-requests" },
               {
                 id: "pull-request:project-1:github.com:acme%2Fapp:8",
@@ -230,21 +235,34 @@ describe("apps/web's right-panel tabs", () => {
     }),
   );
 
-  it("become this panel's tabs, one per tab this panel has, with the one in front kept", () => {
+  it("become this panel's tabs, each pull request and device in its own, the one in front kept", () => {
     assert.deepStrictEqual<unknown>(panelTabsFromAppsWeb(state, "env-1:thread-A"), {
       surfaces: [
         { id: "terminal", kind: "terminal", path: "", revealLine: 0 },
         { id: "browser:tab-1", kind: "preview", path: "tab-1", revealLine: 0 },
-        { id: "device", kind: "device", path: "", revealLine: 0, title: "My iPhone" },
+        {
+          id: "device:host:sim",
+          kind: "device",
+          path: "",
+          revealLine: 0,
+          title: "My iPhone",
+          device: { hostId: "host", deviceId: "sim", platform: "ios", name: "iPhone 17" },
+        },
         { id: "linked-items", kind: "linked-items", path: "", revealLine: 0 },
         {
-          id: "pull-request",
+          id: "pull-request:project-1:github.com:acme%2Fapp:8",
+          kind: "pull-request",
+          path: "github.com\nacme/app\n8\nproject-1",
+          revealLine: 0,
+        },
+        {
+          id: "pull-request:project-1:github.com:acme%2Fapp:9",
           kind: "pull-request",
           path: "github.com\nacme/app\n9\nproject-1",
           revealLine: 0,
         },
       ],
-      activeId: "pull-request",
+      activeId: "pull-request:project-1:github.com:acme%2Fapp:9",
     });
   });
 
