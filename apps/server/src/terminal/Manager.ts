@@ -354,6 +354,8 @@ interface TerminalSessionState {
   outputDeltaBasePending: boolean;
   outputDeltaTrailingHighSurrogate: boolean;
   pendingHistoryControlSequence: string;
+  /** Controls history omits, such as queries, that arrived while every viewer was behind. */
+  missedControls: string[];
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -409,6 +411,7 @@ type DrainProcessEventAction =
       sequence: number;
       history: BoundedTerminalHistory | null;
       data: string;
+      omitted: string[];
     }
   | {
       type: "exit";
@@ -1589,6 +1592,7 @@ const NEXT_HISTORY_SEQUENCE_START = new RegExp(HISTORY_SEQUENCE_START.source, "g
 const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
+const MAX_MISSED_CONTROLS_LENGTH = 4096;
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -1647,9 +1651,11 @@ function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequence
     : { history: closedHistory, historySequenceState: state };
 }
 
+/** `omitted` collects the complete control sequences history leaves out, such as queries. */
 export function sanitizeTerminalHistoryChunk(
   pendingControlSequence: string,
   data: string,
+  omitted?: string[],
 ): { visibleText: string; pendingControlSequence: string } {
   if (pendingControlSequence.length === 0 && !HISTORY_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
@@ -1699,6 +1705,7 @@ export function sanitizeTerminalHistoryChunk(
             if (!oversized && (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? ""))) {
               append(prefix + input.slice(index, cursor + 1));
             } else {
+              if (!oversized) omitted?.push(prefix + input.slice(index, cursor + 1));
               append(executedControls());
             }
             index = cursor + 1;
@@ -1783,6 +1790,7 @@ export function sanitizeTerminalHistoryChunk(
           isOscPaletteQuery(content) &&
           /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
         ) {
+          omitted?.push(prefix + input.slice(index, end));
           append("\u001b\\");
           index = end;
           continue;
@@ -1794,6 +1802,9 @@ export function sanitizeTerminalHistoryChunk(
         if (c1 === undefined || (!strip && c1.effect.next.length === 0 && !c1.effect.query)) {
           if (!strip) {
             append(prefix + input.slice(index, end));
+          } else if (!oversized && (nextCodePoint === 0x50 || content.includes("?"))) {
+            // Stripped colour setters stay out: replaying one would repaint the viewer.
+            omitted?.push(prefix + input.slice(index, end));
           }
         } else {
           // ST stands in for a code point that cannot be replayed as it came.
@@ -1815,6 +1826,8 @@ export function sanitizeTerminalHistoryChunk(
       // ESC Z (DECID) is the legacy primary device attributes query.
       if (nextCodePoint !== 0x5a) {
         append(input.slice(index, escapeSequenceEndIndex));
+      } else {
+        omitted?.push(input.slice(index, escapeSequenceEndIndex));
       }
       index = escapeSequenceEndIndex;
       continue;
@@ -2555,6 +2568,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return true;
   };
 
+  // A viewer that resumes replays these, so a program still gets replies to queries nobody saw.
+  const recordMissedControls = (session: TerminalSessionState, controls: string[]) => {
+    const viewers = terminalViewers.get(toSessionKey(session.threadId, session.terminalId));
+    if (!viewers) return;
+    for (const viewer of viewers.values()) if (viewer.behindStreams === 0) return;
+    const missed = [...session.missedControls, ...controls];
+    let length = missed.reduce((total, control) => total + control.length, 0);
+    while (length > MAX_MISSED_CONTROLS_LENGTH) length -= missed.shift()!.length;
+    session.missedControls = missed;
+  };
+
   // The smallest attached viewer bounds each axis, so every viewer can draw the whole grid.
   const sharedViewerGrid = (sessionKey: string): TerminalGrid | null => {
     let shared: TerminalGrid | null = null;
@@ -3131,9 +3155,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         }
 
         if (nextEvent.type === "output") {
+          const omitted: string[] = [];
           const sanitized = sanitizeTerminalHistoryChunk(
             session.pendingHistoryControlSequence,
             nextEvent.data,
+            omitted,
           );
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
@@ -3154,6 +3180,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             sequence: eventStamp.sequence,
             history: sanitized.visibleText.length > 0 ? session.history : null,
             data: nextEvent.data,
+            omitted,
           } as const;
         }
 
@@ -3166,6 +3193,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.childCommandLabel = null;
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
+        session.missedControls = [];
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3204,6 +3232,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           sequence: action.sequence,
           data: action.data,
         });
+        // Checked after publishing, since this output can be what puts the last viewer behind.
+        if (action.omitted.length > 0) recordMissedControls(session, action.omitted);
         continue;
       }
 
@@ -3239,6 +3269,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.childCommandLabel = null;
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
+      session.missedControls = [];
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -3876,6 +3907,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaBasePending: false,
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
+        missedControls: [],
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -4286,6 +4318,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       registerCleanup,
     );
 
+  const replayMissedControls = (
+    input: TerminalObserveInput,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+  ) =>
+    getSession(input.threadId, input.terminalId).pipe(
+      Effect.flatMap((session) => {
+        if (Option.isNone(session) || session.value.missedControls.length === 0) {
+          return Effect.void;
+        }
+        const data = session.value.missedControls.join("");
+        session.value.missedControls = [];
+        return listener({
+          type: "output",
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          data,
+        });
+      }),
+    );
+
   const attachOutputStream: TerminalManager["Service"]["attachOutputStream"] = (
     input,
     viewerId,
@@ -4325,7 +4377,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             (listener, registerCleanup) =>
               Effect.suspend(() => {
                 setBehind(false);
-                return resyncStream(input, listener, stopsBehind(registerCleanup));
+                return resyncStream(
+                  input,
+                  (event) =>
+                    event.type === "snapshot"
+                      ? listener(event).pipe(Effect.andThen(replayMissedControls(input, listener)))
+                      : listener(event),
+                  stopsBehind(registerCleanup),
+                );
               }),
           ),
         ),
