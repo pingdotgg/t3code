@@ -31,6 +31,15 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   pending credentials. Approving admits a device already signed in to the owner's cloud account
   and returns no credential to the approver, so `access:write` alone is enough, as it is for
   turning the setting off.
+- **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
+  own. Confidentiality is the TLS of each network hop: by default the connector starts cloudflared
+  in its post-quantum mode, which refuses a classical handshake with the edge
+  ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
+  clients and the server's outbound requests use their platform's TLS. Signatures are classical.
+  Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
+  follow. Relay and environment JWTs are Ed25519 between the relay and the server
+  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), so replacing it moves those two
+  together.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
@@ -51,6 +60,16 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
+
+## Host requests
+
+`t3 connect --for <email>` lets a host wait for approval after the CLI exits. The usual device
+grant expires too soon for unattended setup and would sign the host into the account.
+
+The relay matches a verified account address and binds approval to the host key the user saw.
+The displayed code helps the user identify the machine. It grants no access. The relay consumes
+the approval once, before the normal link operation. If that attempt fails, the user must approve
+a new request. This keeps a past approval from restoring a link after the user removes it.
 
 ## T3 Chat plan cap link
 

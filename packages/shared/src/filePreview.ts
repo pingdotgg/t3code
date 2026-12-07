@@ -10,6 +10,8 @@ export {
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
+import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
 
@@ -72,6 +74,8 @@ export function filePreviewKind(
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
+  if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
@@ -108,7 +112,10 @@ export function filePreviewKind(
   }
   if (
     mime.startsWith("text/") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql))$/.test(
+    (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
+    // Windows labels .csv files as Excel sheets when Excel is installed.
+    (extension === ".csv" && mime === "application/vnd.ms-excel") ||
+    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|vnd\.dart))$/.test(
       mime,
     )
   )
@@ -122,6 +129,7 @@ const BINARY_MIME_TYPES = new Map([
   [".tar", "application/x-tar"],
   [".gz", "application/gzip"],
   [".tgz", "application/gzip"],
+  [".dmg", "application/x-apple-diskimage"],
   [".sqlite", "application/vnd.sqlite3"],
   [".sqlite3", "application/vnd.sqlite3"],
   [".db", "application/vnd.sqlite3"],
@@ -144,6 +152,7 @@ export function binaryPreviewKind(file: {
       "application/gzip",
       "application/x-gzip",
       "application/x-compressed-tar",
+      "application/x-apple-diskimage",
     ].includes(mime)
   )
     return "archive";
@@ -191,18 +200,22 @@ export function officePreviewKind(file: {
   return null;
 }
 
-// GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8. Hermes lacks it, so mobile
-// installs a TextDecoder polyfill; any other runtime without it keeps the UTF-8-only error.
-const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
-
+// Hermes lacks the legacy decoders, so mobile installs a TextDecoder polyfill; any other runtime
+// without them keeps the UTF-8-only error.
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
-  for (const encoding of FILE_PREVIEW_ENCODINGS) {
-    try {
-      // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
-      return new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
-    } catch {}
+  // `stream` drops a multi-byte character the byte cap cut in half instead of failing on it.
+  const decode = (encoding: "utf-8" | LegacyTextEncoding) =>
+    new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
+  try {
+    return decode("utf-8");
+  } catch {}
+  try {
+    const detector = createLegacyTextEncodingDetector();
+    detector.push(bounded);
+    return decode(detector.encoding());
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
