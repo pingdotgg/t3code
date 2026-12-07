@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
-  ProviderReadout as ProviderReadoutEntry,
+  type ProviderReadout as ProviderReadoutEntry,
   type ProvidersReadout,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -19,7 +19,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 /** How long a read that names a seen revision waits for a change before it answers anyway. */
 const CHANGE_WAIT = Duration.seconds(25);
 
-const encodeEntries = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ProviderReadoutEntry)));
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function providersReadout(providers: ReadonlyArray<ServerProvider>): ProvidersReadout {
   const entries = providers.map((provider): ProviderReadoutEntry => ({
@@ -36,8 +36,14 @@ function providersReadout(providers: ReadonlyArray<ServerProvider>): ProvidersRe
     },
     usageLimits: provider.usageLimits ?? null,
   }));
+  // A re-read that found the same limits changes only checkedAt, which is no change to report.
+  const compared = entries.map(({ usageLimits, ...entry }) => {
+    if (usageLimits === null) return entry;
+    const { checkedAt: _checkedAt, ...limits } = usageLimits;
+    return { ...entry, usageLimits: limits };
+  });
   const revision = NodeCrypto.createHash("sha256")
-    .update(encodeEntries(entries))
+    .update(encodeJson(compared))
     .digest("hex")
     .slice(0, 16);
   return { revision, providers: entries };
