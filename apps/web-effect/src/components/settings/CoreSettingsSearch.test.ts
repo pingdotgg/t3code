@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { loadLocale, messagesFor } from "../../i18n/messages.ts";
 import {
   isSettingsSearchScopeAvailable,
+  SETTINGS_SEARCH_ITEMS,
   searchSettings,
   settingsSearchTargetScope,
 } from "./CoreSettingsSearch.ts";
@@ -34,5 +35,15 @@ describe("settings search", () => {
       assert.isTrue(isSettingsSearchScopeAvailable(scope, "project"));
       assert.isTrue(isSettingsSearchScopeAvailable(scope, "checkout"));
     }
+  });
+
+  it("opens Labs search results under All environments", () => {
+    const blockedInAllScope = SETTINGS_SEARCH_ITEMS.filter((item) => item.to === "labs")
+      .filter(
+        (item) =>
+          !isSettingsSearchScopeAvailable(settingsSearchTargetScope(item.id)?.scope ?? null, "all"),
+      )
+      .map((item) => item.id);
+    assert.deepStrictEqual(blockedInAllScope, ["worktree-fast-checkout"]);
   });
 });
