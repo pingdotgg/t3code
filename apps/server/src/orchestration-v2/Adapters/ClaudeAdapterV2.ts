@@ -2731,6 +2731,13 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  // Claude Code drops suggestions near the plan usage limit unless this is set. Process env, so a
+  // value the user set here or in settings.json env still wins.
+  const environment =
+    input.promptSuggestions === true &&
+    (input.environment ?? process.env).CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION === undefined
+      ? { ...(input.environment ?? process.env), CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" }
+      : input.environment;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2778,7 +2785,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     systemPrompt: {
       type: "preset" as const,

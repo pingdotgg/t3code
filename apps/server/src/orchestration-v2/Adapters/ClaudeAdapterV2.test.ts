@@ -548,6 +548,21 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     });
   });
 
+  it("keeps prompt suggestions on near the usage limit only when T3 asks for them", () => {
+    const flag = (environment: NodeJS.ProcessEnv, promptSuggestions: boolean) =>
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-suggestions",
+        resume: false,
+        cwd: "/workspace",
+        environment,
+        promptSuggestions,
+      }).env?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION;
+    assert.equal(flag({}, true), "true");
+    assert.isUndefined(flag({}, false));
+    assert.equal(flag({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, true), "false");
+  });
+
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
