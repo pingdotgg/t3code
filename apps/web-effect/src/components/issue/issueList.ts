@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { boundIssueFilterText } from "./issueListPreferences.ts";
 import { IssueRefArgs, IssueScopeArgs, issueRefKey, toIssueScopeRef } from "./issueRef.ts";
 import type { IssuesSearch } from "./issuesRoute.ts";
 
@@ -35,15 +36,21 @@ export const ListArgs = Schema.Struct({
 });
 export type ListArgs = typeof ListArgs.Type;
 
+// apps/web cuts each URL filter to 200 characters, between grapheme clusters.
+const boundedText = (value: string | undefined) => boundIssueFilterText((value ?? "").trim());
+
 export const listArgsOf = (search: IssuesSearch): ListArgs => ({
   state: search.status,
   involvement: search.who,
   sort: search.order,
   projectId: search.projectId ?? null,
-  host: search.host ?? "",
-  labels: search.label ?? [],
-  assignee: search.assignee ?? "",
-  query: (search.q ?? "").trim(),
+  host: boundedText(search.host),
+  labels: (search.label ?? [])
+    .map(boundedText)
+    .filter((label) => label !== "")
+    .slice(0, 20),
+  assignee: boundedText(search.assignee),
+  query: boundedText(search.q),
   hiddenProjects: search.hideProjects ?? [],
 });
 

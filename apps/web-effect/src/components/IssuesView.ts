@@ -348,7 +348,7 @@ interface HeldList {
 }
 
 const answers = (held: Option.Option<HeldList>, search: IssuesSearch) =>
-  Option.exists(held, ({ pages }) => pages[0]?.query === (search.q ?? "").trim());
+  Option.exists(held, ({ pages }) => pages[0]?.query === listArgsOf(search).query);
 
 function listState($: Current, held: Option.Option<HeldList>) {
   const search = routeOf($).search;
