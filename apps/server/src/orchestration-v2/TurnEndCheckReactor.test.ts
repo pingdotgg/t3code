@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 
-import { hookRefusal, parseHooks, pushDepth } from "./TurnEndCheckReactor.ts";
+import {
+  hookLabel,
+  hookRefusal,
+  parseHooks,
+  pushDepth,
+  turnCheckOf,
+} from "./TurnEndCheckReactor.ts";
 
 it("counts consecutive pushes from the starting message id", () => {
   assert.strictEqual(pushDepth(undefined), 0);
@@ -29,4 +35,22 @@ it("reads hook commands as a colon separated list of absolute paths", () => {
   ]);
   assert.deepStrictEqual(parseHooks(""), []);
   assert.strictEqual(parseHooks("calques:/nix/store/b-claim"), null);
+});
+
+it("names each hook with its build and reads the checks back from a push id", () => {
+  assert.strictEqual(
+    hookLabel("/nix/store/0123456789abcdefghijklmnopqrstuv-t3-turn-end-calques"),
+    "calques@01234567",
+  );
+  assert.strictEqual(hookLabel("/usr/local/bin/my-check"), "my-check");
+  assert.deepStrictEqual(
+    turnCheckOf("message:turn-end-check:1:c=announced-work+calques@01234567:mcp:t:run:r"),
+    { depth: 1, checks: ["announced-work", "calques@01234567"] },
+  );
+  assert.deepStrictEqual(turnCheckOf("message:turn-end-check:2:mcp:t:run:r"), {
+    depth: 2,
+    checks: [],
+  });
+  assert.isNull(turnCheckOf("message:user:1"));
+  assert.strictEqual(pushDepth("message:turn-end-check:2:c=calques@0123:t:r"), 2);
 });

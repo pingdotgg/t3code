@@ -35,6 +35,34 @@ export function pushDepth(userMessageId: string | undefined): number {
   return Number.isInteger(depth) && depth > 0 ? depth : MAX_CONSECUTIVE_PUSHES;
 }
 
+/**
+ * A hook's name and version from its command path: a Nix store path gives the hash's first 8
+ * characters as the version, so two builds of one hook count apart.
+ */
+export function hookLabel(command: string): string {
+  const base =
+    command
+      .split("/")
+      .filter((part) => part !== "")
+      .at(-1) ?? command;
+  const store = /^([0-9a-z]{32})-(.+)$/.exec(base);
+  const name = (store?.[2] ?? base).replace(/^t3-turn-end-/, "").replace(/[^A-Za-z0-9._-]/g, "_");
+  return store === null ? name : `${name}@${store[1]!.slice(0, 8)}`;
+}
+
+/** A push message's depth and the checks that wrote it, or null for any other message. */
+export function turnCheckOf(
+  messageId: string | undefined,
+): { readonly depth: number; readonly checks: ReadonlyArray<string> } | null {
+  if (messageId === undefined || !messageId.startsWith(PUSH_MESSAGE_PREFIX)) return null;
+  const [depth, checks] = messageId.slice(PUSH_MESSAGE_PREFIX.length).split(":");
+  // Older pushes carried no check list; their second part is the thread id.
+  return {
+    depth: Number(depth),
+    checks: checks?.startsWith("c=") === true ? checks.slice(2).split("+") : [],
+  };
+}
+
 /** The run's commands and file edits in order, as a Stop hook reads them for any provider. */
 type HookToolCall =
   | { readonly type: "command_execution"; readonly command: string }
@@ -141,12 +169,14 @@ const make = Effect.gen(function* () {
       if (final === undefined) return;
 
       const reasons: Array<string> = [];
+      const checks: Array<string> = [];
       // Asks once: the turn that answers a push is let end by this check.
       const sentence = depth === 0 ? announcedWork(final.text) : null;
       if (sentence !== null) {
         reasons.push(
           `Your last message announces work and ends the turn: "${sentence.slice(0, 200)}". Start that work now. If it truly needs the user's decision first (a product or UX choice, something outward-facing or irreversible), end with that one question in full instead of announcing.`,
         );
+        checks.push("announced-work");
       }
       if (hooks.length > 0) {
         const project = yield* projects.get(thread.projectId);
@@ -178,12 +208,16 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-          if (reason !== null) reasons.push(reason);
+          if (reason !== null) {
+            reasons.push(reason);
+            checks.push(hookLabel(command));
+          }
         }
       }
       if (reasons.length === 0) return;
 
-      const key = `${depth + 1}:${event.threadId}:${run.id}`;
+      // The checks ride in the id, so the turn export can say which hook a push came from.
+      const key = `${depth + 1}:c=${checks.join("+")}:${event.threadId}:${run.id}`;
       yield* engine.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:turn-end-check:${key}`),

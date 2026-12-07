@@ -3,6 +3,8 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { turnCheckOf } from "../orchestration-v2/TurnEndCheckReactor.ts";
+
 type Json = Record<string, unknown>;
 type ExportLine = Json & { readonly kind: string };
 
@@ -182,6 +184,7 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
       JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = pt.run_attempt_id
       WHERE a.run_id = ${runId} ORDER BY pt.ordinal`;
     const modelSelection = obj(run.modelSelection);
+    const turnCheck = turnCheckOf(str(run.userMessageId));
     lines.push({
       kind: "turn",
       threadId,
@@ -202,6 +205,7 @@ export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input:
         // The user's own words come as a human_message line; any other starter's text names
         // what woke the turn (a turn check, another session, a scheduled task).
         ...(str(message.createdBy) === "user" ? {} : { text: str(message.text)?.slice(0, 2000) }),
+        ...(turnCheck === null ? {} : { turnCheck }),
       },
       providerTurns: providerTurns.map((row) => {
         const turn = parse(row.payload);
