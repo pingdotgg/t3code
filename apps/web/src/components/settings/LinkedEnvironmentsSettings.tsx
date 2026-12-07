@@ -508,7 +508,7 @@ export function LinkEnvironmentDialog({
       if (back?.kind === "failed") {
         failureToast(
           gt`Could not link ${{ target: names.target }} back to ${{ source: names.source }}`,
-          back.detail ?? linkBatchFailureLabel(back.failure, m),
+          back.detail ?? linkBatchFailureLabel(back.failure, resolveMessage),
         );
       }
       handleOpenChange(false);
@@ -516,7 +516,7 @@ export function LinkEnvironmentDialog({
       linkFailureToast(
         gt`Could not link the environment`,
         squashAtomCommandFailure(result),
-        atomCommandFailureMessage(result, m),
+        atomCommandFailureMessage(result, resolveMessage),
       );
     }
   };
@@ -703,7 +703,6 @@ export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof
 /** Forgets `link` from `environmentId` after the user confirms. */
 export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSummary) {
   const gt = useGT();
-  const m = useMessages();
   const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: UNLINK_COMMAND_LABEL });
   const [busy, setBusy] = useState(false);
   const forget = async () => {
@@ -724,7 +723,10 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not forget the link`, atomCommandFailureMessage(result, m));
+      failureToast(
+        gt`Could not forget the link`,
+        atomCommandFailureMessage(result, resolveMessage),
+      );
     }
   };
   return { busy, forget };
