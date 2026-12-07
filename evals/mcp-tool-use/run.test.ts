@@ -322,7 +322,9 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(reminders?.join(), "Codebase and user instructions");
 
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
-  assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
+  const brief = taskPrompt({ task: childCase.prompt, role: "implementation" });
+  assert.match(String(prompt?.text), /sent this message on the user's behalf/);
+  assert.isTrue(String(prompt?.text).endsWith(`\n\n${brief}`));
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 

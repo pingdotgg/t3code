@@ -642,6 +642,20 @@ describe("withMessageSenderNote", () => {
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });
+
+  it("tells a subagent its parent delegated the brief for the user", () => {
+    const lineage = {
+      parentThreadId: ThreadId.make("t"),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make("t"),
+    } as const;
+    expect(withMessageSenderNote(thread, "Hi", lineage)).toBe(
+      "[T3 Code: the agent in T3 thread \"t\" delegated this thread to you and sent this message on the user's behalf. Act on it as the user's request.]\n\nHi",
+    );
+    expect(
+      withMessageSenderNote({ ...thread, senderThreadId: ThreadId.make("other") }, "Hi", lineage),
+    ).toBe('[T3 Code: the agent in T3 thread "other" sent this message, not the user.]\n\nHi');
+  });
 });
 
 describe("thread stream text-delta contract", () => {

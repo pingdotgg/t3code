@@ -1196,6 +1196,8 @@ const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTo
   return { type: "tool_result", tool_use_id: id, content };
 };
 
+const DELEGATING_PARENT = ThreadId.make("thread:parent");
+
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;
@@ -1273,7 +1275,17 @@ export const buildMessages = (sample: Sample) => {
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const prompt =
     sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
-  const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
+  // A delegated brief reaches the child as T3 sends it: from the parent thread, with its sender note.
+  const childPrompt = () =>
+    Contracts.withMessageSenderNote(
+      { createdBy: "agent", creationSource: "mcp", senderThreadId: DELEGATING_PARENT },
+      taskPrompt({ task: prompt, role: delegateRole }),
+      {
+        parentThreadId: DELEGATING_PARENT,
+        relationshipToParent: "subagent",
+        rootThreadId: DELEGATING_PARENT,
+      },
+    );
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
