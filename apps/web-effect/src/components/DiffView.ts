@@ -307,6 +307,8 @@ export const DiffViewModel = Schema.Struct({
   serverBrowser: Schema.Boolean,
   /** This thread's preview tabs on the server, by tab id. */
   sessions: Schema.Record(Schema.String, PreviewSessionSnapshot),
+  /** Tabs this panel closed whose session stays until the server confirms; none comes back. */
+  closingTabIds: Schema.Array(Schema.String),
   panelError: Schema.NullOr(Schema.String),
   /** The launcher row arrow keys or the pointer last picked out, or -1. */
   launcherHighlight: Schema.Number,
@@ -419,6 +421,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   FailedTabFavicon: { src: Schema.String },
   ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
+  FailedClosePreview: { tabId: Schema.String, message: Schema.String },
   SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
   /** Reopening put closed views back into this panel. */
   ReceivedPanelRestores: { views: Schema.Array(ClosedView) },
@@ -695,7 +698,7 @@ const closedBrowser = (props: DiffViewProps, snapshot: PreviewSessionSnapshot): 
   return { ...view, id: closedViewKey(view) };
 };
 
-class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePreview", {
+export class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePreview", {
   args: {
     threadId: ThreadId,
     tabId: Schema.String,
@@ -713,7 +716,10 @@ class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePrevie
           Effect.match({
             onSuccess: () => DiffViewMessage.SucceededClosePreview({ lastTab, remember }),
             onFailure: (error) =>
-              DiffViewMessage.FailedPreviewCommand({ message: PreviewApi.previewErrorText(error) }),
+              DiffViewMessage.FailedClosePreview({
+                tabId: input.tabId,
+                message: PreviewApi.previewErrorText(error),
+              }),
           }),
         );
     }),
@@ -864,10 +870,14 @@ const PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
   "rightPanel.toggleMaximized",
 ]);
 
-/** Adds a tab for every session the server shows and drops tabs whose session ended. */
+/**
+ * Adds a tab for every session the server shows and drops tabs whose session ended. A tab being
+ * closed stays closed until the server confirms, as apps/web's closingTabIds.
+ */
 function reconcilePreviewTabs(
   surfaces: ReadonlyArray<Surface>,
   sessions: DiffViewModel["sessions"],
+  closingTabIds: ReadonlyArray<string>,
 ): ReadonlyArray<Surface> {
   const kept = surfaces.filter(
     (surface) => surface.kind !== "preview" || sessions[surface.path] !== undefined,
@@ -875,7 +885,12 @@ function reconcilePreviewTabs(
   const present = new Set(kept.map((surface) => surface.id));
   const added = Object.values(sessions)
     // apps/web leaves a server tab hidden until something reveals it.
-    .filter((session) => session.reveal !== false && !present.has(previewSurfaceId(session.tabId)))
+    .filter(
+      (session) =>
+        session.reveal !== false &&
+        !closingTabIds.includes(session.tabId) &&
+        !present.has(previewSurfaceId(session.tabId)),
+    )
     .map((session) => previewSurface(session.tabId));
   return added.length === 0 && kept.length === surfaces.length ? surfaces : [...kept, ...added];
 }
@@ -1010,7 +1025,13 @@ function closeSurfaces(
     ...reopenable.filter((surface) => surface.id !== $.model.activeId),
     ...reopenable.filter((surface) => surface.id === $.model.activeId),
   ];
-  const persisted = $.evolve({ surfaces, activeId }).run(
+  const closingTabIds = $.props.threadId
+    ? [
+        ...$.model.closingTabIds,
+        ...closing.flatMap((surface) => (surface.kind === "preview" ? [surface.path] : [])),
+      ]
+    : $.model.closingTabIds;
+  const persisted = $.evolve({ surfaces, activeId, closingTabIds }).run(
     persistPanel($.props, { surfaces, activeId }),
     ...dismissingDevices($, closing),
     ...(inOrder.length === 0
@@ -1357,6 +1378,7 @@ export const DiffViewNoDeps = Html.component({
       sheet: false,
       serverBrowser: false,
       sessions: {},
+      closingTabIds: [],
       panelError: null,
       launcherHighlight: -1,
       browserProfiles: [],
@@ -1839,12 +1861,13 @@ export const DiffViewNoDeps = Html.component({
     ChangedServerBrowser: ($, { available }) => $.evolve({ serverBrowser: available }),
     ListedPreviews: ($, { sessions }) => {
       const byTab = Object.fromEntries(sessions.map((session) => [session.tabId, session]));
-      const surfaces = reconcilePreviewTabs($.model.surfaces, byTab);
+      const closingTabIds = $.model.closingTabIds.filter((tabId) => byTab[tabId] !== undefined);
+      const surfaces = reconcilePreviewTabs($.model.surfaces, byTab, closingTabIds);
       const activeId = activeAfter(
         surfaces,
         openerAfterClose(surfaces, $.model.activeId, $.model.sessions, byTab),
       );
-      return $.evolve({ sessions: byTab, surfaces, activeId }).run(
+      return $.evolve({ sessions: byTab, surfaces, activeId, closingTabIds }).run(
         ...focusChanged($.model.activeId, activeId),
       );
     },
@@ -1852,12 +1875,13 @@ export const DiffViewNoDeps = Html.component({
       if (event.threadId !== $.props.threadId) return $;
       if (event.type === "closed") {
         const { [event.tabId]: _closed, ...sessions } = $.model.sessions;
-        const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
+        const closingTabIds = $.model.closingTabIds.filter((tabId) => tabId !== event.tabId);
+        const surfaces = reconcilePreviewTabs($.model.surfaces, sessions, closingTabIds);
         const activeId = activeAfter(
           surfaces,
           openerAfterClose(surfaces, $.model.activeId, $.model.sessions, sessions),
         );
-        return $.evolve({ sessions, surfaces, activeId }).run(
+        return $.evolve({ sessions, surfaces, activeId, closingTabIds }).run(
           ...focusChanged($.model.activeId, activeId),
         );
       }
@@ -1881,7 +1905,7 @@ export const DiffViewNoDeps = Html.component({
         });
       }
       const sessions = { ...$.model.sessions, [event.tabId]: event.snapshot };
-      const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
+      const surfaces = reconcilePreviewTabs($.model.surfaces, sessions, $.model.closingTabIds);
       // A forced reveal (an agent asking to show the page) focuses its tab.
       const reveal = event.snapshot.revealRequest?.force === true;
       const activeId = reveal
@@ -1944,6 +1968,15 @@ export const DiffViewNoDeps = Html.component({
       );
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
+    // apps/web's cancelPreviewSessionClose: a tab whose close failed comes back.
+    FailedClosePreview: ($, { tabId, message }) => {
+      const closingTabIds = $.model.closingTabIds.filter((id) => id !== tabId);
+      return $.evolve({
+        panelError: message,
+        closingTabIds,
+        surfaces: reconcilePreviewTabs($.model.surfaces, $.model.sessions, closingTabIds),
+      });
+    },
     SucceededClosePreview: ($, { lastTab, remember }) => {
       const step = remember === null ? $ : $.run(RememberClosedViews.make({ views: [remember] }));
       return lastTab && $.model.surfaces.length === 0

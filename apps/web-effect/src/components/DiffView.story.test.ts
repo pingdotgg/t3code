@@ -12,7 +12,13 @@ import { emptyStore, withRightPanelMaximized, withRightPanelOpen } from "./app/a
 import { RememberClosedViews } from "./panel/closedViews.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { AppRoute } from "../routes.ts";
-import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
+import {
+  ClosePreview,
+  DiffViewEvents,
+  DiffViewMessage,
+  DiffViewNoDeps,
+  FocusSurface,
+} from "./DiffView.ts";
 import { dismissedDevicesIn, withDismissedDevices } from "./device/agentOpenedDevices.ts";
 
 const props = {
@@ -537,6 +543,46 @@ it("closing a popup's tab in front returns to the tab that opened it", () => {
       }),
     );
   assert.strictEqual(s.current.model.activeId, "browser:opener");
+});
+
+it("a closed browser tab stays closed while the server close is in flight, as apps/web (#50478)", () => {
+  const session = (tabId: string, updatedAt = "2026-12-02T00:00:00.000Z") =>
+    ({
+      threadId: props.threadId,
+      tabId,
+      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt,
+    }) as const;
+  const tabs = () => s.current.model.surfaces.map((surface) => surface.id);
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ListedPreviews({ sessions: [session("tab-1"), session("tab-2")] }))
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-1" }))
+    .keepPending(ClosePreview)
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.deepStrictEqual(tabs(), ["browser:tab-2"]);
+  // Another tab finishes loading before the server confirms the close.
+  s.send(
+    DiffViewMessage.ReceivedPreviewEvent({
+      event: {
+        type: "navigated",
+        threadId: props.threadId,
+        tabId: "tab-2",
+        snapshot: session("tab-2", "2026-12-02T00:00:01.000Z"),
+        createdAt: "2026-12-02T00:00:01.000Z",
+        serverEpoch: "epoch-1",
+        revision: 2,
+      },
+    }),
+  );
+  assert.deepStrictEqual(tabs(), ["browser:tab-2"]);
 });
 
 it("a pull request opened on Guide keeps the tab it was left on, as apps/web's detailTab", () => {
