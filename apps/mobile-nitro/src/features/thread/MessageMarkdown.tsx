@@ -644,8 +644,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkd
 });
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
-  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId);
-  const mentions = useMentionLinks(props.threadRef, props.text);
+  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
+  const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
   return (
     <MessageMarkdownContent
       {...props}
