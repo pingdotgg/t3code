@@ -749,7 +749,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
-    usageLimitRunId,
     runningRunId,
     expandedWorkGroupIds,
     hasPendingRequest: pendingRequest !== null,
