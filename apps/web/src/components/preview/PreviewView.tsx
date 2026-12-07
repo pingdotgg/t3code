@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopPreviewAnnotationVoiceConfig } from "@t3tools/contracts";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -21,6 +21,7 @@ import {
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import {
+  iter8PageAddress,
   normalizePreviewUrl,
   isPreviewUrlNormalizationError,
   resolveAddressBarInput,
@@ -50,8 +51,13 @@ import {
 import {
   resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
+  resolveIter8PageExternalUrl,
 } from "~/browser/browserTargetResolver";
-import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
+import {
+  useEnvironmentSupportsServerBrowser,
+  useProject,
+  useQuietThreadShell,
+} from "~/state/entities";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
@@ -68,7 +74,7 @@ import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybind
 import { randomUUID } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
-import { Iter8ReviewFrame } from "~/iter8/Iter8ReviewFrame";
+import { type Iter8ComposeTarget, Iter8ReviewFrame } from "~/iter8/Iter8ReviewFrame";
 import { previewBridge } from "./previewBridge";
 import { subscribePreviewAction } from "./previewActionBus";
 import { closePreviewSession } from "./closePreviewSession";
@@ -212,6 +218,14 @@ export function PreviewView({
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
   const adjust = useAtomCommand(previewEnvironment.adjust, "preview appearance or zoom");
+  const threadShell = useQuietThreadShell(threadRef);
+  const threadProject = useProject(
+    threadShell ? scopeProjectRef(threadShell.environmentId, threadShell.projectId) : null,
+  );
+  const threadCwd = threadShell?.worktreePath ?? threadProject?.workspaceRoot ?? null;
+  const [pageLoads, setPageLoads] = useState<
+    Readonly<Record<string, { readonly loaded: boolean; readonly count: number }>>
+  >({});
 
   usePreviewSession(threadRef);
 
@@ -271,6 +285,19 @@ export function PreviewView({
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
+
+  // Counted per tab, so returning to a tab that did not reload keeps the load it showed.
+  const pageLoaded = navStatus._tag === "Success" && !loading;
+  const recordedLoad = runtimeTabId ? pageLoads[runtimeTabId] : undefined;
+  const tabLoad =
+    runtimeTabId && (recordedLoad?.loaded ?? false) !== pageLoaded
+      ? { loaded: pageLoaded, count: (recordedLoad?.count ?? 0) + (pageLoaded ? 1 : 0) }
+      : recordedLoad;
+  if (runtimeTabId && tabLoad !== recordedLoad && tabLoad) {
+    setPageLoads({ ...pageLoads, [runtimeTabId]: tabLoad });
+  }
+  const pageLoadKey =
+    runtimeTabId && tabLoad && tabLoad.count > 0 ? `${runtimeTabId}:${tabLoad.count}` : null;
 
   /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
@@ -458,6 +485,49 @@ export function PreviewView({
     // A desktop tab's localhost is the environment's; the system browser needs its own route there.
     const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
+  };
+
+  const iter8ExternalRoute =
+    isServerTab && url && iter8PageAddress(url)
+      ? resolveIter8PageExternalUrl(threadRef.environmentId, url)
+      : null;
+  const iter8OpenUnavailable =
+    iter8ExternalRoute?.kind !== "unavailable"
+      ? null
+      : iter8ExternalRoute.reason === "no-forward"
+        ? gt("Forward port {port} from the agent's machine to open this page here", {
+            port: iter8PageAddress(url)?.port ?? "",
+          })
+        : gt("This computer has no route to the agent's machine");
+  const handleOpenIter8Externally = () => {
+    if (iter8ExternalRoute === null) {
+      handleOpenInBrowser();
+      return;
+    }
+    if (!localApi || iter8ExternalRoute.kind !== "open") return;
+    void localApi.shell.openExternal(iter8ExternalRoute.url).catch(() => undefined);
+  };
+
+  const iter8ComposeTarget = (): Iter8ComposeTarget | null => {
+    const box = serverSurfaceBoxRef.current?.getBoundingClientRect();
+    const size =
+      viewport._tag !== "fill"
+        ? { width: viewport.width, height: viewport.height }
+        : box && box.width > 0 && box.height > 0
+          ? {
+              width: Math.round(box.width / serverZoomFactor),
+              height: Math.round(box.height / serverZoomFactor),
+            }
+          : null;
+    if (size === null) return null;
+    const scheme = snapshot?.colorScheme ?? "system";
+    const theme =
+      scheme !== "system"
+        ? scheme
+        : window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light";
+    return { viewport: { ...size, devicePixelRatio: window.devicePixelRatio }, theme };
   };
 
   const moveTarget = alternatePreviewRuntime(
@@ -1113,14 +1183,18 @@ export function PreviewView({
             ? () => void iter8Bridge.cancelPickElement(runtimeTabId).catch(() => undefined)
             : null
         }
+        composeNote={isServerTab ? iter8ComposeTarget : null}
         setPins={
           iter8Bridge && runtimeTabId
             ? (pins) => void iter8Bridge.setReviewPins(runtimeTabId, pins).catch(() => undefined)
             : null
         }
         pinsTargetId={runtimeTabId}
+        pageLoadKey={pageLoadKey}
+        threadCwd={threadCwd}
         navigate={(next) => void handleSubmitUrl(next)}
-        openExternally={handleOpenInBrowser}
+        openExternally={handleOpenIter8Externally}
+        openExternallyUnavailable={iter8OpenUnavailable}
       >
         <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
           {runtimeTabId && snapshot && isServerTab ? (

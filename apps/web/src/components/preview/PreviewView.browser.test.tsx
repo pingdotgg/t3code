@@ -41,6 +41,11 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  iter8Frames: [] as Array<{
+    pageLoadKey: string | null;
+    pickNote: unknown;
+    composeNote: unknown;
+  }>,
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -173,6 +178,23 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
+// Only what the view hands the dock matters here; the dock has its own tests.
+vi.mock(import("~/iter8/Iter8ReviewFrame"), async (original) => ({
+  ...(await original()),
+  Iter8ReviewFrame: ((props: {
+    children: unknown;
+    pageLoadKey: string | null;
+    pickNote: unknown;
+    composeNote: unknown;
+  }) => {
+    mocks.iter8Frames.push({
+      pageLoadKey: props.pageLoadKey,
+      pickNote: props.pickNote,
+      composeNote: props.composeNote,
+    });
+    return props.children;
+  }) as never,
+}));
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
@@ -246,6 +268,7 @@ function setup() {
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
+  mocks.iter8Frames = [];
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -483,6 +506,57 @@ describe("PreviewView", () => {
     await expect.element(address).not.toHaveFocus();
     act(() => dispatchPreviewAction("focus-url"));
     await expect.element(address).toHaveFocus();
+  });
+
+  it("gives the review dock a new load key each time the page finishes loading again", async () => {
+    setup();
+    const lastKey = () => mocks.iter8Frames.at(-1)?.pageLoadKey;
+    await using screen = await render(view());
+    const first = lastKey();
+    expect(first).toEqual(expect.any(String));
+
+    await screen.rerender(view());
+    expect(lastKey()).toBe(first);
+
+    mocks.loading = true;
+    await screen.rerender(view());
+    expect(lastKey()).toBe(first);
+
+    mocks.loading = false;
+    await screen.rerender(view());
+    const second = lastKey();
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+
+    mocks.loading = true;
+    await screen.rerender(view());
+    mocks.loading = false;
+    await screen.rerender(view());
+    expect(lastKey()).not.toBe(second);
+    expect(lastKey()).not.toBe(first);
+  });
+
+  it("has no load key for the dock before the page first finishes loading", async () => {
+    setup();
+    mocks.loading = true;
+    await using _screen = await render(view());
+    expect(mocks.iter8Frames.at(-1)?.pageLoadKey).toBeNull();
+  });
+
+  it("lets the dock pick on a desktop tab and write notes on a streamed tab", async () => {
+    setup();
+    await using screen = await render(view());
+    expect(mocks.iter8Frames.at(-1)).toMatchObject({
+      pickNote: expect.any(Function),
+      composeNote: null,
+    });
+
+    mocks.streamedServerTab = true;
+    await screen.rerender(view());
+    expect(mocks.iter8Frames.at(-1)).toMatchObject({
+      pickNote: null,
+      composeNote: expect.any(Function),
+    });
   });
 
   it("does not reopen find when the user returns to a tab they left with find open", async () => {

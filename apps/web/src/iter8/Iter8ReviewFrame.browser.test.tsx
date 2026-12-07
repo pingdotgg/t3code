@@ -17,7 +17,11 @@ import "~/index.css";
 import { toastManager } from "~/components/ui/toast";
 import * as iter8Rpc from "~/rpc/iter8";
 import { act, render } from "../../test/render";
-import { Iter8ReviewFrame, type Iter8ReviewPins } from "./Iter8ReviewFrame";
+import {
+  type Iter8ComposeTarget,
+  Iter8ReviewFrame,
+  type Iter8ReviewPins,
+} from "./Iter8ReviewFrame";
 
 vi.mock(import("~/rpc/iter8"), { spy: true });
 
@@ -128,20 +132,29 @@ function setup(
   const frame = (props: {
     url: string;
     pickNote?: (() => Promise<PreviewAnnotationSubmissionResult | null>) | null;
+    cancelPickNote?: (() => void) | null;
+    composeNote?: (() => Iter8ComposeTarget | null) | null;
     withPins?: boolean;
     pins?: (pins: Iter8ReviewPins) => void;
     pinsTargetId?: string;
+    pageLoadKey?: string | null;
+    threadCwd?: string | null;
+    openExternallyUnavailable?: string | null;
   }): ReactNode => (
     <RegistryContext.Provider value={registry}>
       <Iter8ReviewFrame
         environmentId={environmentId}
         url={props.url}
         pickNote={props.pickNote === undefined ? () => Promise.resolve(null) : props.pickNote}
-        cancelPickNote={null}
+        cancelPickNote={props.cancelPickNote ?? null}
+        composeNote={props.composeNote ?? null}
         setPins={props.withPins === false ? null : (props.pins ?? setPins)}
         pinsTargetId={props.pinsTargetId ?? "tab-1"}
+        pageLoadKey={props.pageLoadKey === undefined ? "load-1" : props.pageLoadKey}
+        threadCwd={props.threadCwd === undefined ? "/work/thread" : props.threadCwd}
         navigate={navigate}
         openExternally={openExternally}
+        openExternallyUnavailable={props.openExternallyUnavailable ?? null}
       >
         <div data-testid="page">page body</div>
       </Iter8ReviewFrame>
@@ -173,6 +186,25 @@ it.each([
     case: "iter8 being unavailable",
     url: `${origin}/plans`,
     result: AsyncResult.success({ available: false, sessions: [], pages: [] }),
+  },
+  {
+    case: "a page no iter8 instance holds",
+    url: "http://pg9.localhost:4321/plans",
+    result: AsyncResult.success(snapshot),
+  },
+  {
+    case: "a page only an unreadable instance records",
+    url: `${origin}/plans`,
+    result: AsyncResult.success({
+      ...snapshot,
+      instances: [{ id: "main", label: ".iter8", canRead: false, canWrite: false }],
+      pages: [{ ...page, instanceId: "main" }],
+    }),
+  },
+  {
+    case: "a failed read on a page that is not an iter8 address",
+    url: "http://localhost:5173/plans",
+    result: AsyncResult.fail(new Iter8ReviewError({ reason: "unavailable" })),
   },
 ] satisfies ReadonlyArray<{ case: string; url: string; result: ReviewResult }>)(
   "renders only the page for $case",
@@ -346,19 +378,164 @@ it.each([
   await expect.element(screen.getByRole("toolbar")).toMatchTextContent(reason);
 });
 
-it("offers Open in new tab instead of Add note where the browser cannot pick", async () => {
+const composeTarget: Iter8ComposeTarget = {
+  viewport: { width: 800, height: 600, devicePixelRatio: 2 },
+  theme: "dark",
+};
+
+it("opens the note form from Add note where the browser cannot pick, and keeps Open in new tab", async () => {
   using env = setup(
     Atom.make<ReviewResult>(AsyncResult.success({ ...snapshot, pages: [{ ...page, notes: [] }] })),
   );
   await using screen = await render(
-    env.frame({ url: `${origin}/plans`, pickNote: null, withPins: false }),
+    env.frame({
+      url: `${origin}/plans`,
+      pickNote: null,
+      composeNote: () => composeTarget,
+      withPins: false,
+    }),
   );
-  await expect.element(screen.getByRole("button", { name: "Add note" })).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByText("No notes yet. Open the page in a new tab to add notes with iter8."))
-    .toBeVisible();
+  const addNote = screen.getByRole("button", { name: "Add note" });
+  await expect.element(addNote).toBeEnabled();
+  await expect.element(screen.getByRole("group", { name: "New note" })).not.toBeInTheDocument();
+
+  await addNote.click();
+  await expect.element(screen.getByRole("group", { name: "New note" })).toBeVisible();
+  await expect.element(addNote).toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText("No notes yet.", { exact: true })).toBeVisible();
+
   await screen.getByRole("button", { name: "Open in new tab" }).click();
   expect(env.openExternally).toHaveBeenCalledExactlyOnceWith(`${origin}/plans`);
+});
+
+it("offers only Open in new tab where the preview can neither pick nor compose", async () => {
+  using env = setup();
+  await using screen = await render(
+    env.frame({ url: `${origin}/plans`, pickNote: null, withPins: false }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Open in new tab" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Add note" })).not.toBeInTheDocument();
+});
+
+it("disables Open in new tab and says why when there is no route to the agent's machine", async () => {
+  using env = setup();
+  const reason = "This computer has no route to the agent's machine";
+  await using screen = await render(
+    env.frame({
+      url: `${origin}/plans`,
+      pickNote: null,
+      composeNote: () => composeTarget,
+      openExternallyUnavailable: reason,
+    }),
+  );
+  const open = screen.getByRole("button", { name: "Open in new tab" });
+  await expect.element(open).toBeDisabled();
+  await expect.element(open).toHaveAccessibleDescription(reason);
+  open.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(env.openExternally).not.toHaveBeenCalled();
+});
+
+it("creates a region note over the visible page from the form, and keeps the text when saving fails", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success({
+        ...snapshot,
+        instances: [{ id: "dev", label: ".iter8-dev", canRead: true, canWrite: true }],
+        pages: [{ ...page, instanceId: "dev", served: true }],
+      }),
+    ),
+  );
+  env.create.mockReturnValueOnce(Effect.fail(new Iter8ReviewError({ reason: "unavailable" })));
+  await using screen = await render(
+    env.frame({ url: `${origin}/plans`, pickNote: null, composeNote: () => composeTarget }),
+  );
+  await screen.getByRole("button", { name: "Add note" }).click();
+  await screen.getByRole("button", { name: "Change", exact: true }).click();
+  const textbox = screen.getByRole("textbox", { name: "Note" });
+  await textbox.fill("  The hero is too tall  ");
+  await screen.getByRole("button", { name: "Save note" }).click();
+
+  await vi.waitFor(() => expect(env.toast).toHaveBeenCalledTimes(1));
+  expect(env.toast).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "error", title: "Couldn't save the note" }),
+  );
+  await expect.element(textbox).toHaveValue("  The hero is too tall  ");
+  const expected = {
+    pageId: "pg1",
+    intent: "change",
+    body: "The hero is too tall",
+    region: { x: 0, y: 0, width: 800, height: 600 },
+    instanceId: "dev",
+    idempotencyKey: expect.any(String),
+    url: `${origin}/plans`,
+    viewport: composeTarget.viewport,
+    theme: "dark",
+  };
+  expect(env.create).toHaveBeenLastCalledWith(expect.anything(), {
+    environmentId,
+    input: expected,
+  });
+
+  await screen.getByRole("button", { name: "Save note" }).click();
+  await vi.waitFor(() => expect(env.create).toHaveBeenCalledTimes(2));
+  await expect.element(textbox).toHaveValue("");
+  const keys = env.create.mock.calls.map(([, target]) => target.input.idempotencyKey);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[0]!.length).toBeGreaterThanOrEqual(8);
+
+  await textbox.fill("Another one");
+  await screen.getByRole("button", { name: "Save note" }).click();
+  await vi.waitFor(() => expect(env.create).toHaveBeenCalledTimes(3));
+  expect(env.create.mock.calls[2]![1].input.idempotencyKey).not.toBe(keys[0]);
+});
+
+it("ends a pick when the reviewer switches tabs, and Add note starts a new pick in the new tab", async () => {
+  using env = setup();
+  const firstPick = Promise.withResolvers<PreviewAnnotationSubmissionResult | null>();
+  const pickFirst = vi.fn(() => firstPick.promise);
+  const cancelFirst = vi.fn(() => firstPick.resolve(null));
+  const pickSecond = vi.fn(() => new Promise<PreviewAnnotationSubmissionResult | null>(() => {}));
+  const cancelSecond = vi.fn();
+  await using screen = await render(
+    env.frame({
+      url: `${origin}/plans`,
+      pickNote: pickFirst,
+      cancelPickNote: cancelFirst,
+      pinsTargetId: "tab-1",
+    }),
+  );
+  const addNote = screen.getByRole("button", { name: "Add note" });
+  await addNote.click();
+  await expect.element(addNote).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(
+    env.frame({
+      url: `${origin}/plans`,
+      pickNote: pickSecond,
+      cancelPickNote: cancelSecond,
+      pinsTargetId: "tab-2",
+    }),
+  );
+  expect(cancelFirst).toHaveBeenCalledOnce();
+  expect(cancelSecond).not.toHaveBeenCalled();
+  await expect.element(addNote).toHaveAttribute("aria-pressed", "false");
+
+  await addNote.click();
+  expect(pickSecond).toHaveBeenCalledOnce();
+  expect(pickFirst).toHaveBeenCalledOnce();
+  await expect.element(addNote).toHaveAttribute("aria-pressed", "true");
+});
+
+it("shows the dock for a page with no notes, with Add note available and Send waiting for a note", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(AsyncResult.success({ ...snapshot, pages: [{ ...page, notes: [] }] })),
+  );
+  await using screen = await render(env.frame({ url: `${origin}/plans` }));
+  await expect.element(screen.getByRole("button", { name: "Add note" })).toBeEnabled();
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+  await expect.element(sendButton).toBeDisabled();
+  await userEvent.hover(sendButton.element().parentElement!);
+  await expect.element(screen.getByText("Add a note first")).toBeVisible();
 });
 
 it("tells a desktop user how to add the first note", async () => {
@@ -407,6 +584,7 @@ it("creates a draft from the picked element, and keeps the text in a toast when 
       intent: "question",
       body: "Two buttons do the same thing",
       anchor: iter8.anchor,
+      idempotencyKey: expect.any(String),
       url: `${origin}/plans`,
       viewport: iter8.viewport,
       theme: "dark",
@@ -463,7 +641,7 @@ it("shows iter8's refusal in the bar and keeps Send disabled", async () => {
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   expect(env.send).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
     environmentId,
-    input: { pageId: "pg1", idempotencyKey: expect.any(String) },
+    input: { pageId: "pg1", idempotencyKey: expect.any(String), noteIds: ["n-draft"] },
   });
   expect(env.navigate).not.toHaveBeenCalled();
   await expect
@@ -532,4 +710,254 @@ it("shows a failed review read in the pane with a Retry that subscribes again", 
   const before = reads;
   await screen.getByRole("button", { name: "Retry" }).click();
   await vi.waitFor(() => expect(reads).toBe(before + 1));
+});
+
+it("shows the failure with Retry when the subscription fails after a snapshot without this page", async () => {
+  const state = Atom.make<ReviewResult>(
+    AsyncResult.success({
+      ...snapshot,
+      pages: [{ ...page, id: "pg2", origin: "http://pg2.localhost:4321" }],
+    }),
+  );
+  let reads = 0;
+  const source = Atom.make((get): ReviewResult => {
+    reads += 1;
+    return get(state);
+  });
+  using env = setup(source);
+  await using screen = await render(env.frame({ url: `${origin}/plans` }));
+  await expect.element(screen.getByTestId("page")).toBeVisible();
+  expect(screen.container.textContent).toBe("page body");
+
+  await act(() => {
+    env.registry.set(state, AsyncResult.fail(new Iter8ReviewError({ reason: "unavailable" })));
+  });
+  await expect.element(screen.getByText("Couldn't read iter8's review state.")).toBeVisible();
+  const before = reads;
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await vi.waitFor(() => expect(reads).toBe(before + 1));
+});
+
+it.each([
+  {
+    case: "its instance's service is not running",
+    canWrite: false,
+    served: false,
+    text: "iter8 is not running",
+  },
+  {
+    case: "its instance does not serve the address",
+    canWrite: true,
+    served: false,
+    text: "iter8 is not serving this page",
+  },
+])("blocks adding and sending when $case, and Retry reads the state again", async (input) => {
+  const state = Atom.make<ReviewResult>(
+    AsyncResult.success({
+      ...snapshot,
+      instances: [{ id: "main", label: ".iter8", canRead: true, canWrite: input.canWrite }],
+      pages: [{ ...page, instanceId: "main", served: input.served }],
+    }),
+  );
+  let reads = 0;
+  const source = Atom.make((get): ReviewResult => {
+    reads += 1;
+    return get(state);
+  });
+  const pickNote = vi.fn(() => Promise.resolve(null));
+  using env = setup(source);
+  await using screen = await render(env.frame({ url: `${origin}/plans`, pickNote }));
+  await expect.element(screen.getByRole("toolbar")).toMatchTextContent(input.text);
+  await expect.element(screen.getByRole("button", { name: "Send round" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Add note" })).toBeDisabled();
+  screen
+    .getByRole("button", { name: /Match the totals/ })
+    .element()
+    .focus();
+  await userEvent.keyboard("n");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(pickNote).not.toHaveBeenCalled();
+  expect(env.send).not.toHaveBeenCalled();
+
+  const before = reads;
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await vi.waitFor(() => expect(reads).toBe(before + 1));
+});
+
+it("keeps adding and sending open when the page's instance serves it", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success({
+        ...snapshot,
+        instances: [{ id: "main", label: ".iter8", canRead: true, canWrite: true }],
+        pages: [{ ...page, instanceId: "main", served: true }],
+      }),
+    ),
+  );
+  await using screen = await render(env.frame({ url: `${origin}/plans` }));
+  await expect.element(screen.getByRole("button", { name: "Send round" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Add note" })).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});
+
+const servedSnapshot = (generation: number, notes: ReadonlyArray<Iter8Note> = page.notes) => ({
+  ...snapshot,
+  instances: [{ id: "dev", label: ".iter8-dev", canRead: true, canWrite: true }],
+  pages: [{ ...page, notes: [...notes], instanceId: "dev", served: true, generation }],
+});
+
+it("sends the generation seen at the last load with the counted drafts, and a retry resends all of it", async () => {
+  const source = Atom.make<ReviewResult>(AsyncResult.success(servedSnapshot(7)));
+  using env = setup(source);
+  const first = Promise.withResolvers<ReturnType<typeof iter8Rpc.sendIter8Round.run>>();
+  env.send
+    .mockReturnValueOnce(Effect.flatten(Effect.promise(() => first.promise)))
+    .mockReturnValueOnce(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-1" }));
+
+  await act(() => env.registry.set(source, AsyncResult.success(servedSnapshot(8))));
+  await screen.getByRole("button", { name: "Send round" }).click();
+  const expected = {
+    pageId: "pg1",
+    idempotencyKey: expect.any(String),
+    noteIds: ["n-draft"],
+    instanceId: "dev",
+    generation: 7,
+  };
+  expect(env.send).toHaveBeenLastCalledWith(expect.anything(), { environmentId, input: expected });
+
+  const later = note({ id: "n-later", body: "Later draft", path: "/plans" });
+  await act(() =>
+    env.registry.set(source, AsyncResult.success(servedSnapshot(8, [...page.notes, later]))),
+  );
+  await act(async () => first.resolve(Effect.interrupt));
+  await vi.waitFor(() => expect(env.toast).toHaveBeenCalledTimes(1));
+  const retry = env.toast.mock.calls[0]![0].actionProps?.onClick as (() => void) | undefined;
+  await act(() => retry!());
+
+  expect(env.send).toHaveBeenCalledTimes(2);
+  const [firstCall, secondCall] = env.send.mock.calls.map(([, target]) => target.input);
+  expect(secondCall).toEqual(firstCall);
+  expect(secondCall).toEqual(expected);
+});
+
+it("leaves the generation out when no load of the page has finished", async () => {
+  using env = setup(Atom.make<ReviewResult>(AsyncResult.success(servedSnapshot(7))));
+  env.send.mockReturnValue(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, pageLoadKey: null }));
+  await screen.getByRole("button", { name: "Send round" }).click();
+  expect(env.send.mock.calls[0]![1].input).not.toHaveProperty("generation");
+});
+
+it("clears a stale-page refusal when that page reloads, and sends the generation of the new load", async () => {
+  const source = Atom.make<ReviewResult>(AsyncResult.success(servedSnapshot(5)));
+  using env = setup(source);
+  env.send
+    .mockReturnValueOnce(
+      Effect.succeed({ outcome: "refused", reason: "stale-generation" } as const),
+    )
+    .mockReturnValueOnce(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-1" }));
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+
+  await sendButton.click();
+  await expect.element(screen.getByText("Page reopened. Reload to send.")).toBeVisible();
+  await act(() => env.registry.set(source, AsyncResult.success(servedSnapshot(6))));
+  await screen.rerender(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-1" }));
+  await expect.element(sendButton).toBeDisabled();
+
+  await screen.rerender(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-2" }));
+  await expect.element(screen.getByText("Page reopened. Reload to send.")).not.toBeInTheDocument();
+  await expect.element(sendButton).toBeEnabled();
+  await sendButton.click();
+  expect(env.send.mock.calls.map(([, target]) => target.input.generation)).toEqual([5, 6]);
+});
+
+it("keeps a session-gone refusal after the page reloads", async () => {
+  using env = setup(Atom.make<ReviewResult>(AsyncResult.success(servedSnapshot(5))));
+  env.send.mockReturnValue(Effect.succeed({ outcome: "refused", reason: "session-gone" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-1" }));
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+  await sendButton.click();
+  const ended = "The session that owns this page has ended";
+  await expect.element(screen.getByRole("toolbar")).toMatchTextContent(ended);
+
+  await screen.rerender(env.frame({ url: `${origin}/plans`, pageLoadKey: "load-2" }));
+  await expect.element(screen.getByRole("toolbar")).toMatchTextContent(ended);
+  await expect.element(sendButton).toBeDisabled();
+});
+
+const threadCwd = "/work/thread";
+const ownerless = (sessions: Iter8ReviewSnapshot["sessions"]): Iter8ReviewSnapshot => ({
+  ...snapshot,
+  sessions,
+  pages: [{ ...page, ownerId: null }],
+});
+
+it("names the one live session in the thread's folder before writing, and pairs with it on send", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success(
+        ownerless([
+          { ...snapshot.sessions[0]!, ownerId: "owner-2", label: "Thread agent", cwd: threadCwd },
+          { ...snapshot.sessions[0]!, ownerId: "owner-3", label: "Elsewhere" },
+        ]),
+      ),
+    ),
+  );
+  env.send.mockReturnValue(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, threadCwd }));
+  await expect.element(screen.getByText("Will pair with Thread agent on send")).toBeVisible();
+  await expect.element(screen.getByText("No session owns this page")).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Send round" }).click();
+  expect(env.send.mock.calls[0]![1].input).toMatchObject({
+    pageId: "pg1",
+    noteIds: ["n-draft"],
+    attachOwnerId: "owner-2",
+  });
+});
+
+it("lets the reviewer choose among several sessions in the thread's folder before sending", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success(
+        ownerless([
+          { ...snapshot.sessions[0]!, ownerId: "owner-2", label: "First", cwd: threadCwd },
+          { ...snapshot.sessions[0]!, ownerId: "owner-3", label: "Second", cwd: threadCwd },
+        ]),
+      ),
+    ),
+  );
+  env.send.mockReturnValue(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
+  await using screen = await render(env.frame({ url: `${origin}/plans`, threadCwd }));
+  const sendButton = screen.getByRole("button", { name: "Send round" });
+  await expect.element(sendButton).toBeDisabled();
+
+  await screen.getByRole("button", { name: "Choose a session to pair with" }).click();
+  await screen.getByRole("menuitemradio", { name: "Second" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Pairs with Second on send")).toBeVisible();
+  await expect.element(sendButton).toBeEnabled();
+  await sendButton.click();
+  expect(env.send.mock.calls[0]![1].input).toMatchObject({ attachOwnerId: "owner-3" });
+});
+
+it("shows the iter8 attach command when no live session runs in the thread's folder", async () => {
+  using env = setup(
+    Atom.make<ReviewResult>(
+      AsyncResult.success(ownerless([{ ...snapshot.sessions[0]!, ownerId: "owner-2" }])),
+    ),
+  );
+  await using screen = await render(env.frame({ url: `${origin}/plans`, threadCwd }));
+  await expect
+    .element(
+      screen.getByText(
+        "No agent session in this thread is connected to iter8. Ask the agent to run:",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByText("iter8 attach pg1", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Send round" })).toBeDisabled();
 });
