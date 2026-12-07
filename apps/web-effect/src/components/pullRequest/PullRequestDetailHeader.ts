@@ -42,7 +42,8 @@ import {
   X,
 } from "lucide";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
-import { storedString } from "../../lib/storage.ts";
+import { appsWebUiStateField } from "../../lib/appsWebUiState.ts";
+import { storedString, withFallback } from "../../lib/storage.ts";
 
 import * as Dialog from "../../ui/Dialog.ts";
 import {
@@ -168,9 +169,9 @@ export function allowedMergeMethods(
 }
 
 /** The merge method picked last, on any pull request (apps/web's uiState pullRequestMergeMethod). */
-export const lastMergeMethodStore = storedString(
-  "t3code.pullRequestMergeMethod",
-  PullRequestMergeMethod,
+export const lastMergeMethodStore = withFallback(
+  storedString("t3code.pullRequestMergeMethod", PullRequestMergeMethod),
+  () => appsWebUiStateField("pullRequestMergeMethod", PullRequestMergeMethod),
 );
 
 /** apps/web's resolvePullRequestMergeMethod: this panel's pick, the last one picked, else the first allowed. */

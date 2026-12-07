@@ -7,23 +7,8 @@ import { type ScopedProjectRef, SidebarProjectGroupingMode } from "@t3tools/cont
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { readStoredText } from "../../lib/storage.ts";
+import { readAppsWebUiState } from "../../lib/appsWebUiState.ts";
 import type { SidebarProject } from "./sidebarLogic.ts";
-
-// apps/web's uiStateStore key, then the older renderer-state keys it still reads.
-const APPS_WEB_UI_STATE_KEYS = [
-  "t3code:ui-state:v1",
-  "t3code:renderer-state:v8",
-  "t3code:renderer-state:v7",
-  "t3code:renderer-state:v6",
-  "t3code:renderer-state:v5",
-  "t3code:renderer-state:v4",
-  "t3code:renderer-state:v3",
-  "codething:renderer-state:v4",
-  "codething:renderer-state:v3",
-  "codething:renderer-state:v2",
-  "codething:renderer-state:v1",
-];
 
 const LEGACY_CWD_PREFIX = "legacy-project-cwd:";
 const LEGACY_EXPANSION_DEFAULT_KEY = "legacy-project-expansion-default";
@@ -99,11 +84,8 @@ export const sidebarLayoutFromAppsWeb = (raw: string): AppsWebSidebarLayout | nu
 
 /** apps/web's sidebar layout as it last saved it, under its current key or an older one. */
 export const readAppsWebSidebarLayout = (): AppsWebSidebarLayout | null => {
-  for (const key of APPS_WEB_UI_STATE_KEYS) {
-    const raw = readStoredText(key);
-    if (raw !== null && raw.length > 0) return sidebarLayoutFromAppsWeb(raw);
-  }
-  return null;
+  const raw = readAppsWebUiState();
+  return raw === null ? null : sidebarLayoutFromAppsWeb(raw);
 };
 
 /** The fields of a sidebar project row that apps/web's preference keys are made from. */

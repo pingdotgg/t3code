@@ -138,6 +138,23 @@ export const storedString = <S extends Pure & { readonly Encoded: string }>(
   codec: S,
 ): StoredValue<S["Type"]> => make(key, codec);
 
+/**
+ * `stored`, reading `fallback()` while it holds nothing: what apps/web kept on this origin, until
+ * this app saves its own value.
+ */
+export const withFallback = <A>(
+  stored: StoredValue<A>,
+  fallback: () => Option.Option<A>,
+): StoredValue<A> => {
+  const read = () => Option.orElse(stored.read(), fallback);
+  return {
+    ...stored,
+    read,
+    readOr: (value) => Option.getOrElse(read(), () => value),
+    get: Effect.sync(read),
+  };
+};
+
 /** A boolean stored as `"1"` / `"0"`. */
 export const BooleanFlag = Schema.Literals(["1", "0"]).pipe(
   Schema.decodeTo(

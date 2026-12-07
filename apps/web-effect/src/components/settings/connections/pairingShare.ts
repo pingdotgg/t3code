@@ -3,7 +3,8 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
-import { storedJson } from "../../../lib/storage.ts";
+import { appsWebUiStateField } from "../../../lib/appsWebUiState.ts";
+import { storedJson, withFallback } from "../../../lib/storage.ts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -59,9 +60,9 @@ export const endpointKey = (endpoint: AdvertisedEndpoint) => {
 };
 
 /** The endpoint picked as default under Network access, kept on this device as apps/web's UI state. */
-export const defaultEndpointKey = storedJson(
-  "t3code:default-advertised-endpoint:v1",
-  Schema.NullOr(Schema.String),
+export const defaultEndpointKey = withFallback(
+  storedJson("t3code:default-advertised-endpoint:v1", Schema.NullOr(Schema.String)),
+  () => appsWebUiStateField("defaultAdvertisedEndpointKey", Schema.String),
 );
 
 /** apps/web's selectPairingEndpoint: the saved default, else the advertised one, else a LAN one. */
