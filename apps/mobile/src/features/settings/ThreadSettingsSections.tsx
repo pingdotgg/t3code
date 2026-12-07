@@ -11,8 +11,9 @@ import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -36,6 +38,7 @@ import {
 
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
 
   return (
@@ -47,6 +50,21 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {Platform.OS === "android" ? (
+          <SettingsSection
+            title={gt("Termux Shell")}
+            footer={gt(
+              "Runs a localhost PTY bridge invisibly via Termux’s RUN_COMMAND API so you can use a local Termux shell inside T3 Code.",
+            )}
+          >
+            <SettingsRow
+              icon="terminal"
+              label={gt("Open Termux Shell")}
+              value={gt("Android prototype")}
+              onPress={() => navigation.dispatch(StackActions.push("TermuxShell"))}
+            />
+          </SettingsSection>
+        ) : null}
         <MachineBetaSection
           title={gt("Linked environments")}
           icon="link"
