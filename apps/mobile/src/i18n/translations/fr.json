@@ -12119,6 +12119,28 @@
   "b42f1e77c4462130": "Toutes les personnes qui l’utilisent pour la dictée perdront l’accès.",
   "ecfde332cd778baf": "Supprimer la clé",
   "a2f4d7c36423bbe5": "Aucun modèle de transcription ne correspond.",
+  "7925ae502ce5cf55": "valeur",
+  "ed9c8f4da4edf8e3": "Valeur du choix",
+  "b4f559305d53abfa": "Libellé",
+  "05464c1206795a4e": "Libellé du choix",
+  "34e636c7270974ef": "Supprimer le choix",
+  "000846f1079f38a2": "Par défaut",
+  "5b60f98020864bcb": "Choix par défaut",
+  "f58ff73750aa6f7f": ["Option ", ["number"]],
+  "8903c3c58a4c1352": "ID de l’option",
+  "bc5ec5a92e253965": "Personnalisé…",
+  "5e38f7b8074332c7": ["Supprimer l’option ", ["number"]],
+  "c64f9defbc09b0ce": "Libellé de l’option",
+  "67e3377723770ded": "Choix",
+  "2b25e9b0219727b7": "Interrupteur",
+  "80dda7d46d5390cd": "Ajouter un choix",
+  "c2beebce85252a36": "Nom affiché",
+  "612826ff2fa83b90": "Options affichées dans la zone de saisie",
+  "3679cb3d5dfacae3": "Copier les options d’un modèle intégré",
+  "ec45843e0dbbd2e6": "Copier depuis…",
+  "c103e3e2d8d4312c": "Aucune option personnalisée. La zone de saisie utilise les options par défaut du fournisseur.",
+  "d2b16daa789f3ca2": "Option personnalisée",
+  "bc462e9e759a690e": "Enregistrer",
   "13ae98076a9970ef": ["Supprimer ", ["route"], " ?"],
   "78901263cee625c0": "Vos autorisations",
   "d1df54e97a50d299": [["scope"], " : autorisé"],
@@ -12155,6 +12177,61 @@
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
   "37e80263a4e725ab": "Retirer",
+  "e88b126a7072c476": "Impossible d'enregistrer les réglages des modèles.",
+  "d410bd202b803e05": "Favoris",
+  "b6fe0eff47b6e3ff": "Masqué dans le sélecteur",
+  "3771eea5f0948aef": "Tous",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modèle"],
+        "other": [["count"], " modèles"]
+      }
+    ]
+  ],
+  "d418eea30fe3a72c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " favori"],
+        "other": [["count"], " favoris"]
+      }
+    ]
+  ],
+  "f79f885410fbd46f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " masqué"],
+        "other": [["count"], " masqués"]
+      }
+    ]
+  ],
+  "19c18defe534d554": "Cette session peut voir ces modèles, mais pas les modifier.",
+  "efaeff456904aaa0": "Votre organisation gère ce fournisseur.",
+  "9415d06f61de538b": "Activer ou désactiver des fournisseurs et modifier les modèles personnalisés nécessite l'accès à la gestion des fournisseurs.",
+  "4499d4d641f6a8e0": "Activer le fournisseur",
+  "c7e606cf784c839f": "Filtrer les modèles",
+  "9a2449c6baaee57c": "Tout activer",
+  "6b1b2a61ea19e415": "Tout désactiver",
+  "da82f21d1959a5dc": "Ajouter un modèle personnalisé",
+  "2276d402ea6773e9": "Slug du modèle personnalisé",
+  "97b6b88a5ee56086": "Ajouter",
+  "984d1a8ef47aef2a": "Aucun modèle ne correspond.",
+  "a75d7b59cdac8aa8": "Aucun modèle signalé pour ce fournisseur pour l’instant.",
+  "f3f28e2408689268": "personnalisé",
+  "883a2c0bb89740d3": "Ajouter au sélecteur de modèles",
+  "33414e85d3d9f806": "Modifier le nom et les options",
+  "16acdbf70471d4a5": "Supprimer le modèle personnalisé",
+  "703c4066fe412be9": ["Retirer ", ["name"], " des favoris"],
+  "ff2683cc0fc0098e": ["Ajouter ", ["name"], " aux favoris"],
+  "9f06f839d33cb550": ["Plus d’actions pour ", ["name"]],
+  "6b8b811cc2ca7614": ["Afficher ", ["name"], " dans le sélecteur de modèle"],
+  "8108b43f25cfe8f1": "Les modèles personnalisés sont toujours affichés dans le sélecteur",
   "e26f668651d90a25": "Impossible de charger les modèles vocaux. Vérifiez la connexion à l’environnement et la configuration du serveur vocal.",
   "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
   "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
@@ -12311,20 +12388,24 @@
   "06cd6b2977eca575": "S’applique à la zone de saisie quand un clavier physique est connecté.",
   "ae2c1e09f2e9ee3a": "Choisir un environnement",
   "bcd20c65b5f4a63b": "Connectez un environnement pour choisir vos modèles.",
+  "480f20e643e73358": "Actualiser les modèles",
+  "402365e5380c171a": "Sélecteur de modèles",
+  "e67fe0f46b00a2a3": "Ajouter un modèle",
+  "5a513a563dca2d77": "Modifier le modèle",
+  "7dd75281bd5e8ff4": "Aucun modèle n’est disponible dans cet environnement.",
+  "cfe2f2f5fa5217a6": ["Changer de modèle, ", ["model"]],
+  "a1f68cc0174a4a56": "Nom d’affichage (facultatif)",
+  "76136ae405f3f14f": "Utiliser le nom du modèle",
+  "eaf0c95ca2552f17": "Effort",
   "ac4b34b212cc3665": "Le curseur de modèles de la zone de saisie les affiche dans cet ordre. Les nouvelles discussions démarrent avec votre modèle par défaut. Sans modèle par défaut, elles démarrent avec le dernier modèle utilisé.",
   "0a9f259fedd731dc": "Retirer par défaut",
   "2a43caa760b07756": "Définir par défaut",
   "675f111ac8d49d53": "Modifie ce modèle. Appuyez longuement pour plus d’options.",
   "0246bb3a6fa8f173": "Indisponible sur cet environnement",
-  "e67fe0f46b00a2a3": "Ajouter un modèle",
   "2eee5fc364cb367c": [["count"], " sur ", ["max"]],
-  "5a513a563dca2d77": "Modifier le modèle",
-  "7dd75281bd5e8ff4": "Aucun modèle n’est disponible dans cet environnement.",
-  "cfe2f2f5fa5217a6": ["Changer de modèle, ", ["model"]],
-  "eaf0c95ca2552f17": "Effort",
-  "61d13ac1c3d4e03d": ["Effort : ", ["effort"]],
-  "a1f68cc0174a4a56": "Nom d’affichage (facultatif)",
-  "76136ae405f3f14f": "Utiliser le nom du modèle",
+  "a08041ce01ad26cd": "Rechercher des modèles",
+  "1b3de9c1b597a903": "La visibilité, les favoris, l'ordre et les modèles personnalisés sont enregistrés dans l'environnement sélectionné et partagés avec les appareils connectés.",
+  "8e6cf0644ba72756": "Aucun fournisseur n'est disponible dans cet environnement.",
   "594e7e2af13a8e52": "Les téléphones affichent les quatre premières sections activées ; les barres latérales des tablettes Android affichent toutes les sections activées. Les sections restantes apparaissent en haut des Paramètres. Les sections masquées n’apparaissent qu’ici. Paramètres reste toujours en dernier. Enregistré sur cet appareil.",
   "e4ae57e5f7524e2b": "Choisissez les liens de navigation. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "36c7621ada1896ee": "Éléments de navigation",
@@ -12548,6 +12629,47 @@
   "ac6e291d0364e865": ["Impossible de vérifier les versions (", ["status"], "). Réessayez."],
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
   "caa740edef55246a": "La recherche de mises à jour a expiré. Réessayez.",
+  "557b329093c02900": "Pas encore signalé",
+  "5d91deb6e6c5cb88": "Prêt",
+  "7a011c17a2c1423b": "Mode rapide",
+  "5d6fbee1bb17357c": "Sans raisonnement",
+  "b04661ee57be5a4b": "Saisissez un slug de modèle.",
+  "e636ebfc847ff8c6": "Ce modèle est déjà intégré.",
+  "ce06f2664d54ec51": [
+    "Les slugs de modèle doivent comporter ",
+    ["max"],
+    " caractères au maximum."
+  ],
+  "90c8a3431ca24c6e": "Ce modèle personnalisé est déjà enregistré.",
+  "abf30d2b57772b3b": "Faible",
+  "bba997742bff6876": "Moyen",
+  "822b2e379e3b5146": "Élevé",
+  "e2e8d16bb34d30c9": "Très élevé",
+  "58d130323d1dea57": "Raisonnement",
+  "e3b9b812bf577bde": "Vitesse",
+  "cbe8fe54536d2f1a": "Standard",
+  "b708198b57dd1531": "Rapide",
+  "a2095e1dd5ceb0a2": "Max",
+  "21c4783f565470ea": "Mode rapide",
+  "6c454ad3dfb0f8f3": "Réflexion",
+  "3b240ec4e6df5717": "Désactivé",
+  "a520461deea14bce": "Minimal",
+  "a78b9776c0784943": "Agent",
+  "9c53bd6985434b6b": "Build",
+  "6ed51e90d2c55baf": "Plan",
+  "9e38d44d094d1f21": ["L’option ", ["position"], " nécessite un ID."],
+  "83a7ec0c25191300": ["Option ", ["position"], " : l’ID « ", ["id"], " » est utilisé deux fois."],
+  "be47f6895a3c32ec": ["L’option ", ["position"], " nécessite un libellé."],
+  "d2093947a3362732": ["L’option ", ["position"], " nécessite au moins un choix."],
+  "34a4998e4c2bc901": ["L’option ", ["position"], " contient un choix sans valeur."],
+  "57566b470456f551": [
+    "Option ",
+    ["position"],
+    " : le choix « ",
+    ["choiceId"],
+    " » est utilisé deux fois."
+  ],
+  "9841b0d9f80d2268": [["option"], " désactivé"],
   "c234d189cb320d47": "Jamais exécuté",
   "fc52382a95ac165d": "En cours",
   "5ff891d376a6312e": "Réussi",
@@ -12578,6 +12700,12 @@
   "ce8a9be528145bf6": "préréglages de modèles",
   "08bd4e4c489a047d": "sélecteur de modèles",
   "8b8c182590031c12": "effort",
+  "f217ad036423f17a": "modèles personnalisés",
+  "98cca9aaaf956255": "modèles masqués",
+  "ae3e5b8c54c13186": "favoris",
+  "1ea2db40dc812c5b": "afficher les modèles",
+  "8147e34ef2e370c4": "masquer les modèles",
+  "a39f6e69f85f1fc7": "options du modèle",
   "87970b954bda2dc3": "discussion",
   "42fe2a15ae1a545c": "navigateur d’aperçu",
   "04999b7c7a17727c": "clore",
@@ -12852,23 +12980,6 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
-  "2bc2042ad0d9099f": "Fil joint indisponible",
-  "e0739762afd0b0ff": [
-    "« ",
-    ["title"],
-    " » est sur une autre machine. Revenez sur sa machine ou retirez-le du brouillon."
-  ],
-  "53224e9bbdc3dd86": [
-    "« ",
-    ["title"],
-    " » est sur une autre machine. Revenez sur ",
-    ["owner"],
-    " ou retirez-le du brouillon."
-  ],
-  "355c1fda8a1cc178": "Impossible de mettre la tâche en file d’attente",
-  "5ed58f4bd714f5b2": "La tâche n’a pas pu être enregistrée dans la boîte d’envoi.",
-  "e5a6480346fec1d3": "Choisissez une branche de base avant de créer un worktree.",
-  "b36dbdd5a03a16ad": "Attendez la fin de l’import du contenu partagé.",
   "e6c73e602ae27cbf": "Ouvre le sélecteur de projet",
   "55c1f1fbda09abfe": ["Projet : ", ["project"]],
   "53d01f19a9e8e793": "Choisit les dépôts que contient le nouveau worktree",
@@ -12886,6 +12997,25 @@
     " n’a aucun modèle disponible. Installez un fournisseur ou connectez-vous à l’un d’eux sur cet environnement pour en choisir un."
   ],
   "3a3930717d8d73b4": "Votre brouillon est enregistré sur cet appareil. Connectez-vous à un environnement pour choisir son premier modèle.",
+  "2bc2042ad0d9099f": "Fil joint indisponible",
+  "e0739762afd0b0ff": [
+    "« ",
+    ["title"],
+    " » est sur une autre machine. Revenez sur sa machine ou retirez-le du brouillon."
+  ],
+  "53224e9bbdc3dd86": [
+    "« ",
+    ["title"],
+    " » est sur une autre machine. Revenez sur ",
+    ["owner"],
+    " ou retirez-le du brouillon."
+  ],
+  "355c1fda8a1cc178": "Impossible de mettre la tâche en file d’attente",
+  "5ed58f4bd714f5b2": "La tâche n’a pas pu être enregistrée dans la boîte d’envoi.",
+  "e5a6480346fec1d3": "Choisissez une branche de base avant de créer un worktree.",
+  "b36dbdd5a03a16ad": "Attendez la fin de l’import du contenu partagé.",
+  "3a16e63273d7d383": "Projects",
+  "cf13d3cec58613fb": "Aucun projet",
   "8110118e77641eb1": "Ajoutez un environnement avant de créer une tâche.",
   "bcac0eb9a240997a": "Chargement des projets depuis l’environnement enregistré.",
   "ead55509946ea5e7": "Choisissez un projet pour ce que vous avez partagé",
@@ -12915,8 +13045,6 @@
   "c8167d85aa7c6334": "Impossible de changer de projet",
   "37f13f7bf80e0cb6": "La réservation du contenu partagé n’a pas pu être mise à jour.",
   "65981672e5826f72": "Les brouillons enregistrés n’ont pas pu être chargés. Réessayez.",
-  "3a16e63273d7d383": "Projects",
-  "cf13d3cec58613fb": "Aucun projet",
   "c9abb1f1d73b02f5": "Approbation de commande",
   "869abeccaab20e89": "Approbation de lecture de fichier",
   "477d148a74f0ac47": "Approbation de modification de fichier",
@@ -13034,6 +13162,7 @@
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "6937624a3afa6ea8": "Arbre de travail",
   "2651557f52f7101f": "Modifications du tour",
+  "57f367d82e573981": "Réessayer l'envoi",
   "4c155861173ca082": "Appuyez longuement pour choisir le mode d'envoi",
   "67fcf7c0cfe9aba4": "Limites d’utilisation indisponibles",
   "a4e5eb542d6e1711": "Ajout du texte collé",
@@ -13041,7 +13170,6 @@
   "1c9e3260a1638d53": ["Le prochain envoi compacte d’abord ", ["tokens"], " tokens d’historique"],
   "efecdbff3e0124d7": "Compacte d’abord",
   "7ad36fe589384935": "Conserve tout l’historique",
-  "57f367d82e573981": "Réessayer l'envoi",
   "7761fa9716fb211b": "Le texte collé est trop long pour ce message",
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
   "83b817e6883b1091": ["Afficher les ", ["count"], " pièces jointes"],
@@ -13051,6 +13179,7 @@
   "9c285087ff3b7120": "Modifier la tâche",
   "2269639b96d04225": "Impossible de démarrer la tâche",
   "63163a401eaea6cc": "Votre prompt a été conservé dans le brouillon du projet.",
+  "54749e4dbf685fcb": "Reconnexion…",
   "ad38faa02e661207": "Tour arrêté ; l’agent est encore en train de s’arrêter",
   "2340ea100bf80a50": "Tour arrêté ; le processus de l’agent continue de tourner",
   "411fb2e2b165a38c": [
@@ -13087,8 +13216,30 @@
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "3dc87739c7bec663": "Impossible de modifier le message",
   "2d70e3b344c65591": "La conversation n’a pas pu être affichée",
-  "54749e4dbf685fcb": "Reconnexion…",
   "3931dd33281646aa": "Démarrage de la tâche…",
+  "5bc8a1e94c73fec7": [["preview"], ", échec de l’appel d’outil"],
+  "848faa2340ca7e2e": "Touchez deux fois pour masquer le processus de réflexion.",
+  "4481d9dbcdcd466f": "Touchez deux fois pour afficher le processus de réflexion.",
+  "6d105eb6d0655ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Touchez deux fois pour masquer ", ["count"], " appel d’outil."],
+        "other": ["Touchez deux fois pour masquer ", ["count"], " appels d’outils."]
+      }
+    ]
+  ],
+  "fb555d221dba261b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Touchez deux fois pour afficher ", ["count"], " appel d’outil."],
+        "other": ["Touchez deux fois pour afficher ", ["count"], " appels d’outils."]
+      }
+    ]
+  ],
   "1e4799a24780496c": "Copier le lien du prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
   "c2cd1abeed1da46d": "Compactage du contexte",
@@ -13358,6 +13509,18 @@
   "fcbb0fb807f28ffe": "Afficher le compte du fournisseur",
   "ee1504893044fff8": "Agrandir le fil",
   "97ef817cf428fd96": "Fermer le fil",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation terminée"],
+        "other": [["count"], " conversations terminées"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Réduit l’historique.",
+  "d489dad48756c9b4": "Développe l’historique.",
   "526acee479498d67": "Marquer comme terminé",
   "d6b473a058bd2034": [
     [
@@ -13383,18 +13546,6 @@
   ],
   "5ddd049321f44c54": "Réduit les fils reportés.",
   "bae3401c359f4e86": "Développe les fils reportés.",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " conversation terminée"],
-        "other": [["count"], " conversations terminées"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Réduit l’historique.",
-  "d489dad48756c9b4": "Développe l’historique.",
   "e7de49df44a55333": "Abandonner",
   "4eee0e126aaba815": "Ignorer la notification Réveillé",
   "84efc629c189806a": [["project"], ", a besoin de vous"],
@@ -13404,8 +13555,6 @@
   "2901319785f41e37": ["Supprimer ", ["title"]],
   "6ca37631ec036fbf": "Ouvre le brouillon dans la zone de saisie de nouvelle tâche. Balayez vers la gauche pour le supprimer.",
   "2e185af8a72e4ed3": "Envoyée dès que l’environnement se reconnecte. Ouvre la tâche pour la modifier. Balayez vers la gauche pour la supprimer.",
-  "ab5f392a477e78d2": "Supprimer le brouillon",
-  "80c02abde398761b": "Supprimer la tâche en file d'attente",
   "acc03b4574ee55a1": "En attente",
   "8006e6f0f5eca085": ["Ouvrir le ticket ", ["key"]],
   "aa39617918698ec0": [
@@ -13432,44 +13581,23 @@
   "7b2b05e6beb99e5a": "Ouvre la conversation. Balayez vers la gauche pour la marquer comme terminée ou la reporter.",
   "898d04352debc06e": "Ouvre le fil",
   "e121c84cdaa59e78": "Ouvre le fil. Appuyez longuement pour plus d’options.",
+  "ab5f392a477e78d2": "Supprimer le brouillon",
+  "80c02abde398761b": "Supprimer la tâche en file d'attente",
   "a94f4f487f873c7c": "Brouillon",
   "79e1c2414afe8ab5": "Envoi à la reconnexion",
   "b0ee53f27b5d15c8": ["Nouveau fil sur ", ["branch"]],
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agent géré par le fournisseur",
+  "8aaa4a65ac8ecb40": "Copier l'erreur",
+  "659daa565f6092db": "Copier la sortie",
   "dcdf040dcbb09692": "Relancer la préparation de l’espace de travail",
   "63023e9894d35df8": [["summary"], " : ", ["message"]],
   "7d74a624fd65f8a2": "Appuyez longuement pour copier.",
-  "8aaa4a65ac8ecb40": "Copier l'erreur",
-  "5bc8a1e94c73fec7": [["preview"], ", échec de l’appel d’outil"],
   "8c619cae0c6c6a08": [["preview"], ", connecté"],
   "366f45c9a43941f7": "Ouvre le fil de cet agent. Appuyez longuement pour copier.",
   "ab6c733017464571": "Ouvre la connexion. Appuyez longuement pour copier.",
   "27846e85774afe71": "Touchez deux fois pour masquer tous les détails. Appuyez longuement pour copier.",
   "cb17ac36a6e97019": "Touchez deux fois pour afficher tous les détails. Appuyez longuement pour copier.",
-  "659daa565f6092db": "Copier la sortie",
-  "848faa2340ca7e2e": "Touchez deux fois pour masquer le processus de réflexion.",
-  "4481d9dbcdcd466f": "Touchez deux fois pour afficher le processus de réflexion.",
-  "6d105eb6d0655ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Touchez deux fois pour masquer ", ["count"], " appel d’outil."],
-        "other": ["Touchez deux fois pour masquer ", ["count"], " appels d’outils."]
-      }
-    ]
-  ],
-  "fb555d221dba261b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Touchez deux fois pour afficher ", ["count"], " appel d’outil."],
-        "other": ["Touchez deux fois pour afficher ", ["count"], " appels d’outils."]
-      }
-    ]
-  ],
   "e7588632064e0364": "Copié",
   "83be7aade7ff6360": "Connecté",
   "ec21b232e0eacd4a": "Se connecter",

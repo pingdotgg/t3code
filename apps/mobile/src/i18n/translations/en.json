@@ -11877,6 +11877,28 @@
   "b42f1e77c4462130": "Everyone using it for dictation will lose access.",
   "ecfde332cd778baf": "Remove key",
   "a2f4d7c36423bbe5": "No transcription model matches.",
+  "7925ae502ce5cf55": "value",
+  "ed9c8f4da4edf8e3": "Choice value",
+  "b4f559305d53abfa": "Label",
+  "05464c1206795a4e": "Choice label",
+  "34e636c7270974ef": "Remove choice",
+  "000846f1079f38a2": "Default",
+  "5b60f98020864bcb": "Default choice",
+  "f58ff73750aa6f7f": ["Option ", ["number"]],
+  "8903c3c58a4c1352": "Option id",
+  "bc5ec5a92e253965": "Custom…",
+  "5e38f7b8074332c7": ["Remove option ", ["number"]],
+  "c64f9defbc09b0ce": "Option label",
+  "67e3377723770ded": "Choices",
+  "2b25e9b0219727b7": "Toggle",
+  "80dda7d46d5390cd": "Add choice",
+  "c2beebce85252a36": "Display name",
+  "612826ff2fa83b90": "Options shown in the composer",
+  "3679cb3d5dfacae3": "Copy options from a built-in model",
+  "ec45843e0dbbd2e6": "Copy from…",
+  "c103e3e2d8d4312c": "No custom options. The composer uses the provider's default options.",
+  "d2b16daa789f3ca2": "Custom option",
+  "bc462e9e759a690e": "Save",
   "13ae98076a9970ef": ["Remove ", ["route"], "?"],
   "78901263cee625c0": "Your permissions",
   "d1df54e97a50d299": [["scope"], ": Allowed"],
@@ -11913,6 +11935,60 @@
   "29ae57a173db626e": "No newer version is available yet.",
   "4e75e24839ff0af8": ["Remove ", ["name"], " from the project"],
   "37e80263a4e725ab": "Remove",
+  "e88b126a7072c476": "Could not save the model settings.",
+  "d410bd202b803e05": "Favorites",
+  "b6fe0eff47b6e3ff": "Hidden from picker",
+  "3771eea5f0948aef": "All",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " model"],
+        "other": [["count"], " models"]
+      }
+    ]
+  ],
+  "d418eea30fe3a72c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " favorite"],
+        "other": [["count"], " favorites"]
+      }
+    ]
+  ],
+  "f79f885410fbd46f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " hidden"]
+      }
+    ]
+  ],
+  "19c18defe534d554": "This session can view these models but can't change them.",
+  "efaeff456904aaa0": "Your organization manages this provider.",
+  "9415d06f61de538b": "Turning providers on or off and editing custom models needs provider management access.",
+  "4499d4d641f6a8e0": "Enable provider",
+  "c7e606cf784c839f": "Filter models",
+  "9a2449c6baaee57c": "Enable all",
+  "6b1b2a61ea19e415": "Disable all",
+  "da82f21d1959a5dc": "Add custom model",
+  "2276d402ea6773e9": "Custom model slug",
+  "97b6b88a5ee56086": "Add",
+  "984d1a8ef47aef2a": "No models match.",
+  "a75d7b59cdac8aa8": "No models reported for this provider yet.",
+  "f3f28e2408689268": "custom",
+  "883a2c0bb89740d3": "Add to model switcher",
+  "33414e85d3d9f806": "Edit name and options",
+  "16acdbf70471d4a5": "Remove custom model",
+  "703c4066fe412be9": ["Remove ", ["name"], " from favorites"],
+  "ff2683cc0fc0098e": ["Add ", ["name"], " to favorites"],
+  "9f06f839d33cb550": ["More actions for ", ["name"]],
+  "6b8b811cc2ca7614": ["Show ", ["name"], " in the model picker"],
+  "8108b43f25cfe8f1": "Custom models are always shown in the picker",
   "e26f668651d90a25": "Could not load speech models. Check the environment connection and speech server setup.",
   "d36051f565e7adbe": "Could not download the model. Check the environment’s connection and disk space.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
@@ -12069,20 +12145,24 @@
   "06cd6b2977eca575": "Applies to the composer when a hardware keyboard is connected.",
   "ae2c1e09f2e9ee3a": "Choose environment",
   "bcd20c65b5f4a63b": "Connect an environment to choose your models.",
+  "480f20e643e73358": "Refresh models",
+  "402365e5380c171a": "Model switcher",
+  "e67fe0f46b00a2a3": "Add model",
+  "5a513a563dca2d77": "Edit model",
+  "7dd75281bd5e8ff4": "No models are available on this environment.",
+  "cfe2f2f5fa5217a6": ["Change model, ", ["model"]],
+  "a1f68cc0174a4a56": "Display name (optional)",
+  "76136ae405f3f14f": "Use model name",
+  "eaf0c95ca2552f17": "Effort",
   "ac4b34b212cc3665": "The composer's model slider shows these, in this order. New chats start on your default. Without one, they start on the model you used last.",
   "0a9f259fedd731dc": "Remove default",
   "2a43caa760b07756": "Set as default",
   "675f111ac8d49d53": "Edits this model. Touch and hold for more.",
   "0246bb3a6fa8f173": "Unavailable on this environment",
-  "e67fe0f46b00a2a3": "Add model",
   "2eee5fc364cb367c": [["count"], " of ", ["max"]],
-  "5a513a563dca2d77": "Edit model",
-  "7dd75281bd5e8ff4": "No models are available on this environment.",
-  "cfe2f2f5fa5217a6": ["Change model, ", ["model"]],
-  "eaf0c95ca2552f17": "Effort",
-  "61d13ac1c3d4e03d": ["Effort: ", ["effort"]],
-  "a1f68cc0174a4a56": "Display name (optional)",
-  "76136ae405f3f14f": "Use model name",
+  "a08041ce01ad26cd": "Search models",
+  "1b3de9c1b597a903": "Model visibility, favorites, order, and custom models are saved on the selected environment and shared across connected devices.",
+  "8e6cf0644ba72756": "No providers are available on this environment.",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "36c7621ada1896ee": "Navigation entries",
@@ -12301,6 +12381,37 @@
   "ac6e291d0364e865": ["Could not check releases (", ["status"], "). Try again."],
   "fd5639b545281ae6": "Could not check for updates.",
   "caa740edef55246a": "Checking for updates timed out. Try again.",
+  "557b329093c02900": "Not reported yet",
+  "5d91deb6e6c5cb88": "Ready",
+  "7a011c17a2c1423b": "Fast mode",
+  "5d6fbee1bb17357c": "No reasoning",
+  "b04661ee57be5a4b": "Enter a model slug.",
+  "e636ebfc847ff8c6": "That model is already built in.",
+  "ce06f2664d54ec51": ["Model slugs must be ", ["max"], " characters or less."],
+  "90c8a3431ca24c6e": "That custom model is already saved.",
+  "abf30d2b57772b3b": "Low",
+  "bba997742bff6876": "Medium",
+  "822b2e379e3b5146": "High",
+  "e2e8d16bb34d30c9": "Extra High",
+  "58d130323d1dea57": "Reasoning",
+  "e3b9b812bf577bde": "Speed",
+  "cbe8fe54536d2f1a": "Standard",
+  "b708198b57dd1531": "Fast",
+  "a2095e1dd5ceb0a2": "Max",
+  "21c4783f565470ea": "Fast Mode",
+  "6c454ad3dfb0f8f3": "Thinking",
+  "3b240ec4e6df5717": "Off",
+  "a520461deea14bce": "Minimal",
+  "a78b9776c0784943": "Agent",
+  "9c53bd6985434b6b": "Build",
+  "6ed51e90d2c55baf": "Plan",
+  "9e38d44d094d1f21": ["Option ", ["position"], " needs an id."],
+  "83a7ec0c25191300": ["Option ", ["position"], ": id \"", ["id"], "\" is used twice."],
+  "be47f6895a3c32ec": ["Option ", ["position"], " needs a label."],
+  "d2093947a3362732": ["Option ", ["position"], " needs at least one choice."],
+  "34a4998e4c2bc901": ["Option ", ["position"], " has a choice without a value."],
+  "57566b470456f551": ["Option ", ["position"], ": choice \"", ["choiceId"], "\" is used twice."],
+  "9841b0d9f80d2268": [["option"], " off"],
   "c234d189cb320d47": "Never run",
   "fc52382a95ac165d": "Running",
   "5ff891d376a6312e": "Succeeded",
@@ -12331,6 +12442,12 @@
   "ce8a9be528145bf6": "model presets",
   "08bd4e4c489a047d": "model switcher",
   "8b8c182590031c12": "effort",
+  "f217ad036423f17a": "custom models",
+  "98cca9aaaf956255": "hidden models",
+  "ae3e5b8c54c13186": "favorites",
+  "1ea2db40dc812c5b": "show models",
+  "8147e34ef2e370c4": "hide models",
+  "a39f6e69f85f1fc7": "model options",
   "87970b954bda2dc3": "chat",
   "42fe2a15ae1a545c": "preview browser",
   "04999b7c7a17727c": "settle",
@@ -12604,23 +12721,6 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Switching branch...",
-  "2bc2042ad0d9099f": "Attached thread unavailable",
-  "e0739762afd0b0ff": [
-    "\"",
-    ["title"],
-    "\" is on another machine. Switch back to its machine or remove it from the draft."
-  ],
-  "53224e9bbdc3dd86": [
-    "\"",
-    ["title"],
-    "\" is on another machine. Switch back to ",
-    ["owner"],
-    " or remove it from the draft."
-  ],
-  "355c1fda8a1cc178": "Could not queue task",
-  "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
-  "e5a6480346fec1d3": "Choose a base branch before creating a worktree.",
-  "b36dbdd5a03a16ad": "Wait for shared content to finish importing.",
   "e6c73e602ae27cbf": "Opens the project picker",
   "55c1f1fbda09abfe": ["Project: ", ["project"]],
   "53d01f19a9e8e793": "Chooses the repositories the new worktree holds",
@@ -12638,6 +12738,25 @@
     " has no model available. Install or sign in to a provider there to choose one."
   ],
   "3a3930717d8d73b4": "Your draft is saved on this device. Connect to an environment to choose its first model.",
+  "2bc2042ad0d9099f": "Attached thread unavailable",
+  "e0739762afd0b0ff": [
+    "\"",
+    ["title"],
+    "\" is on another machine. Switch back to its machine or remove it from the draft."
+  ],
+  "53224e9bbdc3dd86": [
+    "\"",
+    ["title"],
+    "\" is on another machine. Switch back to ",
+    ["owner"],
+    " or remove it from the draft."
+  ],
+  "355c1fda8a1cc178": "Could not queue task",
+  "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
+  "e5a6480346fec1d3": "Choose a base branch before creating a worktree.",
+  "b36dbdd5a03a16ad": "Wait for shared content to finish importing.",
+  "3a16e63273d7d383": "Projects",
+  "cf13d3cec58613fb": "No project",
   "8110118e77641eb1": "Add an environment before creating a task.",
   "bcac0eb9a240997a": "Loading projects from the saved environment.",
   "ead55509946ea5e7": "Choose a project for what you shared",
@@ -12665,8 +12784,6 @@
   "c8167d85aa7c6334": "Could not change project",
   "37f13f7bf80e0cb6": "The shared content reservation could not be updated.",
   "65981672e5826f72": "Saved drafts could not be loaded. Try again.",
-  "3a16e63273d7d383": "Projects",
-  "cf13d3cec58613fb": "No project",
   "c9abb1f1d73b02f5": "Command approval",
   "869abeccaab20e89": "File read approval",
   "477d148a74f0ac47": "File change approval",
@@ -12783,6 +12900,7 @@
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "6937624a3afa6ea8": "Working tree",
   "2651557f52f7101f": "Turn changes",
+  "57f367d82e573981": "Retry upload",
   "4c155861173ca082": "Long press to choose how to send",
   "67fcf7c0cfe9aba4": "Usage limits unavailable",
   "a4e5eb542d6e1711": "Attaching pasted text",
@@ -12790,7 +12908,6 @@
   "1c9e3260a1638d53": ["Next send compacts ", ["tokens"], " tokens of history first"],
   "efecdbff3e0124d7": "Compacts first",
   "7ad36fe589384935": "Keeps the full history",
-  "57f367d82e573981": "Retry upload",
   "7761fa9716fb211b": "Pasted text is too large for this message",
   "9b670a4e1fb62e4a": "Remove some text or an attachment, then paste again.",
   "83b817e6883b1091": ["Show all ", ["count"], " attachments"],
@@ -12800,6 +12917,7 @@
   "9c285087ff3b7120": "Edit task",
   "2269639b96d04225": "Could not start task",
   "63163a401eaea6cc": "Your prompt was kept in the project draft.",
+  "54749e4dbf685fcb": "Reconnecting…",
   "ad38faa02e661207": "Turn stopped; the agent is still shutting down",
   "2340ea100bf80a50": "Turn stopped; the agent process kept running",
   "411fb2e2b165a38c": [
@@ -12836,8 +12954,30 @@
   "95954cda3130bded": "Send approval feedback without attachments or added context.",
   "3dc87739c7bec663": "Could not edit message",
   "2d70e3b344c65591": "The conversation couldn't be displayed",
-  "54749e4dbf685fcb": "Reconnecting…",
   "3931dd33281646aa": "Starting the task…",
+  "5bc8a1e94c73fec7": [["preview"], ", tool call failed"],
+  "848faa2340ca7e2e": "Double tap to hide thought process.",
+  "4481d9dbcdcd466f": "Double tap to show thought process.",
+  "6d105eb6d0655ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Double tap to hide ", ["count"], " tool call."],
+        "other": ["Double tap to hide ", ["count"], " tool calls."]
+      }
+    ]
+  ],
+  "fb555d221dba261b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Double tap to show ", ["count"], " tool call."],
+        "other": ["Double tap to show ", ["count"], " tool calls."]
+      }
+    ]
+  ],
   "1e4799a24780496c": "Copy prompt link",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "c2cd1abeed1da46d": "Context compaction",
@@ -13100,6 +13240,18 @@
   "fcbb0fb807f28ffe": "Show provider account",
   "ee1504893044fff8": "Maximize thread",
   "97ef817cf428fd96": "Close thread",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " completed thread"],
+        "other": [["count"], " completed threads"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Collapses the history.",
+  "d489dad48756c9b4": "Expands the history.",
   "526acee479498d67": "Mark done",
   "d6b473a058bd2034": [
     [
@@ -13125,18 +13277,6 @@
   ],
   "5ddd049321f44c54": "Collapses the snoozed threads.",
   "bae3401c359f4e86": "Expands the snoozed threads.",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " completed thread"],
-        "other": [["count"], " completed threads"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Collapses the history.",
-  "d489dad48756c9b4": "Expands the history.",
   "e7de49df44a55333": "Discard",
   "4eee0e126aaba815": "Dismiss Woke notification",
   "84efc629c189806a": [["project"], ", needs you"],
@@ -13146,8 +13286,6 @@
   "2901319785f41e37": ["Discard ", ["title"]],
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",
   "2e185af8a72e4ed3": "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
-  "ab5f392a477e78d2": "Discard draft",
-  "80c02abde398761b": "Delete queued task",
   "acc03b4574ee55a1": "Pending",
   "8006e6f0f5eca085": ["Open issue ", ["key"]],
   "aa39617918698ec0": [
@@ -13174,44 +13312,23 @@
   "7b2b05e6beb99e5a": "Opens the thread. Swipe left for mark done and snooze actions.",
   "898d04352debc06e": "Opens the thread",
   "e121c84cdaa59e78": "Opens the thread. Touch and hold for more.",
+  "ab5f392a477e78d2": "Discard draft",
+  "80c02abde398761b": "Delete queued task",
   "a94f4f487f873c7c": "Draft",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
+  "8aaa4a65ac8ecb40": "Copy error",
+  "659daa565f6092db": "Copy output",
   "dcdf040dcbb09692": "Retry workspace preparation",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Long press to copy.",
-  "8aaa4a65ac8ecb40": "Copy error",
-  "5bc8a1e94c73fec7": [["preview"], ", tool call failed"],
   "8c619cae0c6c6a08": [["preview"], ", signed in"],
   "366f45c9a43941f7": "Opens this agent's thread. Long press to copy.",
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
   "cb17ac36a6e97019": "Double tap to show full details. Long press to copy.",
-  "659daa565f6092db": "Copy output",
-  "848faa2340ca7e2e": "Double tap to hide thought process.",
-  "4481d9dbcdcd466f": "Double tap to show thought process.",
-  "6d105eb6d0655ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Double tap to hide ", ["count"], " tool call."],
-        "other": ["Double tap to hide ", ["count"], " tool calls."]
-      }
-    ]
-  ],
-  "fb555d221dba261b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Double tap to show ", ["count"], " tool call."],
-        "other": ["Double tap to show ", ["count"], " tool calls."]
-      }
-    ]
-  ],
   "e7588632064e0364": "Copied",
   "83be7aade7ff6360": "Signed in",
   "ec21b232e0eacd4a": "Sign in",

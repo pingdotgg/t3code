@@ -125,6 +125,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`model presets`,
     msg({ context: "settings search keyword" })`model switcher`,
     msg({ context: "settings search keyword" })`effort`,
+    msg({ context: "settings search keyword" })`custom models`,
+    msg({ context: "settings search keyword" })`hidden models`,
+    msg({ context: "settings search keyword" })`favorites`,
+    msg({ context: "settings search keyword" })`show models`,
+    msg({ context: "settings search keyword" })`hide models`,
+    msg({ context: "settings search keyword" })`model options`,
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,

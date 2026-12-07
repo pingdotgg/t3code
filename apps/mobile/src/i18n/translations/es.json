@@ -12069,6 +12069,28 @@
   "b42f1e77c4462130": "Todos los que la usen para el dictado perderán el acceso.",
   "ecfde332cd778baf": "Quitar clave",
   "a2f4d7c36423bbe5": "Ningún modelo de transcripción coincide.",
+  "7925ae502ce5cf55": "valor",
+  "ed9c8f4da4edf8e3": "Valor de la opción",
+  "b4f559305d53abfa": "Etiqueta",
+  "05464c1206795a4e": "Etiqueta de la opción",
+  "34e636c7270974ef": "Quitar opción",
+  "000846f1079f38a2": "Predeterminada",
+  "5b60f98020864bcb": "Opción predeterminada",
+  "f58ff73750aa6f7f": ["Opción ", ["number"]],
+  "8903c3c58a4c1352": "ID de la opción",
+  "bc5ec5a92e253965": "Personalizado…",
+  "5e38f7b8074332c7": ["Quitar opción ", ["number"]],
+  "c64f9defbc09b0ce": "Etiqueta de la opción",
+  "67e3377723770ded": "Valores",
+  "2b25e9b0219727b7": "Interruptor",
+  "80dda7d46d5390cd": "Añadir valor",
+  "c2beebce85252a36": "Nombre visible",
+  "612826ff2fa83b90": "Opciones que se muestran en el cuadro de mensaje",
+  "3679cb3d5dfacae3": "Copiar opciones de un modelo integrado",
+  "ec45843e0dbbd2e6": "Copiar de…",
+  "c103e3e2d8d4312c": "No hay opciones personalizadas. El cuadro de mensaje usa las opciones predeterminadas del proveedor.",
+  "d2b16daa789f3ca2": "Opción personalizada",
+  "bc462e9e759a690e": "Guardar",
   "13ae98076a9970ef": ["¿Quitar ", ["route"], "?"],
   "78901263cee625c0": "Tus permisos",
   "d1df54e97a50d299": [["scope"], ": permitido"],
@@ -12105,6 +12127,61 @@
   "29ae57a173db626e": "Aún no hay ninguna versión más reciente.",
   "4e75e24839ff0af8": ["Quitar ", ["name"], " del proyecto"],
   "37e80263a4e725ab": "Quitar",
+  "e88b126a7072c476": "No se pudo guardar la configuración de modelos.",
+  "d410bd202b803e05": "Favoritos",
+  "b6fe0eff47b6e3ff": "Oculto en el selector",
+  "3771eea5f0948aef": "Todos",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modelo"],
+        "other": [["count"], " modelos"]
+      }
+    ]
+  ],
+  "d418eea30fe3a72c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " favorito"],
+        "other": [["count"], " favoritos"]
+      }
+    ]
+  ],
+  "f79f885410fbd46f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oculto"],
+        "other": [["count"], " ocultos"]
+      }
+    ]
+  ],
+  "19c18defe534d554": "Esta sesión puede ver estos modelos, pero no cambiarlos.",
+  "efaeff456904aaa0": "Tu organización administra este proveedor.",
+  "9415d06f61de538b": "Activar o desactivar proveedores y editar modelos personalizados requiere acceso a la administración de proveedores.",
+  "4499d4d641f6a8e0": "Activar proveedor",
+  "c7e606cf784c839f": "Filtrar modelos",
+  "9a2449c6baaee57c": "Activar todos",
+  "6b1b2a61ea19e415": "Desactivar todos",
+  "da82f21d1959a5dc": "Añadir modelo personalizado",
+  "2276d402ea6773e9": "Slug del modelo personalizado",
+  "97b6b88a5ee56086": "Añadir",
+  "984d1a8ef47aef2a": "Ningún modelo coincide.",
+  "a75d7b59cdac8aa8": "Este proveedor aún no ha informado de ningún modelo.",
+  "f3f28e2408689268": "personalizado",
+  "883a2c0bb89740d3": "Añadir al selector de modelos",
+  "33414e85d3d9f806": "Editar nombre y opciones",
+  "16acdbf70471d4a5": "Quitar modelo personalizado",
+  "703c4066fe412be9": ["Quitar ", ["name"], " de favoritos"],
+  "ff2683cc0fc0098e": ["Añadir ", ["name"], " a favoritos"],
+  "9f06f839d33cb550": ["Más acciones para ", ["name"]],
+  "6b8b811cc2ca7614": ["Mostrar ", ["name"], " en el selector de modelos"],
+  "8108b43f25cfe8f1": "Los modelos personalizados siempre se muestran en el selector",
   "e26f668651d90a25": "No se pudieron cargar los modelos de voz. Comprueba la conexión del entorno y la configuración del servidor de voz.",
   "d36051f565e7adbe": "No se pudo descargar el modelo. Comprueba la conexión y el espacio en disco del entorno.",
   "0a75e07822f0a9dc": "No se pudo cambiar el modelo. Inténtalo de nuevo.",
@@ -12261,20 +12338,24 @@
   "06cd6b2977eca575": "Se aplica al cuadro de mensaje cuando hay un teclado físico conectado.",
   "ae2c1e09f2e9ee3a": "Elegir entorno",
   "bcd20c65b5f4a63b": "Conecta un entorno para elegir tus modelos.",
+  "480f20e643e73358": "Actualizar modelos",
+  "402365e5380c171a": "Selector de modelos",
+  "e67fe0f46b00a2a3": "Añadir modelo",
+  "5a513a563dca2d77": "Editar modelo",
+  "7dd75281bd5e8ff4": "No hay modelos disponibles en este entorno.",
+  "cfe2f2f5fa5217a6": ["Cambiar modelo, ", ["model"]],
+  "a1f68cc0174a4a56": "Nombre para mostrar (opcional)",
+  "76136ae405f3f14f": "Usar el nombre del modelo",
+  "eaf0c95ca2552f17": "Esfuerzo",
   "ac4b34b212cc3665": "El deslizador de modelos del cuadro de mensaje los muestra en este orden. Los nuevos chats comienzan con tu modelo predeterminado. Sin uno, comienzan con el último modelo que usaste.",
   "0a9f259fedd731dc": "Quitar predeterminado",
   "2a43caa760b07756": "Establecer como predeterminado",
   "675f111ac8d49d53": "Edita este modelo. Mantén pulsado para ver más opciones.",
   "0246bb3a6fa8f173": "No disponible en este entorno",
-  "e67fe0f46b00a2a3": "Añadir modelo",
   "2eee5fc364cb367c": [["count"], " de ", ["max"]],
-  "5a513a563dca2d77": "Editar modelo",
-  "7dd75281bd5e8ff4": "No hay modelos disponibles en este entorno.",
-  "cfe2f2f5fa5217a6": ["Cambiar modelo, ", ["model"]],
-  "eaf0c95ca2552f17": "Esfuerzo",
-  "61d13ac1c3d4e03d": ["Esfuerzo: ", ["effort"]],
-  "a1f68cc0174a4a56": "Nombre para mostrar (opcional)",
-  "76136ae405f3f14f": "Usar el nombre del modelo",
+  "a08041ce01ad26cd": "Buscar modelos",
+  "1b3de9c1b597a903": "La visibilidad, los favoritos, el orden y los modelos personalizados se guardan en el entorno seleccionado y se comparten con los dispositivos conectados.",
+  "8e6cf0644ba72756": "No hay proveedores disponibles en este entorno.",
   "594e7e2af13a8e52": "Los teléfonos muestran las cuatro primeras secciones activadas; las barras de las tabletas Android muestran todas las activadas. Las secciones restantes aparecen arriba en Ajustes. Las secciones ocultas solo aparecen aquí. Ajustes siempre queda al final. Se guarda en este dispositivo.",
   "e4ae57e5f7524e2b": "Elige qué enlaces aparecen en la navegación. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
   "36c7621ada1896ee": "Elementos de navegación",
@@ -12498,6 +12579,43 @@
   ],
   "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
   "caa740edef55246a": "Se agotó el tiempo de búsqueda de actualizaciones. Inténtalo de nuevo.",
+  "557b329093c02900": "Aún sin informar",
+  "5d91deb6e6c5cb88": "Lista",
+  "7a011c17a2c1423b": "Modo rápido",
+  "5d6fbee1bb17357c": "Sin razonamiento",
+  "b04661ee57be5a4b": "Introduce el slug de un modelo.",
+  "e636ebfc847ff8c6": "Ese modelo ya está integrado.",
+  "ce06f2664d54ec51": ["Los slugs de modelo deben tener ", ["max"], " caracteres o menos."],
+  "90c8a3431ca24c6e": "Ese modelo personalizado ya está guardado.",
+  "abf30d2b57772b3b": "Bajo",
+  "bba997742bff6876": "Medio",
+  "822b2e379e3b5146": "Alto",
+  "e2e8d16bb34d30c9": "Muy alto",
+  "58d130323d1dea57": "Razonamiento",
+  "e3b9b812bf577bde": "Velocidad",
+  "cbe8fe54536d2f1a": "Estándar",
+  "b708198b57dd1531": "Rápida",
+  "a2095e1dd5ceb0a2": "Máximo",
+  "21c4783f565470ea": "Modo rápido",
+  "6c454ad3dfb0f8f3": "Razonamiento",
+  "3b240ec4e6df5717": "Desactivado",
+  "a520461deea14bce": "Mínimo",
+  "a78b9776c0784943": "Agente",
+  "9c53bd6985434b6b": "Build",
+  "6ed51e90d2c55baf": "Plan",
+  "9e38d44d094d1f21": ["La opción ", ["position"], " necesita un ID."],
+  "83a7ec0c25191300": ["Opción ", ["position"], ": el ID \"", ["id"], "\" se usa dos veces."],
+  "be47f6895a3c32ec": ["La opción ", ["position"], " necesita una etiqueta."],
+  "d2093947a3362732": ["La opción ", ["position"], " necesita al menos un valor."],
+  "34a4998e4c2bc901": ["La opción ", ["position"], " tiene un valor vacío."],
+  "57566b470456f551": [
+    "Opción ",
+    ["position"],
+    ": el valor \"",
+    ["choiceId"],
+    "\" se usa dos veces."
+  ],
+  "9841b0d9f80d2268": [["option"], " desactivado"],
   "c234d189cb320d47": "Nunca ejecutado",
   "fc52382a95ac165d": "En ejecución",
   "5ff891d376a6312e": "Completado",
@@ -12528,6 +12646,12 @@
   "ce8a9be528145bf6": "ajustes preestablecidos de modelos",
   "08bd4e4c489a047d": "selector de modelos",
   "8b8c182590031c12": "esfuerzo",
+  "f217ad036423f17a": "modelos personalizados",
+  "98cca9aaaf956255": "modelos ocultos",
+  "ae3e5b8c54c13186": "favoritos",
+  "1ea2db40dc812c5b": "mostrar modelos",
+  "8147e34ef2e370c4": "ocultar modelos",
+  "a39f6e69f85f1fc7": "opciones del modelo",
   "87970b954bda2dc3": "chat",
   "42fe2a15ae1a545c": "navegador de vista previa",
   "04999b7c7a17727c": "resolver",
@@ -12801,23 +12925,6 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Cambiando de rama...",
-  "2bc2042ad0d9099f": "Hilo adjunto no disponible",
-  "e0739762afd0b0ff": [
-    "\"",
-    ["title"],
-    "\" está en otra máquina. Vuelve a su máquina o quítalo del borrador."
-  ],
-  "53224e9bbdc3dd86": [
-    "\"",
-    ["title"],
-    "\" está en otra máquina. Vuelve a ",
-    ["owner"],
-    " o quítalo del borrador."
-  ],
-  "355c1fda8a1cc178": "No se pudo poner la tarea en cola",
-  "5ed58f4bd714f5b2": "No se pudo guardar la tarea en la bandeja de salida.",
-  "e5a6480346fec1d3": "Elige una rama base antes de crear un worktree.",
-  "b36dbdd5a03a16ad": "Espera a que termine de importarse el contenido compartido.",
   "e6c73e602ae27cbf": "Abre el selector de proyectos",
   "55c1f1fbda09abfe": ["Proyecto: ", ["project"]],
   "53d01f19a9e8e793": "Elige los repositorios que contiene el nuevo worktree",
@@ -12835,6 +12942,25 @@
     " no tiene ningún modelo disponible. Instala un proveedor o inicia sesión en uno allí para elegir uno."
   ],
   "3a3930717d8d73b4": "Tu borrador está guardado en este dispositivo. Conéctate a un entorno para elegir su primer modelo.",
+  "2bc2042ad0d9099f": "Hilo adjunto no disponible",
+  "e0739762afd0b0ff": [
+    "\"",
+    ["title"],
+    "\" está en otra máquina. Vuelve a su máquina o quítalo del borrador."
+  ],
+  "53224e9bbdc3dd86": [
+    "\"",
+    ["title"],
+    "\" está en otra máquina. Vuelve a ",
+    ["owner"],
+    " o quítalo del borrador."
+  ],
+  "355c1fda8a1cc178": "No se pudo poner la tarea en cola",
+  "5ed58f4bd714f5b2": "No se pudo guardar la tarea en la bandeja de salida.",
+  "e5a6480346fec1d3": "Elige una rama base antes de crear un worktree.",
+  "b36dbdd5a03a16ad": "Espera a que termine de importarse el contenido compartido.",
+  "3a16e63273d7d383": "Projects",
+  "cf13d3cec58613fb": "Sin proyecto",
   "8110118e77641eb1": "Añade un entorno antes de crear una tarea.",
   "bcac0eb9a240997a": "Cargando proyectos del entorno guardado.",
   "ead55509946ea5e7": "Elige un proyecto para lo que compartiste",
@@ -12864,8 +12990,6 @@
   "c8167d85aa7c6334": "No se pudo cambiar de proyecto",
   "37f13f7bf80e0cb6": "No se pudo actualizar la reserva del contenido compartido.",
   "65981672e5826f72": "No se pudieron cargar los borradores guardados. Inténtalo de nuevo.",
-  "3a16e63273d7d383": "Projects",
-  "cf13d3cec58613fb": "Sin proyecto",
   "c9abb1f1d73b02f5": "Aprobación de comando",
   "869abeccaab20e89": "Aprobación de lectura de archivo",
   "477d148a74f0ac47": "Aprobación de cambio de archivo",
@@ -12983,6 +13107,7 @@
   "c3ae82e703d6e80b": "No hay nada ejecutándose en segundo plano.",
   "6937624a3afa6ea8": "Árbol de trabajo",
   "2651557f52f7101f": "Cambios del turno",
+  "57f367d82e573981": "Reintentar subida",
   "4c155861173ca082": "Mantén pulsado para elegir cómo enviar",
   "67fcf7c0cfe9aba4": "Límites de uso no disponibles",
   "a4e5eb542d6e1711": "Adjuntando texto pegado",
@@ -12990,7 +13115,6 @@
   "1c9e3260a1638d53": ["El próximo envío compacta primero ", ["tokens"], " tokens del historial"],
   "efecdbff3e0124d7": "Compacta primero",
   "7ad36fe589384935": "Conserva el historial completo",
-  "57f367d82e573981": "Reintentar subida",
   "7761fa9716fb211b": "El texto pegado es demasiado grande para este mensaje",
   "9b670a4e1fb62e4a": "Quita algo de texto o un adjunto y vuelve a pegar.",
   "83b817e6883b1091": ["Mostrar los ", ["count"], " archivos adjuntos"],
@@ -13000,6 +13124,7 @@
   "9c285087ff3b7120": "Editar tarea",
   "2269639b96d04225": "No se pudo iniciar la tarea",
   "63163a401eaea6cc": "Tu prompt se conservó en el borrador del proyecto.",
+  "54749e4dbf685fcb": "Reconectando…",
   "ad38faa02e661207": "Turno detenido; el agente aún se está cerrando",
   "2340ea100bf80a50": "Turno detenido; el proceso del agente siguió ejecutándose",
   "411fb2e2b165a38c": [
@@ -13036,8 +13161,30 @@
   "95954cda3130bded": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",
   "3dc87739c7bec663": "No se pudo editar el mensaje",
   "2d70e3b344c65591": "No se pudo mostrar la conversación",
-  "54749e4dbf685fcb": "Reconectando…",
   "3931dd33281646aa": "Iniciando la tarea…",
+  "5bc8a1e94c73fec7": [["preview"], ", falló la llamada a la herramienta"],
+  "848faa2340ca7e2e": "Toca dos veces para ocultar el proceso de pensamiento.",
+  "4481d9dbcdcd466f": "Toca dos veces para mostrar el proceso de pensamiento.",
+  "6d105eb6d0655ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toca dos veces para ocultar ", ["count"], " llamada a herramienta."],
+        "other": ["Toca dos veces para ocultar ", ["count"], " llamadas a herramientas."]
+      }
+    ]
+  ],
+  "fb555d221dba261b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toca dos veces para mostrar ", ["count"], " llamada a herramienta."],
+        "other": ["Toca dos veces para mostrar ", ["count"], " llamadas a herramientas."]
+      }
+    ]
+  ],
   "1e4799a24780496c": "Copiar enlace del prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "c2cd1abeed1da46d": "Compactación del contexto",
@@ -13304,6 +13451,18 @@
   "fcbb0fb807f28ffe": "Mostrar cuenta del proveedor",
   "ee1504893044fff8": "Maximizar hilo",
   "97ef817cf428fd96": "Cerrar hilo",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversación finalizada"],
+        "other": [["count"], " conversaciones finalizadas"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Contrae el historial.",
+  "d489dad48756c9b4": "Expande el historial.",
   "526acee479498d67": "Marcar como finalizada",
   "d6b473a058bd2034": [
     [
@@ -13329,18 +13488,6 @@
   ],
   "5ddd049321f44c54": "Contrae los hilos pospuestos.",
   "bae3401c359f4e86": "Expande los hilos pospuestos.",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " conversación finalizada"],
-        "other": [["count"], " conversaciones finalizadas"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Contrae el historial.",
-  "d489dad48756c9b4": "Expande el historial.",
   "e7de49df44a55333": "Descartar",
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "84efc629c189806a": [["project"], ", te necesita"],
@@ -13350,8 +13497,6 @@
   "2901319785f41e37": ["Descartar ", ["title"]],
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "2e185af8a72e4ed3": "Se envía cuando el entorno se vuelve a conectar. Abre la tarea para editarla. Desliza a la izquierda para eliminarla.",
-  "ab5f392a477e78d2": "Descartar borrador",
-  "80c02abde398761b": "Eliminar tarea en cola",
   "acc03b4574ee55a1": "Pendiente",
   "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
   "aa39617918698ec0": [
@@ -13378,44 +13523,23 @@
   "7b2b05e6beb99e5a": "Abre la conversación. Desliza a la izquierda para marcarla como finalizada o posponerla.",
   "898d04352debc06e": "Abre el hilo",
   "e121c84cdaa59e78": "Abre el hilo. Mantén pulsado para ver más opciones.",
+  "ab5f392a477e78d2": "Descartar borrador",
+  "80c02abde398761b": "Eliminar tarea en cola",
   "a94f4f487f873c7c": "Borrador",
   "79e1c2414afe8ab5": "Se envía al reconectar",
   "b0ee53f27b5d15c8": ["Nuevo hilo en ", ["branch"]],
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gestionado por el proveedor",
+  "8aaa4a65ac8ecb40": "Copiar error",
+  "659daa565f6092db": "Copiar salida",
   "dcdf040dcbb09692": "Reintentar la preparación del espacio de trabajo",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Mantén pulsado para copiar.",
-  "8aaa4a65ac8ecb40": "Copiar error",
-  "5bc8a1e94c73fec7": [["preview"], ", falló la llamada a la herramienta"],
   "8c619cae0c6c6a08": [["preview"], ", sesión iniciada"],
   "366f45c9a43941f7": "Abre el hilo de este agente. Mantén pulsado para copiar.",
   "ab6c733017464571": "Abre el inicio de sesión. Mantén pulsado para copiar.",
   "27846e85774afe71": "Toca dos veces para ocultar los detalles completos. Mantén pulsado para copiar.",
   "cb17ac36a6e97019": "Toca dos veces para mostrar los detalles completos. Mantén pulsado para copiar.",
-  "659daa565f6092db": "Copiar salida",
-  "848faa2340ca7e2e": "Toca dos veces para ocultar el proceso de pensamiento.",
-  "4481d9dbcdcd466f": "Toca dos veces para mostrar el proceso de pensamiento.",
-  "6d105eb6d0655ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Toca dos veces para ocultar ", ["count"], " llamada a herramienta."],
-        "other": ["Toca dos veces para ocultar ", ["count"], " llamadas a herramientas."]
-      }
-    ]
-  ],
-  "fb555d221dba261b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Toca dos veces para mostrar ", ["count"], " llamada a herramienta."],
-        "other": ["Toca dos veces para mostrar ", ["count"], " llamadas a herramientas."]
-      }
-    ]
-  ],
   "e7588632064e0364": "Copiado",
   "83be7aade7ff6360": "Sesión iniciada",
   "ec21b232e0eacd4a": "Iniciar sesión",
