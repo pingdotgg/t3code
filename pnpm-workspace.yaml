@@ -81,6 +81,8 @@ catalog:
   lightningcss: 1.33.0
   objc-js: 1.5.0
   pele: ^1.8.0
+  # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
+  pg: 8.23.1
   plist: 3.1.1
   react: 19.3.0
   react-dom: 19.3.0
