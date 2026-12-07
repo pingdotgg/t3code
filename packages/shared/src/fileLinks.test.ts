@@ -70,6 +70,11 @@ describe("splitFilePathPosition", () => {
     ["src/main.ts:12:5", "", { path: "src/main.ts", line: 12, column: 5 }],
     ["src/main.ts", "#L18C2", { path: "src/main.ts", line: 18, column: 2 }],
     ["src/main.ts:42-64", "", { path: "src/main.ts", line: 42, endLine: 64 }],
+    ["src/main.ts:18:2-24:9", "", { path: "src/main.ts", line: 18, column: 2, endLine: 24 }],
+    ["src/main.ts:18-24:9", "", { path: "src/main.ts", line: 18, endLine: 24 }],
+    ["src/main.ts:18:2-24", "", { path: "src/main.ts", line: 18, column: 2 }],
+    ["src/main.ts", "#L18C2-L24C9", { path: "src/main.ts", line: 18, column: 2, endLine: 24 }],
+    ["src/main.ts", "#L18C2-24", { path: "src/main.ts", line: 18, column: 2 }],
   ])("splits %s%s", (path, hash, expected) => {
     expect(splitFilePathPosition(path, hash)).toEqual(expected);
   });

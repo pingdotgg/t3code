@@ -8,9 +8,9 @@ import {
   stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
 
-const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
-
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
+// In both, a bare `-N` after a column is an end column (`:18:2-24`, as GHC prints), not an end line.
+const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)(?:-(\d+):\d+|-\d+)?|-(\d+)(?::\d+)?)?$/;
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)(?:-L(\d+)(?:C\d+)?|-C?\d+)?|-L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -75,7 +75,8 @@ export function splitFilePathPosition(path: string, hash = ""): FilePathPosition
 
   const line = Number.parseInt(match[1], 10);
   const column = match[2] === undefined ? undefined : Number.parseInt(match[2], 10);
-  const endLine = match[3] === undefined ? undefined : Number.parseInt(match[3], 10);
+  const endMatch = match[3] ?? match[4];
+  const endLine = endMatch === undefined ? undefined : Number.parseInt(endMatch, 10);
   return {
     path: suffixMatch ? path.slice(0, -suffixMatch[0].length) : path,
     ...(line > 0 ? { line } : {}),
