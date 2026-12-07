@@ -392,7 +392,7 @@ it.effect("quitting completes when closing the SSH tunnels never finishes", () =
     const tunnelsStarted = yield* Deferred.make<void>();
     const { app, shutdown } = yield* quitWithTunnels({
       closeAllTunnels: Deferred.succeed(tunnelsStarted, undefined).pipe(
-        Effect.andThen(Effect.never),
+        Effect.andThen(Effect.uninterruptible(Effect.never)),
       ),
     });
     yield* Deferred.await(tunnelsStarted);
