@@ -23026,5 +23026,5 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
-  "5d76f2018921cb3b": "Las conexiones de ChatGPT no informan límites. Cambia a «Usar la CLI existente» con sesión iniciada en ChatGPT para ver los límites aquí."
+  "747150c59b08440d": "Las conexiones de ChatGPT no informan límites. En los ajustes web o de escritorio, haz clic en «Desconectar», elige «Usar la CLI existente» e inicia sesión con ChatGPT en ese entorno."
 }

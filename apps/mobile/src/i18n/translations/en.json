@@ -13679,6 +13679,6 @@
   ],
   "aee6ee218f9a6d73": "Deselects this thread.",
   "7e2ae05570ad9a39": "Selects this thread.",
-  "5d76f2018921cb3b": "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
-  "f5207f1a86f77a35": "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here."
+  "747150c59b08440d": "ChatGPT connections do not report limits. In web or desktop settings, click Disconnect, choose Use existing CLI, and sign in with ChatGPT on that environment.",
+  "4fc8572235767314": "ChatGPT connections do not report limits. In web or desktop settings, click Disconnect, choose Use existing CLI, and sign in with ChatGPT on that environment."
 }

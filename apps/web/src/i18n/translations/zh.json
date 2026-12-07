@@ -21468,5 +21468,5 @@
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
   "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
-  "5d76f2018921cb3b": "ChatGPT 连接不会上报限额。请切换到已登录 ChatGPT 的“使用现有 CLI”以在此查看限额。"
+  "747150c59b08440d": "ChatGPT 连接不会上报限额。请在网页或桌面端设置中点击“断开连接”，选择“使用现有 CLI”，并在该环境中使用 ChatGPT 登录。"
 }

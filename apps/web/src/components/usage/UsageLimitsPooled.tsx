@@ -684,8 +684,8 @@ function ExternalUsageCard({
       {showSharingExplanation ? (
         <p className="text-xs text-muted-foreground">
           <T>
-            ChatGPT connections do not report limits. Switch to Use existing CLI signed in with
-            ChatGPT to see limits here.
+            ChatGPT connections do not report limits. In web or desktop settings, click Disconnect,
+            choose Use existing CLI, and sign in with ChatGPT on that environment.
           </T>
         </p>
       ) : link.message ? (

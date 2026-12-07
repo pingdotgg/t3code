@@ -112,7 +112,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       unavailable: {
         reason: "unsupported" as const,
         message:
-          "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
+          "ChatGPT connections do not report limits. In web or desktop settings, click Disconnect, choose Use existing CLI, and sign in with ChatGPT on that environment.",
       },
       externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
     };

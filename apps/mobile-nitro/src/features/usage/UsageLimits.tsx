@@ -345,7 +345,7 @@ function ExternalUsageCard(props: {
     link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message)
       ? m(
           msg(
-            "ChatGPT connections do not report limits. Switch to Use existing CLI signed in with ChatGPT to see limits here.",
+            "ChatGPT connections do not report limits. In web or desktop settings, click Disconnect, choose Use existing CLI, and sign in with ChatGPT on that environment.",
           ),
         )
       : link.message;

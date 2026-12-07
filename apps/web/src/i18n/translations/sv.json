@@ -22875,5 +22875,5 @@
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
-  "5d76f2018921cb3b": "ChatGPT-anslutningar rapporterar inte gränser. Byt till ”Använd befintligt CLI” inloggat med ChatGPT för att se gränser här."
+  "747150c59b08440d": "ChatGPT-anslutningar rapporterar inte gränser. Klicka på ”Koppla från” i webb- eller skrivbordsinställningarna, välj ”Använd befintligt CLI” och logga in med ChatGPT i den miljön."
 }
