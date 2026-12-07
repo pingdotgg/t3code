@@ -1305,7 +1305,10 @@ function ClaudeAuthenticationRecheck({
   readonly instanceId: ProviderInstanceId;
 }) {
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
-  const refresh = useAtomCommand(serverEnvironment.refreshProviders);
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
 
@@ -1313,9 +1316,19 @@ function ClaudeAuthenticationRecheck({
     if (!canRefresh || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
-    await refresh({ environmentId, input: { instanceId, fresh: true } });
+    const result = await refresh({ environmentId, input: { instanceId, fresh: true } });
     pendingRef.current = false;
     setPending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: resolveNow(msg("An error occurred.")),
+        ...(failure instanceof Error
+          ? { description: thrownErrorMessage(failure, resolveNow) ?? failure.message }
+          : {}),
+      });
+    }
   }
 
   return (

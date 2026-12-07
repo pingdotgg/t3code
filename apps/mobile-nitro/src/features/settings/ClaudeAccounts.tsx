@@ -72,7 +72,7 @@ export function ClaudeAccount(props: {
   const m = useMessages();
   const theme = useTheme();
   const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
+  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
   const canRefresh = useAtomValue(
     serverEnvironment.refreshProviders.permissionAtom(environment.environmentId),
   );
@@ -100,12 +100,26 @@ export function ClaudeAccount(props: {
     if (!canRefresh || recheckingRef.current) return;
     recheckingRef.current = true;
     setRechecking(true);
-    await runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
-      environmentId: environment.environmentId,
-      input: { instanceId: provider.instanceId, fresh: true },
-    });
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      {
+        environmentId: environment.environmentId,
+        input: { instanceId: provider.instanceId, fresh: true },
+      },
+      { reportFailure: false, reportDefect: false },
+    );
     recheckingRef.current = false;
     setRechecking(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("The action could not be completed. Try again.")),
+      );
+    }
   }
   const remove = async () => {
     const choice = await showAlert(

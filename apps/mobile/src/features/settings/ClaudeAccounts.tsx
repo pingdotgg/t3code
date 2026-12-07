@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useGT } from "gt-react-native";
+import { msg, useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   isAtomCommandInterrupted,
@@ -74,11 +74,14 @@ export function ClaudeAccount({
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
+  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
   const canRefresh = useAtomValue(
     serverEnvironment.refreshProviders.permissionAtom(environment.environmentId),
   );
-  const refresh = useAtomCommand(serverEnvironment.refreshProviders);
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [rechecking, setRechecking] = useState(false);
   const recheckingRef = useRef(false);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
@@ -119,12 +122,21 @@ export function ClaudeAccount({
     if (!canRefresh || recheckingRef.current) return;
     recheckingRef.current = true;
     setRechecking(true);
-    await refresh({
+    setError(null);
+    const result = await refresh({
       environmentId: environment.environmentId,
       input: { instanceId: provider.instanceId, fresh: true },
     });
     recheckingRef.current = false;
     setRechecking(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("The action could not be completed. Try again.")),
+      );
+    }
   }
   function remove() {
     Dialog.alert(

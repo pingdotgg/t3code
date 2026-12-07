@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -180,6 +181,7 @@ import {
   isProviderInstancePickerReady,
 } from "../../providerInstances";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ToastProvider } from "../ui/toast";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -259,7 +261,7 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  it("offers Claude in the new-thread model picker after a recheck updates Settings", async () => {
+  it("reports a failed Claude recheck and offers Claude in the model picker after a retry", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const { versionAdvisory: _, ...base } = provider();
@@ -281,16 +283,25 @@ describe("EnvironmentProviderSettings routing", () => {
       const [entry] = deriveProviderInstanceEntries(appAtomRegistry.get(state.providers));
       return entry !== undefined && isProviderInstancePickerReady(entry);
     };
-    state.refresh.mockImplementationOnce(async () => {
-      await setProviders([signedIn]);
-      return AsyncResult.success(undefined);
-    });
+    state.refresh
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("The host disconnected."))))
+      .mockImplementationOnce(async () => {
+        await setProviders([signedIn]);
+        return AsyncResult.success(undefined);
+      });
 
-    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+    await using _screen = await render(
+      <ToastProvider>{panel({ targetInstanceId: instanceId })}</ToastProvider>,
+    );
     await expect.element(page.getByText("Sign in to Claude Code on Mac-Fixture.")).toBeVisible();
     expect(pickerReady()).toBe(false);
 
-    await userEvent.click(page.getByRole("button", { name: "Recheck authentication" }));
+    const recheck = page.getByRole("button", { name: "Recheck authentication" });
+    await userEvent.click(recheck);
+    await expect.element(page.getByText("The host disconnected.")).toBeVisible();
+    expect(pickerReady()).toBe(false);
+
+    await userEvent.click(recheck);
     expect(state.refresh).toHaveBeenCalledWith({
       environmentId,
       input: { instanceId, fresh: true },
