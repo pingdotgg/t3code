@@ -319,17 +319,21 @@ const zeroRetentionMarker = /zdr|zrm|zero[\s-]*(data[\s-]*)?retention/i;
  * Whether OpenRouter refused the request because zero data retention is unavailable. Only this
  * category is exposed; the upstream text itself is never kept.
  */
-const refusedZeroRetention = Effect.fn("CloudSpeech.refusedZeroRetention")(function* (
-  response: HttpClientResponse.HttpClientResponse,
-) {
-  const { error } = yield* HttpClientResponse.schemaBodyJson(OpenRouterError)(response);
-  if (zeroRetentionMarker.test(error.message ?? "")) return true;
-  if (response.status === 404) return false;
-  const raw = yield* decodeUpstreamError(error.metadata?.raw);
-  return [raw.detail, raw.error, raw.message].some((value) =>
-    zeroRetentionMarker.test(typeof value === "string" ? value : (value?.message ?? "")),
-  );
-});
+const refusedZeroRetention = Effect.fn("CloudSpeech.refusedZeroRetention")(
+  function* (response: HttpClientResponse.HttpClientResponse) {
+    const { error } = yield* HttpClientResponse.schemaBodyJson(OpenRouterError)(response);
+    if (zeroRetentionMarker.test(error.message ?? "")) return true;
+    if (response.status === 404) return false;
+    const raw = yield* decodeUpstreamError(error.metadata?.raw);
+    return [raw.detail, raw.error, raw.message].some((value) =>
+      zeroRetentionMarker.test(typeof value === "string" ? value : (value?.message ?? "")),
+    );
+  },
+  // Inside the span, so a decode failure (which may quote the body) is never recorded, and a stalled
+  // body falls back to the status-based error instead of waiting for the request timeout.
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => false),
+);
 
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
@@ -885,7 +889,7 @@ export const layer = Layer.effect(
           const zeroRetention =
             provider === "openrouter" &&
             [403, 404].includes(response.status) &&
-            (yield* refusedZeroRetention(response).pipe(Effect.orElseSucceed(() => false)));
+            (yield* refusedZeroRetention(response));
           return yield* new CloudSpeechError({
             provider,
             ...(zeroRetention ? { refusal: "zero-retention-unavailable" as const } : {}),

@@ -7,10 +7,12 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
@@ -401,6 +403,13 @@ it.effect("classifies OpenRouter zero-retention refusals without echoing upstrea
       expect(plain.reason).toBe(reason);
       expect("refusal" in plain).toBe(false);
     }
+    // A refusal whose body never finishes still fails promptly with the status-based error.
+    upstream.mockResolvedValueOnce(new Response(new ReadableStream(), { status: 403 }));
+    const stalled = yield* Effect.flip(transcribe()).pipe(Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    const timedOut = cloudError(yield* Fiber.join(stalled));
+    expect(timedOut.reason).toBe("rejected-key");
+    expect("refusal" in timedOut).toBe(false);
   }),
 );
 
