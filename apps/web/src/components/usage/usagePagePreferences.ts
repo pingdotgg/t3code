@@ -8,7 +8,7 @@ const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits", "subscription"]),
   windowDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36525 })),
   section: Schema.optional(Schema.Literals(["calculation", "limits"])),
-  period: Schema.optional(Schema.Literals(["year", "custom"])),
+  period: Schema.optional(Schema.Literals(["year", "all", "custom"])),
   dateRange: Schema.optional(Schema.Struct({ sinceDay: UsageDay, untilDay: UsageDay })),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
 });

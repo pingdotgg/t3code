@@ -7,7 +7,11 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { usagePresetWindow, type UsagePeriodSelection } from "@t3tools/shared/usagePayments";
+import {
+  usagePresetWindow,
+  usageShownWindow,
+  type UsagePeriodSelection,
+} from "@t3tools/shared/usagePayments";
 import { useAtomValue } from "@effect/atom-react";
 import { usageHistoryStart } from "../../state/UsageArchiveCoordinator";
 import { UsagePeriodControls } from "./UsagePeriodControls";
@@ -168,9 +172,10 @@ function UsageScreen(props: {
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const data = useUsage(window, selectedEnvironmentIds, !headerOnly);
   const { merged, environments, selectedEnvironments, isPending, refresh } = data;
-  const firstDay = useAtomValue(
-    usageHistoryStart(view === "report" && !showingLimits, selectedEnvironmentIds),
-  );
+  const firstDay = useAtomValue(usageHistoryStart(archived, selectedEnvironmentIds));
+  const trimWindow = <W extends UsageSummaryInput>(next: W) =>
+    usageShownWindow(next, firstDay, merged.daily[0]?.day);
+  const shownWindow = trimWindow(window);
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -191,7 +196,7 @@ function UsageScreen(props: {
     })),
   );
 
-  const days = enumerateDays(window.sinceDay, window.untilDay);
+  const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const chartDays =
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
@@ -245,8 +250,8 @@ function UsageScreen(props: {
     days: chartDays,
     daily: chartTotals,
     metric,
-    sinceDay: window.sinceDay,
-    untilDay: window.untilDay,
+    sinceDay: shownWindow.sinceDay,
+    untilDay: shownWindow.untilDay,
     isPast24Hours,
     timeZone: window.timeZone,
   };
@@ -340,7 +345,7 @@ function UsageScreen(props: {
                   )}
                 </View>
                 <UsagePeriodControls
-                  window={range}
+                  window={trimWindow(range)}
                   period={windowSelection.period}
                   options={windowOptions}
                   report={view === "report"}
@@ -361,7 +366,7 @@ function UsageScreen(props: {
                 <MobileUsageReport
                   key={view}
                   report={view === "report"}
-                  window={window}
+                  window={shownWindow}
                   selection={selectedEnvironmentIds}
                   data={data}
                 />
