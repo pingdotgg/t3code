@@ -95,6 +95,10 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown, { breaks: true })).toBe(
       '<p dir="ltr">one<br>\ntwo <strong>three<br>\nfour</strong></p>\n<ul dir="ltr">\n<li>item<br>\nnext\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul>\n<pre><code>kept\nlines\n</code></pre>',
     );
+    // An underlined heading written over two lines keeps both, as remark-breaks broke them.
+    expect(wordsHtml("Plan for today\nthen tomorrow\n===", { breaks: true })).toBe(
+      '<h1 id="user-content-plan-for-todaythen-tomorrow" dir="ltr">Plan for today<br>\nthen tomorrow</h1>',
+    );
     const rawHtml =
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
