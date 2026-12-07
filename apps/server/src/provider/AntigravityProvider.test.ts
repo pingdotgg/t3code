@@ -381,6 +381,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("keeps Auto when a resumed session reports no mode state", () =>
+    Effect.gen(function* () {
+      const withAuto: ReadonlyArray<RuntimeMode> = [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+      ];
+      const harness = yield* makeHarness({ rememberedRuntimeModes: withAuto });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: { sessionId: "session-resumed", configOptions: [modelConfig] },
+        },
+        "/workspace",
+        { resumed: true },
+      );
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        supportedRuntimeModes: withAuto,
+      });
+      expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([]);
+    }),
+  );
+
   it.effect("publishes session metadata and native commands without another health probe", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
