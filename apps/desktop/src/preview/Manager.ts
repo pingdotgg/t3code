@@ -972,6 +972,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     ).pipe(Effect.ignore);
   });
 
+  const isTabAudioMuted = (tab: PreviewTabState) =>
+    tab.audioMuted || (tab.serverTab !== undefined && !browserHost.isShown(tab.serverTab));
+
   /** Read committed mute and current guest at call time so stale snapshots cannot roll back newer actions. */
   const assertTabAudioMuted = Effect.fn("PreviewManager.assertTabAudioMuted")(function* (
     tabId: string,
@@ -981,7 +984,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const wc = webContents.fromId(tab.webContentsId);
     if (!wc || wc.isDestroyed()) return;
     yield* attempt({ operation: "assertTabAudioMuted", tabId, webContentsId: wc.id }, () =>
-      wc.setAudioMuted(tab.audioMuted),
+      wc.setAudioMuted(isTabAudioMuted(tab)),
     );
   });
 
@@ -2012,9 +2015,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* attempt({ operation: "registerWebview.restoreZoomFactor", tabId, webContentsId }, () =>
       wc.setZoomFactor(currentTab.zoomFactor),
     );
-    // Replacement guests start unmuted; restore mute before publishing them.
+    // Restore the effective mute before publishing the guest.
     yield* attempt({ operation: "registerWebview.restoreAudioMuted", tabId, webContentsId }, () =>
-      wc.setAudioMuted(currentTab.audioMuted),
+      wc.setAudioMuted(isTabAudioMuted(currentTab)),
     );
     yield* attachListeners(tabId, wc);
     const readAudible = attempt(
@@ -2154,12 +2157,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     },
   );
 
-  // URL tabs can paint before registerWebview; set the background at attach time.
   const prepareWebview = Effect.fn("PreviewManager.prepareWebview")(function* (
     wc: Electron.WebContents,
   ) {
-    yield* rendererHistory.register(wc, { surface: "preview" });
     const webContentsId = wc.id;
+    // A guest can start playing before registration associates it with a visible tab.
+    yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
+      wc.setAudioMuted(true),
+    ).pipe(Effect.ignore);
+    yield* rendererHistory.register(wc, { surface: "preview" });
     wc.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
     });
@@ -2728,7 +2734,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-    if (serverTab) browserHost.setShown(serverTab, shown);
+    if (!serverTab) return;
+    browserHost.setShown(serverTab, shown);
+    yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
   const setCaptureDrawn = Effect.fn("PreviewManager.setCaptureDrawn")(function* (
