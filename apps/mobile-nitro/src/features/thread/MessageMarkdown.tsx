@@ -20,9 +20,10 @@ import {
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -45,6 +46,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
@@ -505,31 +507,29 @@ function openImageInPreview(
     readonly uri?: string;
     readonly resource?: AssetResource;
   },
+  thumbnail?: NativeView | null,
 ) {
   const index = gallery.indexByUrl.get(url);
   if (gallery.items.length > 1 && index !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      items: gallery.items,
-      initialIndex: index,
-    });
+    openImagePreview(
+      navigation,
+      { environmentId, title: fallback.title, items: gallery.items, initialIndex: index },
+      gallery.items.map((_, itemIndex) => (itemIndex === index ? thumbnail : undefined)),
+    );
     return;
   }
   if (fallback.resource !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      resource: fallback.resource,
-    });
+    openImagePreview(
+      navigation,
+      { environmentId, title: fallback.title, resource: fallback.resource },
+      [thumbnail],
+    );
     return;
   }
   if (fallback.uri !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      url: fallback.uri,
-    });
+    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
+      thumbnail,
+    ]);
   }
 }
 
@@ -644,8 +644,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkd
 });
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
-  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId);
-  const mentions = useMentionLinks(props.threadRef, props.text);
+  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
+  const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
   return (
     <MessageMarkdownContent
       {...props}
@@ -766,7 +766,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         return;
       }
       if (WEB_URL.test(href) || /^data:image\//i.test(href)) {
-        navigation.push("ImagePreview", {
+        openImagePreview(navigation, {
           environmentId: threadRef.environmentId,
           title: m(msg("Image")),
           url: href.startsWith("//") ? `https:${href}` : href,
@@ -990,6 +990,7 @@ function EnvironmentMessageImage(props: {
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
+  const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.resource);
   const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
@@ -1070,10 +1071,14 @@ function EnvironmentMessageImage(props: {
               title: props.title,
               resource: props.resource,
             },
+            thumbnail.current,
           )
         }
       >
         <Image
+          ref={(view: NativeView | null) => {
+            thumbnail.current = view;
+          }}
           image={loader}
           resizeMode="contain"
           layout={size}
@@ -1098,6 +1103,7 @@ function DirectMessageImage(props: {
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
+  const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
@@ -1170,10 +1176,14 @@ function DirectMessageImage(props: {
                 ? { resource: props.forgeResource }
                 : { uri: effectiveUrl }),
             },
+            thumbnail.current,
           )
         }
       >
         <Image
+          ref={(view: NativeView | null) => {
+            thumbnail.current = view;
+          }}
           image={loader}
           resizeMode="contain"
           layout={size}
