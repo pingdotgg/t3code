@@ -7,6 +7,7 @@ import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { desktopBridge } from "../../lib/desktop.ts";
 import { readMediaBlob } from "../../lib/mediaContent.ts";
 
 // apps/web's MediaActions and mediaContent for a workspace image: Save image downloads its bytes,
@@ -134,34 +135,43 @@ export class SaveImage extends Command.Service<SaveImage>()("t3/files/SaveImage"
   );
 }
 
+/** apps/web's copyImage: a PNG of the image on the clipboard. */
+export const copyImage = Effect.fn("copyImage")(function* (src: string) {
+  // The renderer's clipboard rejects writes while the window is unfocused; desktop's does not.
+  const desktop = desktopBridge;
+  if (desktop !== undefined) {
+    const png = yield* readImageBlob(src).pipe(Effect.flatMap(toPng));
+    return yield* Effect.tryPromise({
+      try: async () => desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer())),
+      catch: () => fail({ _tag: "ClipboardRefused" }),
+    });
+  }
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.clipboard?.write ||
+    typeof ClipboardItem === "undefined"
+  ) {
+    return yield* fail({ _tag: "ClipboardUnavailable" });
+  }
+  const png = yield* readImageBlob(src).pipe(Effect.flatMap(toPng));
+  yield* Effect.tryPromise({
+    try: () => navigator.clipboard.write([new ClipboardItem({ "image/png": png })]),
+    catch: () => fail({ _tag: "ClipboardRefused" }),
+  });
+});
+
 export class CopyImage extends Command.Service<CopyImage>()("t3/files/CopyImage", {
   args: { src: Schema.String },
   success: Schema.Void,
   error: ImageActionError,
   mode: "switch",
 }) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(({ src }) =>
-      Effect.gen(function* () {
-        if (
-          typeof navigator === "undefined" ||
-          !navigator.clipboard?.write ||
-          typeof ClipboardItem === "undefined"
-        ) {
-          return yield* fail({ _tag: "ClipboardUnavailable" });
-        }
-        const png = yield* readImageBlob(src).pipe(Effect.flatMap(toPng));
-        yield* Effect.tryPromise({
-          try: () => navigator.clipboard.write([new ClipboardItem({ "image/png": png })]),
-          catch: () => fail({ _tag: "ClipboardRefused" }),
-        });
-      }),
-    ),
-  );
+  static readonly layer = this.toLayer(Effect.succeed(({ src }) => copyImage(src)));
 }
 
 /** Whether this browser can put an image on the clipboard, which apps/web's Copy image needs. */
 export const canCopyImage = () =>
-  typeof navigator !== "undefined" &&
-  Boolean(navigator.clipboard?.write) &&
-  typeof ClipboardItem !== "undefined";
+  desktopBridge !== undefined ||
+  (typeof navigator !== "undefined" &&
+    Boolean(navigator.clipboard?.write) &&
+    typeof ClipboardItem !== "undefined");

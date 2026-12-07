@@ -72,6 +72,7 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   startFileDrag: unfaked("startFileDrag"),
   openExternal: unfaked("openExternal"),
   readMedia: unfaked("readMedia"),
+  writeClipboardPng: unfaked("writeClipboardPng"),
   openSystemSettings: unfaked("openSystemSettings"),
   checkSystemPermission: unfaked("checkSystemPermission"),
   probeRemoteEditors: unfaked("probeRemoteEditors"),
