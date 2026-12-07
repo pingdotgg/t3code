@@ -334,19 +334,17 @@ const make = Effect.gen(function* () {
 
       // The shared SDK worker inherits the server's environment, so every instance's runs land in
       // the server home's store. Only remote records actually returned may offset them.
-      const remote = remoteSources.flatMap((source) =>
-        source.files === null
-          ? []
-          : [{ account: source.dir, records: source.files.flatMap((file) => file.records) }],
-      );
-      const localSources = yield* localSdkUsage.scan({
-        targets: [{ projectsDir: path.join(home, ".cursor", "projects"), remote }],
+      const localSource = yield* localSdkUsage.scan({
+        projectsDir: path.join(home, ".cursor", "projects"),
+        remoteRecords: remoteSources.flatMap((source) =>
+          (source.files ?? []).flatMap((file) => file.records),
+        ),
         windowStartMs,
         retentionCutoffMs,
         ...(fromMemory === undefined ? {} : { fromMemory }),
         ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
       });
-      return [...remoteSources, ...localSources];
+      return localSource === null ? remoteSources : [...remoteSources, localSource];
     },
   );
 

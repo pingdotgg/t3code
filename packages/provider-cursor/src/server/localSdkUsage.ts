@@ -35,12 +35,6 @@ interface LocalCursorRunEntry {
   readonly record: UsageRecord;
 }
 
-/** One remote Cursor account's usage records. */
-export interface CursorRemoteAccountUsage {
-  readonly account: string;
-  readonly records: ReadonlyArray<UsageRecord>;
-}
-
 // Remote request events can be logged slightly outside a local run's recorded start and end.
 const REMOTE_MATCH_SKEW_MS = 60 * 1000;
 
@@ -190,7 +184,8 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const scanLock = yield* Semaphore.make(1);
   const dbCache = new Map<string, CachedLocalDbSnapshot>();
-  const rootCache = new Map<string, CachedRootScan>();
+  // The reader serves one projects dir per server, so one root snapshot is enough.
+  let cachedRoot: CachedRootScan | undefined;
 
   // Untraced per-entry stat helpers: discoverStoreDatabases owns the enclosing span.
   const isSymbolicLink = Effect.fnUntraced(function* (target: string) {
@@ -351,202 +346,172 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     return { runs, failed: false };
   });
 
+  const subtractTotals = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
+    uncachedInputTokens: Math.max(0, left.uncachedInputTokens - right.uncachedInputTokens),
+    cachedInputTokens: Math.max(0, left.cachedInputTokens - right.cachedInputTokens),
+    cacheCreationTokens: Math.max(0, left.cacheCreationTokens - right.cacheCreationTokens),
+    outputTokens: Math.max(0, left.outputTokens - right.outputTokens),
+    reasoningTokens: Math.max(0, left.reasoningTokens - right.reasoningTokens),
+  });
+
+  // Remote history can omit SDK runs, so a local run only gives up the usage of remote events
+  // inside its own time window, and each remote token offsets at most one run across the store.
+  const reconcile = (
+    dbFiles: ReadonlyArray<{
+      readonly path: string;
+      readonly runs: readonly LocalCursorRunEntry[];
+    }>,
+    remoteRecords: ReadonlyArray<UsageRecord>,
+    windowStartMs: number,
+  ): Array<{ readonly path: string; readonly records: readonly UsageRecord[] }> => {
+    const unclaimed = new Map<UsageRecord, UsageTokenTotals>();
+    const kept = new Map<string, UsageRecord[]>(dbFiles.map((file) => [file.path, []]));
+    const runs = dbFiles.flatMap((file) =>
+      file.runs
+        .filter((entry) => entry.record.timestampMs >= windowStartMs)
+        .map((entry) => ({ path: file.path, entry })),
+    );
+    // Concrete-model runs claim their own remote usage before Auto placeholders take what is left.
+    const ordered = runs.toSorted(
+      (left, right) =>
+        Number(isAutoPlaceholderModel(left.entry.record.model)) -
+          Number(isAutoPlaceholderModel(right.entry.record.model)) ||
+        left.entry.startedAtMs - right.entry.startedAtMs,
+    );
+    for (const { path: dbPath, entry } of ordered) {
+      const { record } = entry;
+      const fromMs = Math.min(entry.startedAtMs, record.timestampMs) - REMOTE_MATCH_SKEW_MS;
+      const untilMs = record.timestampMs + REMOTE_MATCH_SKEW_MS;
+      const key = isAutoPlaceholderModel(record.model)
+        ? null
+        : (record.rateModel ?? cursorRateModel(record.model));
+      let totals = record.totals;
+      let offsetBySession = false;
+      for (const remoteRecord of remoteRecords) {
+        if (
+          remoteRecord.timestampMs < fromMs ||
+          remoteRecord.timestampMs > untilMs ||
+          (key !== null && (remoteRecord.rateModel ?? cursorRateModel(remoteRecord.model)) !== key)
+        ) {
+          continue;
+        }
+        const available = unclaimed.get(remoteRecord) ?? remoteRecord.totals;
+        if (totalTokens(available) > 0 && remoteRecord.sessionId.length > 0) {
+          offsetBySession = true;
+        }
+        unclaimed.set(remoteRecord, subtractTotals(available, totals));
+        totals = subtractTotals(totals, available);
+      }
+      totals = {
+        ...totals,
+        reasoningTokens: Math.min(totals.reasoningTokens, totals.outputTokens),
+      };
+      // Remote events without a conversation still leave the run's session to count.
+      if (totalTokens(totals) > 0 || !offsetBySession) {
+        kept.get(dbPath)!.push(totals === record.totals ? record : { ...record, totals });
+      }
+    }
+    return dbFiles.map((file) => ({ path: file.path, records: kept.get(file.path)! }));
+  };
+
   const scan = Effect.fn("CursorLocalSdkUsage.scan")(function* (input: {
-    readonly targets: ReadonlyArray<{
-      readonly projectsDir: string;
-      readonly remote: ReadonlyArray<CursorRemoteAccountUsage>;
-    }>;
+    readonly projectsDir: string;
+    readonly remoteRecords: ReadonlyArray<UsageRecord>;
     readonly windowStartMs: number;
     readonly retentionCutoffMs: number;
     readonly fromMemory?: boolean;
     readonly maxStaleMs?: number;
-  }): Effect.fn.Return<ReadonlyArray<ProviderUsageScan>> {
-    const { targets, windowStartMs, retentionCutoffMs, fromMemory = false, maxStaleMs } = input;
+  }): Effect.fn.Return<ProviderUsageScan | null> {
+    const {
+      projectsDir: dir,
+      remoteRecords,
+      windowStartMs,
+      retentionCutoffMs,
+      fromMemory = false,
+      maxStaleMs,
+    } = input;
     const readSinceMs = Math.min(windowStartMs, retentionCutoffMs);
     const nowMs = yield* Clock.currentTimeMillis;
-    const scans: ProviderUsageScan[] = [];
-    // Aliased projects dirs share one store, so their remote accounts merge.
-    const remoteByRoot = new Map<string, Map<string, CursorRemoteAccountUsage>>();
-    for (const { projectsDir, remote } of targets) {
-      const dir = yield* fileSystem
-        .realPath(projectsDir)
-        .pipe(Effect.orElseSucceed(() => projectsDir));
-      const merged = remoteByRoot.get(dir) ?? new Map<string, CursorRemoteAccountUsage>();
-      for (const account of remote) merged.set(account.account, account);
-      remoteByRoot.set(dir, merged);
-    }
 
-    const subtractTotals = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
-      uncachedInputTokens: Math.max(0, left.uncachedInputTokens - right.uncachedInputTokens),
-      cachedInputTokens: Math.max(0, left.cachedInputTokens - right.cachedInputTokens),
-      cacheCreationTokens: Math.max(0, left.cacheCreationTokens - right.cacheCreationTokens),
-      outputTokens: Math.max(0, left.outputTokens - right.outputTokens),
-      reasoningTokens: Math.max(0, left.reasoningTokens - right.reasoningTokens),
-    });
-
-    // Remote history can omit SDK runs, so a local run only gives up the usage of remote events
-    // inside its own time window, and each remote token offsets at most one run across the root.
-    const reconcile = (
-      dbFiles: ReadonlyArray<{
-        readonly path: string;
-        readonly runs: readonly LocalCursorRunEntry[];
-      }>,
-      remote: ReadonlyMap<string, CursorRemoteAccountUsage>,
-    ): Array<{ readonly path: string; readonly records: readonly UsageRecord[] }> => {
-      const remoteRecords = [...remote.values()].flatMap((account) => account.records);
-      const unclaimed = new Map<UsageRecord, UsageTokenTotals>();
-      const kept = new Map<string, UsageRecord[]>(dbFiles.map((file) => [file.path, []]));
-      const runs = dbFiles.flatMap((file) =>
-        file.runs
-          .filter((entry) => entry.record.timestampMs >= windowStartMs)
-          .map((entry) => ({ path: file.path, entry })),
-      );
-      // Concrete-model runs claim their own remote usage before Auto placeholders take what is left.
-      const ordered = runs.toSorted(
-        (left, right) =>
-          Number(isAutoPlaceholderModel(left.entry.record.model)) -
-            Number(isAutoPlaceholderModel(right.entry.record.model)) ||
-          left.entry.startedAtMs - right.entry.startedAtMs,
-      );
-      for (const { path: dbPath, entry } of ordered) {
-        const { record } = entry;
-        const fromMs = Math.min(entry.startedAtMs, record.timestampMs) - REMOTE_MATCH_SKEW_MS;
-        const untilMs = record.timestampMs + REMOTE_MATCH_SKEW_MS;
-        const key = isAutoPlaceholderModel(record.model)
-          ? null
-          : (record.rateModel ?? cursorRateModel(record.model));
-        let totals = record.totals;
-        let offsetBySession = false;
-        for (const remoteRecord of remoteRecords) {
-          if (
-            remoteRecord.timestampMs < fromMs ||
-            remoteRecord.timestampMs > untilMs ||
-            (key !== null &&
-              (remoteRecord.rateModel ?? cursorRateModel(remoteRecord.model)) !== key)
-          ) {
-            continue;
-          }
-          const available = unclaimed.get(remoteRecord) ?? remoteRecord.totals;
-          if (totalTokens(available) > 0 && remoteRecord.sessionId.length > 0) {
-            offsetBySession = true;
-          }
-          unclaimed.set(remoteRecord, subtractTotals(available, totals));
-          totals = subtractTotals(totals, available);
-        }
-        totals = {
-          ...totals,
-          reasoningTokens: Math.min(totals.reasoningTokens, totals.outputTokens),
-        };
-        // Remote events without a conversation still leave the run's session to count.
-        if (totalTokens(totals) > 0 || !offsetBySession) {
-          kept.get(dbPath)!.push(totals === record.totals ? record : { ...record, totals });
-        }
-      }
-      return dbFiles.map((file) => ({ path: file.path, records: kept.get(file.path)! }));
-    };
-
-    const cachedScanFor = (
-      dir: string,
-      cachedRoot: CachedRootScan,
-      remote: ReadonlyMap<string, CursorRemoteAccountUsage>,
-      refreshing: boolean,
-    ): ProviderUsageScan | null => {
-      if (cachedRoot.dbPaths.length === 0) return null;
-      const dbFiles = cachedRoot.dbPaths.flatMap((dbPath) => {
+    const covering =
+      cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs
+        ? cachedRoot
+        : undefined;
+    const cachedScan = (root: CachedRootScan, refreshing: boolean): ProviderUsageScan | null => {
+      if (root.dbPaths.length === 0) return null;
+      const dbFiles = root.dbPaths.flatMap((dbPath) => {
         const snapshot = dbCache.get(dbPath);
         return snapshot === undefined ? [] : [{ path: dbPath, runs: snapshot.runs }];
       });
       return {
         dir,
-        files: reconcile(dbFiles, remote),
+        files: reconcile(dbFiles, remoteRecords, windowStartMs),
         status: "ok",
         ...(refreshing ? { refreshing: true as const } : {}),
       };
     };
 
-    for (const [dir, remote] of remoteByRoot) {
-      const cachedRoot = rootCache.get(dir);
-      if (
-        !fromMemory &&
-        maxStaleMs !== undefined &&
-        maxStaleMs > 0 &&
-        cachedRoot !== undefined &&
-        cachedRoot.coveredSinceMs <= windowStartMs &&
-        nowMs - cachedRoot.scannedAtMs <= maxStaleMs
-      ) {
-        const scanResult = cachedScanFor(dir, cachedRoot, remote, false);
-        if (scanResult !== null) scans.push(scanResult);
-        continue;
-      }
-
-      if (fromMemory && cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs) {
-        const scanResult = cachedScanFor(dir, cachedRoot, remote, true);
-        if (
-          scanResult !== null &&
-          scanResult.files !== null &&
-          scanResult.files.some((file) => file.records.length > 0)
-        ) {
-          scans.push(scanResult);
-          continue;
-        }
-      }
-
-      const discovered = yield* discoverStoreDatabases(dir);
-      const dirPrefix = dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`;
-      if (!discovered.failed) {
-        const discoveredSet = new Set(discovered.dbPaths);
-        for (const cachedPath of dbCache.keys()) {
-          if (cachedPath.startsWith(dirPrefix) && !discoveredSet.has(cachedPath)) {
-            dbCache.delete(cachedPath);
-          }
-        }
-      }
-      let failed = discovered.failed;
-      const dbFiles: Array<{
-        readonly path: string;
-        readonly runs: readonly LocalCursorRunEntry[];
-      }> = [];
-      for (const dbPath of discovered.dbPaths) {
-        const result = yield* readDatabase(dbPath, readSinceMs);
-        if (result.failed) failed = true;
-        dbFiles.push({ path: dbPath, runs: result.runs });
-      }
-      if (discovered.failed) {
-        // Databases a failed listing missed keep their last snapshot until a listing succeeds.
-        const listed = new Set(discovered.dbPaths);
-        for (const [cachedPath, snapshot] of dbCache) {
-          if (!cachedPath.startsWith(dirPrefix) || listed.has(cachedPath)) continue;
-          dbFiles.push({ path: cachedPath, runs: snapshot.runs });
-        }
-      }
-      if (failed) {
-        rootCache.delete(dir);
-      } else {
-        // A root covers only as far back as its narrowest database snapshot.
-        let coveredSinceMs = Number.NEGATIVE_INFINITY;
-        for (const dbPath of discovered.dbPaths) {
-          coveredSinceMs = Math.max(
-            coveredSinceMs,
-            dbCache.get(dbPath)?.coveredSinceMs ?? readSinceMs,
-          );
-        }
-        rootCache.set(dir, {
-          scannedAtMs: nowMs,
-          coveredSinceMs: Number.isFinite(coveredSinceMs) ? coveredSinceMs : readSinceMs,
-          dbPaths: discovered.dbPaths,
-        });
-      }
-
-      if (dbFiles.length === 0 && !failed) continue;
-      scans.push({
-        dir,
-        files: reconcile(dbFiles, remote),
-        status: failed ? "partial" : "ok",
-        ...(failed ? { message: CURSOR_LOCAL_PARTIAL_ERROR } : {}),
-      });
+    if (
+      !fromMemory &&
+      maxStaleMs !== undefined &&
+      maxStaleMs > 0 &&
+      covering !== undefined &&
+      nowMs - covering.scannedAtMs <= maxStaleMs
+    ) {
+      return cachedScan(covering, false);
+    }
+    if (fromMemory && covering !== undefined) {
+      const scanResult = cachedScan(covering, true);
+      if (scanResult?.files?.some((file) => file.records.length > 0)) return scanResult;
     }
 
-    return scans;
+    const discovered = yield* discoverStoreDatabases(dir);
+    if (!discovered.failed) {
+      const discoveredSet = new Set(discovered.dbPaths);
+      for (const cachedPath of dbCache.keys()) {
+        if (!discoveredSet.has(cachedPath)) dbCache.delete(cachedPath);
+      }
+    }
+    let failed = discovered.failed;
+    const dbFiles: Array<{ readonly path: string; readonly runs: readonly LocalCursorRunEntry[] }> =
+      [];
+    for (const dbPath of discovered.dbPaths) {
+      const result = yield* readDatabase(dbPath, readSinceMs);
+      if (result.failed) failed = true;
+      dbFiles.push({ path: dbPath, runs: result.runs });
+    }
+    if (discovered.failed) {
+      // Databases a failed listing missed keep their last snapshot until a listing succeeds.
+      const listed = new Set(discovered.dbPaths);
+      for (const [cachedPath, snapshot] of dbCache) {
+        if (!listed.has(cachedPath)) dbFiles.push({ path: cachedPath, runs: snapshot.runs });
+      }
+    }
+    if (failed) {
+      cachedRoot = undefined;
+    } else {
+      // The store covers only as far back as its narrowest database snapshot.
+      let coveredSinceMs = Number.NEGATIVE_INFINITY;
+      for (const dbPath of discovered.dbPaths) {
+        coveredSinceMs = Math.max(
+          coveredSinceMs,
+          dbCache.get(dbPath)?.coveredSinceMs ?? readSinceMs,
+        );
+      }
+      cachedRoot = {
+        scannedAtMs: nowMs,
+        coveredSinceMs: Number.isFinite(coveredSinceMs) ? coveredSinceMs : readSinceMs,
+        dbPaths: discovered.dbPaths,
+      };
+    }
+
+    if (dbFiles.length === 0 && !failed) return null;
+    return {
+      dir,
+      files: reconcile(dbFiles, remoteRecords, windowStartMs),
+      status: failed ? "partial" : "ok",
+      ...(failed ? { message: CURSOR_LOCAL_PARTIAL_ERROR } : {}),
+    };
   }, scanLock.withPermit);
 
   return { scan };
