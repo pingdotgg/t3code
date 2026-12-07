@@ -51,6 +51,7 @@ const withFakeSystemd = <A, E>(
     noBinSh = false,
     noScopes = false,
     relativePath = false,
+    managerRestartingFor = 0,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -59,6 +60,8 @@ const withFakeSystemd = <A, E>(
     readonly noBinSh?: boolean;
     readonly noScopes?: boolean;
     readonly relativePath?: boolean;
+    // How many systemd-run calls the manager refuses while it re-executes.
+    readonly managerRestartingFor?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -71,6 +74,7 @@ const withFakeSystemd = <A, E>(
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
+    let refusedRuns = 0;
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -85,6 +89,14 @@ const withFakeSystemd = <A, E>(
       run: ({ args }) =>
         Effect.sync(() => {
           calls.push(args);
+          if (args[1] === "--scope" && refusedRuns < managerRestartingFor) {
+            refusedRuns++;
+            return {
+              ...output("", 1),
+              stderr:
+                "Failed to connect to user scope bus via local transport: Connection refused\n",
+            };
+          }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
@@ -204,6 +216,22 @@ const launchCodex = (
   );
 
 describe("AgentScope service", () => {
+  it.effect("keeps agent scopes when the user manager is re-executing at startup", () =>
+    withFakeSystemd(
+      ({ scope }) =>
+        Effect.gen(function* () {
+          const launch = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "t",
+            threadId: "a",
+          });
+          expect(unitOf(launch)).not.toBe("");
+        }),
+      { managerRestartingFor: 2 },
+    ),
+  );
+
   it.effect("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
       Effect.gen(function* () {
