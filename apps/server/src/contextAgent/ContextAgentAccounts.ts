@@ -57,33 +57,48 @@ export function contextAgentAppUrl(
   );
 }
 
+type ServerSettingsReader = Pick<
+  ServerSettingsService.ServerSettingsService["Service"],
+  "getSettings" | "subscribeChanges"
+>;
+
+/** The app URL a context-agent instance is set to now; none when the settings cannot be read. */
+export const currentContextAgentAppUrl = (
+  serverSettings: ServerSettingsReader,
+  instanceId: ProviderInstanceId,
+) =>
+  serverSettings.getSettings.pipe(
+    Effect.map((current) => contextAgentAppUrl(current, instanceId)),
+    Effect.tapCause((cause) =>
+      Effect.logDebug("Context-agent settings read failed", { instanceId, cause }),
+    ),
+    Effect.orElseSucceed(Option.none<string>),
+  );
+
+/** The app URL a context-agent instance is set to, now and whenever the settings move it. */
+export const followContextAgentAppUrl = (
+  serverSettings: ServerSettingsReader,
+  instanceId: ProviderInstanceId,
+): Stream.Stream<Option.Option<string>> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      // Subscribed before the snapshot, so a change made in between is not missed.
+      const changes = yield* serverSettings.subscribeChanges;
+      const current = yield* currentContextAgentAppUrl(serverSettings, instanceId);
+      return Stream.concat(
+        Stream.succeed(current),
+        Stream.map(changes, (settings) => contextAgentAppUrl(settings, instanceId)),
+      );
+    }),
+  ).pipe(Stream.changes);
+
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
   const feeds = yield* makeContextAgentAccountsFeeds(httpClient);
 
-  const appUrl = (instanceId: ProviderInstanceId) =>
-    serverSettings.getSettings.pipe(
-      Effect.map((current) => contextAgentAppUrl(current, instanceId)),
-      Effect.tapCause((cause) =>
-        Effect.logDebug("Context-agent settings read failed", { instanceId, cause }),
-      ),
-      Effect.orElseSucceed(Option.none<string>),
-    );
-
   const subscribe = (instanceId: ProviderInstanceId) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        // Subscribed before the snapshot, so a change made in between is not missed.
-        const changes = yield* serverSettings.subscribeChanges;
-        const current = yield* appUrl(instanceId);
-        return Stream.concat(
-          Stream.succeed(current),
-          Stream.map(changes, (settings) => contextAgentAppUrl(settings, instanceId)),
-        );
-      }),
-    ).pipe(
-      Stream.changes,
+    followContextAgentAppUrl(serverSettings, instanceId).pipe(
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.succeed(ContextAgentAccountsUpdate.cases.UnknownInstance.make({})),
@@ -96,7 +111,7 @@ const make = Effect.gen(function* () {
     instanceId,
     command,
   }: ContextAgentAccountCommandInput) {
-    const found = yield* appUrl(instanceId);
+    const found = yield* currentContextAgentAppUrl(serverSettings, instanceId);
     if (Option.isNone(found)) {
       return yield* new ContextAgentAccountError({
         reason: "unknown_instance",

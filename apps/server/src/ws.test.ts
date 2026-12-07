@@ -105,6 +105,7 @@ import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ContextAgentAccounts from "./contextAgent/ContextAgentAccounts.ts";
+import * as ContextAgentAppSettings from "./contextAgent/ContextAgentAppSettings.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -924,6 +925,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(ContextAgentBoard.ContextAgentBoard)({}),
   Layer.mock(ContextAgentAccounts.ContextAgentAccounts)({}),
+  Layer.mock(ContextAgentAppSettings.ContextAgentAppSettings)({}),
   Layer.mock(ContextAgentGoalWatch.ContextAgentGoalWatch)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),

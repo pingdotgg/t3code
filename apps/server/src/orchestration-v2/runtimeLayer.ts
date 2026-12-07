@@ -70,6 +70,7 @@ import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ContextAgentAccounts from "../contextAgent/ContextAgentAccounts.ts";
+import * as ContextAgentAppSettings from "../contextAgent/ContextAgentAppSettings.ts";
 import * as ContextAgentBoard from "../contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "../contextAgent/ContextAgentGoalWatch.ts";
 import * as ThreadClosedReactor from "../contextAgent/ThreadClosedReactor.ts";
@@ -465,6 +466,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(layerOrchestratorProvided),
   ),
   ContextAgentAccounts.layer,
+  ContextAgentAppSettings.layer,
   ThreadClosedReactor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(layerOrchestratorProvided, layerEventSink, layerCommandReceiptStoreProvided),

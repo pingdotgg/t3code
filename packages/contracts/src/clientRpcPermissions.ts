@@ -115,6 +115,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [CONTEXT_AGENT_WS_METHODS.command]: AuthOrchestrationOperateScope,
   // The context-agent app's accounts are its provider's sign-in, kept in the app.
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: AuthProvidersManageScope,
+  // The app's own settings choose the accounts and models its provider spends.
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

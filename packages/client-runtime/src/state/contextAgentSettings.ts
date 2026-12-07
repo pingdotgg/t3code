@@ -22,5 +22,16 @@ export function createContextAgentSettingsEnvironmentAtoms<R, E>(
       label: "environment-data:context-agent:account-command",
       tag: CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand,
     }),
+    // The app's own settings while its settings page is open.
+    appSettings: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:context-agent:app-settings",
+      tag: CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAppSettings,
+      idleTtlMs: 0,
+    }),
+    // One change to the app's own settings.
+    appSettingsCommand: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:context-agent:app-settings-command",
+      tag: CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand,
+    }),
   };
 }

@@ -94,6 +94,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.providerAuthSubscribe]: AuthProvidersManageScope,
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAccounts]: AuthProvidersManageScope,
   [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: AuthProvidersManageScope,
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAppSettings]: AuthProvidersManageScope,
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.appSettingsCommand]: AuthProvidersManageScope,
   [WS_METHODS.providerInstallStart]: AuthProvidersManageScope,
   [WS_METHODS.providerInstallCancel]: AuthProvidersManageScope,
   [WS_METHODS.providerInstallSubscribe]: AuthOrchestrationReadScope,

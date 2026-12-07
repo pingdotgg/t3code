@@ -20,3 +20,11 @@ export {
   makeContextAgentAccountsFeeds,
   type ContextAgentAccountsFeeds,
 } from "./server/settings/accountsFeed.ts";
+export {
+  runContextAgentAppSettingsCommand,
+  type ContextAgentAppSettingsPart,
+} from "./server/settings/engineSettings.ts";
+export {
+  makeContextAgentAppSettingsFeeds,
+  type ContextAgentAppSettingsFeeds,
+} from "./server/settings/appSettingsFeed.ts";
