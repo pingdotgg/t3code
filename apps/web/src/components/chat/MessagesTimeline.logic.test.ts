@@ -3765,9 +3765,9 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(toolOnlyCollapsed.some((row) => row.kind === "turn-fold")).toBe(
         toolCallVisibility === "hideSuccessful",
       );
-      expect(toolOnlyCollapsed.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(
-        false,
-      );
+      expect(
+        toolOnlyCollapsed.some((row) => row.kind === "work" || row.kind === "work-toggle"),
+      ).toBe(false);
     },
   );
 });
